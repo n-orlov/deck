@@ -1652,11 +1652,17 @@ Rules:
   row's `starting` label is plain `starting`, never `starting · awaiting signal` — that
   suffix names a signal a shell will never have, so it is agent-only copy.
 - **Crash detection is not instantaneous when unattended.** A `SIGKILL`ed or OOM-killed
-  agent fires no hook, so the transition to `error` — and its event hook — happens on the
-  next TUI tick, the next pass of a `-ctl wait` on that session (§3.4), or the next non-session-end `_hook` invocation of any session on the deck
-  (its liveness pass, §3.1), whichever comes first; the process that records the `error`
-  dispatches its event hook (§10.4). The same holds for a clean disappearance (the tmux
-  session is simply gone, recorded `stopped` as `tmux.session_gone`), which offers `ended`.
+  agent fires no hook, so the transition to `error` is recorded on the next TUI tick, the
+  next pass of a `-ctl wait` on that session (§3.4), or the next non-session-end `_hook`
+  invocation of any session on the deck (its liveness pass, §3.1), whichever comes first.
+  Status detection and event dispatch part ways here. A TUI or a `_hook` that records the
+  `error` writes its event row and dispatches its event hook (§10.4). A `-ctl wait` that gets
+  there first writes the `error`, `pane_exit_status` and `crash_tail` to the session row only:
+  no `events` row, no audit transition line and no event-hook spawn, and because the row is
+  then already terminal, no later TUI tick or `_hook` records an event for that crash either,
+  so its event hook is never offered. The same holds for a clean disappearance (the tmux
+  session is simply gone, recorded `stopped` as `tmux.session_gone`): a TUI or `_hook` that
+  records it offers `ended`, and a `-ctl wait` that records it writes the row only.
   Stated plainly rather than implied to be live. (`StopFailure` *is* a hook, so ordinary
   turn/API failures do fire the hook unattended; process death does not.)
 - **Never auto-relaunch** (non-goal): a crash loop must not be able to burn tokens or retry
@@ -3034,7 +3040,9 @@ running TUI for events deck detects by itself — a probe-classified shell statu
 a reconcile-detected process death (a retained failed pane offers `error`, a tmux session that
 disappeared cleanly offers `ended`), and the user's own `killed`. A process death that `deck _hook`'s
 post-hook liveness pass (§3.1) detects is dispatched by that `_hook` the same way, so an unattended
-crash still fires. It is spawned once the pass has returned, so the pass's short reconcile
+crash still fires. `deck -ctl wait` is never one of these processes: the verdicts its scoped pass
+reaches (a process death, a vanished pane, a promoted shell, a probe verdict) are written to the
+session row with no event row, so it has nothing to dispatch and spawns no event hook (§3.4). It is spawned once the pass has returned, so the pass's short reconcile
 budget neither cuts the script short nor is spent by it: the script is bounded by
 `event_hook_timeout` like every attached spawn. When one pass records several deaths their
 offers run concurrently, each claimed, spawned and recorded on its own event, so the whole
@@ -3107,7 +3115,9 @@ The three limits this accepts, all of which belong in the help view rather than 
    lists). Only Claude reports turn and API failures that way, via the stop-failure hook:
    Codex has no equivalent event, so an unattended codex failure waits for a TUI.
 3. **Process death is detected late.** A `SIGKILL`ed or OOM-killed agent of any kind fires no
-   hook, so its `error` event waits for the next TUI tick or the next `_hook` of any session (§7); a `-ctl wait` on that session notices it too but fires no event hook.
+   hook, so its `error` event waits for the next TUI tick or the next `_hook` of any session (§7).
+   A `-ctl wait` on that session can record the `error` sooner, but on the row only, with no
+   event and no event hook, and a crash a wait recorded first is never offered later (§7).
 
 The help view (`?`) carries this contract under "Event hook": argv, the environment names,
 stdin, the timeout, no retry, the epoch dedupe and the three limits above, and the README

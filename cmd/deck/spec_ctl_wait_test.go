@@ -41,7 +41,7 @@ func TestSpecNamesCtlWaitBesideEveryTUIOnlyProbeStatement(t *testing.T) {
 		"pane heuristics belong to the TUI",
 		"it applies only on the probing paths of the TUI",
 		"no TUI and no `-ctl wait` running nothing collects",
-		"next TUI tick, the next pass of a `-ctl wait`",
+		"recorded on the next TUI tick, the\n  next pass of a `-ctl wait`",
 		"**Probe-classified agents fire only while a TUI runs.**",
 		"its `error` event waits for the next TUI tick",
 		"**Probe cadence when no TUI runs.**",
@@ -89,5 +89,51 @@ func TestSpecStillPromisesNoDaemonAndNoBackgroundProbing(t *testing.T) {
 		if strings.Contains(p, banned) {
 			t.Errorf("-ctl wait paragraph promises %q", banned)
 		}
+	}
+}
+
+// R444: a `-ctl wait` detects status but never dispatches an event hook (its
+// pass sets NoEvents, internal/service/session_watch.go), so no paragraph may
+// put a wait among the processes that dispatch, and each paragraph that names
+// a wait beside the unattended event-hook paths says it writes the row only.
+// The cases: the crash paragraph's retained crash and its clean disappearance
+// (§7), §10.4's dispatcher list, and §10.3's "process death" limit.
+func TestSpecNeverHasCtlWaitDispatchTheEventHook(t *testing.T) {
+	spec := readCtlSpec(t)
+	crash := specParagraph(t, spec, "- **Crash detection is not instantaneous when unattended.**")
+	for _, want := range []string{
+		"Status detection and event dispatch part ways here.",
+		"A TUI or a `_hook` that records the\n  `error` writes its event row and dispatches its event hook (§10.4).",
+		"A `-ctl wait` that gets\n  there first writes the `error`, `pane_exit_status` and `crash_tail` to the session row only:\n  no `events` row, no audit transition line and no event-hook spawn",
+		"no later TUI tick or `_hook` records an event for that crash either,\n  so its event hook is never offered",
+		"a TUI or `_hook` that\n  records it offers `ended`, and a `-ctl wait` that records it writes the row only.",
+	} {
+		if !strings.Contains(crash, want) {
+			t.Errorf("crash paragraph lacks %q:\n%s", want, crash)
+		}
+	}
+	for _, banned := range []string{
+		"the transition to `error` — and its event hook — happens",
+		"the process that records the `error`\n  dispatches its event hook",
+	} {
+		if strings.Contains(crash, banned) {
+			t.Errorf("crash paragraph still has a wait dispatching the event hook: %q", banned)
+		}
+	}
+
+	who := specParagraph(t, spec, "**Whichever deck process records the event**")
+	if !strings.Contains(who, "`deck -ctl wait` is never one of these processes") ||
+		!strings.Contains(who, "so it has nothing to dispatch and spawns no event hook (§3.4)") {
+		t.Errorf("§10.4 does not exclude `-ctl wait` from the dispatchers:\n%s", who)
+	}
+
+	death := specParagraph(t, spec, "3. **Process death is detected late.**")
+	if !strings.Contains(death, "A `-ctl wait` on that session can record the `error` sooner, but on the row only, with no\n   event and no event hook, and a crash a wait recorded first is never offered later (§7).") {
+		t.Errorf("§10.3 limit 3 does not say a wait's crash verdict is row-only:\n%s", death)
+	}
+
+	wait := specParagraph(t, spec, "- **`-ctl wait` needs no TUI.**")
+	if !strings.Contains(wait, "no event-hook spawn") {
+		t.Errorf("-ctl wait paragraph no longer says it spawns no event hook:\n%s", wait)
 	}
 }
