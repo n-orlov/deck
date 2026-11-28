@@ -2,10 +2,15 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/config"
+	"github.com/n-orlov/deck/internal/store"
 )
 
 func TestParseCtlNewArgs(t *testing.T) {
@@ -109,4 +114,79 @@ func TestCtlNewAttachNeedsATerminal(t *testing.T) {
 		t.Errorf("exit=%d stdout=%q stderr=%q, want 2 and `deck -ctl new: --attach needs a terminal ...`", code, stdout, stderr)
 	}
 	assertEmptyDirs(t, env)
+}
+
+// ctlNewDeadShell runs the real `-ctl new` for a typed shell whose pane exits
+// at once ($SHELL is /bin/false), so the session stops before it is ready and
+// the message cannot be typed.
+func ctlNewDeadShell(t *testing.T, extra ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux to launch a pane")
+	}
+	clearDeckProfile(t)
+	env := tempDeckEnv(t)
+	socket := "ctlnewdead" + strings.NewReplacer("/", "", "_", "").Replace(strings.ToLower(t.Name()))
+	if len(socket) > 40 {
+		socket = socket[len(socket)-40:]
+	}
+	env = append(env, "DECK_TMUX_SOCKET="+socket, "SHELL=/bin/false")
+	t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
+	args := append([]string{"-ctl", "new", "--agent", "shell", "--name", "dies-early"}, extra...)
+	return runWithEnv(t, env, append(args, "echo never-typed")...)
+}
+
+// R434, R431: a typed session that stopped or errored before it was ready is
+// exit 7 and never reports the message delivered, with and without --wait.
+func TestCtlNewTypedSessionStoppedBeforeReadyIsExit7(t *testing.T) {
+	for _, extra := range [][]string{nil, {"--wait"}, {"--json"}, {"--wait", "--json"}} {
+		code, stdout, stderr := ctlNewDeadShell(t, extra...)
+		if code != 7 {
+			t.Errorf("args %v: exit=%d stdout=%q stderr=%q, want 7", extra, code, stdout, stderr)
+		}
+		if !strings.Contains(stdout, "dies-early") || !strings.Contains(stderr, "dies-early") {
+			t.Errorf("args %v: stdout=%q stderr=%q, want the name on stdout and the cause on stderr", extra, stdout, stderr)
+		}
+	}
+}
+
+// R434: --json without --wait carries no outcome even when the readiness wait
+// ended stopped; with --wait it does.
+func TestCtlNewJSONOutcomeOnlyWithWait(t *testing.T) {
+	for _, wait := range []bool{false, true} {
+		extra := []string{"--json"}
+		if wait {
+			extra = append(extra, "--wait")
+		}
+		_, stdout, _ := ctlNewDeadShell(t, extra...)
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+			t.Fatalf("wait=%v: stdout %q is not one JSON document: %v", wait, stdout, err)
+		}
+		if _, has := doc["outcome"]; has != wait {
+			t.Errorf("wait=%v: document %v: outcome present = %v, want %v", wait, doc, has, wait)
+		}
+	}
+}
+
+// R434, R431: finishCtlNew maps every readiness outcome that ended before the
+// message was typed to its exit code, without --wait as with it.
+func TestFinishCtlNewReadinessOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		outcome string
+		wait    bool
+		want    int
+	}{
+		{"stopped", false, 7}, {"stopped", true, 7}, {"error", false, 7}, {"error", true, 7},
+		{"waiting", false, 6}, {"waiting", true, 6}, {"timeout", false, 5}, {"timeout", true, 5},
+		{"idle", true, 0}, {"", false, 0},
+	} {
+		var out, errb bytes.Buffer
+		inv := ctlInvocation{stdout: &out, stderr: &errb}
+		row := store.Session{Name: "n", Status: tc.outcome}
+		got := finishCtlNew(inv, config.Settings{}, ctlNewArgs{wait: tc.wait}, ctlTurn{row: row, outcome: tc.outcome})
+		if got != tc.want {
+			t.Errorf("outcome %q wait=%v: exit %d, want %d (stderr %q)", tc.outcome, tc.wait, got, tc.want, errb.String())
+		}
+	}
 }

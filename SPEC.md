@@ -425,7 +425,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   with no message; `new` then waits, as `wait` does and with the same scoped reconcile, until the pane
   is alive and promoted, and types the message as one line followed by one Enter. A multi-line message
   for an agent that reads no bracketed paste (shell) is exit 4 with `bracketed paste` in the cause, and
-  nothing is created. If the typed session stopped or errored before it was ready, the exit is 7.
+  nothing is created. If the typed session ended its readiness wait any other way than alive and promoted (it stopped or errored, exit 7; it is `waiting`, exit 6), the message was not typed, so `new` never reports it delivered: the exit is 7 (or 6) whether or not `--wait` was given, the name (or the `--json` document, which carries `outcome` only with `--wait`) is printed and the cause is one line on stderr. Only a typed message that reached the pane is exit 0.
   **The message is never persisted and never sent again.** It is not in the row's `launch_args`; the
   launch line of the audit log carries `<initial message: N bytes>` where the message was, so the
   text exists only in the launch command line the agent runs with and in the agent's own transcript;

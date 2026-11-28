@@ -51,7 +51,7 @@ instead of the name.
   exit 4  a multi-line message for an agent that cannot take one typed
   exit 6  --wait: the session is waiting for an answer
   exit 7  --wait: the session stopped or errored (also a typed session that did
-          before it was ready)
+          before it was ready, with or without --wait: its message was not typed)
   exit 1  the session could not be created (an unknown profile or a missing agent
           executable, for example); no session is left behind. Also --print when
           the reply cannot be read (after the name has been printed)`,
@@ -297,7 +297,9 @@ func ctlNewInput(inv ctlInvocation, args ctlNewArgs) (config.Settings, *agent.Re
 // driveCtlNew carries a created session through what `new` was asked to do
 // after the create: a typed agent has its message typed once ready, and --wait
 // blocks until the first turn has ended. outcome is "" when nothing was waited
-// for, else the wait's outcome (idle, waiting, stopped or error).
+// for, else the wait's outcome (idle, waiting, stopped or error). A typed
+// session whose readiness wait ended any other way than idle keeps that outcome
+// even without --wait: its message was not typed, and the exit code says so.
 func driveCtlNew(inv ctlInvocation, settings config.Settings, session store.Session, args ctlNewArgs) (store.Session, string, int) {
 	typed := args.message != "" && typesInitialMessage(session.Agent)
 	if !typed && !args.wait {
@@ -310,7 +312,7 @@ func driveCtlNew(inv ctlInvocation, settings config.Settings, session store.Sess
 	if err != nil {
 		return row, outcome, ctlFail(inv, ctlExitFailure, "%v", err)
 	}
-	if !args.wait {
+	if !args.wait && outcome == "idle" {
 		outcome = ""
 	}
 	return row, outcome, 0
@@ -397,6 +399,8 @@ func finishCtlNew(inv ctlInvocation, settings config.Settings, args ctlNewArgs, 
 		return ctlFail(inv, ctlExitWaiting, "session %q is waiting for an answer", row.Name)
 	case "stopped", "error":
 		return ctlFail(inv, ctlExitStopped, "session %q is %s", row.Name, row.Status)
+	case "timeout":
+		return ctlFail(inv, ctlExitTimeout, "timed out waiting for session %q (status %s)", row.Name, row.Status)
 	}
 	if !args.attach {
 		return 0
@@ -418,7 +422,10 @@ func printCtlNew(inv ctlInvocation, args ctlNewArgs, turn ctlTurn) int {
 		}
 		return 0
 	}
-	view := ctlNewView{ctlSessionView: newCtlSessionView(turn.row), Outcome: turn.outcome}
+	view := ctlNewView{ctlSessionView: newCtlSessionView(turn.row)}
+	if args.wait {
+		view.Outcome = turn.outcome
+	}
 	if turn.replied {
 		view.Reply = &turn.reply
 	}
