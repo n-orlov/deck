@@ -601,6 +601,32 @@ func writeRolloutSessionMeta(codexHome, id, cwd string) (string, error) {
 	return path, nil
 }
 
+// appendRolloutUserMessage records one submitted prompt in the rollout, in the
+// shape codex writes it (an event_msg line of type user_message), so a
+// scenario can read what the agent received as a prompt. No rollout path (no
+// CODEX_HOME, no HOME) records nothing.
+func appendRolloutUserMessage(path, text string) error {
+	if path == "" {
+		return nil
+	}
+	encoded, err := json.Marshal(map[string]any{
+		"type":    "event_msg",
+		"payload": map[string]any{"type": "user_message", "message": text},
+	})
+	if err != nil {
+		return fmt.Errorf("encode user_message: %w", err)
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: the rollout path is the one this fake created for its own session
+	if err != nil {
+		return fmt.Errorf("append to rollout transcript: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	if _, err := file.Write(append(encoded, '\n')); err != nil {
+		return fmt.Errorf("append to rollout transcript: %w", err)
+	}
+	return nil
+}
+
 // submitPrompt is this fixture's one entry point for "the user submitted a
 // prompt", the sole trigger for both SessionStart (only ever on the FIRST
 // prompt this invocation submits -- Q3d) and every subsequent
@@ -649,6 +675,9 @@ func submitPrompt(stdout, stderr io.Writer, hooks map[string]string, trusted boo
 		if err := fireHook(stdout, stderr, hooks, trusted, "SessionStart", session.payload(map[string]any{"source": source})); err != nil {
 			return session, err
 		}
+	}
+	if err := appendRolloutUserMessage(session.rolloutPath, text); err != nil {
+		return session, err
 	}
 	if err := fireHook(stdout, stderr, hooks, trusted, "UserPromptSubmit", session.payload(map[string]any{"prompt": text})); err != nil {
 		return session, err

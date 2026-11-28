@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -101,4 +102,45 @@ func TestInitialPromptWithoutACommandLoopStillFiresAndNoPromptFiresNothing(t *te
 func quoted(text string) string {
 	encoded, _ := json.Marshal(text)
 	return string(encoded)
+}
+
+// Each submitted prompt, the one on the launch argv included, is recorded in the
+// rollout as codex records it: an event_msg line of type user_message.
+func TestInitialPromptIsRecordedInTheRollout(t *testing.T) {
+	codexHome := t.TempDir()
+	getenv := func(key string) string {
+		if key == "CODEX_HOME" {
+			return codexHome
+		}
+		return ""
+	}
+	var stdout, stderr bytes.Buffer
+	if _, err := runWithIO([]string{"--", initialPromptText}, strings.NewReader(""), &stdout, &stderr, getenv); err != nil {
+		t.Fatalf("runWithIO: %v, stderr %q", err, stderr.String())
+	}
+	files, err := filepath.Glob(filepath.Join(codexHome, "sessions", "*", "*", "*", "rollout-*.jsonl"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("rollout files = %v (err %v), want one", files, err)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("rollout has %d lines, want session_meta then one user_message: %q", len(lines), lines)
+	}
+	var entry struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry.Type != "event_msg" || entry.Payload.Type != "user_message" || entry.Payload.Message != initialPromptText {
+		t.Fatalf("second rollout line = %+v, want an event_msg user_message holding %q", entry, initialPromptText)
+	}
 }

@@ -55,6 +55,14 @@ type AgentCreateInput struct {
 	// controls (SPEC §10.2, R233a): nil inherits the global value.
 	EventHookEnabled *bool
 	EventHookEvents  []string
+	// InitialMessage is the first prompt of the session (SPEC §3.4, §8). An
+	// adapter that takes it on its argv (agent.InitialMessageArgv) gets it on
+	// this launch's command line only; it is never stored on the row, never
+	// written to the audit log (the launch line records its length) and a later
+	// resume does not carry it. An adapter that takes it typed
+	// (agent.InitialMessageTyped) launches without it: the caller delivers it
+	// with DeliverTypedMessage once the session is ready.
+	InitialMessage string
 }
 
 // CreateAgent creates the durable row for a real coding-agent session,
@@ -102,6 +110,9 @@ func (s Service) planAgentCreate(input AgentCreateInput) (agentCreatePlan, error
 		return agentCreatePlan{}, err
 	}
 	caps := adapter.Capabilities()
+	if err := checkAgentMessage(input, caps); err != nil {
+		return agentCreatePlan{}, err
+	}
 	profile, _, degradationReason := caps.ResolveProfile(adapter.Kind(), input.PermissionProfile)
 	plan := agentCreatePlan{adapter: adapter, caps: caps, profile: profile, degradationReason: degradationReason}
 
@@ -128,6 +139,12 @@ func (s Service) checkAgentCreate(input AgentCreateInput) error {
 		return errors.New("agent session name and working directory are required")
 	}
 	return nil
+}
+
+// checkAgentMessage is the initial-message refusal that needs the adapter's
+// capabilities, made before any row exists.
+func checkAgentMessage(input AgentCreateInput, caps agent.Caps) error {
+	return checkInitialMessage(caps, input.InitialMessage)
 }
 
 // assignAgentIDs draws the session id and, for an adapter that assigns its
@@ -210,14 +227,15 @@ func (s Service) insertAgentRow(ctx context.Context, input AgentCreateInput, pla
 // "starting" row, launches it in tmux and records the ready transition. Every
 // failure leaves a durable error row through launchFailed.
 func (s Service) launchAgent(ctx context.Context, input AgentCreateInput, plan agentCreatePlan, session store.Session) (store.Session, error) {
-	paneCommand, launchEnv, err := s.buildAgentLaunch(ctx, input, plan, session)
+	paneCommand, auditCommand, launchEnv, err := s.buildAgentLaunch(ctx, input, plan, session)
 	if err != nil {
 		return s.launchFailed(ctx, session, err)
 	}
 	if _, err := s.TMux.Create(ctx, tmux.Launch{Slug: session.Slug, CWD: session.CWD, Command: paneCommand, Env: launchEnv}); err != nil {
 		return s.launchFailed(ctx, session, fmt.Errorf("launch agent session %q: %w", session.Name, err))
 	}
-	if err := s.Audit.Launch(session.ID, paneCommand, launchEnv); err != nil {
+	// The audit line gets the command with the initial message redacted.
+	if err := s.Audit.Launch(session.ID, auditCommand, launchEnv); err != nil {
 		// As with CreateShell, an unaudited launch is not a successful deck
 		// launch: tear the pane back down and leave an observable error row.
 		_ = s.TMux.Kill(ctx, session.Slug)
@@ -253,7 +271,7 @@ func (s Service) recordAgentReady(ctx context.Context, session store.Session) er
 // buildAgentLaunch resolves the pane command and environment a created row
 // launches with. Its errors are already the final, wrapped launch-failure
 // messages.
-func (s Service) buildAgentLaunch(ctx context.Context, input AgentCreateInput, plan agentCreatePlan, session store.Session) ([]string, map[string]string, error) {
+func (s Service) buildAgentLaunch(ctx context.Context, input AgentCreateInput, plan agentCreatePlan, session store.Session) (paneCommand, auditCommand []string, launchEnv map[string]string, err error) {
 	// No LaunchGeneration here: a brand-new row's first launch takes no launch
 	// lease (the row is created directly as `starting`), so there is no earlier
 	// launch of it that a hook could be confused with (issue #11, R74). The
@@ -266,14 +284,21 @@ func (s Service) buildAgentLaunch(ctx context.Context, input AgentCreateInput, p
 	}
 	argv, err := plan.adapter.Launch(launchInput)
 	if err != nil {
-		return nil, nil, fmt.Errorf("build launch argv for agent session %q: %w", session.Name, err)
+		return nil, nil, nil, fmt.Errorf("build launch argv for agent session %q: %w", session.Name, err)
+	}
+	// The initial message is kept out of launchInput (the instrumentation never
+	// sees it) and spliced in after the instrumentation argv, because claude and
+	// codex read everything after their `--` as the message.
+	splice, err := spliceInitialMessage(plan.adapter, plan.caps, launchInput, argv, input.InitialMessage)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("build launch argv for agent session %q: %w", session.Name, err)
 	}
 	// An adapter that declares no executable (`shell`) names no argv[0] of its
 	// own, so the launcher supplies the shell it resolves for the pane -- the
 	// same single resolution CreateShell uses (paneArgv/resolveUserShell).
 	argv, err = s.paneArgv(plan.caps, argv)
 	if err != nil {
-		return nil, nil, fmt.Errorf("resolve launch argv for agent session %q: %w", session.Name, err)
+		return nil, nil, nil, fmt.Errorf("resolve launch argv for agent session %q: %w", session.Name, err)
 	}
 
 	// login_shell=1 is mutually exclusive with relying on captured_path: the
@@ -283,10 +308,10 @@ func (s Service) buildAgentLaunch(ctx context.Context, input AgentCreateInput, p
 	if input.LoginShell {
 		envCapturedPath = ""
 	}
-	launchEnv := s.resolveLaunchEnv(envCapturedPath, input.Env)
+	launchEnv = s.resolveLaunchEnv(envCapturedPath, input.Env)
 	argv, launchEnv, note, err := applyInstrumentationNoted(plan.adapter, launchInput, argv, launchEnv)
 	if err != nil {
-		return nil, nil, fmt.Errorf("instrument agent session %q: %w", session.Name, err)
+		return nil, nil, nil, fmt.Errorf("instrument agent session %q: %w", session.Name, err)
 	}
 	s.recordInstrumentNote(ctx, session.ID, note)
 	// SPEC §6.1 (R104): deck's own session context is merged last, above the
@@ -295,11 +320,22 @@ func (s Service) buildAgentLaunch(ctx context.Context, input AgentCreateInput, p
 	for key, value := range s.sessionContextEnv(session, LaunchKindCreate) {
 		launchEnv[key] = value
 	}
-	paneCommand, err := buildPaneCommand(s.GlobalPreLaunch, input.PreLaunch, input.LoginShell, argv)
+	return s.agentPaneCommands(input, session, splice, argv, launchEnv)
+}
+
+// agentPaneCommands wraps the launch argv, with the initial message in it, into
+// the pane command, and the same argv with the message redacted into the
+// command the audit log records.
+func (s Service) agentPaneCommands(input AgentCreateInput, session store.Session, splice initialMessageSplice, argv []string, launchEnv map[string]string) (paneCommand, auditCommand []string, env map[string]string, err error) {
+	paneCommand, err = buildPaneCommand(s.GlobalPreLaunch, input.PreLaunch, input.LoginShell, splice.apply(argv, false))
 	if err != nil {
-		return nil, nil, fmt.Errorf("build pane command for agent session %q: %w", session.Name, err)
+		return nil, nil, nil, fmt.Errorf("build pane command for agent session %q: %w", session.Name, err)
 	}
-	return paneCommand, launchEnv, nil
+	auditCommand, err = buildPaneCommand(s.GlobalPreLaunch, input.PreLaunch, input.LoginShell, splice.apply(argv, true))
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("build pane command for agent session %q: %w", session.Name, err)
+	}
+	return paneCommand, auditCommand, launchEnv, nil
 }
 
 // buildPaneCommand wraps the adapter's launch/resume argv in a shell so

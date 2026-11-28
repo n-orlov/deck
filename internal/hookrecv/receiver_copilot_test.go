@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/n-orlov/deck/internal/store"
@@ -98,8 +99,13 @@ func TestCopilotHookTable(t *testing.T) {
 			if err := db.DB().QueryRow(`SELECT kind, payload FROM events WHERE session_id = 'row-1' ORDER BY seq DESC LIMIT 1`).Scan(&kind, &payload); err != nil {
 				t.Fatal(err)
 			}
-			if kind != tc.wantKind || payload != string(raw) {
+			// The stored payload is the hook's own, except that a prompt's text is
+			// withheld (TestWithoutPromptTextKeepsOnlyTheLength).
+			if kind != tc.wantKind || payload != string(withoutPromptText(raw)) {
 				t.Fatalf("event = %q %q", kind, payload)
+			}
+			if tc.event == "userPromptSubmitted" && strings.Contains(payload, `"hi"`) {
+				t.Fatalf("the stored event holds the prompt text: %s", payload)
 			}
 		})
 	}

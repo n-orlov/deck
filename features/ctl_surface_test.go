@@ -78,11 +78,16 @@ func ctlSetDeckProfile(ctx context.Context, name string) error {
 // so deck sees a terminal and a prompt would be possible; stdout and stderr
 // stay separate pipes either way.
 func ctlRunDeck(ctx context.Context, args string, onTerminal bool) error {
+	return ctlRunDeckArgv(ctx, strings.Fields(args), onTerminal)
+}
+
+// ctlRunDeckArgv is ctlRunDeck for an argument list that is already split, so
+// one argument (a message) may hold spaces, quotes and newlines.
+func ctlRunDeckArgv(ctx context.Context, argv []string, onTerminal bool) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
 	}
-	argv := strings.Fields(args)
 	runCtx, cancel := context.WithTimeout(ctx, ctlRunDeadline)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, h.Binary, argv...)

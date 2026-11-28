@@ -354,8 +354,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 6 | a wait (or a `--wait`) ended because the session is `waiting` |
   | 7 | the session stopped or errored while being waited on |
 
-  `list` and `show` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; code 4 belongs to
-  the verbs that change a session.
+  `list` and `show` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4
+  and 7; code 4 belongs to the verbs that change a session.
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
   state database first, and a status that already ends the wait ends it with no tmux call at all.
@@ -381,6 +381,28 @@ so that work and home, or two organisations, never share a session list. (It is 
   the session row only, with no event, no audit transition line, no permission-profile reason
   and no event-hook spawn, so a TUI opened later finds the row already settled and records
   nothing for it either.
+- **`-ctl new` creates a session and can deliver its first prompt.** `deck [<profile>] -ctl new
+  [--agent <kind>] [--name <n>] [--cwd <dir>] [--permission <p>] [--] [<message>]` takes `deck new`'s
+  options (each also as `--option=value`; `--agent` defaults to config.toml's `agent` key, `--cwd`
+  to the working directory, a blank `--name` to the derived default, `--permission` to `safe`) and
+  creates and launches the session through the create service the TUI's create dialog uses, with no
+  TUI. It prints the session's name on stdout and exits 0. A missing or unregistered kind, an unknown
+  option, and more than one message are exit 2; an unknown profile or a failed create (an agent
+  executable that is not on `PATH` included) is exit 1 and leaves no session behind. The message is
+  the one positional argument; one that begins with `-` follows a `--` argument. An agent that takes
+  its first prompt on the launch command line (**argv**: claude, codex, copilot, pi; the position is
+  in §8's table) gets the message there, for that launch only. A **typed** agent (shell) is launched
+  with no message; `new` then waits, as `wait` does and with the same scoped reconcile, until the pane
+  is alive and promoted, and types the message as one line followed by one Enter. A multi-line message
+  for an agent that reads no bracketed paste (shell) is exit 4 with `bracketed paste` in the cause, and
+  nothing is created. If the typed session stopped or errored before it was ready, the exit is 7.
+  **The message is never persisted and never sent again.** It is not in the row's `launch_args`; the
+  launch line of the audit log carries `<initial message: N bytes>` where the message was, so the
+  text exists only in the launch command line the agent runs with and in the agent's own transcript;
+  the `prompt` field of a prompt hook
+  (`UserPromptSubmit`, `userPromptSubmitted`) is stored in the event's `payload` as
+  `[prompt withheld: N bytes]`, so neither `state.db` nor the audit log holds the text; and a resume
+  builds its argv from the row, which holds no message, so the message is not delivered again.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no
@@ -563,7 +585,7 @@ CREATE TABLE events (               -- append-only within a retention bound: aud
                                     -- restart, env_applied, note, set_*, harness_rename_refused, harness_rename_failed, ... It is NOT the event hook's
                                     -- vocabulary: §10.4 maps a stored kind to the offered kind (§10.1)
   reason     TEXT,
-  payload    TEXT,                  -- bounded JSON
+  payload    TEXT,                  -- bounded JSON; a prompt hook's `prompt` text is withheld (`[prompt withheld: N bytes]`, §3.4)
   hook_kind      TEXT,              -- the offered kind the event hook was spawned for (§10.3); NULL = no hook ran
   hook_exit      INTEGER,           -- its exit status (-1: timed out, killed by a signal or never started)
   hook_timed_out INTEGER,           -- 1 when event_hook_timeout expired and the process group was killed
@@ -1864,8 +1886,11 @@ unconfirmed name still times out as above.
 
 **Initial message on argv (R433).** The message is one argv element, never split, quoted or run
 through a shell, so spaces, quotes, newlines and a leading `-` reach the agent unchanged; it is
-placed after every other element, including the row's `launch_args`. A launch without a message
-adds no `--` and no flag. Pi's parser (pi 0.84.1) has no end-of-options marker and reads any
+placed after every other element, including the row's `launch_args` and, for the kinds whose message is the
+last element (claude, codex, pi), the arguments deck's own instrumentation adds, which come first so that
+nothing deck adds is ever read as message text. The message is never part of the row: `launch_args`, the
+launch audit line (which records `<initial message: N bytes>` in its place, §3.4) and every resume argv hold
+none. A launch without a message adds no `--` and no flag. Pi's parser (pi 0.84.1) has no end-of-options marker and reads any
 positional argument that begins with `-` as an option, so a Pi message that begins with `-` goes
 in the attached `--deck-initial-message=<message>` instead, whose value Pi never parses; deck's
 Pi extension registers that flag and submits the value as the first prompt (§8.3). That form
@@ -4828,7 +4853,7 @@ listed here rather than left to a test package:
 | **Update install lock** | `deck update`, `ctrl+u` and the auto-update serialise installs machine-wide: `update.Run` takes an exclusive advisory `flock` (no PID file) on `update-install.lock`, in the directory of the shared update cache (§4; `$DECK_HOME`, else `$XDG_CACHE_HOME/deck`), a file distinct from the check's `update-check.json.lock`. The lock is taken after the refusals (dev build, platform, URL, managed prefix, writable directory) and before the latest tag is asked, and is held until the install has replaced the binary or failed; both CLI callers pass its path in `update.Options.InstallLock`. A second install waits on the lock; if its context ends first (a signal, a cancelled dialog) it returns the context's error (`errors.Is(err, context.Canceled)`), makes no request and leaves the binary untouched. A lock file that cannot be created is not an error: the install proceeds unlocked. Once the lock is held, an install that only wants a newer release (`OnlyIfNewer`, no pinned version) re-reads the version embedded in the binary on disk (`debug/buildinfo`, never by running it) and compares the latest tag to that, not to the running build's version: when another deck already installed the latest tag, the result is `Unchanged` with no archive request. A binary on disk whose version is unreadable or not a release tag falls back to the running build's version. An install without `OnlyIfNewer`, or with a pinned version, installs whatever the binary on disk is. | `internal/update/lock_test.go`: `TestOnlyIfNewerRechecksTheBinaryOnDisk` and `TestExplicitUpdateInstallsEvenWhenTargetIsAtTag`; `TestInstallLockUncreatableProceedsUnlocked`, `TestInstallLockReleasedAfterSuccess` and `TestInstallLockReleasedAfterFailure` (a `LOCK_EX\|LOCK_NB` flock succeeds after `Run` returns); `TestInstallLockWaiterCancelledReturnsContextError` (another holder, the waiter cancelled). `cmd/deck/update_install_lock_test.go`: `TestUpdateCallersPassTheInstallLockPath`. |
 | **Update refusals** | `deck update` changes nothing, prints a message and never escalates privileges (no `sudo`, `doas` or `pkexec` is ever run) when: the running build's version is `dev`; the binary, before or after resolving symlinks, lies at or under one of these managed prefixes: `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin`, `/usr/lib`, `/usr/libexec`, `/opt/homebrew`, `/usr/local/Cellar`, `/home/linuxbrew`, `/nix/store`, `/snap` (end of managed prefixes; Homebrew on macOS is `/opt/homebrew` or `/usr/local/Cellar`, on Linux `/home/linuxbrew`; a bare `/usr` is not listed, so a manual install in `/usr/local/bin` is updated); or the binary's directory is not writable, in which case the message names the directory and says to re-run with sudo or to reinstall to `~/.local/bin` via `DECK_INSTALL_DIR` (§13.2). The refusals are checked before any network request. | One test per refusal, each asserting the binary's sha256 is unchanged; a further test puts recording fakes for `sudo`, `doas` and `pkexec` on `PATH` and asserts none is invoked. The real-binary test in `cmd/deck/` cannot create `/usr/bin`, so it builds with `-tags deckupdatetest`, which lets `DECK_UPDATE_TEST_ROOT` relocate the tree the prefixes are matched under (never part of a release). |
 | **Structured log** | JSONL to `$DECK_HOME/log/deck.jsonl`: every state transition, launch argv, hook receipt with duration, and one `event_hook` line per event-hook spawn with its exit status and the script's duration (none for a detached session-end spawn, §10.3). | The observability surface for things not visible on screen — argv, timings, retries. |
-| **Launch audit** | Each launch appends the exact argv + resolved env keys (values redacted) to the log. | Proves "resume by id, never `--continue`" (R2) without reading agent internals. |
+| **Launch audit** | Each launch appends the exact argv + resolved env keys (values redacted) to the log; an initial message (§3.4) is the one argv element recorded as its byte length only. | Proves "resume by id, never `--continue`" (R2) without reading agent internals. |
 
 Nothing above changes behaviour; they narrow non-determinism. `DECK_*` variables are listed
 in the help view.

@@ -1,0 +1,131 @@
+package service
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/n-orlov/deck/internal/agent"
+)
+
+const spliceTestMessage = `-fix "it's"  $HOME;` + "\nsecond line"
+
+func spliceLaunchInput() agent.LaunchInput {
+	return agent.LaunchInput{
+		CWD: "/work", ConversationID: "7c1f2a9e-3b4d-4e5f-8a6b-0c9d8e7f6a5b", Profile: "safe", Name: "ask",
+		DeckExecutable: "/usr/bin/deck", DeckSessionID: "row-1", DeckHome: "/home/deck",
+	}
+}
+
+// Whatever the instrumentation appends, the message stays where the CLI takes
+// it: for claude and codex after their `--`, as the last elements.
+func TestSplicedInitialMessageComesAfterInstrumentationForDashDashAdapters(t *testing.T) {
+	for _, adapter := range []agent.Adapter{agent.NewClaude(), agent.NewCodex()} {
+		t.Run(adapter.Kind(), func(t *testing.T) {
+			input := spliceLaunchInput()
+			base, err := adapter.Launch(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			splice, err := spliceInitialMessage(adapter, adapter.Capabilities(), input, base, spliceTestMessage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			instrument, _ := adapter.Instrument(input)
+			if len(instrument) == 0 {
+				t.Fatal("the adapter adds no instrumentation, so the ordering is not exercised")
+			}
+			got := splice.apply(append(slices.Clone(base), instrument...), false)
+			tail := got[len(got)-2:]
+			if !reflect.DeepEqual(tail, []string{"--", spliceTestMessage}) {
+				t.Fatalf("argv ends with %q, want [-- <message>]", tail)
+			}
+			if !slices.Equal(got[:len(got)-2], append(slices.Clone(base), instrument...)) {
+				t.Fatalf("the argv before the message changed: %q", got)
+			}
+		})
+	}
+}
+
+// An adapter that puts the message in the middle of its argv (copilot's flag)
+// keeps it there, and an adapter with no message keeps its argv.
+func TestSplicedInitialMessageKeepsACopilotFlagInPlace(t *testing.T) {
+	adapter := agent.NewCopilot()
+	input := spliceLaunchInput()
+	base, err := adapter.Launch(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	splice, err := spliceInitialMessage(adapter, adapter.Capabilities(), input, base, "list the tests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	instrument, _ := adapter.Instrument(input)
+	got := splice.apply(append(slices.Clone(base), instrument...), false)
+	if !slices.Contains(got, "--interactive=list the tests") {
+		t.Fatalf("argv %q lacks the --interactive flag", got)
+	}
+	if without := splice.apply(base, false); len(without) != len(base)+1 {
+		t.Fatalf("the message added %d elements, want 1", len(without)-len(base))
+	}
+	empty, err := spliceInitialMessage(adapter, adapter.Capabilities(), input, base, "")
+	if err != nil || len(empty.apply(base, false)) != len(base) {
+		t.Fatalf("an empty message changed the argv (err %v)", err)
+	}
+}
+
+// The redacted argv, the one the audit log records, holds no message text and
+// does record that a message of that many bytes was delivered.
+func TestRedactedInitialMessageRecordsOnlyItsLength(t *testing.T) {
+	for _, adapter := range []agent.Adapter{agent.NewClaude(), agent.NewCodex(), agent.NewCopilot(), agent.NewPi()} {
+		t.Run(adapter.Kind(), func(t *testing.T) {
+			input := spliceLaunchInput()
+			base, err := adapter.Launch(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			splice, err := spliceInitialMessage(adapter, adapter.Capabilities(), input, base, spliceTestMessage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			redacted := strings.Join(splice.apply(base, true), "\x00")
+			if strings.Contains(redacted, "second line") || strings.Contains(redacted, "$HOME") {
+				t.Fatalf("redacted argv %q holds the message", redacted)
+			}
+			if !strings.Contains(redacted, fmt.Sprintf("<initial message: %d bytes>", len(spliceTestMessage))) {
+				t.Fatalf("redacted argv %q does not record the message length", redacted)
+			}
+		})
+	}
+}
+
+// A typed adapter's launch argv carries no message at all.
+func TestShellTakesNoMessageOnItsArgv(t *testing.T) {
+	adapter := agent.NewShell()
+	base, err := adapter.Launch(spliceLaunchInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	splice, err := spliceInitialMessage(adapter, adapter.Capabilities(), spliceLaunchInput(), base, "echo hi")
+	if err != nil || !reflect.DeepEqual(splice.apply(base, false), base) {
+		t.Fatalf("a shell's argv changed (err %v)", err)
+	}
+}
+
+// A shell reads no bracketed paste, so a message of several lines is refused
+// before anything is created.
+func TestMultilineMessageIsRefusedForAnAdapterWithoutBracketedPaste(t *testing.T) {
+	shell := agent.NewShell().Capabilities()
+	if err := checkInitialMessage(shell, "one\ntwo"); !errors.Is(err, ErrMultilineUntyped) {
+		t.Fatalf("multi-line message for a shell: %v, want ErrMultilineUntyped", err)
+	}
+	if err := checkInitialMessage(shell, "echo one"); err != nil {
+		t.Fatalf("single-line message for a shell: %v", err)
+	}
+	if err := checkInitialMessage(agent.NewClaude().Capabilities(), "one\ntwo"); err != nil {
+		t.Fatalf("multi-line message for claude, which takes it on argv: %v", err)
+	}
+}

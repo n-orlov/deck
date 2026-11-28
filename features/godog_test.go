@@ -134,6 +134,7 @@ func initializeScenario(sc *godog.ScenarioContext) {
 	registerCtlSurfaceSteps(sc)
 	registerCtlListShowSteps(sc)
 	registerCtlWaitSteps(sc)
+	registerCtlNewSteps(sc)
 	registerProfileHookIsolationSteps(sc)
 	registerProfileSideBySideSteps(sc)
 	registerProfileDefaultUnchangedSteps(sc)
