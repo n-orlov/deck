@@ -450,7 +450,12 @@ so that work and home, or two organisations, never share a session list. (It is 
   (`<COPILOT_HOME, else $HOME/.copilot>/session-state/<conversation id>/events.jsonl`): the `content` of the last
   `assistant.message` event that has any. A response that only requests tools has an empty `content`, a
   sub-agent's response carries a `parentToolCallId`, and neither is the conversation's answer; a last line that is
-  not yet a complete JSON object is ignored. A session whose transcript cannot be located or read, one whose transcript holds no
+  not yet a complete JSON object is ignored. Pi's adapter reads the conversation's session jsonl
+  (`$HOME/.pi/agent/sessions/--<encoded cwd>--/<time>_<conversation id>.jsonl`, the directory name is the cleaned working directory with its leading separator dropped, each `/`, `:` and backslash written as `-`,
+  and wrapped in `--`; located by glob on the conversation id): the `text` blocks, one per line, of the last `message` entry whose
+  `message.role` is `assistant` and that has any. `thinking` and `toolCall` blocks are not text, so a message that
+  only calls tools, or that ended in an error with no content, is not the answer, and neither is a `toolResult` or
+  a `user` message; a last line that is not yet a complete JSON object is ignored. A session whose transcript cannot be located or read, one whose transcript holds no
   assistant message yet, and one whose agent has no transcript reader are exit 1 with the reason on
   stderr and nothing on stdout, never an empty success. `--json` prints exactly one object
   `{"session","source":"transcript","text"}`, `session` being the session's name.
@@ -5058,7 +5063,7 @@ in the help view.
   for `fake-codex`, the differently-shaped one codex actually has: no id at launch,
   `resume <id>`, `-a`/`-s`, and hooks arriving as an inline `-c hooks.…` override instead of
   a settings file; `fake-codex` also answers every prompt in its rollout, as an assistant `message` response item
-  and an `agent_message` event, which is what `-ctl read` reads; and for `fake-copilot`, every turn's reply (`fake-copilot reply to: <prompt>`) recorded as an `assistant.message` event whose `content` is the reply text, also read by `-ctl read`, `--session-id <uuid>` that creates or resumes, a
+  and an `agent_message` event, which is what `-ctl read` reads; `fake-pi` answers its launch prompt (`fake-pi reply to: <prompt>`) in its session jsonl, as a Pi `message` entry of role `assistant` with one `text` block, also read by `-ctl read`; and for `fake-copilot`, every turn's reply (`fake-copilot reply to: <prompt>`) recorded as an `assistant.message` event whose `content` is the reply text, also read by `-ctl read`, `--session-id <uuid>` that creates or resumes, a
   `session-state/<id>/` directory under `$COPILOT_HOME` with `workspace.yaml` at launch and
   `events.jsonl` only at the first prompt or a clean shutdown, and the hook commands of the
   `--plugin-dir` `hooks.json` run with Copilot's camelCase payloads, `sessionStart` at the first

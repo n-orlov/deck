@@ -18,6 +18,8 @@ func registerCtlReadSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the fake "claude" agent has replied to "((?:[^"\\]|\\.)+)" in session "([^"]+)"$`, ctlFakeClaudeReplied)
 	sc.Step(`^the fake "codex" agent has replied to "((?:[^"\\]|\\.)+)" in session "([^"]+)"$`, ctlFakeCodexReplied)
 	sc.Step(`^the fake "copilot" agent has replied to "((?:[^"\\]|\\.)+)" in session "([^"]+)"$`, ctlFakeCopilotReplied)
+	sc.Step(`^the fake "pi" agent has replied to "((?:[^"\\]|\\.)+)" in session "([^"]+)"$`, ctlFakePiReplied)
+	sc.Step(`^the fake pi transcript of session "([^"]+)" is cut back to its prompt$`, ctlPiTranscriptCutBack)
 	sc.Step(`^the fake codex rollout of session "([^"]+)" is cut back to its prompt$`, ctlCodexRolloutCutBack)
 }
 
@@ -173,4 +175,73 @@ func ctlFakeCopilotReplied(ctx context.Context, prompt, name string) error {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// ctlPiTranscriptFile is the session jsonl the fake pi agent wrote for session
+// name under the fixture HOME.
+func ctlPiTranscriptFile(h *ScenarioHarness, name string) (string, error) {
+	conversation, err := sessionConversationID(h, name)
+	if err != nil {
+		return "", err
+	}
+	pattern := filepath.Join(h.agentHOMEDir, ".pi", "agent", "sessions", "*", "*_"+conversation+".jsonl")
+	files, err := filepath.Glob(pattern)
+	if err != nil || len(files) != 1 {
+		return "", fmt.Errorf("want one pi transcript at %s, found %v (err %w)", pattern, files, err)
+	}
+	return files[0], nil
+}
+
+// ctlFakePiReplied waits for the fake pi agent's session jsonl of session name
+// to hold an assistant message carrying its reply to prompt: the fake writes it
+// as it starts, which can be just after `-ctl new` has returned.
+func ctlFakePiReplied(ctx context.Context, prompt, name string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	want := `"text":` + strconv.Quote("fake-pi reply to: "+ctlMessageText(prompt))
+	deadline := time.Now().Add(ctlNewObserveDeadline)
+	for {
+		path, pathErr := ctlPiTranscriptFile(h, name)
+		var data []byte
+		if pathErr == nil {
+			data, err = os.ReadFile(path)
+		}
+		if err == nil && pathErr == nil && strings.Contains(string(data), `"role":"assistant"`) && strings.Contains(string(data), want) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the fake pi transcript of session %q never held a reply to %q (%w)", name, prompt, errors.Join(pathErr, err))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// ctlPiTranscriptCutBack leaves the session jsonl holding what a conversation
+// that has received a prompt and answered nothing yet holds: its session header,
+// its name entry and the prompt, no assistant message.
+func ctlPiTranscriptCutBack(ctx context.Context, name string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	path, err := ctlPiTranscriptFile(h, name)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var kept []string
+	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+		if !strings.Contains(line, `"role":"assistant"`) {
+			kept = append(kept, line)
+		}
+	}
+	if len(kept) != 3 {
+		return fmt.Errorf("session %q: the transcript holds %d lines without a reply, want its header, its name and its prompt", name, len(kept))
+	}
+	return os.WriteFile(path, []byte(strings.Join(kept, "\n")+"\n"), 0o600) //nolint:gosec // G703: the path is the session jsonl the fake agent wrote under the fixture HOME
 }

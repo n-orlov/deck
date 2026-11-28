@@ -221,6 +221,9 @@ func replayAndRecord(opts options, getenv func(string) string, getwd func() (str
 		if err := appendMessage(path, opts.message); err != nil {
 			return err
 		}
+		if err := appendReply(path, opts.message); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -347,7 +350,12 @@ type transcriptEntry struct {
 	Message string `json:"message"`
 }
 
-func appendMessage(path, message string) (err error) {
+func appendMessage(path, message string) error {
+	return appendJSON(path, transcriptEntry{Message: message})
+}
+
+// appendJSON appends one JSON object as a line of the transcript at path.
+func appendJSON(path string, record any) (err error) {
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644) //nolint:gosec // G304: the transcript path is derived by this fake from its own session id and home
 	if err != nil {
 		return fmt.Errorf("open transcript: %w", err)
@@ -358,7 +366,7 @@ func appendMessage(path, message string) (err error) {
 		}
 	}()
 
-	encoded, err := json.Marshal(transcriptEntry{Message: message})
+	encoded, err := json.Marshal(record)
 	if err != nil {
 		return fmt.Errorf("encode transcript entry: %w", err)
 	}

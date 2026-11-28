@@ -5,7 +5,7 @@ Feature: `deck -ctl read` prints a session's last assistant message from its tra
   no TUI. `--json` prints one {"session","source","text"} document. A session
   whose transcript cannot be located, or holds no assistant message yet, is exit
   1 with the reason and an empty stdout, never an empty success. The fake claude,
-  codex and copilot agents write the reply to the prompt they were launched with into
+  codex, copilot and pi agents write the reply to the prompt they were launched with into
   their transcript, in the real agent's own format.
 
   Background:
@@ -119,3 +119,36 @@ Feature: `deck -ctl read` prints a session's last assistant message from its tra
     Then deck exits with code 1
     And deck stdout is empty
     And deck stderr contains "deck -ctl read: session \"silent-copilot\": no transcript could be found"
+
+  Scenario: pi read prints the fake's last reply from its session jsonl
+    Given the fake "pi" agent is on PATH for deck runs
+    When I run deck -ctl new for a "pi" session named "answered-pi" with the message "summarise the repo"
+    Then deck exits with code 0
+    And the fake "pi" agent has replied to "summarise the repo" in session "answered-pi"
+    When I run deck with the arguments "-ctl read answered-pi" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout is exactly "fake-pi reply to: summarise the repo\n"
+
+  Scenario: pi read --json prints one valid document
+    Given the fake "pi" agent is on PATH for deck runs
+    When I run deck -ctl new for a "pi" session named "answered-pi-json" with the message "list the failing tests"
+    Then deck exits with code 0
+    And the fake "pi" agent has replied to "list the failing tests" in session "answered-pi-json"
+    When I run deck with the arguments "-ctl read answered-pi-json --json" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout is one JSON object
+    And every JSON object in deck stdout has exactly the keys "session,source,text"
+    And the deck stdout JSON object has "session" equal to "answered-pi-json"
+    And the deck stdout JSON object has "source" equal to "transcript"
+    And the deck stdout JSON object has "text" equal to "fake-pi reply to: list the failing tests"
+
+  Scenario: a pi transcript with no assistant message yet is exit 1 with the reason
+    Given the fake "pi" agent is on PATH for deck runs
+    When I run deck -ctl new for a "pi" session named "unanswered-pi" with the message "summarise the repo"
+    Then deck exits with code 0
+    And the fake "pi" agent has replied to "summarise the repo" in session "unanswered-pi"
+    Given the fake pi transcript of session "unanswered-pi" is cut back to its prompt
+    When I run deck with the arguments "-ctl read unanswered-pi --json" and a pipe on stdin
+    Then deck exits with code 1
+    And deck stdout is empty
+    And deck stderr contains "deck -ctl read: session \"unanswered-pi\": its transcript holds no assistant message yet"
