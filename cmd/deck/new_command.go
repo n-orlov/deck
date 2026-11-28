@@ -193,7 +193,13 @@ func recordLaunchApplierFailure(settings config.Settings, registry *agent.Regist
 
 // openDetachedService is the store and service a command without a TUI uses.
 func openDetachedService(settings config.Settings, registry *agent.Registry) (*store.Store, service.Service, error) {
-	db, err := store.Open(settings.Paths)
+	return openDetachedServiceContext(context.Background(), settings, registry)
+}
+
+// openDetachedServiceContext is openDetachedService with the store opened
+// under ctx (store.OpenContext): its lock waits end with ctx's deadline.
+func openDetachedServiceContext(ctx context.Context, settings config.Settings, registry *agent.Registry) (*store.Store, service.Service, error) {
+	db, err := store.OpenContext(ctx, settings.Paths)
 	if err != nil {
 		return nil, service.Service{}, err
 	}

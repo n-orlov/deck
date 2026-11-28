@@ -178,7 +178,7 @@ type ctlWaiter struct {
 // pass runs one scoped reconcile and probe pass and returns the row after it.
 func (w *ctlWaiter) pass(ctx context.Context, id string) (store.Session, error) {
 	if w.watch == nil {
-		watch, err := newCtlSessionWatch(w.settings, id)
+		watch, err := newCtlSessionWatch(ctx, w.settings, id)
 		if err != nil {
 			return store.Session{}, err
 		}
@@ -288,9 +288,11 @@ func (w *ctlWaiter) run(inv ctlInvocation, session store.Session, asJSON bool) i
 // newCtlSessionWatch builds the scoped reconcile and probe pass a wait runs.
 // The service it opens is the post-hook liveness pass's, plus the agent
 // registry the probe needs; it offers no event hook, and the pass itself
-// writes no event (service.SessionWatch).
-func newCtlSessionWatch(settings config.Settings, sessionID string) (*service.SessionWatch, error) {
-	_, sessions, err := openDetachedService(settings, newAgentRegistry())
+// writes no event (service.SessionWatch). Its store is opened under the wait's
+// ctx, so the open's own statements (a migration, the writer-binary record)
+// stop at the wait's deadline too.
+func newCtlSessionWatch(ctx context.Context, settings config.Settings, sessionID string) (*service.SessionWatch, error) {
+	_, sessions, err := ctlWaitOpenService(ctx, settings, newAgentRegistry())
 	if err != nil {
 		return nil, fmt.Errorf("open the reconcile service: %w", err)
 	}
@@ -299,6 +301,10 @@ func newCtlSessionWatch(settings config.Settings, sessionID string) (*service.Se
 		StaleAfter: settings.StaleAfter, CaptureMinInterval: settings.CaptureMinInterval,
 	}, nil
 }
+
+// ctlWaitOpenService opens the store and service of a wait's scoped pass;
+// tests substitute it to contend for the store as it opens.
+var ctlWaitOpenService = openDetachedServiceContext
 
 // ctlWaitLine is the human line a wait ends with: `<name>: <status>`, the
 // row's status when the wait ended. A shell that reached idle holds `running`,

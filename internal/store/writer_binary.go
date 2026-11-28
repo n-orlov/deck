@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -20,22 +21,26 @@ var executablePath = os.Executable
 
 // WriterBinary returns the absolute path of the deck binary recorded as the
 // database's last writer, or "" when none is recorded.
-func (s *Store) WriterBinary() (string, error) { return readWriterBinary(s.db) }
+func (s *Store) WriterBinary() (string, error) { return readWriterBinary(context.Background(), s.db) }
 
 // SetWriterBinary records path as the database's last writer.
-func (s *Store) SetWriterBinary(path string) error { return writeWriterBinary(s.db, path) }
+func (s *Store) SetWriterBinary(path string) error {
+	return s.writeWriterBinary(context.Background(), path)
+}
 
-func readWriterBinary(db *sql.DB) (string, error) {
+func readWriterBinary(ctx context.Context, db dbConn) (string, error) {
 	var path sql.NullString
-	err := db.QueryRow(`SELECT CAST(version AS TEXT) FROM meta WHERE key = ?`, writerBinaryKey).Scan(&path)
+	err := db.QueryRowContext(ctx, `SELECT CAST(version AS TEXT) FROM meta WHERE key = ?`, writerBinaryKey).Scan(&path)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return path.String, err
 }
 
-func writeWriterBinary(db *sql.DB, path string) error {
-	_, err := db.Exec(`INSERT INTO meta (key, version) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET version = excluded.version`, writerBinaryKey, path)
+// writeWriterBinary is a plain write, so its wait for the write lock ends
+// with ctx's deadline (execWithin).
+func (s *Store) writeWriterBinary(ctx context.Context, path string) error {
+	_, err := s.execWithin(ctx, `INSERT INTO meta (key, version) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET version = excluded.version`, writerBinaryKey, path)
 	return err
 }
 
@@ -43,7 +48,9 @@ func writeWriterBinary(db *sql.DB, path string) error {
 // already names it, so a hook that opens the database pays a read, not a
 // write, once the row is right. It is best effort: a read-only or locked
 // database, or an executable that cannot be resolved, never fails the open.
-func (s *Store) recordWriterBinary() {
+// Under a bounded open (OpenContext) it waits for another client's write lock
+// only until ctx's deadline, and writes nothing once ctx is done.
+func (s *Store) recordWriterBinary(ctx context.Context) {
 	exe, err := executablePath()
 	if err != nil {
 		return
@@ -51,8 +58,8 @@ func (s *Store) recordWriterBinary() {
 	if abs, err := filepath.Abs(exe); err == nil {
 		exe = abs
 	}
-	if current, err := readWriterBinary(s.db); err == nil && current == exe {
+	if current, err := readWriterBinary(ctx, s.db); err != nil || current == exe {
 		return
 	}
-	_ = writeWriterBinary(s.db, exe)
+	_ = s.writeWriterBinary(ctx, exe)
 }

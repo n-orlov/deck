@@ -57,20 +57,35 @@ func (s *Store) beginWithin(ctx context.Context) (*sql.Tx, func(), error) {
 // write lock ending with ctx's deadline exactly as beginWithin's does. Every
 // plain write the store makes goes through here.
 func (s *Store) execWithin(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	conn, deadline, done, err := s.boundedConn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if conn == nil {
-		return s.db.ExecContext(ctx, query, args...)
-	}
-	defer done()
 	var result sql.Result
-	err = untilDeadline(ctx, conn, deadline, func() (err error) {
-		result, err = conn.ExecContext(ctx, query, args...)
+	err := s.runWithin(ctx, func(q dbConn) (err error) {
+		result, err = q.ExecContext(ctx, query, args...)
 		return err
 	})
 	return result, err
+}
+
+// dbConn is what runWithin hands its operation: the pool, or the one
+// connection held for a bounded lock wait.
+type dbConn interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// runWithin runs op, its waits for another client's lock ending with ctx's
+// deadline exactly as beginWithin's does: on the pool's one connection, held
+// with a shortened busy_timeout, when ctx's deadline is nearer than
+// busy_timeout, and on the pool otherwise.
+func (s *Store) runWithin(ctx context.Context, op func(dbConn) error) error {
+	conn, deadline, done, err := s.boundedConn(ctx)
+	if err != nil {
+		return err
+	}
+	if conn == nil {
+		return op(s.db)
+	}
+	defer done()
+	return untilDeadline(ctx, conn, deadline, func() error { return op(conn) })
 }
 
 // boundedConn is the pool's connection, held for a lock wait bounded by ctx's
@@ -80,7 +95,12 @@ func (s *Store) execWithin(ctx context.Context, query string, args ...any) (sql.
 func (s *Store) boundedConn(ctx context.Context) (conn *sql.Conn, deadline time.Time, done func(), err error) {
 	deadline, bounded := ctx.Deadline()
 	remaining := time.Until(deadline)
-	if !bounded || remaining <= 0 || remaining+busyBoundMargin >= busyTimeoutMillis*time.Millisecond {
+	if bounded && remaining <= 0 {
+		// The deadline has passed even if ctx's timer has not fired yet: no
+		// statement starts, and none waits out busy_timeout on the pool.
+		return nil, deadline, nil, context.DeadlineExceeded
+	}
+	if !bounded || remaining+busyBoundMargin >= busyTimeoutMillis*time.Millisecond {
 		return nil, deadline, nil, nil
 	}
 	conn, err = s.db.Conn(ctx)

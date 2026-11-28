@@ -107,9 +107,23 @@ func persistWAL(conn sqlite.ExecQuerierContext, _ string) error {
 // values are durable state.
 func Open(paths config.Paths) (*Store, error) { return OpenPath(paths.Home, paths.StateDB) }
 
+// OpenContext is Open bounded by ctx: every statement the open runs (the
+// schema-version read, the connection PRAGMAs, a migration and the
+// writer-binary record) waits for another client's lock only until ctx's
+// deadline, and none runs once ctx is done. A `-ctl wait --timeout` opens its
+// scoped pass's store this way (SPEC §3.4).
+func OpenContext(ctx context.Context, paths config.Paths) (*Store, error) {
+	return OpenPathContext(ctx, paths.Home, paths.StateDB)
+}
+
 // OpenPath is primarily useful to callers that have already resolved runtime
 // paths and to tests constructing old-schema fixtures.
 func OpenPath(home, path string) (*Store, error) {
+	return OpenPathContext(context.Background(), home, path)
+}
+
+// OpenPathContext is OpenPath bounded by ctx, as OpenContext describes.
+func OpenPathContext(ctx context.Context, home, path string) (*Store, error) {
 	if home == "" {
 		home = filepath.Dir(path)
 	}
@@ -160,7 +174,7 @@ func OpenPath(home, path string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	store := &Store{db: db, path: path}
-	if err := store.configure(home); err != nil {
+	if err := store.configure(ctx, home); err != nil {
 		return nil, closeAfter(db, err)
 	}
 	return store, nil
@@ -169,15 +183,15 @@ func OpenPath(home, path string) (*Store, error) {
 // configure checks the on-disk schema version, secures the directory and
 // database files, applies the connection PRAGMAs and migrates. OpenPath closes
 // the database handle when it returns an error.
-func (s *Store) configure(home string) error {
-	version, err := s.version()
+func (s *Store) configure(ctx context.Context, home string) error {
+	version, err := s.version(ctx)
 	if err != nil {
 		return err
 	}
 	// Check this before setting journal mode or running a migration. A future
 	// database is read only from this binary's point of view.
 	if version > supportedSchema {
-		writer, _ := readWriterBinary(s.db)
+		writer, _ := readWriterBinary(ctx, s.db)
 		return &NewerSchemaError{DB: version, Supported: supportedSchema, WriterBinary: writer}
 	}
 	if err := os.Chmod(home, 0o700); err != nil { //nolint:gosec // G302: home is a directory, 0o700 is owner-only (gosec reads it as a file mode)
@@ -201,13 +215,13 @@ func (s *Store) configure(home string) error {
 	// fresh WAL's header is fsynced before the first frame -- the exact cost
 	// persistWAL above exists to avoid (SPEC section 3.1's 20ms hook write
 	// budget).
-	if _, err := s.db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=` + strconv.Itoa(busyTimeoutMillis) + `; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON`); err != nil {
+	if _, err := s.execWithin(ctx, `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=`+strconv.Itoa(busyTimeoutMillis)+`; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON`); err != nil {
 		return fmt.Errorf("configure state database: %w", err)
 	}
-	if err := s.migrate(version); err != nil {
+	if err := s.migrateWithin(ctx, version); err != nil {
 		return err
 	}
-	s.recordWriterBinary()
+	s.recordWriterBinary(ctx)
 	return nil
 }
 
@@ -3056,9 +3070,11 @@ func requireTombstonedTx(ctx context.Context, tx *sql.Tx, sessionID string) erro
 	return nil
 }
 
-func (s *Store) version() (int, error) {
+func (s *Store) version(ctx context.Context) (int, error) {
 	var version int
-	err := s.db.QueryRow(`SELECT version FROM meta WHERE key = 'schema_version'`).Scan(&version)
+	err := s.runWithin(ctx, func(q dbConn) error {
+		return q.QueryRowContext(ctx, `SELECT version FROM meta WHERE key = 'schema_version'`).Scan(&version)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -3085,14 +3101,20 @@ func contains(value, needle string) bool {
 	return false
 }
 
-func (s *Store) migrate(version int) error {
+func (s *Store) migrate(version int) error { return s.migrateWithin(context.Background(), version) }
+
+// migrateWithin is migrate bounded by ctx: its wait for the write lock ends
+// with ctx's deadline (beginWithin), and a migration still running when ctx
+// is done is rolled back.
+func (s *Store) migrateWithin(ctx context.Context, version int) error {
 	if version == SchemaVersion {
 		return nil
 	}
-	tx, err := s.db.Begin()
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin state database migration: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	if err := applySchemaLadder(tx, version); err != nil {
 		return err

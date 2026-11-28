@@ -141,7 +141,7 @@ func assertEndedWhileLockHeld(t *testing.T, held <-chan heldStoreLock, deadline,
 		t.Fatalf("the wait ended %s before its deadline", deadline.Sub(finished))
 	}
 	if !finished.Before(lock.releasedAt) {
-		t.Fatalf("the wait ended %s after the other client released the write lock, %s past its deadline: the expired probe write was waited for",
+		t.Fatalf("the wait ended %s after the other client released the write lock, %s past its deadline: an expired store operation was waited for",
 			finished.Sub(lock.releasedAt), finished.Sub(deadline))
 	}
 }
