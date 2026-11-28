@@ -131,6 +131,7 @@ func initializeScenario(sc *godog.ScenarioContext) {
 	registerCreateBlankNameSteps(sc)
 	registerCreateValidationSteps(sc)
 	registerProfileCreationSteps(sc)
+	registerCtlSurfaceSteps(sc)
 	registerProfileHookIsolationSteps(sc)
 	registerProfileSideBySideSteps(sc)
 	registerProfileDefaultUnchangedSteps(sc)

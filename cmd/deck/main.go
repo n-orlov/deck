@@ -31,6 +31,9 @@ import (
 func main() { os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if isCtlRequest(args) {
+		return runCtl(args, stdin, stdout, stderr)
+	}
 	if code, handled := runEarlyVerb(args, stdout, stderr); handled {
 		return code
 	}
@@ -54,7 +57,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runHookCommand(settings, stdin, stderr)
 	}
 
-	return runTUI(settings, stderr)
+	return launchTUI(settings, stderr)
 }
 
 // runEarlyVerb answers --version, --schema, --profiles and `deck update`
@@ -107,6 +110,10 @@ func runHookCommand(settings config.Settings, stdin io.Reader, stderr io.Writer)
 	sayln(stderr, "deck hook:", hookFailureMessage(err))
 	return 1
 }
+
+// launchTUI is the seam run() starts the TUI through, so a test can prove
+// which argv reach it without opening one.
+var launchTUI = runTUI
 
 // runTUI is run()'s normal launch path once the profile is resolved and its
 // settings loaded: touch last-used, open the store, run the startup sweeps,

@@ -31,6 +31,11 @@ type ScenarioHarness struct {
 	tmuxSpawnWindowSeconds int
 	tmuxSpawnWindowLines   []string
 
+	// ctlLast and ctlEnv are the last `deck ... -ctl ...` run and the extra
+	// environment it gets (ctl_surface_test.go).
+	ctlLast *ctlRun
+	ctlEnv  []string
+
 	clients      []*ScreenDriver
 	namedClients map[string]*ScreenDriver
 	workingDir   string

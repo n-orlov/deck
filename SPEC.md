@@ -4,11 +4,14 @@ A terminal session manager for CLI coding agents. Named sessions with durable
 conversations, an attention-sorted list, and N concurrent clients — on one host, with
 tmux as the only runtime dependency.
 
-Interaction model: **`deck` is a TUI. Every user action happens in the UI.** There is no
-user-facing command line: the only arguments choose *which* deck opens — `deck [<profile>]`
-(§3.4) — plus `--profiles` and `--version`, and none of them performs an action. The two
-exceptions are detached verbs: `deck new --agent <kind>` (§3.4), a shortcut for the create
-dialog, and `deck update` (§3.4, §13.1), which installs a newer release over the running binary.
+Interaction model: **`deck` is a TUI first, with a scripting surface beside it. Every user
+action is available in the UI.** `deck [<profile>]` opens the TUI of one profile (§3.4), and
+`--profiles` and `--version` only report. `deck [<profile>] -ctl <verb>` (§3.4) is the
+scripting surface: it runs without a TUI, on the profile's own store and tmux server, and
+calls the same service paths the UI does, so a script and a person see the same truth. The
+remaining arguments are detached verbs: `deck new --agent <kind>` (§3.4), a shortcut for the
+create dialog, and `deck update` (§3.4, §13.1), which installs a newer release over the
+running binary.
 
 **deck is the primary way to control a session; direct `tmux` is the fallback for the awkward
 cases.** Where deck's own view and a bare `tmux attach` elsewhere want different things from
@@ -58,7 +61,7 @@ worktree per task. What's actually needed is three things:
 | **R4** | **N concurrent TUIs, one host.** Desktop plus several SSH ttys, hopping between machines mid-task. | State lives in tmux + SQLite (WAL). No process is authoritative, no process is required. Whole-list rewrites from in-memory state are a forbidden pattern; every mutation is a targeted `UPDATE`. Launches take a row lease so two TUIs can't double-start one session. |
 | **R5** | **Lightweight, portable.** One static binary plus tmux, on any Linux. | Go, no cgo, no node, no browser, no Docker, no root, no daemon. systemd is *optional*. No assumption about shell, distro, terminal, or network: the daily update check (§6.5) is the only network use, and `update_check = false` removes it. |
 | **R6** | **Five agents:** Claude Code, Pi / oh-my-pi, Codex CLI, GitHub Copilot CLI, and a plain `bash` shell session. | Adapter interface with capability degradation — hooks where they exist, pane heuristics where they don't, and honest UI about the difference. |
-| **R7** | **TUI-only.** All actions in the UI: create, resume, kill, delete, env edit, permission mode, conversation lock, sidebar pin, search, config. | Discoverability is a feature, not a nicety: inline help, no hidden verbs a user needs. |
+| **R7** | **Every action is in the UI.** Create, resume, kill, delete, env edit, permission mode, conversation lock, sidebar pin, search, config. `-ctl` (§3.4) is a scripting surface over the same service paths and is never the only way to do something. | Discoverability is a feature, not a nicety: inline help, no hidden verbs a user needs. A user never has to leave the UI; a script never has to drive a terminal. |
 | **R8** | **Black-box testable, BDD-specified.** Every behaviour in this spec is expressed as Gherkin and verified against the **real binary** driven through a real terminal, with no in-process hooks and no test-only code paths in the product. | The binary must be *drivable* (keystrokes in) and *observable* (rendered screen, tmux state, files, event-hook invocations, structured log) from outside. Determinism controls — state dir redirection, frozen clock, fixed tick, no animation, no colour — are documented, supported configuration, not test scaffolding (§13). |
 
 ### Non-goals (out — do not add)
@@ -66,12 +69,13 @@ worktree per task. What's actually needed is three things:
 Git worktrees, branches, PRs, CI · web UI / HTTP server / PWA / tunnels · Docker or
 sandboxing · ACP or any structured-render protocol · plugins · **a theme *engine***
 (themes are colour-only data files, and a theme can change nothing but colour — §11.6) · **a
-user-facing CLI or scripting surface** (choosing a profile at launch, `deck new --agent <kind>` and `deck update`, §3.4, are not one) ·
+daemon or any listener** (`-ctl` is a command that runs and exits, §3.4) ·
 **multi-host / remote sessions** · declarative config files describing the session set · multiple windows or a shell drawer per session
 (one agent or shell per session, full stop) · orchestration, task queues, kanban,
 auto-approval · env profiles or secret-manager integrations · auto-restart on crash ·
-idle reaping or any timer that stops a running session · **inbound remote control**
-(event hooks are one-way; see §10) · cost/token dashboards · MCP management · Windows.
+idle reaping or any timer that stops a running session · **network or remote control**
+(control of a session from another host or a phone: event hooks are one-way, see §10, and `-ctl` is
+a local command run by the user that owns the profile) · cost/token dashboards · MCP management · Windows.
 
 ---
 
@@ -183,7 +187,7 @@ extension event (§8.3) and "sampled" before it.
 
 ### 3.1 Hidden internal verbs
 
-Not a CLI. These exist because external systems need an executable to invoke, and are
+Not part of the user-facing surface (§3.4). These exist because external systems need an executable to invoke, and are
 undocumented in the UI, excluded from help, and prefixed `_`:
 
 | verb | invoked by | contract |
@@ -291,12 +295,27 @@ A **profile** is a whole, independent deck — its own config, state, log and tm
 so that work and home, or two organisations, never share a session list. (It is unrelated to
 §5's *permission* profiles; the word is qualified wherever the two could be confused.)
 
-- **Selection is the only argument.** `deck` and `deck default` open the default profile;
+- **Selection is the only argument of a launch.** `deck` and `deck default` open the default profile;
   `deck work` opens `work`; `DECK_PROFILE=work deck` does the same. Precedence: positional
   argument, then `DECK_PROFILE`, then `default`; an empty `DECK_PROFILE` is unset. At most one
   positional argument (`deck work home` is an error), and flags are recognised before it, so an
   unknown `-x` is `error: unknown flag -x`, never a profile name. `--version` and the hidden
   verbs (§3.1) are unchanged. `deck --profiles` lists profiles and exits.
+- **`-ctl` follows the optional profile and runs a verb without opening the TUI.**
+  `deck -ctl <verb> …` acts on the profile `DECK_PROFILE` resolves to, else `default`;
+  `deck <profile> -ctl <verb> …` acts on `<profile>` (it wins over `DECK_PROFILE`). A profile
+  name cannot start with `-`, so `-ctl` is never read as one; `-ctl` is recognised as the first
+  argument or the one after a single profile argument, before every other verb, so
+  `deck new -ctl help` and `deck update -ctl help` act on the profiles named `new` and `update`
+  (the `deck new <option>…` creation form below and `deck update` are untouched). The profile
+  is checked by the one validator below (an invalid name exits 2), and it must already exist: an
+  unknown profile is **refused** with exit 1 and `deck -ctl <verb>: no profile "<name>" (known:
+  …)` on stderr, creates nothing and never prompts, on a terminal and on a pipe alike. (The
+  typo-guard prompt below belongs to the TUI launch only.) A usage error is exit 2 and never
+  depends on the profile: `-ctl` with no verb, or with an unknown verb, prints the usage on
+  stderr. `deck -ctl help` prints the usage on stdout and exits 0, listing every verb the build
+  answers and the profile it acts on; `deck -ctl <verb> --help` prints that verb's usage and
+  exits 0. `deck` and `deck <profile>` open the TUI exactly as before.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no
@@ -314,8 +333,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   anything on disk is opened -- and an unknown option is `error: unknown flag <arg>`. A kind
   whose executable is not on `PATH` is refused by the create service (§6.3) with exit 1.
 - **`deck update` is a detached verb, and a profile named `update` is reached with
-  `DECK_PROFILE=update`.** The word `update` as the first argument always runs the verb (it opens no
-  TUI), so `deck update` never opens the profile `update`; `DECK_PROFILE=update deck` does, and
+  `DECK_PROFILE=update`.** The word `update` as the first argument runs the verb (it opens no
+  TUI) unless `-ctl` follows it, so `deck update` never opens the profile `update`;
+  `DECK_PROFILE=update deck` does, and
   `deck update` is unaffected by `DECK_PROFILE`. Like `--version` it is answered before the
   configuration is loaded and before tmux is looked for, so it works with neither. `deck update`
   installs the latest release over the running binary through the verified path of §13.1;
@@ -3242,8 +3262,7 @@ always did), and the permission badge for non-`safe` **last**. The
   exit and is not live — the preview's best moment is answering *why did it die* without an
   attach. `stopped`, `archived`, and a `starting` row whose pane does not exist yet render
   a one-line placeholder naming the state. Stale bytes are never presented as live.
-- Since there is no CLI (R7), **every** capability is reachable and discoverable in the
-  UI: create modal (name — blank is filled in and recorded as `derived` provenance, §3.2 —, cwd picker, agent — available kinds only, §6.3 — permission profile, env, pre_launch,
+- **Every** capability is reachable and discoverable in the UI (R7), whatever `-ctl` also offers: create modal (name — blank is filled in and recorded as `derived` provenance, §3.2 —, cwd picker, agent — available kinds only, §6.3 — permission profile, env, pre_launch,
   post_destroy, args), env editor, launch-inputs editor (§6.2), permission switcher,
   pin/unpin, rename, health
   view (tmux version, socket, agents on PATH, PATH resolvability, optional unit install),
