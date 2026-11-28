@@ -2,7 +2,10 @@ package features
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -32,22 +35,36 @@ func ctlOpenStore(h *ScenarioHarness) (*store.Store, error) {
 	return store.OpenPath(h.Home, filepath.Join(h.Home, "state.db"))
 }
 
+// ctlSeededSession reads session name's identity and status from the state
+// database for an observer. It never opens the database through the store:
+// that would create the file and run the schema migration, and an observer
+// that does so while the launched deck is creating its own state database races
+// deck's schema initialization. The database is opened read-only and is not
+// read at all until its schema is complete; before that the session simply does
+// not exist yet. Only ID, Name, Slug and Status of the returned session are set.
 func ctlSeededSession(ctx context.Context, h *ScenarioHarness, name string) (store.Session, error) {
-	db, err := ctlOpenStore(h)
+	path := filepath.Join(h.Home, "state.db")
+	if _, err := os.Stat(path); err != nil {
+		return store.Session{}, fmt.Errorf("the state database does not exist yet: %w", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(2000)")
 	if err != nil {
 		return store.Session{}, err
 	}
 	defer func() { _ = db.Close() }()
-	sessions, err := db.ListSessionsIncludingArchived(ctx)
-	if err != nil {
-		return store.Session{}, err
+	var version int
+	if err := db.QueryRowContext(ctx, `SELECT version FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil {
+		return store.Session{}, fmt.Errorf("the state database schema is not initialised yet: %w", err)
 	}
-	for _, s := range sessions {
-		if s.Name == name {
-			return s, nil
-		}
+	if version != store.SchemaVersion {
+		return store.Session{}, fmt.Errorf("the state database schema is at version %d, not %d yet", version, store.SchemaVersion)
 	}
-	return store.Session{}, fmt.Errorf("the state database holds no session %q", name)
+	var s store.Session
+	err = db.QueryRowContext(ctx, `SELECT id, name, slug, status FROM sessions WHERE name = ? AND deleted_at = 0`, name).Scan(&s.ID, &s.Name, &s.Slug, &s.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.Session{}, fmt.Errorf("the state database holds no session %q", name)
+	}
+	return s, err
 }
 
 func ctlSessionHasLivePane(ctx context.Context, name string) error {
