@@ -140,25 +140,7 @@ func TestCtlNewAttachNeedsATerminal(t *testing.T) {
 // stdin feeds a `-` message source; args carry the message source itself.
 func ctlNewTypedShell(t *testing.T, shell, stdin string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("no tmux to launch a pane")
-	}
-	clearDeckProfile(t)
-	env := tempDeckEnv(t)
-	socket := "ctlnew" + strings.NewReplacer("/", "", "_", "", "-", "").Replace(strings.ToLower(t.Name()))
-	if len(socket) > 40 {
-		socket = socket[len(socket)-40:]
-	}
-	env = append(env, "DECK_TMUX_SOCKET="+socket, "SHELL="+shell)
-	for _, kv := range env {
-		k, v, _ := strings.Cut(kv, "=")
-		t.Setenv(k, v)
-	}
-	t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
-	var out, errb bytes.Buffer
-	argv := append([]string{"deck", "-ctl", "new", "--agent", "shell", "--name", "typed-shell"}, args...)
-	code = run(argv, strings.NewReader(stdin), &out, &errb)
-	return code, out.String(), errb.String()
+	return ctlNewTypedShellNamed(t, shell, stdin, append([]string{"--agent", "shell", "--name", "typed-shell"}, args...)...)
 }
 
 // R434, R431: a typed session that stopped (/bin/true) or errored (/bin/false)
@@ -482,5 +464,97 @@ func TestCtlNewReplySourceMatchesPlainRead(t *testing.T) {
 				t.Errorf("shell: error %q names a transcript", turn.readErr)
 			}
 		})
+	}
+}
+
+// R434, R437: the help check of the dispatcher respects the verb's own parser.
+// A --help or -h that is an option's value (`-m --help`, `--name -h`) or comes
+// after a `--` is an operand: `new` creates the session and types it as the
+// first message, with no usage printed.
+func TestCtlNewHelpLookalikeOperandsReachTheVerb(t *testing.T) {
+	for _, tc := range []struct {
+		name, session, typed string
+		args                 []string
+	}{
+		{"m-long", "typed-shell", "--help", []string{"-m", "--help"}},
+		{"m-short", "typed-shell", "-h", []string{"-m", "-h"}},
+		{"end-of-options-long", "typed-shell", "--help", []string{"--", "--help"}},
+		{"end-of-options-short", "typed-shell", "-h", []string{"--", "-h"}},
+		{"after-switches", "typed-shell", "-h", []string{"--wait", "--", "-h"}},
+		{"name-value", "-h", "", []string{"--name", "-h"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := tc.args
+			if tc.session == "typed-shell" {
+				args = append([]string{"--name", "typed-shell"}, args...)
+			}
+			code, stdout, stderr := ctlNewTypedShellNamed(t, "/bin/sh", "", append([]string{"--agent", "shell"}, args...)...)
+			if code != 0 || stderr != "" || strings.Contains(stdout, "usage:") {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want a normal create (0, no usage)", code, stdout, stderr)
+			}
+			if first, _, _ := strings.Cut(stdout, "\n"); first != tc.session {
+				t.Fatalf("stdout=%q, want the session name %q first", stdout, tc.session)
+			}
+			if tc.typed != "" {
+				waitCtlPaneHas(t, tc.session, tc.typed)
+			}
+		})
+	}
+}
+
+// ctlNewTypedShellNamed runs the real `-ctl new` with exactly args, in a
+// throwaway profile with its own tmux server and $SHELL set to shell.
+func ctlNewTypedShellNamed(t *testing.T, shell, stdin string, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux to launch a pane")
+	}
+	clearDeckProfile(t)
+	env := tempDeckEnv(t)
+	socket := "ctlnew" + strings.NewReplacer("/", "", "_", "", "-", "").Replace(strings.ToLower(t.Name()))
+	if len(socket) > 40 {
+		socket = socket[len(socket)-40:]
+	}
+	env = append(env, "DECK_TMUX_SOCKET="+socket, "SHELL="+shell)
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+	t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
+	var out, errb bytes.Buffer
+	code = run(append([]string{"deck", "-ctl", "new"}, args...), strings.NewReader(stdin), &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+// waitCtlPaneHas waits until `-ctl read --pane` of the session shows want.
+func waitCtlPaneHas(t *testing.T, session, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var out, errb bytes.Buffer
+		code := run([]string{"deck", "-ctl", "read", "--pane", session}, strings.NewReader(""), &out, &errb)
+		if code == 0 && strings.Contains(out.String(), want) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the pane of %q never showed %q (last read: exit=%d %q %q)", session, want, code, out.String(), errb.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// R437: a real --help or -h in option position still prints the verb's usage
+// and exits 0 -- even after another option's value, and with nothing created.
+func TestCtlNewRealHelpOptionStillPrintsUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"--help"}, {"-h"}, {"-m", "x", "--help"}, {"--name", "n", "-h"}, {"--json", "--help"},
+	} {
+		clearDeckProfile(t)
+		env := tempDeckEnv(t)
+		code, stdout, stderr := runWithEnv(t, env, append([]string{"-ctl", "new"}, args...)...)
+		if code != 0 || stderr != "" || !strings.HasPrefix(stdout, "usage: deck [<profile>] -ctl new") {
+			t.Errorf("new %v: exit=%d stdout=%.60q stderr=%q, want the usage and 0", args, code, stdout, stderr)
+		}
+		assertEmptyDirs(t, env)
 	}
 }

@@ -23,8 +23,9 @@ const ctlExitRefused = 4
 
 func init() {
 	registerCtlVerb(ctlVerb{
-		name:    "new",
-		summary: "create and launch a session, optionally with a first prompt",
+		name:         "new",
+		valueOptions: []string{"--agent", "--name", "--cwd", "--permission", "-m", "--timeout"},
+		summary:      "create and launch a session, optionally with a first prompt",
 		usage: `usage: deck [<profile>] -ctl new [--agent KIND] [--name N] [--cwd DIR] [--permission P]
                                  [--wait [--timeout <duration>] [--print]] [--attach] [--json]
                                  [-m MSG | -] [--] [<message>]

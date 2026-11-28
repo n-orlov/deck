@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,49 @@ func TestPlanCtlSend(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Errorf("%s %s wait=%v resume=%v: plan %+v, want %+v", tc.agent, tc.status, tc.wait, tc.resume, got, tc.want)
+		}
+	}
+}
+
+// R437: `send` receives a --help or -h that is its -m value, its --timeout
+// value or an operand after `--`, as the message: it is typed into the live
+// session and no usage is printed.
+func TestCtlSendHelpLookalikeMessagesReachTheVerb(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		typed string
+	}{
+		{"m-long", []string{"-m", "--help"}, "--help"},
+		{"m-short", []string{"-m", "-h"}, "-h"},
+		{"end-of-options-long", []string{"--", "--help"}, "--help"},
+		{"end-of-options-short", []string{"--json", "--", "-h"}, "-h"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, stderr := ctlNewTypedShellNamed(t, "/bin/sh", "", "--agent", "shell", "--name", "target", "--wait")
+			if code != 0 {
+				t.Fatalf("creating the target: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+			}
+			var out, errb bytes.Buffer
+			argv := append([]string{"deck", "-ctl", "send", "target"}, tc.args...)
+			code = run(argv, strings.NewReader(""), &out, &errb)
+			if code != 0 || errb.Len() != 0 || strings.Contains(out.String(), "usage:") {
+				t.Fatalf("send %v: exit=%d stdout=%q stderr=%q, want a normal send (0, no usage)", tc.args, code, out.String(), errb.String())
+			}
+			waitCtlPaneHas(t, "target", tc.typed+": ")
+		})
+	}
+}
+
+// R437: the same operands are real input to send's parser, and a real help
+// option (also after a value option) still prints the usage with exit 0.
+func TestCtlSendRealHelpOptionStillPrintsUsage(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"-h"}, {"s", "-m", "x", "--help"}, {"s", "--timeout", "5s", "-h"}} {
+		clearDeckProfile(t)
+		env := tempDeckEnv(t)
+		code, stdout, stderr := runWithEnv(t, env, append([]string{"-ctl", "send"}, args...)...)
+		if code != 0 || stderr != "" || !strings.HasPrefix(stdout, "usage: deck [<profile>] -ctl send") {
+			t.Errorf("send %v: exit=%d stdout=%.60q stderr=%q, want the usage and 0", args, code, stdout, stderr)
 		}
 	}
 }

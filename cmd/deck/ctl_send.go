@@ -15,8 +15,9 @@ import (
 
 func init() {
 	registerCtlVerb(ctlVerb{
-		name:    "send",
-		summary: "type a message into a session that is ready for it (--wait, --resume, --json)",
+		name:         "send",
+		valueOptions: []string{"-m", "--timeout"},
+		summary:      "type a message into a session that is ready for it (--wait, --resume, --json)",
 		usage: `usage: deck [<profile>] -ctl send <session> [--wait] [--resume] [--timeout <duration>] [--json]
                                [-m MSG | -] [--] [<message>]
 Types the message into the session's pane, without attaching: as one bracketed

@@ -267,3 +267,51 @@ func TestIsCtlRequest(t *testing.T) {
 		}
 	}
 }
+
+// R437: help detection follows each verb's own option grammar: the argument
+// after a value option is that option's value, and everything after a `--` is
+// an operand, so neither asks for help; a --help or -h in option position does.
+func TestWantsCtlHelpRespectsEachVerbsGrammar(t *testing.T) {
+	for _, tc := range []struct {
+		verb string
+		args []string
+		want bool
+	}{
+		{"new", []string{"--help"}, true},
+		{"new", []string{"-m", "--help"}, false},
+		{"new", []string{"-m", "-h"}, false},
+		{"new", []string{"--agent", "--help"}, false},
+		{"new", []string{"--name", "-h"}, false},
+		{"new", []string{"--cwd", "-h"}, false},
+		{"new", []string{"--permission", "--help"}, false},
+		{"new", []string{"--timeout", "-h"}, false},
+		{"new", []string{"-m", "x", "-h"}, true},
+		{"new", []string{"--", "--help"}, false},
+		{"new", []string{"--wait", "--", "-h"}, false},
+		{"new", []string{"--json", "-h"}, true},
+		{"new", []string{"--name=-h"}, false},
+		{"new", []string{"-m"}, false},
+		{"send", []string{"s", "-m", "--help"}, false},
+		{"send", []string{"s", "--timeout", "-h"}, false},
+		{"send", []string{"s", "--", "-h"}, false},
+		{"send", []string{"s", "-h"}, true},
+		{"send", []string{"--agent", "-h"}, true}, // --agent is not a send option
+		{"wait", []string{"s", "--timeout", "--help"}, false},
+		{"wait", []string{"s", "--help"}, true},
+		{"read", []string{"s", "--lines", "-h"}, false},
+		{"read", []string{"s", "--pane", "-h"}, true},
+		{"list", []string{"-h"}, true},
+		{"show", []string{"s", "--help"}, true},
+		{"stop", []string{"--", "-h"}, false},
+		{"rename", []string{"s", "--", "--help"}, false},
+		{"rename", []string{"s", "--help"}, true},
+	} {
+		verb, ok := ctlVerbs[tc.verb]
+		if !ok {
+			t.Fatalf("no verb %q", tc.verb)
+		}
+		if got := wantsCtlHelp(tc.args, verb.valueOptions); got != tc.want {
+			t.Errorf("%s %v: wantsCtlHelp = %v, want %v", tc.verb, tc.args, got, tc.want)
+		}
+	}
+}

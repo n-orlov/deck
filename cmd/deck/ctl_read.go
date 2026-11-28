@@ -16,8 +16,9 @@ import (
 
 func init() {
 	registerCtlVerb(ctlVerb{
-		name:    "read",
-		summary: "print a session's last assistant message, or its pane's text",
+		name:         "read",
+		valueOptions: []string{"--lines"},
+		summary:      "print a session's last assistant message, or its pane's text",
 		usage: `usage: deck [<profile>] -ctl read <session> [--pane [--lines <n>]] [--json]
 Prints the last assistant message of the session's conversation, taken from the
 agent's own transcript through its adapter. A session whose transcript cannot be

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -33,7 +34,11 @@ type ctlVerb struct {
 	name    string
 	summary string
 	usage   string
-	run     func(ctlInvocation) int
+	// valueOptions are the options that take their value from the next
+	// argument (`--opt value`); that argument is a value even when it reads
+	// --help or -h, so help detection steps over it.
+	valueOptions []string
+	run          func(ctlInvocation) int
 }
 
 // ctlVerbs is the registry of verbs this build answers, keyed by name.
@@ -81,7 +86,7 @@ func runCtl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return code
 	}
 	inv := ctlInvocation{profile: profile, verb: verb.name, args: rest[1:], stdin: stdin, stdout: stdout, stderr: stderr}
-	if word != "help" && wantsCtlHelp(inv.args) {
+	if word != "help" && wantsCtlHelp(inv.args, verb.valueOptions) {
 		sayln(stdout, strings.TrimRight(verb.usage, "\n"))
 		return 0
 	}
@@ -131,11 +136,18 @@ func resolveCtlProfile(verb, positional string, provided bool, stderr io.Writer)
 	return profile, 0
 }
 
-// wantsCtlHelp reports whether a verb's own arguments ask for its usage.
-func wantsCtlHelp(args []string) bool {
-	for _, a := range args {
-		if a == "--help" || a == "-h" {
+// wantsCtlHelp reports whether a verb's own arguments ask for its usage: a
+// --help or -h in option position. The argument after a value option is that
+// option's value, and everything after a `--` is an operand, so neither asks.
+func wantsCtlHelp(args, valueOptions []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--":
+			return false
+		case a == "--help" || a == "-h":
 			return true
+		case slices.Contains(valueOptions, a):
+			i++
 		}
 	}
 	return false

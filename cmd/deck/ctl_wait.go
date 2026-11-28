@@ -22,8 +22,9 @@ const (
 
 func init() {
 	registerCtlVerb(ctlVerb{
-		name:    "wait",
-		summary: "block until a session's turn ends (--timeout <duration>, --json)",
+		name:         "wait",
+		valueOptions: []string{"--timeout"},
+		summary:      "block until a session's turn ends (--timeout <duration>, --json)",
 		usage: `usage: deck [<profile>] -ctl wait <session> [--timeout <duration>] [--json]
 Blocks until the session's turn has ended, with no TUI needed. The status is
 read from the state database; while it waits, wait runs the liveness reconcile

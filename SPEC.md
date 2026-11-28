@@ -314,8 +314,11 @@ so that work and home, or two organisations, never share a session list. (It is 
   typo-guard prompt below belongs to the TUI launch only.) A usage error is exit 2 and never
   depends on the profile: `-ctl` with no verb, or with an unknown verb, prints the usage on
   stderr. `deck -ctl help` prints the usage on stdout and exits 0, listing every verb the build
-  answers and the profile it acts on; `deck -ctl <verb> --help` prints that verb's usage and
-  exits 0. `deck` and `deck <profile>` open the TUI exactly as before.
+  answers and the profile it acts on; `deck -ctl <verb> --help` (or `-h`) prints that verb's usage and
+  exits 0. Only a `--help` or `-h` in option position asks for it: the argument after an option
+  that takes a value (`new -m --help`, `send <session> -m -h`, `new --name -h`, `--timeout`,
+  `--lines`) is that option's value, and every argument after a `--` is an operand, so a message
+  or name that reads `--help` or `-h` reaches the verb like any other text. `deck` and `deck <profile>` open the TUI exactly as before.
 - **`-ctl list` and `-ctl show` read the profile's sessions and change nothing.**
   `deck [<profile>] -ctl list [--json]` prints one line per session that is not deleted (a
   tombstoned row is never listed; an archived one is): the name, the agent, the status, the
