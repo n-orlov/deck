@@ -333,6 +333,29 @@ so that work and home, or two organisations, never share a session list. (It is 
   (`deck -ctl show: no session "<ref>"` on stderr), a missing or extra `<session>` or an unknown
   option is exit 2, and nothing is written to stdout on an error. A `--json` call writes exactly
   one JSON document and nothing else on stdout.
+- **Addressing, output and exit codes are the same for every `-ctl` verb.** A verb that takes a
+  `<session>` resolves it against the sessions that are not deleted, by exactly two forms and no
+  other: the session's name compared byte for byte (a prefix, a name in different case, or a name
+  with stray whitespace matches nothing), or `#<id>` with the id compared the same way (a bare `#`,
+  an id without the `#`, or the id of no row matches nothing). The name of a tombstoned row matches
+  nothing. A reference that matches nothing is exit 3 and writes nothing to stdout. Output is
+  human-readable lines by default and, with `--json`, exactly one JSON document on stdout followed
+  by a newline and nothing else. An error is never written to stdout: it is one line on stderr,
+  `deck -ctl <verb>: <cause>`. The exit codes are:
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | ok |
+  | 1 | failure, including an unknown profile and a missing agent executable |
+  | 2 | usage: an unknown verb or option, a missing or extra argument, or an invalid profile name |
+  | 3 | session not found (matches no name or `#<id>`, or is deleted) |
+  | 4 | refused by the session's state |
+  | 5 | timeout |
+  | 6 | a wait (or a `--wait`) ended because the session is `waiting` |
+  | 7 | the session stopped or errored while being waited on |
+
+  `list` and `show` return 0, 1, 2 and 3; codes 4 to 7 belong to the verbs that change or wait on
+  a session.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no
