@@ -151,3 +151,18 @@ func TestReadmeEventHookCarriesTheIdempotencyAndNoRetryNotes(t *testing.T) {
 		}
 	}
 }
+
+// TestHelpNeverCallsAShellProbeClassified is R444 in the help view: a shell is
+// never probed (its Probe always declines, SPEC §3, §10.3 limit 2), so limit 2
+// does not list shell sessions among the probe-classified agents, and it says
+// what does fire for a shell.
+func TestHelpNeverCallsAShellProbeClassified(t *testing.T) {
+	section := eventHookHelpSection(t)
+	flat := strings.Join(strings.Fields(section), " ")
+	if strings.Contains(flat, "(shell sessions") || strings.Contains(strings.ToLower(flat), "probe-classified agents (shell") {
+		t.Errorf("limit 2 still calls shell sessions probe-classified:\n%s", section)
+	}
+	if !strings.Contains(flat, "A shell is never probed; only its pane's death fires.") {
+		t.Errorf("limit 2 does not say a shell is never probed:\n%s", section)
+	}
+}

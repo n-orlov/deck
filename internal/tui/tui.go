@@ -10295,9 +10295,11 @@ Event hook (script set in config.toml or settings; SPEC §10)
   A session's own event list replaces the global one; it is not merged.
   Three limits:
    1. There is no retry and no outbox; the exit status is the only record.
-   2. Probe-classified agents (shell sessions, a Pi change its extension
-      did not report) fire only while a deck TUI is running. Claude, Codex
-      and Pi fire unattended; only Claude reports turn failures that way.
+   2. Probe-classified agents fire only while a deck TUI is running:
+      an agent before its first hook, a Pi change its extension did not
+      report. A shell is never probed; only its pane's death fires.
+      Claude, Codex and Pi fire unattended; only Claude reports turn
+      failures that way.
    3. Process death is detected late: a SIGKILLed or OOM-killed agent
       fires no hook, so its error waits for the next tick or hook.
 

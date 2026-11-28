@@ -60,7 +60,7 @@ worktree per task. What's actually needed is three things:
 | **R3** | **Durable identity.** A named session and its conversation outlive a reboot, an agent upgrade, and `tmux kill-server`. Nothing is auto-restarted; **resume is one keypress, on demand.** | Durable store of `name → cwd → agent → conversation id`. `stopped` is a normal, first-class state, not an error. No boot-time restore service, no autostart. |
 | **R4** | **N concurrent TUIs, one host.** Desktop plus several SSH ttys, hopping between machines mid-task. | State lives in tmux + SQLite (WAL). No process is authoritative, no process is required. Whole-list rewrites from in-memory state are a forbidden pattern; every mutation is a targeted `UPDATE`. Launches take a row lease so two TUIs can't double-start one session. |
 | **R5** | **Lightweight, portable.** One static binary plus tmux, on any Linux. | Go, no cgo, no node, no browser, no Docker, no root, no daemon. systemd is *optional*. No assumption about shell, distro, terminal, or network: the daily update check (§6.5) is the only network use, and `update_check = false` removes it. |
-| **R6** | **Five agents:** Claude Code, Pi / oh-my-pi, Codex CLI, GitHub Copilot CLI, and a plain `bash` shell session. | Adapter interface with capability degradation — hooks where they exist, pane heuristics where they don't, and honest UI about the difference. |
+| **R6** | **Five agents:** Claude Code, Pi / oh-my-pi, Codex CLI, GitHub Copilot CLI, and a plain `bash` shell session. | Adapter interface with capability degradation — hooks where they exist, pane heuristics where an agent has none (a shell, with nothing to classify, takes its status from tmux liveness alone), and honest UI about the difference. |
 | **R7** | **Every action is in the UI.** Create, resume, kill, delete, env edit, permission mode, conversation lock, sidebar pin, search, config. `-ctl` (§3.4) is a scripting surface over the same service paths and is never the only way to do something. | Discoverability is a feature, not a nicety: inline help, no hidden verbs a user needs. A user never has to leave the UI; a script never has to drive a terminal. |
 | **R8** | **Black-box testable, BDD-specified.** Every behaviour in this spec is expressed as Gherkin and verified against the **real binary** driven through a real terminal, with no in-process hooks and no test-only code paths in the product. | The binary must be *drivable* (keystrokes in) and *observable* (rendered screen, tmux state, files, event-hook invocations, structured log) from outside. Determinism controls — state dir redirection, frozen clock, fixed tick, no animation, no colour — are documented, supported configuration, not test scaffolding (§13). |
 
@@ -177,9 +177,15 @@ session is `stopped` — the normal state after a reboot.
 the agent's own hook system spawns. The event hook (§10) is spawned by that same process. If no TUI is running, hook-instrumented agents still record status and still
 fire it. Liveness is reconciled by whichever TUI is running, lazily by `_hook`, and, for the one session it waits on, by a `-ctl wait` (§3.4) for as long as that command runs. A `-ctl wait` is a second short-lived driver of the same reconcile and pane probe, scoped to one session, with no TUI: it is a command that runs and exits, never a daemon, and nothing runs it periodically in the background.
 
-**Honest limitation to surface in the UI:** agents without a hook mechanism (`bash`)
-are classified by pane heuristics, which only run while a TUI is open or a `-ctl wait` on that session is running (§3.4). Their rows show a
-"sampled" indicator; a hook-instrumented row shows "live". Do not paper over this. The
+**Honest limitation to surface in the UI:** an agent row with no hook verdict (its hooks have
+not fired yet, or never fire) is classified by pane heuristics, which only run while a TUI is open or a `-ctl wait` on that session is running (§3.4). Such a row shows a
+"sampled" indicator; a hook-instrumented row shows "live". Do not paper over this. A `shell`
+session is not one of them: it has no hook and nothing on its screen an agent probe could
+classify (its probe always declines, §7), so it is never pane-classified. Its status comes from
+tmux liveness alone — a TUI's reconcile, `_hook`'s lazy pass or a `-ctl wait` on it promotes a live
+shell from `starting` to `running`, and a pane that exits or vanishes takes it to `stopped` or
+`error` — and the TUI shows neither badge on its row, because a liveness verdict claims nothing
+about what an agent is doing (`-ctl list` calls every non-hook source `sampled`, §3.4). The
 badge follows the **event source of the row's last verdict, never the agent kind** — which
 is exactly what keeps it honest for Codex, whose hooks are real but do not begin firing
 until the session's first prompt (§8.2): such a row reads "sampled" until then and "live"
@@ -366,8 +372,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   `wait` is an additional, short-lived, session-scoped driver of that reconcile with no TUI, never
   a daemon: it exists only while the command runs and nothing schedules it in the background. It
   drives two different things, and they stay distinct: the **liveness verdict**, which takes
-  a vanished pane to `stopped` and promotes a live `shell` row to `running` (tmux supplies liveness
-  and nothing more, §7), and the **agent pane probe**, which classifies an agent's screen
+  a vanished pane to `stopped` and promotes a live `shell` row to `running` (it reads no screen and
+  classifies nothing; the shell promotion is the one place tmux supplies more than liveness, §7), and the **agent pane probe**, which classifies an agent's screen
   and is the only thing that can move a hook-less agent to `idle` or `waiting`.
   While the status has not ended it, `wait` runs, every `DECK_RECONCILE_MS`, the same liveness
   reconcile and pane probe the TUI runs (§7), **scoped to the one session**: no other row is read
@@ -2032,7 +2038,7 @@ unconfirmed name still times out as above.
 | **conversation id** | **deck assigns**: `--session-id <uuid>` | **deck assigns**: `--session-id <id>` (created if missing), plus a display name | agent mints it; deck adopts it from the first hook (§8.2) | **deck assigns**: `--session-id <uuid>` (a UUID; any other id is refused by `Launch`) | none |
 | **resume** | `--resume <uuid>` (fork = new id, offered explicitly); `--session-id <uuid>` while the conversation has no transcript yet (§9.1) | `--session-id <id>` | `resume <id>` by id | `--session-id <uuid>`, the launch argv again (§8.4) | recreate shell (§9.1) |
 | **id discovery** | not needed | not needed | **§8.2** — `SessionStart` reports it; no filesystem search, no lease | not needed | n/a |
-| **status** | **hooks → `deck _hook`** (live) | **extension → `deck _hook`** (live), probe until its first event (§8.3) | **hooks → `deck _hook`** (live), probe until the first prompt (§8.2) | **hooks → `deck _hook`** (live, §8.4); the pane probe (§7) covers the window before the first prompt, aborted turns, error lines and degraded launches (no `--plugin-dir`) | probe (sampled) |
+| **status** | **hooks → `deck _hook`** (live) | **extension → `deck _hook`** (live), probe until its first event (§8.3) | **hooks → `deck _hook`** (live), probe until the first prompt (§8.2) | **hooks → `deck _hook`** (live, §8.4); the pane probe (§7) covers the window before the first prompt, aborted turns, error lines and degraded launches (no `--plugin-dir`) | **tmux liveness only**: never probed (its probe always declines); a live pane promotes `starting → running` (§7), no live/sampled badge |
 | **banned** | `--continue` | `--continue` | `resume --last` | `--continue`, `--resume`, `--connect`, `--remote`, `--acp` | — |
 | **initial message** (`Caps.InitialMessage`) | **argv**: the last element, after `--` (`claude … -- <message>`) | **argv**: the last element, positional (`pi … <message>`); a message that begins with `-` is the attached `--deck-initial-message=<message>`, a flag deck's extension registers (§8.3) | **argv**: the last element, after `--` (`codex … -- <message>`) | **argv**: the attached `--interactive=<message>` (the first turn runs on start) | **typed**: the launch argv carries none; deck types it once the pane is alive and promoted |
 | **bracketed paste** (`Caps.BracketedPaste`) | yes | yes | yes | yes | no: the line editor is the user's own shell, so typed multi-line text is refused |
@@ -3036,7 +3042,7 @@ argv[1]: the configured fixed arguments follow it (`script <event> <fixed>...`).
 
 **Whichever deck process records the event**, through one dispatch function called from every
 event-write path: `deck _hook` for the payloads a Claude or Codex hook, or the Pi extension, delivers, and the
-running TUI for events deck detects by itself — a probe-classified shell status change (or a Pi change its extension has not reported),
+running TUI for events deck detects by itself — a probe-classified agent status change its hooks have not reported (a Pi change its extension has not reported included; a shell is never probe-classified, §3),
 a reconcile-detected process death (a retained failed pane offers `error`, a tmux session that
 disappeared cleanly offers `ended`), and the user's own `killed`. A process death that `deck _hook`'s
 post-hook liveness pass (§3.1) detects is dispatched by that `_hook` the same way, so an unattended
@@ -3097,7 +3103,7 @@ nothing and never spawns:
 | `killed` | the user | `killed` |
 | `renamed` | the user, or adoption from a harness | `renamed` (reason = the source, above) |
 
-Every other stored kind (`user_prompt_submitted`, `error_occurred`, `probe.running`,
+Every other stored kind (`user_prompt_submitted`, `error_occurred`, `probe.running`, `tmux.shell_live`,
 `launch.ready`, `launch.failed`, `restart`, a `.superseded` or
 `.identity_mismatch` hook, ...) offers nothing. The mapping is `notify.OfferedKind`; the filter
 and the dedupe above are `notify.Dispatch`, which runs its checks in the §10.1-§10.3 order
@@ -3108,9 +3114,16 @@ The three limits this accepts, all of which belong in the help view rather than 
 
 1. **There is no retry**, and so no outbox to drain: a hook that fails at 02:00 has failed,
    and the only record is the exit status on the event.
-2. **Probe-classified agents fire only while a TUI runs.** (A `-ctl wait` probes too, but offers no event hook, §3.4.) Shell sessions have no
-   event source of their own (§8), so unattended they change status — and therefore fire the
-   hook — never. Claude, Codex and Pi sessions fire unattended (Codex from its first prompt on,
+2. **Probe-classified agents fire only while a TUI runs.** (A `-ctl wait` probes too, but offers no event hook, §3.4.) A shell session
+   has no event source of its own (§8) and is never probed: its status changes by liveness only
+   (§7), promoted from `starting` to `running` once its pane is alive and taken to `stopped` or
+   `error` when the pane goes. Those changes still happen unattended, but a status change is not a
+   dispatch. A `-ctl wait` on the shell writes them to the row only, with no event and no event
+   hook (§3.4). The liveness pass of another session's `_hook` records them as events, and of
+   those only a death offers anything (`tmux.pane_dead` offers `error`, `tmux.session_gone`
+   offers `ended`); the promotion (`tmux.shell_live`) offers nothing, whoever records it. So an
+   unattended shell never fires the hook through its own activity, and its death fires it only
+   through some other session's `_hook` (never, if a `-ctl wait` recorded the death first, §7). Claude, Codex and Pi sessions fire unattended (Codex from its first prompt on,
    §8.2; Pi from its first extension event, §8.3, and only for the transitions that table
    lists). Only Claude reports turn and API failures that way, via the stop-failure hook:
    Codex has no equivalent event, so an unattended codex failure waits for a TUI.
