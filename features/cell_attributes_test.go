@@ -132,9 +132,13 @@ func cellHasAttr(cell *uv.Cell, name string) (bool, error) {
 // cellSettleBound is how long a positive cell assertion waits for the frame to
 // show what a preceding keystroke or click caused: the step that sent it
 // returns when the write does, not when deck has repainted, and on a loaded
-// host the repaint lags by far more than the pacing pause after the send. A
-// failing assertion still fails, only after this long; the negative cell
-// assertions read once.
+// host the repaint lags by far more than the pacing pause after the send. The
+// positive text assertions (textHasForeground/Background/Attribute) wait the
+// same way: the text they locate may not be on the frame yet (the footer's
+// `Enter`/attach keys appear only once a just-created row has its pane). A
+// failing assertion still fails, only after this long; the negative cell and
+// text assertions read once, and steps with their own timing budget
+// (config_reload_test.go) call the read-once ...Now forms.
 const cellSettleBound = 5 * time.Second
 
 func cellHasForeground(ctx context.Context, name string, row, col int, want string) error {
@@ -282,6 +286,10 @@ func textCells(client *ScreenDriver, text string) ([]*uv.Cell, error) {
 }
 
 func textHasForeground(ctx context.Context, name, text, want string) error {
+	return pollUntil(cellSettleBound, func() error { return textHasForegroundNow(ctx, name, text, want) })
+}
+
+func textHasForegroundNow(ctx context.Context, name, text, want string) error {
 	client, err := assertionClient(ctx, name)
 	if err != nil {
 		return err
@@ -324,6 +332,10 @@ func textDoesNotHaveForeground(ctx context.Context, name, text, unwanted string)
 }
 
 func textHasBackground(ctx context.Context, name, text, want string) error {
+	return pollUntil(cellSettleBound, func() error { return textHasBackgroundNow(ctx, name, text, want) })
+}
+
+func textHasBackgroundNow(ctx context.Context, name, text, want string) error {
 	client, err := assertionClient(ctx, name)
 	if err != nil {
 		return err
@@ -345,6 +357,10 @@ func textHasBackground(ctx context.Context, name, text, want string) error {
 }
 
 func textHasAttribute(ctx context.Context, name, text, attr string) error {
+	return pollUntil(cellSettleBound, func() error { return textHasAttributeNow(ctx, name, text, attr) })
+}
+
+func textHasAttributeNow(ctx context.Context, name, text, attr string) error {
 	client, err := assertionClient(ctx, name)
 	if err != nil {
 		return err

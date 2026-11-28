@@ -120,7 +120,7 @@ func textHasForegroundWithinConfigPoll(ctx context.Context, name, text, want str
 	}
 	deadline := time.Now().Add(budget)
 	for {
-		err := textHasForeground(ctx, name, text, want)
+		err := textHasForegroundNow(ctx, name, text, want)
 		if err == nil {
 			return nil
 		}
@@ -168,7 +168,7 @@ func textKeepsForegroundForConfigPolls(ctx context.Context, name, text, want str
 	window := time.Duration(polls) * scenarioConfigPollInterval
 	deadline := time.Now().Add(window)
 	for {
-		if err := textHasForeground(ctx, name, text, want); err != nil {
+		if err := textHasForegroundNow(ctx, name, text, want); err != nil {
 			return fmt.Errorf("within %d further poll intervals (%s): %w", polls, window, err)
 		}
 		if time.Now().After(deadline) {
