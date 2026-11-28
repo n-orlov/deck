@@ -525,6 +525,11 @@ so that work and home, or two organisations, never share a session list. (It is 
   and `new --wait` or `--print` writes its `ctl.new` when the session is created. The read-only verbs `list`,
   `show`, `wait` and `read` write no `events` row and no audit line. If the action happened but its record
   could not be written, the verb exits 1 and says so on stderr. There is no schema change.
+- **A running TUI sees `-ctl`'s changes through its normal reconcile.** `-ctl` is a separate process that
+  writes the profile's `state.db` and drives its tmux server; it never signals, messages or restarts an open
+  TUI, and an open TUI needs no special path to hear of it. A TUI already open on the profile shows a session
+  `-ctl new` created, the status a `send` moves, the `stopped` row of a `stop` and the new name of a `rename`
+  on its next reconcile pass (every `DECK_RECONCILE_MS`), with no restart. Scenario: `features/ctl_tui_sync.feature`.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no
