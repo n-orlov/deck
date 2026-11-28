@@ -316,6 +316,23 @@ so that work and home, or two organisations, never share a session list. (It is 
   stderr. `deck -ctl help` prints the usage on stdout and exits 0, listing every verb the build
   answers and the profile it acts on; `deck -ctl <verb> --help` prints that verb's usage and
   exits 0. `deck` and `deck <profile>` open the TUI exactly as before.
+- **`-ctl list` and `-ctl show` read the profile's sessions and change nothing.**
+  `deck [<profile>] -ctl list [--json]` prints one line per session that is not deleted (a
+  tombstoned row is never listed; an archived one is): the name, the agent, the status, the
+  status source and the cwd, in that order, in aligned columns. The status source is `live` when
+  the verdict came from the agent's own hook (§7 `hook`) and `sampled` for every other verdict
+  (a pane probe, a movement sample, tmux or launch bookkeeping). `list --json` prints one JSON
+  array (`[]` when there are no sessions), oldest session first, whose objects carry exactly the
+  keys `id` (the row id), `name`, `name_source` (`user`, `derived` or `harness`, §4), `agent`,
+  `status`, `status_source` (`live` or `sampled`), `cwd`, `permission` (the permission profile),
+  `conversation_id` (JSON `null` when the row has none) and `created_at` (UTC, RFC 3339 with
+  milliseconds). `deck -ctl show <session> [--json]` prints the same fields for one session as
+  `field: value` lines (an absent conversation id is `-`), or with `--json` one JSON object with
+  those keys. `<session>` is the session's exact name, or `#<id>` with the id exactly as
+  `list --json` reports it; one that matches no session that is not deleted is exit 3
+  (`deck -ctl show: no session "<ref>"` on stderr), a missing or extra `<session>` or an unknown
+  option is exit 2, and nothing is written to stdout on an error. A `--json` call writes exactly
+  one JSON document and nothing else on stdout.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no

@@ -1,0 +1,229 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/n-orlov/deck/internal/config"
+	"github.com/n-orlov/deck/internal/store"
+)
+
+// Exit codes every ctl verb shares (SPEC §3.4).
+const (
+	ctlExitFailure  = 1
+	ctlExitUsage    = 2
+	ctlExitNotFound = 3
+)
+
+func init() {
+	registerCtlVerb(ctlVerb{
+		name:    "list",
+		summary: "list the profile's sessions (--json for one JSON array)",
+		usage: `usage: deck [<profile>] -ctl list [--json]
+Prints one line per session that is not deleted: name, agent, status, status
+source (live or sampled) and cwd. --json prints one JSON array of objects with
+the keys id, name, name_source, agent, status, status_source, cwd, permission,
+conversation_id (null when the row has none) and created_at.`,
+		run: runCtlList,
+	})
+	registerCtlVerb(ctlVerb{
+		name:    "show",
+		summary: "show one session by name or #<id> (--json for one JSON object)",
+		usage: `usage: deck [<profile>] -ctl show <session> [--json]
+<session> is the session's exact name, or #<id> with the id exactly as
+"list --json" reports it. Prints the same fields as list; --json prints one
+JSON object. A session that matches nothing is exit 3.`,
+		run: runCtlShow,
+	})
+}
+
+// ctlSessionView is the one shape `list` and `show` print for a session. Its
+// JSON keys are the documented contract; conversation_id is null, never an
+// empty string, when the row has none.
+type ctlSessionView struct {
+	ID             string  `json:"id"`
+	Name           string  `json:"name"`
+	NameSource     string  `json:"name_source"`
+	Agent          string  `json:"agent"`
+	Status         string  `json:"status"`
+	StatusSource   string  `json:"status_source"`
+	CWD            string  `json:"cwd"`
+	Permission     string  `json:"permission"`
+	ConversationID *string `json:"conversation_id"`
+	CreatedAt      string  `json:"created_at"`
+}
+
+// ctlStatusSource names where a status verdict came from in the two terms a
+// script cares about: `live` is a verdict the agent's own hook reported, and
+// `sampled` is every other one (a pane probe, a movement sample or the tmux and
+// launch bookkeeping), which deck observed rather than was told.
+func ctlStatusSource(source string) string {
+	if source == "hook" {
+		return "live"
+	}
+	return "sampled"
+}
+
+// ctlTime renders a stored millisecond timestamp as UTC RFC 3339 with
+// millisecond precision.
+func ctlTime(ms int64) string {
+	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z07:00")
+}
+
+func newCtlSessionView(s store.Session) ctlSessionView {
+	view := ctlSessionView{
+		ID: s.ID, Name: s.Name, NameSource: s.NameSource, Agent: s.Agent,
+		Status: s.Status, StatusSource: ctlStatusSource(s.StatusSource), CWD: s.CWD,
+		Permission: s.PermissionProfile, CreatedAt: ctlTime(s.CreatedAt),
+	}
+	if s.ConversationID != "" {
+		id := s.ConversationID
+		view.ConversationID = &id
+	}
+	return view
+}
+
+// ctlFail prints `deck -ctl <verb>: <cause>` on stderr and returns code.
+func ctlFail(inv ctlInvocation, code int, format string, args ...any) int {
+	sayf(inv.stderr, "deck -ctl %s: %s\n", inv.verb, fmt.Sprintf(format, args...))
+	return code
+}
+
+// ctlParseArgs splits a verb's arguments into the --json switch and its
+// positional arguments. An unknown option is a usage error.
+func ctlParseArgs(inv ctlInvocation) (asJSON bool, positional []string, ok bool) {
+	for _, arg := range inv.args {
+		switch {
+		case arg == "--json":
+			asJSON = true
+		case strings.HasPrefix(arg, "-") && arg != "-":
+			ctlFail(inv, ctlExitUsage, "unknown option %s", arg)
+			return false, nil, false
+		default:
+			positional = append(positional, arg)
+		}
+	}
+	return asJSON, positional, true
+}
+
+// openCtlStore opens the profile's state database for a ctl verb.
+func openCtlStore(inv ctlInvocation) (*store.Store, int) {
+	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, inv.profile)
+	if err != nil {
+		return nil, ctlFail(inv, ctlExitFailure, "configuration: %v", err)
+	}
+	db, err := store.Open(settings.Paths)
+	if err != nil {
+		return nil, ctlFail(inv, ctlExitFailure, "open state database: %v", err)
+	}
+	return db, 0
+}
+
+// findCtlSession resolves <session> -- an exact name, or #<id> -- among the
+// sessions deck still shows or keeps (a deleted, tombstoned row is not one).
+func findCtlSession(ctx context.Context, db *store.Store, ref string) (store.Session, bool, error) {
+	sessions, err := db.ListSessionsIncludingArchived(ctx)
+	if err != nil {
+		return store.Session{}, false, err
+	}
+	byID := strings.HasPrefix(ref, "#")
+	for _, s := range sessions {
+		if (byID && s.ID == ref[1:]) || (!byID && s.Name == ref) {
+			return s, true, nil
+		}
+	}
+	return store.Session{}, false, nil
+}
+
+func writeCtlJSON(w io.Writer, v any) error {
+	out, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s\n", out)
+	return err
+}
+
+func runCtlList(inv ctlInvocation) int {
+	asJSON, positional, ok := ctlParseArgs(inv)
+	if !ok {
+		return ctlExitUsage
+	}
+	if len(positional) > 0 {
+		return ctlFail(inv, ctlExitUsage, "list takes no argument, got %q", positional[0])
+	}
+	db, code := openCtlStore(inv)
+	if db == nil {
+		return code
+	}
+	defer func() { _ = db.Close() }()
+	sessions, err := db.ListSessionsIncludingArchived(context.Background())
+	if err != nil {
+		return ctlFail(inv, ctlExitFailure, "%v", err)
+	}
+	views := make([]ctlSessionView, 0, len(sessions))
+	for _, s := range sessions {
+		views = append(views, newCtlSessionView(s))
+	}
+	if asJSON {
+		if err := writeCtlJSON(inv.stdout, views); err != nil {
+			return ctlFail(inv, ctlExitFailure, "%v", err)
+		}
+		return 0
+	}
+	table := tabwriter.NewWriter(inv.stdout, 0, 4, 2, ' ', 0)
+	for _, v := range views {
+		sayf(table, "%s\t%s\t%s\t%s\t%s\n", v.Name, v.Agent, v.Status, v.StatusSource, v.CWD)
+	}
+	if err := table.Flush(); err != nil {
+		return ctlFail(inv, ctlExitFailure, "%v", err)
+	}
+	return 0
+}
+
+func runCtlShow(inv ctlInvocation) int {
+	asJSON, positional, ok := ctlParseArgs(inv)
+	if !ok {
+		return ctlExitUsage
+	}
+	if len(positional) != 1 {
+		return ctlFail(inv, ctlExitUsage, "show takes exactly one session (a name or #<id>), got %d arguments", len(positional))
+	}
+	db, code := openCtlStore(inv)
+	if db == nil {
+		return code
+	}
+	defer func() { _ = db.Close() }()
+	session, found, err := findCtlSession(context.Background(), db, positional[0])
+	if err != nil {
+		return ctlFail(inv, ctlExitFailure, "%v", err)
+	}
+	if !found {
+		return ctlFail(inv, ctlExitNotFound, "no session %q", positional[0])
+	}
+	v := newCtlSessionView(session)
+	if asJSON {
+		if err := writeCtlJSON(inv.stdout, v); err != nil {
+			return ctlFail(inv, ctlExitFailure, "%v", err)
+		}
+		return 0
+	}
+	conversation := "-"
+	if v.ConversationID != nil {
+		conversation = *v.ConversationID
+	}
+	for _, f := range [][2]string{
+		{"id", v.ID}, {"name", v.Name}, {"name_source", v.NameSource}, {"agent", v.Agent},
+		{"status", v.Status}, {"status_source", v.StatusSource}, {"cwd", v.CWD},
+		{"permission", v.Permission}, {"conversation_id", conversation}, {"created_at", v.CreatedAt},
+	} {
+		sayf(inv.stdout, "%-16s %s\n", f[0]+":", f[1])
+	}
+	return 0
+}
