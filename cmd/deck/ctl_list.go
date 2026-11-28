@@ -171,6 +171,12 @@ func runCtlList(inv ctlInvocation) int {
 	for _, s := range sessions {
 		views = append(views, newCtlSessionView(s))
 	}
+	return printCtlList(inv, views, asJSON)
+}
+
+// printCtlList writes list's output: one JSON array, or a table of name,
+// agent, status, status source and cwd.
+func printCtlList(inv ctlInvocation, views []ctlSessionView, asJSON bool) int {
 	if asJSON {
 		if err := writeCtlJSON(inv.stdout, views); err != nil {
 			return ctlFail(inv, ctlExitFailure, "%v", err)
@@ -207,7 +213,12 @@ func runCtlShow(inv ctlInvocation) int {
 	if !found {
 		return ctlFail(inv, ctlExitNotFound, "no session %q", positional[0])
 	}
-	v := newCtlSessionView(session)
+	return printCtlShow(inv, newCtlSessionView(session), asJSON)
+}
+
+// printCtlShow writes show's output: one JSON object, or one `key: value`
+// line per field.
+func printCtlShow(inv ctlInvocation, v ctlSessionView, asJSON bool) int {
 	if asJSON {
 		if err := writeCtlJSON(inv.stdout, v); err != nil {
 			return ctlFail(inv, ctlExitFailure, "%v", err)
