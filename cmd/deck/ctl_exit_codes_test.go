@@ -128,3 +128,49 @@ func TestCtlExitCode4RefusedBySessionState(t *testing.T) {
 		}
 	}
 }
+
+// Exit 4 again, for the lifecycle verbs: `resume` of a session that is not
+// stopped and `stop` of one that already is. Each is refused with nothing on
+// stdout, the cause as one line on stderr, and the session left as it was.
+func TestCtlExitCode4RefusedByLifecycleVerbs(t *testing.T) {
+	for _, tc := range []struct{ verb, status, word string }{
+		{"resume", "running", "running"}, {"resume", "idle", "idle"}, {"stop", "stopped", "already stopped"},
+	} {
+		env, _ := seedCtlWaitSession(t, "held", "claude", tc.status)
+		code, stdout, stderr := runWithEnv(t, env, "-ctl", tc.verb, "held")
+		if code != 4 || stdout != "" || !strings.HasPrefix(stderr, "deck -ctl "+tc.verb+": ") || !strings.Contains(stderr, tc.word) {
+			t.Errorf("%s of a %s session: exit=%d stdout=%q stderr=%q, want 4, nothing on stdout and `deck -ctl %s: ... %s ...`", tc.verb, tc.status, code, stdout, stderr, tc.verb, tc.word)
+		}
+		code, stdout, _ = runWithEnv(t, env, "-ctl", "show", "held", "--json")
+		if code != 0 || !strings.Contains(stdout, `"status":"`+tc.status+`"`) {
+			t.Errorf("%s of a %s session changed it: %q", tc.verb, tc.status, stdout)
+		}
+	}
+}
+
+// Exit 2 again, for the lifecycle verbs: a missing argument, and `delete` of a
+// session without --yes when stdin is not a terminal, which deletes nothing.
+func TestCtlExitCode2LifecycleUsage(t *testing.T) {
+	env := seedCtlSessions(t, []string{"one"}, nil)
+	for _, args := range [][]string{{"resume"}, {"stop"}, {"rename", "one"}, {"rename", "one", "  "}, {"delete"}, {"delete", "one"}, {"stop", "one", "--bogus"}} {
+		code, stdout, stderr := runWithEnv(t, env, append([]string{"-ctl"}, args...)...)
+		if code != 2 || stdout != "" || !strings.HasPrefix(stderr, "deck -ctl "+args[0]+": ") {
+			t.Errorf("deck -ctl %q: exit=%d stdout=%q stderr=%q, want 2 and `deck -ctl %s: <cause>`", args, code, stdout, stderr, args[0])
+		}
+	}
+	code, stdout, _ := runWithEnv(t, env, "-ctl", "list", "--json")
+	if code != 0 || !strings.Contains(stdout, `"name":"one"`) {
+		t.Errorf("a refused delete or rename changed the session: %q", stdout)
+	}
+}
+
+// Exit 3 again, for the lifecycle verbs: a session that matches nothing.
+func TestCtlExitCode3LifecycleUnknownSession(t *testing.T) {
+	env := seedCtlSessions(t, []string{"one"}, []string{"gone"})
+	for _, args := range [][]string{{"resume", "nosuch"}, {"stop", "#nosuch"}, {"rename", "gone", "x"}, {"delete", "nosuch", "--yes"}} {
+		code, stdout, stderr := runWithEnv(t, env, append([]string{"-ctl"}, args...)...)
+		if code != 3 || stdout != "" || !strings.HasPrefix(stderr, "deck -ctl "+args[0]+": ") {
+			t.Errorf("deck -ctl %q: exit=%d stdout=%q stderr=%q, want 3 and `deck -ctl %s: <cause>`", args, code, stdout, stderr, args[0])
+		}
+	}
+}

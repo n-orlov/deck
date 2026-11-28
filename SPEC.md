@@ -355,7 +355,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 7 | the session stopped or errored while being waited on |
 
   `list`, `show` and `read` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
-  6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; code 4 belongs to the verbs that change a session.
+  6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume` and `stop` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); code 4 belongs to the verbs that change a session.
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
   state database first, and a status that already ends the wait ends it with no tmux call at all.
@@ -486,6 +486,29 @@ so that work and home, or two organisations, never share a session list. (It is 
   is. A message read from stdin loses one trailing newline. Exactly one Enter follows, as its own
   `send-keys` call, and it is the only submit. A multi-line message (one holding a CR or LF) for an agent that reads no bracketed paste is exit 4
   with `bracketed paste` in the cause, checked before anything is waited for or typed.
+- **`-ctl resume`, `stop`, `rename` and `delete` are the TUI's `r`, `x`, rename dialog and `dd`, without the TUI.**
+  Each opens the profile's store and calls the service function the key calls (`Service.Resume`,
+  `Service.Kill`, `Service.RenameAndPush`, `Service.Delete`), so a row, an event and an audit line
+  are what the key would have written. `<session>` is addressed as above; a session that matches
+  nothing is exit 3. Output is one line `<name>: resumed`, `<name>: stopped`, `<old>: renamed to <new>`
+  or `<name>: deleted`; with `--json` exactly one object with the keys `session` (the name after the
+  action), `id`, `status` (the row's status after it) and `action` (`resumed`, `stopped`, `renamed`,
+  `deleted`), plus `previous` and `pushed` (a boolean) for `rename`, and `note` when there is something
+  to say (a refused or failed name push, a failed `post_destroy` hook). **`resume <session>`** acts on a
+  `stopped` row only, through the launch lease and the adapter's resume argv, and returns once the pane is
+  up without waiting for the agent (`wait` does that); any other status, an archived row, or a row another
+  client is starting is exit 4 and nothing changes. **`stop <session>`** kills the pane and leaves the row
+  `stopped` and resumable, its conversation and cwd untouched; a row that is already `stopped` is exit 4.
+  **`rename <session> <new-name>`** changes deck's name (the tmux identity never) and, for a running agent
+  whose adapter takes a pushed name, sends it by the same push the rename dialog uses; the rename stands
+  whatever the push does, and a name that begins with `-` follows `--`. A blank name is exit 2; a name
+  another session holds, or any other failure, is exit 1. **`delete <session> [--yes]`** kills the pane if
+  there is one and tombstones the row (§9.2): it leaves every list and every `<session>` lookup at once, and
+  the next open of the profile reaps it once the delete grace window has passed, with its events and
+  per-session files; the cwd and the agent's transcript are never touched. Without `--yes`, a stdin that is a
+  terminal is asked `delete "<name>". [y/N]` on stderr and only an answer that is exactly `y` deletes (any
+  other answer is exit 1 and nothing is deleted); a stdin that is not a terminal is exit 2 and nothing is
+  deleted.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no
