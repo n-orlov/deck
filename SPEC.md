@@ -406,10 +406,10 @@ so that work and home, or two organisations, never share a session list. (It is 
   default none) bounds that wait as `wait`'s does: if no turn outcome has come when the duration has passed, the exit is 5 with `timed out waiting for session` on stderr and the outcome is `timeout`. A zero, negative or unparseable duration, a `--timeout` given twice, or one without `--wait` is exit 2 and nothing is created. The
   name (or the `--json` document) is printed on every exit that ends the wait, and for 5, 6 and 7 the
   cause is also one line on stderr. **`--print`** (only with `--wait`; without it exit 2 and nothing
-  is created) also prints the session's reply, read as `-ctl read` reads it, on the lines after the
-  name; with `--json` the document carries it as `reply`. Only a turn that ended `idle` has a reply
-  to print: a wait that ended 6 or 7 prints none, and a reply that cannot be read (the session's
-  agent has no transcript reader, no transcript, or no assistant message in it) is exit 1 with the
+  is created) also prints the session's reply, read as a plain `-ctl read` reads it (the adapter's transcript for an
+  agent, the pane's text for a `shell` session), on the lines after the name; with `--json` the document carries it as `reply`. Only a turn that ended `idle` has a reply
+  to print: a wait that ended 6 or 7 prints none, and a reply that cannot be read (an agent session with no transcript reader, no transcript, or no assistant message in it, or a
+  shell with no live pane) is exit 1 with the
   reason on stderr after the name. **`--attach`** attaches this terminal to the session's tmux pane
   (the attach the TUI's `a` key makes, directly: `tmux -L <socket> attach -t deck_<slug>`) after the
   message is delivered, and after `--wait`'s wait when both are given, so a wait that ended 6 or 7

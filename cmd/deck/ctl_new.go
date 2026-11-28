@@ -46,7 +46,7 @@ session is idle, 6 when it is waiting for an answer, 7 when it stopped or
 errored. --timeout <duration> (with --wait only; Go duration syntax, positive,
 default none) ends that wait with exit 5 if no turn outcome has come by then;
 the name (or document, outcome timeout) is printed first. --print (with --wait only) then prints the session's reply after its
-name, as read does (--json adds it as the key reply). --attach then attaches this terminal to the session (it needs a
+name, as read does (a shell's reply is its pane) (--json adds it as the key reply). --attach then attaches this terminal to the session (it needs a
 terminal on stdin and stdout, and refuses --json). --json prints one JSON
 object, the session's fields as show prints them (plus outcome with --wait),
 instead of the name.
@@ -247,7 +247,8 @@ func runCtlNew(inv ctlInvocation) int {
 type ctlTurn struct {
 	row     store.Session
 	outcome string
-	// reply is the session's last assistant message, read for --print once the
+	// reply is what a plain read of the session prints (its last assistant
+	// message, or a shell's pane), read for --print once the
 	// turn ended idle; replied says it was read, and readErr why it was not.
 	reply   string
 	replied bool
@@ -260,7 +261,7 @@ type ctlTurn struct {
 func readCtlReply(settings config.Settings, args ctlNewArgs, row store.Session, outcome string) ctlTurn {
 	turn := ctlTurn{row: row, outcome: outcome}
 	if args.print && outcome == "idle" {
-		turn.reply, turn.readErr = readCtlTranscript(settings, row)
+		turn.reply, turn.readErr = readCtlDefault(settings, row)
 		turn.replied = turn.readErr == nil
 	}
 	return turn

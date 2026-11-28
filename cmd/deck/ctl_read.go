@@ -63,7 +63,7 @@ func runCtlRead(inv ctlInvocation) int {
 // readCtlSession prints the session's pane (always, for a shell session) or its
 // last transcript message.
 func readCtlSession(inv ctlInvocation, settings config.Settings, session store.Session, pane bool, lines int, asJSON bool) int {
-	pane = pane || session.Agent == "shell"
+	pane = pane || ctlReadsPane(session)
 	if lines > 0 && !pane {
 		return ctlFail(inv, ctlExitUsage, "--lines needs --pane")
 	}
@@ -76,6 +76,21 @@ func readCtlSession(inv ctlInvocation, settings config.Settings, session store.S
 		return ctlFail(inv, ctlExitFailure, "session %q: %s", session.Name, ctlReadReason(err))
 	}
 	return printCtlRead(inv, session, source, text, asJSON)
+}
+
+// ctlReadsPane says a plain read of the session is its pane: a shell has no
+// transcript.
+func ctlReadsPane(session store.Session) bool {
+	return session.Agent == "shell"
+}
+
+// readCtlDefault reads what a plain `read` of the session prints: its pane for
+// a shell, its last transcript message for any other agent.
+func readCtlDefault(settings config.Settings, session store.Session) (string, error) {
+	if ctlReadsPane(session) {
+		return readCtlPane(settings, session, 0)
+	}
+	return readCtlTranscript(settings, session)
 }
 
 // parseCtlReadPane takes --pane and --lines <n> (or --lines=<n>) out of the

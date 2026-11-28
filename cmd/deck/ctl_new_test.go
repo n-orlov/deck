@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -12,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/config"
+	"github.com/n-orlov/deck/internal/service"
 	"github.com/n-orlov/deck/internal/store"
 )
 
@@ -423,4 +426,61 @@ func TestCtlNewWaitTimeoutDoesNotPreemptAnOutcome(t *testing.T) {
 		code, stdout, stderr := ctlNewTypedShell(t, "/bin/true", "", "--wait", "--timeout=30s", "echo never-typed")
 		assertCtlNewEndedBeforeReady(t, "stopped", true, false, code, stdout, stderr)
 	})
+}
+
+// R434, R438: --wait --print prints a shell's reply as a plain read does: from
+// the pane, never a transcript error. A shell session that is ready has its
+// message typed, the wait ends idle, and the name is followed by the pane's
+// text (one JSON document with the pane's text as reply under --json).
+func TestCtlNewWaitPrintOfATypedShellPrintsItsPane(t *testing.T) {
+	t.Run("text", func(t *testing.T) {
+		code, stdout, stderr := ctlNewTypedShell(t, "/bin/sh", "", "--wait", "--print", "echo shell-print-marker")
+		if code != 0 || stderr != "" {
+			t.Fatalf("exit=%d stdout=%q stderr=%q, want 0 and no stderr (no transcript error for a shell)", code, stdout, stderr)
+		}
+		if !strings.HasPrefix(stdout, "typed-shell\n") || strings.Contains(stdout, "transcript") {
+			t.Fatalf("stdout=%q, want the name then the pane's text", stdout)
+		}
+	})
+	t.Run("json", func(t *testing.T) {
+		code, stdout, stderr := ctlNewTypedShell(t, "/bin/sh", "", "--wait", "--print", "--json", "echo shell-print-marker")
+		if code != 0 || stderr != "" {
+			t.Fatalf("exit=%d stdout=%q stderr=%q, want 0 and no stderr", code, stdout, stderr)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+			t.Fatalf("stdout %q is not one JSON document: %v", stdout, err)
+		}
+		if _, has := doc["reply"].(string); !has || doc["outcome"] != "idle" || doc["name"] != "typed-shell" {
+			t.Errorf("document %v: want name typed-shell, outcome idle and a string reply", doc)
+		}
+	})
+}
+
+// R434, R438: --print takes the reply from the same source a plain read does,
+// for every agent kind: a shell's pane, any other agent's adapter transcript.
+// With nothing to read, the reason is the source's own.
+func TestCtlNewReplySourceMatchesPlainRead(t *testing.T) {
+	settings := config.Settings{Socket: "ctlnew-no-such-server", Env: map[string]string{}}
+	for _, kind := range []string{"shell", "claude", "codex", "copilot", "pi"} {
+		t.Run(kind, func(t *testing.T) {
+			row := store.Session{Name: "n", Agent: kind, Slug: "n"}
+			args := ctlNewArgs{wait: true, print: true}
+			turn := readCtlReply(settings, args, row, "idle")
+			wantPane := kind == "shell"
+			if got := ctlReadsPane(row); got != wantPane {
+				t.Fatalf("ctlReadsPane(%s) = %v, want %v", kind, got, wantPane)
+			}
+			if turn.replied || turn.readErr == nil {
+				t.Fatalf("turn %+v: want a read error for a session with nothing to read", turn)
+			}
+			isPane := errors.Is(turn.readErr, service.ErrNoLivePane)
+			if isPane != wantPane {
+				t.Errorf("%s: error %q: pane source = %v, want %v", kind, turn.readErr, isPane, wantPane)
+			}
+			if wantPane && errors.Is(turn.readErr, agent.ErrNoTranscript) {
+				t.Errorf("shell: error %q names a transcript", turn.readErr)
+			}
+		})
+	}
 }
