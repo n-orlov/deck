@@ -1,0 +1,85 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/n-orlov/deck/internal/store"
+)
+
+// R437: the command line `send` reads, in every spelling of its message
+// sources and options.
+func TestParseCtlSendArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want ctlSendArgs
+		err  string
+	}{
+		{name: "argument", args: []string{"calm", "hi"}, want: ctlSendArgs{ref: "calm", message: "hi", sources: 1}},
+		{name: "-m", args: []string{"calm", "-m", "hi"}, want: ctlSendArgs{ref: "calm", message: "hi", sources: 1}},
+		{name: "-m=", args: []string{"-m=hi", "calm"}, want: ctlSendArgs{ref: "calm", message: "hi", sources: 1}},
+		{name: "stdin", args: []string{"calm", "-"}, want: ctlSendArgs{ref: "calm", stdin: true, sources: 1}},
+		{name: "no source", args: []string{"calm"}, want: ctlSendArgs{ref: "calm"}},
+		{name: "dash message after --", args: []string{"calm", "--", "-x"}, want: ctlSendArgs{ref: "calm", message: "-x", sources: 1}},
+		{name: "options", args: []string{"calm", "--wait", "--resume", "--json", "--timeout=2s", "hi"},
+			want: ctlSendArgs{ref: "calm", message: "hi", sources: 1, wait: true, resume: true, asJSON: true, timeout: 2 * time.Second}},
+		{name: "two sources", args: []string{"calm", "-m", "a", "b"}, err: "one source"},
+		{name: "argument and stdin", args: []string{"calm", "hi", "-"}, err: "one source"},
+		{name: "no session", args: nil, err: "send takes a session"},
+		{name: "three arguments", args: []string{"a", "b", "c"}, err: "send takes a session"},
+		{name: "unknown option", args: []string{"calm", "--bogus"}, err: "unknown option"},
+		{name: "-m without value", args: []string{"calm", "-m"}, err: "needs a value"},
+		{name: "bad timeout", args: []string{"calm", "--timeout", "soon"}, err: "positive duration"},
+	} {
+		got, err := parseCtlSendArgs(tc.args)
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%s: err = %v, want one containing %q", tc.name, err, tc.err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %+v, %v, want %+v", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+// R437: the state rules, row by row.
+func TestPlanCtlSend(t *testing.T) {
+	for _, tc := range []struct {
+		agent, status string
+		wait, resume  bool
+		want          ctlSendPlan
+		refused       string
+	}{
+		{agent: "claude", status: "idle", want: ctlSendPlan{}},
+		{agent: "claude", status: "error", want: ctlSendPlan{}},
+		{agent: "shell", status: "running", want: ctlSendPlan{}},
+		{agent: "claude", status: "running", refused: "running"},
+		{agent: "claude", status: "starting", refused: "starting"},
+		{agent: "shell", status: "starting", refused: "starting"},
+		{agent: "claude", status: "running", wait: true, want: ctlSendPlan{wait: true}},
+		{agent: "claude", status: "starting", wait: true, want: ctlSendPlan{wait: true}},
+		{agent: "claude", status: "running", resume: true, refused: "running"},
+		{agent: "claude", status: "waiting", refused: "waiting"},
+		{agent: "claude", status: "waiting", wait: true, resume: true, refused: "waiting"},
+		{agent: "claude", status: "stopped", refused: "stopped"},
+		{agent: "claude", status: "stopped", wait: true, refused: "stopped"},
+		{agent: "claude", status: "stopped", resume: true, want: ctlSendPlan{resume: true, wait: true}},
+		{agent: "claude", status: "idle", wait: true, resume: true, want: ctlSendPlan{}},
+		{agent: "claude", status: "mystery", refused: "mystery"},
+	} {
+		got := planCtlSend(store.Session{Name: "x", Agent: tc.agent, Status: tc.status}, ctlSendArgs{wait: tc.wait, resume: tc.resume})
+		if tc.refused != "" {
+			if !strings.Contains(got.refusal, tc.refused) || got.wait || got.resume {
+				t.Errorf("%s %s wait=%v resume=%v: plan %+v, want a refusal naming %q", tc.agent, tc.status, tc.wait, tc.resume, got, tc.refused)
+			}
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%s %s wait=%v resume=%v: plan %+v, want %+v", tc.agent, tc.status, tc.wait, tc.resume, got, tc.want)
+		}
+	}
+}

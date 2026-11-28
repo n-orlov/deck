@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"strings"
 )
 
 // fireInitialPrompt plays the first prompt a launch carried on its argv (the
@@ -27,6 +28,28 @@ func fireInitialPrompt(options options, stdout, stderr io.Writer, sessionNames *
 	payload := map[string]any{"prompt": options.message}
 	if id := options.conversationID(); id != "" {
 		payload["session_id"] = id
+	}
+	sessionNames.annotate("UserPromptSubmit", payload)
+	return fireHook(stdout, stderr, commands, "UserPromptSubmit", payload)
+}
+
+// submitTypedPrompt plays a prompt typed into the pane the way the real agent
+// takes one on submit: the transcript records it and UserPromptSubmit fires
+// with the prompt text and the conversation id, when the launch's --settings
+// injected that hook. A blank line is not a prompt.
+func submitTypedPrompt(stdout, stderr io.Writer, commands map[string]string, sessionNames *names, prompt string) error {
+	if strings.TrimSpace(prompt) == "" {
+		return nil
+	}
+	if err := sessionNames.recordPrompt(prompt); err != nil {
+		return err
+	}
+	if commands["UserPromptSubmit"] == "" {
+		return nil
+	}
+	payload := map[string]any{"prompt": prompt}
+	if sessionNames != nil {
+		payload["session_id"] = sessionNames.sessionID
 	}
 	sessionNames.annotate("UserPromptSubmit", payload)
 	return fireHook(stdout, stderr, commands, "UserPromptSubmit", payload)

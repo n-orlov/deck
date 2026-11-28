@@ -501,6 +501,12 @@ func runCommandsNamed(input io.Reader, stdout, stderr io.Writer, rawSettings, fi
 			}
 			continue
 		}
+		if prompt, ok := typedPrompt(scanner.Text()); ok {
+			if err := submitTypedPrompt(stdout, stderr, commands, sessionNames, prompt); err != nil {
+				return err
+			}
+			continue
+		}
 		var request fixtureCommand
 		if err := json.Unmarshal(scanner.Bytes(), &request); err != nil {
 			return fmt.Errorf("decode command: %w", err)

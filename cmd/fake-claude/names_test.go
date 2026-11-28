@@ -11,9 +11,9 @@ import (
 )
 
 // transcriptRecords reads every JSON line of the conversation's transcript.
-func transcriptRecords(t *testing.T, home, cwd, id string) []map[string]any {
+func transcriptRecords(t *testing.T, home, cwd string) []map[string]any {
 	t.Helper()
-	path := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(cwd, "/", "-"), id+".jsonl")
+	path := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(cwd, "/", "-"), firstUUID+".jsonl")
 	file, err := os.Open(path)
 	if err != nil {
 		t.Fatalf("open transcript: %v", err)
@@ -51,7 +51,7 @@ func TestClaudeNameLaunchPersistsCustomTitleAndAgentName(t *testing.T) {
 	if code, err := run([]string{"--session-id", firstUUID, "--name", "Billing audit", "first prompt"}, &out, testGetenv(home), getwd); err != nil || code != 0 {
 		t.Fatalf("run = (%d, %v)", code, err)
 	}
-	records := transcriptRecords(t, home, cwdOf(t), firstUUID)
+	records := transcriptRecords(t, home, cwdOf(t))
 	want := []map[string]any{
 		{"type": "custom-title", "customTitle": "Billing audit", "sessionId": firstUUID},
 		{"type": "agent-name", "agentName": "Billing audit", "sessionId": firstUUID},
@@ -181,7 +181,7 @@ func TestClaudeNameCommandsRenameAndAutoTitle(t *testing.T) {
 		t.Fatalf("runWithIO = (%d, %v)", code, err)
 	}
 	var got []string
-	for _, rec := range transcriptRecords(t, home, cwdOf(t), firstUUID) {
+	for _, rec := range transcriptRecords(t, home, cwdOf(t)) {
 		switch rec["type"] {
 		case "ai-title":
 			got = append(got, "ai:"+rec["aiTitle"].(string))
@@ -260,7 +260,7 @@ func TestClaudeNameSurvivesResume(t *testing.T) {
 	if err := n.generate("Generated after resume"); err != nil {
 		t.Fatal(err)
 	}
-	for _, rec := range transcriptRecords(t, home, got, firstUUID) {
+	for _, rec := range transcriptRecords(t, home, got) {
 		if rec["type"] == "ai-title" {
 			t.Fatalf("an explicit name survived resume yet an ai-title was written: %v", rec)
 		}
@@ -277,5 +277,60 @@ func TestClaudeNameCommandWithoutConversationIsRefused(t *testing.T) {
 	}
 	if name, ok := typedRename("/rename   "); ok {
 		t.Fatalf("blank typed rename accepted as %q", name)
+	}
+}
+
+// TestClaudeTypedLineIsRecordedAsAPrompt pins that a line typed into the pane
+// that is not a JSON pane command is a prompt: the transcript records it, in
+// the order typed, beside the one the launch carried.
+func TestClaudeTypedLineIsRecordedAsAPrompt(t *testing.T) {
+	home := t.TempDir()
+	env := func(key string) string {
+		if key == commandsEnvironment {
+			return "1"
+		}
+		return testGetenv(home)(key)
+	}
+	input := "typed one\n\n{\"command\":\"exit\"}\ntyped two\n"
+	args := []string{"--session-id", firstUUID}
+	if code, err := runWithIO(args, strings.NewReader(input), &bytes.Buffer{}, &bytes.Buffer{}, env, testGetwd(t)); err != nil || code != 0 {
+		t.Fatalf("runWithIO = (%d, %v)", code, err)
+	}
+	var got []string
+	for _, rec := range transcriptRecords(t, home, cwdOf(t)) {
+		got = append(got, rec["message"].(string))
+	}
+	if want := "typed one"; strings.Join(got, "|") != want {
+		t.Fatalf("recorded prompts = %q, want %q (a blank line is not a prompt; nothing after exit is read)", got, want)
+	}
+}
+
+// TestClaudeTypedPromptFiresUserPromptSubmit pins that a typed prompt, like a
+// real agent's submit, fires the injected UserPromptSubmit hook with the prompt
+// text and the conversation id.
+func TestClaudeTypedPromptFiresUserPromptSubmit(t *testing.T) {
+	home := t.TempDir()
+	env := func(key string) string {
+		if key == commandsEnvironment {
+			return "1"
+		}
+		return testGetenv(home)(key)
+	}
+	record := filepath.Join(t.TempDir(), "hook.json")
+	settings := `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"cat > ` + record + `"}]}]}}`
+	args := []string{"--session-id", firstUUID, "--settings", settings}
+	if code, err := runWithIO(args, strings.NewReader("typed one\n"), &bytes.Buffer{}, &bytes.Buffer{}, env, testGetwd(t)); err != nil || code != 0 {
+		t.Fatalf("runWithIO = (%d, %v)", code, err)
+	}
+	data, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["prompt"] != "typed one" || payload["session_id"] != firstUUID || payload["hook_event_name"] != "UserPromptSubmit" {
+		t.Fatalf("hook payload = %v, want the typed prompt, the conversation id and UserPromptSubmit", payload)
 	}
 }

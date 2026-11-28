@@ -109,3 +109,22 @@ func TestCtlExitCode1NewMissingAgentExecutable(t *testing.T) {
 		t.Errorf("list after the failed create: exit=%d stdout=%q stderr=%q, want an empty list", code, stdout, stderr)
 	}
 }
+
+// Exit 4: the session's state refuses the request, reached through `send`: a
+// running, starting, waiting or stopped session is refused with nothing on
+// stdout, the cause as one line on stderr, and the session left as it was.
+func TestCtlExitCode4RefusedBySessionState(t *testing.T) {
+	for _, tc := range []struct{ status, word string }{
+		{"running", "running"}, {"starting", "starting"}, {"waiting", "waiting"}, {"stopped", "stopped"},
+	} {
+		env, _ := seedCtlWaitSession(t, "held", "claude", tc.status)
+		code, stdout, stderr := runWithEnv(t, env, "-ctl", "send", "held", "hello")
+		if code != 4 || stdout != "" || !strings.HasPrefix(stderr, "deck -ctl send: ") || !strings.Contains(stderr, tc.word) {
+			t.Errorf("status %s: exit=%d stdout=%q stderr=%q, want 4, nothing on stdout and `deck -ctl send: ... %s ...`", tc.status, code, stdout, stderr, tc.word)
+		}
+		code, stdout, _ = runWithEnv(t, env, "-ctl", "show", "held", "--json")
+		if code != 0 || !strings.Contains(stdout, `"status": "`+tc.status+`"`) && !strings.Contains(stdout, `"status":"`+tc.status+`"`) {
+			t.Errorf("status %s: the refused send changed the session: %q", tc.status, stdout)
+		}
+	}
+}

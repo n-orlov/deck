@@ -355,7 +355,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 7 | the session stopped or errored while being waited on |
 
   `list` and `show` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
-  6 and 7; code 4 belongs to the verbs that change a session.
+  6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; code 4 belongs to the verbs that change a session.
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
   state database first, and a status that already ends the wait ends it with no tmux call at all.
@@ -428,6 +428,20 @@ so that work and home, or two organisations, never share a session list. (It is 
   (`UserPromptSubmit`, `userPromptSubmitted`) is stored in the event's `payload` as
   `[prompt withheld: N bytes]`, so neither `state.db` nor the audit log holds the text; and a resume
   builds its argv from the row, which holds no message, so the message is not delivered again.
+- **`-ctl send` types a message into an existing session, by the session's state.**
+  `deck [<profile>] -ctl send <session> [--wait] [--resume] [--timeout <duration>] [--json]
+  [-m <message> | -] [--] [<message>]` types the message and one submit keystroke into the
+  session's pane without attaching, and prints `<name>: sent` (or, with `--json`, one object with
+  the keys `session`, `id`, `status` and `bytes`). The state rules are §11.1's: a session that is
+  `idle` or `error` takes the message; `running` and `starting` refuse it (exit 4) unless
+  `--wait` blocks until `idle` (with `--timeout`, exit 5 on expiry); `waiting` always refuses
+  (exit 4, or exit 6 when it arose during `--wait`); `stopped` refuses (exit 4) unless `--resume`
+  resumes it through the normal resume path first. A session that stopped or errored while being
+  waited on is exit 7. The message is exactly one of the `<message>` argument, `-m`, or stdin
+  (`-`, or a stdin that is not a terminal when none was given); more than one source, an empty
+  message and one over 64 KiB are exit 2 and nothing is typed; a message that starts with `-`
+  follows `--`. A session that matches nothing is exit 3. `send` types into the pane only after the
+  state allows it, and an error is one line on stderr with nothing on stdout.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no
@@ -3420,7 +3434,7 @@ always did), and the permission badge for non-`safe` **last**. The
 
 Keymap: `↵` attach · `space` next needing attention (a `waiting` row or an unseen `error` row, §7) · `Alt+U` / `Alt+Shift+U` next / previous unseen session (R326, below; also while attached, R327) · `Y` mark seen (acknowledge; only where something is unseen) · `n` new · `r`
 resume/start · `R` restart preserving conversation · `x` kill (undo toast) · `dd` delete ·
-`s` send message (§11.1) · `i` session detail (§11.4 — **rename, the launch-inputs editor, the
+`i` session detail (§11.4 — **rename, the launch-inputs editor, the
 group move, the permission profile `P` and the conversation lock `c` are actions inside it**,
 not top-level keys) · `e` env editor · `p` pin/unpin in the sidebar (§11) · `E` event log · `f` find (§12) · `F` force-attach the interactive preview (§11.9) · `/`
 filter list · `m` mark · `A` archive
@@ -3513,25 +3527,41 @@ BMP box-drawing/geometric characters, and an ASCII fallback exists for every one
 
 ### 11.1 Sending text without attaching
 
-**Superseded by §11.9.** This protocol was narrow because typing into a full-screen editor
-blind is dangerous — it is refused in `waiting` precisely because "a menu is on screen and
-the keystrokes would blind-pick an option". Interactive preview removes that premise: the
-user can see the menu and the caret. `s` is therefore not built; §11.9 is the answer to the
-same need. The protocol is kept below as the record of what was specified, and of the
-reasoning that still binds any future blind-send path.
+The TUI has no send key: its way to type into a session is the interactive preview (§11.9), where
+the user sees the menu and the caret. Typing into another program's full-screen editor without
+seeing it is dangerous, so the blind path is `deck [<profile>] -ctl send` (§3.4), a script's verb,
+and it is narrow on purpose. Its state rules, from the row's status (§7):
 
-`s` types into another program's full-screen editor, so the protocol is narrow on purpose:
+| Status | `send <session> <message>` | with `--wait` | with `--resume` |
+|---|---|---|---|
+| `idle` | typed | typed | typed |
+| `error` | typed (a new prompt leaves `error`, §7) | typed | typed |
+| `running` | refused, exit 4 | waits for `idle`, then typed | refused, exit 4 |
+| `starting` | refused, exit 4 | waits for `idle`, then typed | refused, exit 4 |
+| `waiting` | **always refused**, exit 4 | refused, exit 4; exit 6 when `waiting` arose during the wait | refused, exit 4 |
+| `stopped` | refused, exit 4 | refused, exit 4 | resumed, waits for `idle`, then typed |
 
-- **Only from `idle`.** Refused in `waiting` (a menu is on screen and the keystrokes would
-  blind-pick an option), in `running` (the input line may not exist), and in `starting`.
-  The refusal names the reason and offers attach instead. There is no `--force`: if you want
-  to answer a prompt, attach — that is one keypress.
-- Delivery is literal (`send-keys -l`), wrapped in bracketed paste where the adapter
-  declares support, followed by a single explicit submit keystroke. Single-line only;
-  multi-line text is refused with a pointer to attach.
-- Each adapter declares whether it supports send-without-attach at all. One that doesn't
-  simply omits the action, rather than having deck guess at its input model.
-- Every send is recorded as an event, so an unexpected agent reaction is traceable to it.
+- **`waiting` is never answered.** A menu is on screen and the keystrokes would blind-pick an
+  option. The refusal says to attach instead, and there is no `--force`: to answer a prompt, attach
+  (`a`) or use the interactive preview (§11.9).
+- **`--wait` waits as `wait` does** (§3.4): from the stored status, running the scoped liveness
+  reconcile and pane probe, with no TUI needed, and nothing is typed until the session is `idle`.
+  `--timeout <duration>` ends the wait with exit 5; a session that is `waiting` when the wait ends
+  it is exit 6, one that is `stopped` or `error` is exit 7, and in all three nothing is typed and
+  stdout is empty.
+- **`--resume` goes through the normal resume path** (§8, §9.3: the launch lease included, the same
+  service call the TUI's `r` key makes), waits for `idle`, and only then types. It is ignored for a
+  session that is not `stopped`. A row another client is already starting, or whose pane is
+  already up, is waited for like a resumed one. A row that cannot be resumed (an archived one) is
+  refused, exit 4.
+- **A shell session** has no turns and never holds `idle` (§7): its pane being alive and the row
+  promoted to `running` is what `idle` means here, so `send` types into such a shell at once and
+  `starting` is the state it waits out.
+- **Delivery is literal** (`send-keys -l`) followed by a single explicit submit keystroke, one
+  line only: a multi-line message is refused, exit 4, with the reason on stderr. A message that is
+  empty is exit 2, one over 64 KiB is exit 2, and a state that refuses a send changes nothing.
+- On success stdout holds `<name>: sent`, or with `--json` one object with the keys `session`,
+  `id`, `status` (the row's status when the message was typed) and `bytes` (the message length).
 
 ### 11.2 Layout modes
 
@@ -3910,7 +3940,7 @@ unbuilt behaviour is simply absent rather than a stub that opens onto nothing
 (`P`), the **conversation lock** (`c`, §9.1) and the sidebar pin toggle (`p`) are reached — a
 top-level `P` is unbound · confirm (kill, delete, purge, archive) · delete options (tombstone
 vs purge) ·
-send message (§11.1) · env editor · **launch-inputs editor** (§6.2 — `pre_launch`,
+env editor · **launch-inputs editor** (§6.2 — `pre_launch`,
 `post_destroy`, `launch_args`, `login_shell`; every field labelled *restart-to-apply*. The two
 hook lines are shown verbatim rather than masked — they are commands, not values, and §6.4's
 whole recommendation is that the command *sources* a secret rather than containing one. The

@@ -113,18 +113,25 @@ func ctlRunNewWaitingForTurn(ctx context.Context, kind, name, args, event string
 		return errors.Join(fmt.Errorf("deck exited while session %q was running its first turn: %+v", name, h.ctlLast), err)
 	case <-time.After(500 * time.Millisecond):
 	}
-	slug, err := sessionSlugByName(h, name)
-	if err != nil {
-		return fail(err)
-	}
-	request, _ := json.Marshal(map[string]any{"command": "hook", "event": event, "payload": map[string]any{}})
-	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", "deck_"+slug, "-l", string(request)); err != nil {
-		return fail(err)
-	}
-	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", "deck_"+slug, "Enter"); err != nil {
+	if err := ctlFireHookInPane(ctx, h, name, event); err != nil {
 		return fail(err)
 	}
 	return <-done
+}
+
+// ctlFireHookInPane tells the fake agent in session name's pane to fire the
+// hook event, as a pane command typed into it.
+func ctlFireHookInPane(ctx context.Context, h *ScenarioHarness, name, event string) error {
+	slug, err := sessionSlugByName(h, name)
+	if err != nil {
+		return err
+	}
+	request, _ := json.Marshal(map[string]any{"command": "hook", "event": event, "payload": map[string]any{}})
+	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", "deck_"+slug, "-l", string(request)); err != nil {
+		return err
+	}
+	_, err = tmuxOutput(ctx, h, "send-keys", "-t", "deck_"+slug, "Enter")
+	return err
 }
 
 // ctlWaitForStatus polls the state database until session name has status;

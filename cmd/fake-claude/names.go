@@ -223,3 +223,25 @@ func (n *names) requireConversation(request fixtureCommand, apply func(string) e
 	}
 	return apply(request.Name)
 }
+
+// typedPrompt recognises a line typed into the pane as a prompt: anything that
+// is not a JSON pane command (a blank one records nothing).
+func typedPrompt(line string) (string, bool) {
+	if strings.HasPrefix(strings.TrimSpace(line), "{") {
+		return "", false
+	}
+	return line, true
+}
+
+// recordPrompt appends a typed prompt to the conversation's transcript, after
+// the launch name a conversation without a transcript was still holding. A
+// fake with no conversation, or a blank line, records nothing.
+func (n *names) recordPrompt(prompt string) error {
+	if n == nil || strings.TrimSpace(prompt) == "" {
+		return nil
+	}
+	if err := n.flush(); err != nil {
+		return err
+	}
+	return appendMessage(n.path, prompt)
+}

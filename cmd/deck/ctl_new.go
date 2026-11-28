@@ -150,8 +150,14 @@ func ctlIsTerminal(stream any) bool {
 // One trailing newline of stdin's text is dropped. A message over 64 KiB is a
 // usage error, found before anything is created.
 func resolveCtlMessage(inv ctlInvocation, args ctlNewArgs) (string, int) {
-	message := args.message
-	if args.stdin || (args.sources == 0 && !ctlIsTerminal(inv.stdin)) {
+	return readCtlMessage(inv, args.message, args.sources, args.stdin)
+}
+
+// readCtlMessage is resolveCtlMessage for a message given as text (the
+// argument or -m's value), the number of sources named and whether `-` was one.
+func readCtlMessage(inv ctlInvocation, text string, sources int, fromStdin bool) (string, int) {
+	message := text
+	if fromStdin || (sources == 0 && !ctlIsTerminal(inv.stdin)) {
 		raw, err := io.ReadAll(io.LimitReader(inv.stdin, ctlMessageLimit+3))
 		if err != nil {
 			return "", ctlFail(inv, ctlExitFailure, "read the message from stdin: %v", err)
@@ -299,7 +305,7 @@ func typesInitialMessage(kind string) bool {
 
 // untilTurnEnds runs the scoped reconcile until the wait ends (ctlWaitOutcome)
 // and returns the row and the outcome: idle (a shell: its pane is alive),
-// waiting, stopped or error.
+// waiting, stopped or error, or timeout once the waiter's deadline has passed.
 func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string, error) {
 	for {
 		row, err := w.pass(context.Background(), session.ID)
@@ -309,7 +315,11 @@ func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string,
 		if outcome, done := ctlWaitOutcome(row); done {
 			return row, outcome, nil
 		}
-		time.Sleep(w.settings.Reconcile)
+		pause, expired := w.pause()
+		if expired {
+			return row, "timeout", nil
+		}
+		time.Sleep(pause)
 	}
 }
 

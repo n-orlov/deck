@@ -111,3 +111,35 @@ func commonAffixes(base, with []string) (prefix, suffix int) {
 	}
 	return prefix, suffix
 }
+
+// ErrMultilineSend refuses a multi-line message to `send`: this build types a
+// message as one line and one submit keystroke only.
+var ErrMultilineSend = errors.New("a multi-line message cannot be sent: send types one line")
+
+// CheckTypedMessage refuses a message `send` cannot type into an agent with
+// these capabilities, before anything is waited for or typed: a multi-line one
+// is refused with ErrMultilineUntyped when the input does not read a bracketed
+// paste.
+func CheckTypedMessage(caps agent.Caps, message string) error {
+	if !strings.ContainsAny(message, "\r\n") {
+		return nil
+	}
+	if !caps.BracketedPaste {
+		return ErrMultilineUntyped
+	}
+	return ErrMultilineSend
+}
+
+// TypeMessage types message into a live session's pane as one line followed by
+// one submit keystroke, whatever its adapter's initial-message delivery. The
+// caller has checked the session's state (SPEC §3.4, the `send` state rules).
+func (s Service) TypeMessage(ctx context.Context, session store.Session, message string) error {
+	adapter, ok := s.Agents.Lookup(session.Agent)
+	if !ok {
+		return fmt.Errorf("no adapter for agent kind %q", session.Agent)
+	}
+	if err := CheckTypedMessage(adapter.Capabilities(), message); err != nil {
+		return err
+	}
+	return s.TMux.SendKeys(ctx, session.Slug, message)
+}
