@@ -68,8 +68,10 @@ func (p Pi) Resume(in ResumeInput) ([]string, error) {
 
 // piArgv builds the argv Launch and Resume share: Pi reuses --session-id for
 // both. -n/--name in extra is refused; a blank name passes no flag. A
-// non-empty message is the last element (`[messages...]`), preceded by `--`
-// only when it begins with `-`, the documented way to make it text.
+// non-empty message is the last element: positional (`[messages...]`) as it
+// is, or `--deck-initial-message=<message>` when it begins with `-`, which
+// pi's parser would otherwise read as an option (it has no `--`); deck's
+// extension registers that flag and submits its value as the first prompt.
 func piArgv(conversationID, profile, name string, extra []string, message string) ([]string, error) {
 	for _, arg := range extra {
 		if bad := piForbiddenExtraFlag(arg); bad != "" {
@@ -86,10 +88,10 @@ func piArgv(conversationID, profile, name string, extra []string, message string
 		argv = append(argv, "--name="+clean)
 	}
 	argv = append(argv, extra...)
-	if strings.HasPrefix(message, "-") {
-		argv = append(argv, "--")
-	}
-	if message != "" {
+	switch {
+	case strings.HasPrefix(message, "-"):
+		argv = append(argv, "--"+PiInitialMessageFlag+"="+message)
+	case message != "":
 		argv = append(argv, message)
 	}
 	return argv, nil

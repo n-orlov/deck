@@ -1859,15 +1859,17 @@ unconfirmed name still times out as above.
 | **id discovery** | not needed | not needed | **§8.2** — `SessionStart` reports it; no filesystem search, no lease | not needed | n/a |
 | **status** | **hooks → `deck _hook`** (live) | **extension → `deck _hook`** (live), probe until its first event (§8.3) | **hooks → `deck _hook`** (live), probe until the first prompt (§8.2) | **hooks → `deck _hook`** (live, §8.4); the pane probe (§7) covers the window before the first prompt, aborted turns, error lines and degraded launches (no `--plugin-dir`) | probe (sampled) |
 | **banned** | `--continue` | `--continue` | `resume --last` | `--continue`, `--resume`, `--connect`, `--remote`, `--acp` | — |
-| **initial message** (`Caps.InitialMessage`) | **argv**: the last element, after `--` (`claude … -- <message>`) | **argv**: the last element (`pi … <message>`), preceded by `--` only when the message begins with `-` | **argv**: the last element, after `--` (`codex … -- <message>`) | **argv**: the attached `--interactive=<message>` (the first turn runs on start) | **typed**: the launch argv carries none; deck types it once the pane is alive and promoted |
+| **initial message** (`Caps.InitialMessage`) | **argv**: the last element, after `--` (`claude … -- <message>`) | **argv**: the last element, positional (`pi … <message>`); a message that begins with `-` is the attached `--deck-initial-message=<message>`, a flag deck's extension registers (§8.3) | **argv**: the last element, after `--` (`codex … -- <message>`) | **argv**: the attached `--interactive=<message>` (the first turn runs on start) | **typed**: the launch argv carries none; deck types it once the pane is alive and promoted |
 | **bracketed paste** (`Caps.BracketedPaste`) | yes | yes | yes | yes | no: the line editor is the user's own shell, so typed multi-line text is refused |
 
 **Initial message on argv (R433).** The message is one argv element, never split, quoted or run
 through a shell, so spaces, quotes, newlines and a leading `-` reach the agent unchanged; it is
 placed after every other element, including the row's `launch_args`. A launch without a message
-adds no `--` and no flag. Pi's parser has no end-of-options marker as of pi 0.84.1, which reads a
-leading-`-` message as an option (and reports it unknown) whichever way it is placed; deck writes
-the documented `--` form and the message reaches a pi that honours it. The fake agents
+adds no `--` and no flag. Pi's parser (pi 0.84.1) has no end-of-options marker and reads any
+positional argument that begins with `-` as an option, so a Pi message that begins with `-` goes
+in the attached `--deck-initial-message=<message>` instead, whose value Pi never parses; deck's
+Pi extension registers that flag and submits the value as the first prompt (§8.3). That form
+needs the extension loaded, which every Pi launch does. The fake agents
 (`cmd/fake-claude`, `cmd/fake-codex`, `cmd/fake-copilot`, `cmd/fake-pi`) take the same
 argument and play it as the first prompt: the hooks a typed first prompt fires (`UserPromptSubmit`
 for claude and pi, `SessionStart` then `UserPromptSubmit` for codex, `userPromptSubmitted`,
@@ -2167,8 +2169,13 @@ launched it, which is what the R204 message, the auto-heal and the stale-binding
 §11.4) all assume.
 
 The extension file is a constant: deck writes it, through a temporary file and a rename, before
-each launch that needs it, so every deck binary writes the same bytes. When the environment holds
-no hook executable the extension does nothing. Each handler runs that executable with `_hook` as
+each launch that needs it, so every deck binary writes the same bytes. The extension first
+registers the string flag `--deck-initial-message` (Pi refuses a flag no extension registered)
+and, after the startup `session_start` handlers have run, submits that flag's value once through
+`pi.sendUserMessage`: the same prompt path a typed prompt takes, so `before_agent_start` fires
+`UserPromptSubmit` for it as for a typed first prompt; a later `session_start` in the same process
+(`new`, `resume`, `fork`, `reload`) submits nothing. Beyond that, when the environment holds no
+hook executable the extension does nothing. Each handler runs that executable with `_hook` as
 its only argument, as separate argv elements and with no shell (so a path holding spaces, quotes
 or `;` is passed intact and no string is ever parsed as a command line), with
 one Claude-shaped JSON payload on stdin — `hook_event_name`, Pi's own `session_id` (the id deck

@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/n-orlov/deck/internal/agent"
 )
 
 const (
@@ -65,6 +67,11 @@ type options struct {
 	extension string
 	// name is the value of --name/-n: the session's display name (R261).
 	name string
+	// initialMessage is the value of the attached --deck-initial-message=<text>,
+	// the flag deck's extension registers for a launch message that begins with
+	// `-` (agent.PiInitialMessageFlag). Like pi, the fixture refuses it when no
+	// extension is loaded, since nothing registered it.
+	initialMessage *string
 }
 
 func main() {
@@ -616,6 +623,10 @@ func parseOption(result *options, args []string, index int) (consumed int, err e
 		valueOptions[flag](result, value) // the attached form (R268)
 		return 1, nil
 	}
+	if value, attached := strings.CutPrefix(argument, initialMessageFlag+"="); attached {
+		result.initialMessage = &value
+		return 1, nil
+	}
 	if set, takesValue := valueOptions[argument]; takesValue {
 		value, err := flagValue(args, index)
 		if err != nil {
@@ -653,6 +664,28 @@ func parse(args []string) (options, error) {
 		index += consumed
 	}
 	result.message = strings.Join(message, " ")
+	return withInitialMessage(result)
+}
+
+// initialMessageFlag is the extension flag deck writes for a launch message
+// that begins with `-`; pi itself has no `--`, so the fixture takes the same
+// argument.
+const initialMessageFlag = "--" + agent.PiInitialMessageFlag
+
+// withInitialMessage makes the extension flag's value the launch's prompt. As
+// pi does for an unregistered flag, it refuses the flag when no extension is
+// loaded, and it refuses a launch that also carries a positional prompt.
+func withInitialMessage(result options) (options, error) {
+	if result.initialMessage == nil {
+		return result, nil
+	}
+	if result.extension == "" {
+		return result, fmt.Errorf("unknown option %q: no extension registers it", initialMessageFlag)
+	}
+	if result.message != "" {
+		return result, fmt.Errorf("%s and a positional prompt were both given", initialMessageFlag)
+	}
+	result.message = *result.initialMessage
 	return result, nil
 }
 

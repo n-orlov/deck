@@ -73,13 +73,16 @@ func TestInitialMessageArgvGolden(t *testing.T) {
 			},
 		},
 		{
-			name:    "pi puts the message last, after -- when it begins with a dash",
+			// pi 0.84.1's parser has no `--`: a positional argument beginning
+			// with `-` is an unknown option, so that message rides deck's
+			// extension flag in the attached form, whose value pi never parses.
+			name:    "pi puts the message last, positional or as --deck-initial-message when it begins with a dash",
 			adapter: Pi{},
 			in:      LaunchInput{ConversationID: "pi-id", Profile: "safe", ExtraArgs: []string{"--thinking", "high"}},
 			want: func(m string) []string {
 				argv := []string{"pi", "--session-id", "pi-id", "--thinking", "high"}
 				if strings.HasPrefix(m, "-") {
-					argv = append(argv, "--")
+					return append(argv, "--deck-initial-message="+m)
 				}
 				return append(argv, m)
 			},
@@ -119,7 +122,7 @@ func TestLaunchWithoutInitialMessageCarriesNothing(t *testing.T) {
 			t.Fatalf("%s: Launch: %v", adapter.Kind(), err)
 		}
 		for _, element := range argv {
-			if element == "--" || strings.HasPrefix(element, "--interactive") {
+			if element == "--" || strings.HasPrefix(element, "--interactive") || strings.HasPrefix(element, "--"+PiInitialMessageFlag) {
 				t.Errorf("%s: argv carries %q with no message: %q", adapter.Kind(), element, argv)
 			}
 		}
@@ -156,7 +159,7 @@ func TestResumeArgvOfARowCreatedWithAMessageCarriesNoMessage(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Launch: %v", err)
 			}
-			if !slices.Contains(launched, initialMessageHostile) && !slices.Contains(launched, "--interactive="+initialMessageHostile) {
+			if !slices.Contains(launched, initialMessageHostile) && !slices.Contains(launched, "--interactive="+initialMessageHostile) && !slices.Contains(launched, "--"+PiInitialMessageFlag+"="+initialMessageHostile) {
 				t.Fatalf("launch argv does not carry the message, so this test proves nothing: %q", launched)
 			}
 			resumed, err := tc.adapter.Resume(ResumeInput{ConversationID: tc.id, Profile: "safe"})
@@ -164,7 +167,7 @@ func TestResumeArgvOfARowCreatedWithAMessageCarriesNoMessage(t *testing.T) {
 				t.Fatalf("Resume: %v", err)
 			}
 			for _, element := range resumed {
-				if strings.Contains(element, "fix") || strings.Contains(element, "second") || element == "--" || strings.HasPrefix(element, "--interactive") {
+				if strings.Contains(element, "fix") || strings.Contains(element, "second") || element == "--" || strings.HasPrefix(element, "--interactive") || strings.HasPrefix(element, "--"+PiInitialMessageFlag) {
 					t.Fatalf("resume argv carries message text or its delimiter %q: %q", element, resumed)
 				}
 			}

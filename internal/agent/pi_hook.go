@@ -18,6 +18,17 @@ const PiHookExecutableEnv = "DECK_PI_HOOK_EXECUTABLE"
 // literal in PiExtensionSource; a test keeps the two equal).
 var PiHookArgs = []string{"_hook"}
 
+// PiInitialMessageFlag is the extension flag (`--deck-initial-message=<text>`)
+// that carries a launch's initial message when it begins with `-`: pi's own
+// parser has no end-of-options marker and reads any such positional argument
+// as an option, so Pi.Launch hands that message to the extension instead. The
+// extension registers the flag whether or not a hook executable is set (pi
+// refuses an unregistered flag) and submits its value once, at startup, through
+// pi.sendUserMessage, the same prompt path a typed first prompt takes (its
+// before_agent_start fires UserPromptSubmit). The literal in PiExtensionSource
+// is kept equal to this by a test.
+const PiInitialMessageFlag = "deck-initial-message"
+
 // PiExtensionPath is where deck keeps the Pi extension that turns Pi's own
 // events into `deck _hook` payloads, under the resolved data root deckHome.
 // The file is constant (the per-session command arrives through
@@ -44,7 +55,9 @@ func PiExtensionPath(deckHome string) string {
 // undefined name is a cleared one). A
 // shutdown that only replaces the session inside the same process (new,
 // resume, fork, reload) reports the in-session reasons `_hook` already keeps
-// from stopping the row.
+// from stopping the row. Ahead of all of that, and even when no hook executable
+// is set, it registers PiInitialMessageFlag and submits that flag's value as
+// the first prompt once startup's session_start has run.
 const PiExtensionSource = `// Written by deck. Turns Pi events into ` + "`deck _hook`" + ` payloads (SPEC 8.1).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -53,6 +66,17 @@ import path from "node:path";
 const inSessionReasons = { new: "clear", resume: "resume", fork: "resume", reload: "resume" };
 
 export default function (pi) {
+  // The initial message (R433): a launch message that begins with "-" arrives
+  // as this flag, because pi reads such a positional argument as an option. It
+  // is submitted once, after startup's session_start handlers have run.
+  pi.registerFlag("` + PiInitialMessageFlag + `", { type: "string", description: "Written by deck: the launch's first prompt" });
+  let initialMessageSent = false;
+  pi.on("session_start", (e) => {
+    const message = pi.getFlag("` + PiInitialMessageFlag + `");
+    if (initialMessageSent || e.reason !== "startup" || typeof message !== "string" || message === "") return;
+    initialMessageSent = true;
+    setTimeout(() => pi.sendUserMessage(message), 0);
+  });
   const executable = process.env.` + PiHookExecutableEnv + `;
   if (!executable) return;
   const fire = (event, ctx, fields) => {

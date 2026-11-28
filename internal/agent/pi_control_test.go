@@ -145,7 +145,7 @@ func TestPiControlFileExtensionUnderNode(t *testing.T) {
 	script := `import fs from "node:fs";
 const handlers = {};
 const names = [];
-const pi = { on: (e, h) => { handlers[e] = h; }, getSessionName: () => "", setSessionName: (n) => names.push(n) };
+const pi = { on: (e, h) => { handlers[e] = h; }, registerFlag: () => {}, getFlag: () => undefined, getSessionName: () => "", setSessionName: (n) => names.push(n) };
 const mod = await import(process.argv[2]);
 mod.default(pi);
 const ctx = { sessionManager: { getSessionId: () => "conv-1" } };
