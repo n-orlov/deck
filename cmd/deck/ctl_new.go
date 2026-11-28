@@ -219,6 +219,10 @@ func createCtlSession(inv ctlInvocation, args ctlNewArgs) (config.Settings, stor
 func ctlNewInput(inv ctlInvocation, args ctlNewArgs) (config.Settings, *agent.Registry, service.AgentCreateInput, int) {
 	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, inv.profile)
 	if err != nil {
+		if inv.alias != "" {
+			sayln(inv.stderr, "deck configuration:", err)
+			return settings, nil, service.AgentCreateInput{}, ctlExitFailure
+		}
 		return settings, nil, service.AgentCreateInput{}, ctlFail(inv, ctlExitFailure, "configuration: %v", err)
 	}
 	registry := newAgentRegistry()

@@ -91,7 +91,15 @@ func newCtlSessionView(s store.Session) ctlSessionView {
 
 // ctlFail prints `deck -ctl <verb>: <cause>` on stderr and returns code.
 func ctlFail(inv ctlInvocation, code int, format string, args ...any) int {
-	sayf(inv.stderr, "deck -ctl %s: %s\n", inv.verb, fmt.Sprintf(format, args...))
+	msg := fmt.Sprintf(format, args...)
+	switch {
+	case inv.alias == "":
+		sayf(inv.stderr, "deck -ctl %s: %s\n", inv.verb, msg)
+	case code == ctlExitUsage:
+		sayf(inv.stderr, "error: %s\n", msg)
+	default:
+		sayf(inv.stderr, "%s: %s\n", inv.alias, msg)
+	}
 	return code
 }
 

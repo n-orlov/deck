@@ -21,6 +21,7 @@ const ctlFlag = "-ctl"
 type ctlInvocation struct {
 	profile string
 	verb    string
+	alias   string // "deck new" when the legacy alias runs the verb: its diagnostics keep their legacy wording
 	args    []string
 	stdin   io.Reader
 	stdout  io.Writer

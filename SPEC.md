@@ -444,6 +444,15 @@ so that work and home, or two organisations, never share a session list. (It is 
   is exit 2 `error: unknown agent kind "<kind>"` -- the create service's own message, before
   anything on disk is opened -- and an unknown option is `error: unknown flag <arg>`. A kind
   whose executable is not on `PATH` is refused by the create service (§6.3) with exit 1.
+  `deck new <option>…` is an alias of `-ctl new` (below): it creates the session through the
+  `-ctl new` code path, so the row it writes is the row `deck -ctl new` writes, the two differing
+  only in the per-row identity columns (the row id, the conversation id and the timestamps). The
+  alias keeps its own argument grammar -- options only, so no message, `--wait`, `--attach` or
+  `--json`, and stdin is never read as a first prompt -- and its own diagnostics (`error: …` for a
+  usage refusal, `deck new: …` for a creation failure). It also keeps the launch order of §3.4
+  for a profile that does not exist yet: on a terminal `DECK_PROFILE=<name> deck new …` asks
+  `Create it? [y/N]` and creates the profile only on `y`, whereas `-ctl new` refuses an unknown
+  profile with exit 1 and never asks.
 - **`deck update` is a detached verb, and a profile named `update` is reached with
   `DECK_PROFILE=update`.** The word `update` as the first argument runs the verb (it opens no
   TUI) unless `-ctl` follows it, so `deck update` never opens the profile `update`;

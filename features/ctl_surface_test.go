@@ -110,6 +110,13 @@ func ctlRunDeckInput(ctx context.Context, argv []string, onTerminal bool, input 
 		defer ptmx.Close()
 		defer tty.Close()
 		cmd.Stdin = tty
+		if input != "" {
+			// What a person would type at a prompt: queued on the terminal
+			// before deck starts, read when deck asks.
+			if _, err := ptmx.WriteString(input); err != nil {
+				return fmt.Errorf("type %q on the terminal: %w", input, err)
+			}
+		}
 	} else {
 		cmd.Stdin = strings.NewReader(input)
 	}

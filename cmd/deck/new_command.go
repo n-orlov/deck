@@ -125,41 +125,26 @@ func newCreateInput(opts newCreateArgs, kind string, getwd func() (string, error
 	return service.AgentCreateInput{Name: name, NameSource: nameSource, CWD: cwd, Agent: kind, PermissionProfile: profile}, nil
 }
 
-// runNewCommand is `deck new --agent KIND ...`: it creates one detached agent
-// session in the resolved deck profile and prints its name. Exit 2 is a usage
-// or unknown-kind refusal (nothing opened), 1 a creation failure.
+// runNewCommand is `deck new --agent KIND ...`, an alias of `deck -ctl new`: it
+// creates one detached agent session in the resolved deck profile and prints
+// its name. What the alias keeps of its own is the legacy argument grammar
+// (options only, so no message, --wait, --attach or --json), the SPEC §3.4
+// confirmation of a profile that does not exist yet, and the legacy wording of
+// its diagnostics; the creation is the -ctl new code path. Exit 2 is a usage or
+// unknown-kind refusal (nothing opened), 1 a creation failure.
 func runNewCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	opts, ok := parseNewCreateArgs(args[2:], stderr)
-	if !ok {
+	if _, ok := parseNewCreateArgs(args[2:], stderr); !ok {
 		return 2
 	}
 	_, code, proceed := resolveStartupProfile([]string{args[0]}, false, stdin, stderr)
 	if !proceed {
 		return code
 	}
-	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, "")
-	if err != nil {
-		sayln(stderr, "deck configuration:", err)
-		return 1
-	}
-	registry := newAgentRegistry()
-	kind, err := resolveNewAgent(opts.agent, settings.Agent, registry)
-	if err != nil {
-		sayf(stderr, "error: %v\n", err)
-		return 2
-	}
-	input, err := newCreateInput(opts, kind, os.Getwd)
-	if err != nil {
-		sayf(stderr, "error: %v\n", err)
-		return 2
-	}
-	session, err := createDetachedSession(settings, registry, input)
-	if err != nil {
-		sayf(stderr, "deck new: %v\n", err)
-		return 1
-	}
-	sayln(stdout, session.Name)
-	return 0
+	// No message source: the alias never reads stdin as a first prompt.
+	return runCtlNew(ctlInvocation{
+		profile: config.ResolveProfileName("", os.Getenv), verb: "new", alias: "deck new",
+		args: args[2:], stdin: strings.NewReader(""), stdout: stdout, stderr: stderr,
+	})
 }
 
 // createDetachedSession opens the profile's store and creates input's session
