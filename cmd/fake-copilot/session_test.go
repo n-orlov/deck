@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -188,5 +189,39 @@ func TestEventsOnAnUnwritableDirectoryAreReported(t *testing.T) {
 	clean := h.run([]string{"--session-id", testSessionID}, strings.NewReader(""), nil)
 	if !strings.Contains(clean.stderr, "open events.jsonl") {
 		t.Fatalf("a failing clean shutdown reported %q, want the events.jsonl error", clean.stderr)
+	}
+}
+
+// Each turn's reply is recorded as Copilot's own assistant.message event, its
+// data's content the reply text, which names the prompt it answers.
+func TestEachReplyIsAnAssistantMessageEventCarryingTheReplyText(t *testing.T) {
+	h := newHarness(t)
+	input := `{"command":"prompt","text":"first question"}` + "\n" + `{"command":"prompt","text":"second\nquestion"}` + "\n" + `{"command":"exit"}` + "\n"
+	got := h.run([]string{"--session-id", testSessionID}, strings.NewReader(input), commandsEnv())
+	if got.code != 0 {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	data, err := os.ReadFile(filepath.Join(h.sessionDir(testSessionID), "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replies []string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var record struct {
+			Type string `json:"type"`
+			Data struct {
+				Content string `json:"content"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("events.jsonl line %q: %v", line, err)
+		}
+		if record.Type == "assistant.message" {
+			replies = append(replies, record.Data.Content)
+		}
+	}
+	want := []string{"fake-copilot reply to: first question", "fake-copilot reply to: second\nquestion"}
+	if !equal(replies, want) {
+		t.Fatalf("assistant.message contents = %q, want %q", replies, want)
 	}
 }

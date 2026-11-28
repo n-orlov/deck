@@ -17,6 +17,7 @@ func registerCtlReadSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the fake claude transcript of session "([^"]+)" holds only the prompt "([^"]+)"$`, ctlTranscriptHoldsOnlyPrompt)
 	sc.Step(`^the fake "claude" agent has replied to "((?:[^"\\]|\\.)+)" in session "([^"]+)"$`, ctlFakeClaudeReplied)
 	sc.Step(`^the fake "codex" agent has replied to "((?:[^"\\]|\\.)+)" in session "([^"]+)"$`, ctlFakeCodexReplied)
+	sc.Step(`^the fake "copilot" agent has replied to "((?:[^"\\]|\\.)+)" in session "([^"]+)"$`, ctlFakeCopilotReplied)
 	sc.Step(`^the fake codex rollout of session "([^"]+)" is cut back to its prompt$`, ctlCodexRolloutCutBack)
 }
 
@@ -143,4 +144,33 @@ func ctlCodexRolloutCutBack(ctx context.Context, name string) error {
 		return fmt.Errorf("session %q: the rollout holds %d lines without a reply, want its session_meta and its prompt", name, len(kept))
 	}
 	return os.WriteFile(path, []byte(strings.Join(kept, "\n")+"\n"), 0o600) //nolint:gosec // G703: the path is the rollout the fake agent wrote under the fixture HOME
+}
+
+// ctlFakeCopilotReplied waits for the fake copilot agent's events.jsonl of
+// session name to hold an assistant.message event carrying its reply to prompt:
+// the fake writes it as it plays the first turn, which can be just after
+// `-ctl new` has returned.
+func ctlFakeCopilotReplied(ctx context.Context, prompt, name string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	conversation, err := sessionConversationID(h, name)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(h.agentHOMEDir, ".copilot", "session-state", conversation, "events.jsonl")
+	want := strconv.Quote("fake-copilot reply to: " + ctlMessageText(prompt))
+	want = `"content":` + want
+	deadline := time.Now().Add(ctlNewObserveDeadline)
+	for {
+		data, err := os.ReadFile(path)
+		if err == nil && strings.Contains(string(data), `"type":"assistant.message"`) && strings.Contains(string(data), want) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the fake copilot events.jsonl %s never held a reply to %q (read error %w)", path, prompt, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }

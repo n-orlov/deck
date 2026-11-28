@@ -19,6 +19,9 @@ type app struct {
 	hooks  hookRunner
 	// prompted is set by the first prompt, the moment sessionStart fires.
 	prompted bool
+	// lastPrompt is the prompt of the turn in progress or last played: the reply
+	// answers it.
+	lastPrompt string
 	// turnOpen is a held turn: the prompt was taken and the agent has not stopped.
 	turnOpen bool
 	ended    bool
@@ -150,6 +153,7 @@ func (a *app) prompt(text string, hold bool) error {
 		a.screen.add(promptMark + text)
 		a.screen.setMode(modeWorking, "")
 	}
+	a.lastPrompt = text
 	a.fire("userPromptSubmitted", map[string]any{"prompt": text})
 	if !a.prompted {
 		a.prompted = true
@@ -188,6 +192,13 @@ func (a *app) playInitialPrompt() error {
 	return a.prompt(a.opts.prompt, false)
 }
 
+// replyPrefix starts every reply the fake records; the rest is the prompt it
+// answers, so a scenario can tell which prompt a reply belongs to.
+const replyPrefix = "fake-copilot reply to: "
+
+// replyText is the text of the fake's reply to prompt.
+func replyText(prompt string) string { return replyPrefix + prompt }
+
 // stop ends the open turn: the reply is recorded and agentStop fires with the
 // transcript path.
 func (a *app) stop() error {
@@ -200,7 +211,7 @@ func (a *app) stop() error {
 		a.screen.setMode(modeIdle, "")
 	}
 	if err := a.sess.record(
-		event{Type: "assistant.message", Data: map[string]any{"content": "fake reply"}},
+		event{Type: "assistant.message", Data: map[string]any{"messageId": newUUID(), "content": replyText(a.lastPrompt), "toolRequests": []any{}}},
 		event{Type: "assistant.turn_end", Data: map[string]any{}},
 	); err != nil {
 		return err

@@ -1,0 +1,18 @@
+{"type":"session.start","data":{"sessionId":"c0de","copilotVersion":"1.0.93","context":{"cwd":"/work/proj"}},"id":"e0","timestamp":"2026-11-01T10:00:00.000Z","parentId":null}
+{"type":"session.model_change","data":{"newModel":"gpt-5"},"id":"e1","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e0"}
+{"type":"user.message","data":{"content":"list the failing tests"},"id":"e2","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e1"}
+{"type":"assistant.turn_start","data":{"turnId":"0"},"id":"e3","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e2"}
+{"type":"assistant.message","data":{"messageId":"m1","content":"","toolRequests":[{"toolCallId":"t1","name":"bash","arguments":{"command":"go test"}}]},"id":"e4","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e3"}
+{"type":"tool.execution_start","data":{"toolCallId":"t1","toolName":"bash"},"id":"e5","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e4"}
+{"type":"tool.execution_complete","data":{"toolCallId":"t1","success":true,"result":{"content":"FAIL TestParse"}},"id":"e6","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e5"}
+{"type":"assistant.message","data":{"messageId":"m2","content":"TestParse fails.","toolRequests":[]},"id":"e7","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e6"}
+{"type":"assistant.turn_end","data":{"turnId":"0"},"id":"e8","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e7"}
+{"type":"user.message","data":{"content":"fix TestParse"},"id":"e9","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e8"}
+{"type":"assistant.turn_start","data":{"turnId":"1"},"id":"e10","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e9"}
+{"type":"assistant.message","data":{"messageId":"m3","content":"","toolRequests":[{"toolCallId":"t2","name":"edit","arguments":{}}]},"id":"e11","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e10"}
+{"type":"tool.execution_complete","data":{"toolCallId":"t2","success":true,"result":{"content":"done"}},"id":"e12","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e11"}
+{"type":"assistant.message","data":{"messageId":"m4","content":"sub-agent chatter","toolRequests":[],"parentToolCallId":"t2"},"id":"e13","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e12"}
+{"type":"assistant.message","data":{"messageId":"m5","content":"TestParse is fixed.\nTestRender still fails.","toolRequests":[]},"id":"e14","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e13"}
+{"type":"assistant.turn_end","data":{"turnId":"1"},"id":"e15","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e14"}
+{"type":"tool.execution_start","data":{"toolCallId":"t3","toolName":"bash"},"id":"e16","timestamp":"2026-11-01T10:00:00.000Z","parentId":"e15"}
+{"type":"assistant.message","data":{"messageId":"m6","content":"Half a rep

@@ -4,8 +4,8 @@ Feature: `deck -ctl read` prints a session's last assistant message from its tra
   conversation, taken from the agent's own transcript through its adapter, with
   no TUI. `--json` prints one {"session","source","text"} document. A session
   whose transcript cannot be located, or holds no assistant message yet, is exit
-  1 with the reason and an empty stdout, never an empty success. The fake claude
-  and codex agents write the reply to the prompt they were launched with into
+  1 with the reason and an empty stdout, never an empty success. The fake claude,
+  codex and copilot agents write the reply to the prompt they were launched with into
   their transcript, in the real agent's own format.
 
   Background:
@@ -88,3 +88,34 @@ Feature: `deck -ctl read` prints a session's last assistant message from its tra
     Then deck exits with code 1
     And deck stdout is empty
     And deck stderr contains "deck -ctl read: session \"unanswered-codex\": its transcript holds no assistant message yet"
+
+  Scenario: copilot read prints the fake's last reply from its events transcript
+    Given the fake "copilot" agent is on PATH for deck runs
+    When I run deck -ctl new for a "copilot" session named "answered-copilot" with the message "summarise the repo"
+    Then deck exits with code 0
+    And the fake "copilot" agent has replied to "summarise the repo" in session "answered-copilot"
+    When I run deck with the arguments "-ctl read answered-copilot" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout is exactly "fake-copilot reply to: summarise the repo\n"
+
+  Scenario: copilot read --json prints one valid document
+    Given the fake "copilot" agent is on PATH for deck runs
+    When I run deck -ctl new for a "copilot" session named "answered-copilot-json" with the message "list the failing tests"
+    Then deck exits with code 0
+    And the fake "copilot" agent has replied to "list the failing tests" in session "answered-copilot-json"
+    When I run deck with the arguments "-ctl read answered-copilot-json --json" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout is one JSON object
+    And every JSON object in deck stdout has exactly the keys "session,source,text"
+    And the deck stdout JSON object has "session" equal to "answered-copilot-json"
+    And the deck stdout JSON object has "source" equal to "transcript"
+    And the deck stdout JSON object has "text" equal to "fake-copilot reply to: list the failing tests"
+
+  Scenario: a copilot session with no events transcript yet is exit 1 with the reason
+    Given the fake "copilot" agent is on PATH for deck runs
+    When I run deck -ctl new for a "copilot" session named "silent-copilot" with the arguments ""
+    Then deck exits with code 0
+    When I run deck with the arguments "-ctl read silent-copilot" and a pipe on stdin
+    Then deck exits with code 1
+    And deck stdout is empty
+    And deck stderr contains "deck -ctl read: session \"silent-copilot\": no transcript could be found"
