@@ -625,10 +625,11 @@ func (s *Store) CreateSession(ctx context.Context, input CreateSessionInput) (Se
 	if err != nil {
 		return Session{}, fmt.Errorf("encode env: %w", err)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return Session{}, fmt.Errorf("begin create session: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	if err := claimSessionNameTx(ctx, tx, input, slug); err != nil {
 		return Session{}, err
@@ -1393,7 +1394,7 @@ func (s *Store) MarkStatusSeen(ctx context.Context, sessionID string, episode St
 	if sessionID == "" {
 		return false, errors.New("session id is required")
 	}
-	result, err := s.db.ExecContext(ctx,
+	result, err := s.execWithin(ctx,
 		`UPDATE sessions SET seen_status_at = status_at
 		 WHERE id = ? AND status_at = ? AND status_seq = ? AND seen_status_at <> status_at`,
 		sessionID, episode.At, episode.Seq)
@@ -1423,7 +1424,7 @@ func (s *Store) RecordSessionNote(ctx context.Context, sessionID, reason string,
 	if at == 0 {
 		return errors.New("event timestamp is required")
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
+	if _, err := s.execWithin(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
 		VALUES (?, ?, 'note', ?, '')`, sessionID, at, reason); err != nil {
 		return fmt.Errorf("record session note: %w", err)
 	}
@@ -1441,7 +1442,7 @@ func (s *Store) RecordTranscript(ctx context.Context, sessionID, path string, at
 	if at == 0 {
 		return errors.New("event timestamp is required")
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
+	if _, err := s.execWithin(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
 		VALUES (?, ?, 'transcript', 'hook', ?)`, sessionID, at, path); err != nil {
 		return fmt.Errorf("record transcript: %w", err)
 	}
@@ -1457,7 +1458,7 @@ func (s *Store) RecordOrphanEvent(ctx context.Context, input EventInput) error {
 	if input.Kind == "" {
 		return errors.New("event kind is required")
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
+	if _, err := s.execWithin(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
 		VALUES (NULL, ?, ?, ?, ?)`, input.At, input.Kind, input.Reason, input.Payload); err != nil {
 		return fmt.Errorf("record orphan event: %w", err)
 	}
@@ -1538,7 +1539,7 @@ func (s *Store) RecordProbeMiss(ctx context.Context, sessionID string, at int64)
 	if at == 0 {
 		return errors.New("event timestamp is required")
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_probe_at = ?, probe_miss_streak = probe_miss_streak + 1 WHERE id = ?`, at, sessionID)
+	result, err := s.execWithin(ctx, `UPDATE sessions SET last_probe_at = ?, probe_miss_streak = probe_miss_streak + 1 WHERE id = ?`, at, sessionID)
 	if err != nil {
 		return fmt.Errorf("set last_probe_at: %w", err)
 	}
@@ -1565,7 +1566,7 @@ func (s *Store) RecordProbeSample(ctx context.Context, sessionID string, at int6
 	if at == 0 {
 		return errors.New("event timestamp is required")
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_probe_at = ? WHERE id = ?`, at, sessionID); err != nil {
+	if _, err := s.execWithin(ctx, `UPDATE sessions SET last_probe_at = ? WHERE id = ?`, at, sessionID); err != nil {
 		return fmt.Errorf("set last_probe_at: %w", err)
 	}
 	return nil
@@ -1583,7 +1584,7 @@ func (s *Store) RecordOutput(ctx context.Context, sessionID string, at int64) er
 	if at <= 0 {
 		return errors.New("output timestamp is required")
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_output_at = ? WHERE id = ?`, at, sessionID)
+	result, err := s.execWithin(ctx, `UPDATE sessions SET last_output_at = ? WHERE id = ?`, at, sessionID)
 	if err != nil {
 		return fmt.Errorf("set last_output_at: %w", err)
 	}
@@ -1666,10 +1667,11 @@ func (s *Store) SetSessionEnvValue(ctx context.Context, sessionID, key, value, s
 	if source == "" {
 		source = "user"
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin set session env: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	if err := writeSessionEnvKeyTx(ctx, tx, sessionID, key, value); err != nil {
 		return err
@@ -1756,10 +1758,11 @@ func (s *Store) clearEnvDirtyWithReason(ctx context.Context, sessionID, reason s
 	if at == 0 {
 		return errors.New("event timestamp is required")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin clear env_dirty: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	result, err := tx.ExecContext(ctx, `UPDATE sessions SET env_dirty = 0 WHERE id = ?`, sessionID)
 	if err != nil {
@@ -1916,10 +1919,11 @@ func (s *Store) SetSessionsPinned(ctx context.Context, ids []string, pinned bool
 	if pinned {
 		value = at
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin set sessions pinned: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET pinned_at = ? WHERE id = ?`, value, id); err != nil {
@@ -1990,10 +1994,11 @@ func (s *Store) ConsumeFreshOnce(ctx context.Context, sessionID, source string, 
 	if source == "" {
 		source = "user"
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin consume fresh-once: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	result, err := tx.ExecContext(ctx, `UPDATE sessions SET resume_state = 'auto'
 		WHERE id = ? AND resume_state = 'fresh-once'`, sessionID)
@@ -2054,7 +2059,7 @@ func (s *Store) AdoptSessionName(ctx context.Context, sessionID, newName, source
 // nothing else (the name, the slug and the events stay as they are). It
 // reports whether the row changed; a row already 'user' is left alone.
 func (s *Store) FreezeSessionName(ctx context.Context, sessionID string) (bool, error) {
-	result, err := s.db.ExecContext(ctx, `UPDATE sessions SET name_source = 'user', name_adopted = 1 WHERE id = ? AND name_source != 'user'`, sessionID)
+	result, err := s.execWithin(ctx, `UPDATE sessions SET name_source = 'user', name_adopted = 1 WHERE id = ? AND name_source != 'user'`, sessionID)
 	if err != nil {
 		return false, fmt.Errorf("freeze session name: %w", err)
 	}
@@ -2075,10 +2080,11 @@ func (s *Store) renameSession(ctx context.Context, sessionID, newName, source, n
 	if source == "" {
 		source = "user"
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("begin rename session: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	if adoptableOnly {
 		if frozen, err := nameFrozenTx(ctx, tx, sessionID); frozen || err != nil {
@@ -2218,10 +2224,11 @@ func (s *Store) mutateSessionWithEventAlso(ctx context.Context, sessionID, field
 	if at == 0 {
 		return errors.New("event timestamp is required")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin set %s: %w", fieldName, err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	if err := updateOneSessionTx(ctx, tx, sessionID, fieldName, query, args); err != nil {
 		return err
@@ -2686,7 +2693,7 @@ func (s *Store) throttleActive(ctx context.Context, lastRunKey string, now int64
 // them.
 func (s *Store) deleteRetiredEvents(ctx context.Context, cutoff int64) error {
 	for batch := 0; batch < eventRetentionMaxBatches; batch++ {
-		result, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE seq IN (
+		result, err := s.execWithin(ctx, `DELETE FROM events WHERE seq IN (
 			SELECT seq FROM events WHERE at < ? ORDER BY at ASC, seq ASC LIMIT ?)`,
 			cutoff, eventRetentionBatchRows)
 		if err != nil {
@@ -2868,10 +2875,11 @@ func (s *Store) tombstonesOlderThan(ctx context.Context, cutoff int64, limit int
 // (R77) and ReapSession use, so a sweep batch never opens more than one
 // transaction against the shared *sql.DB at a time.
 func (s *Store) reapTombstoneBatch(ctx context.Context, ids []string, at int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tombstone sweep batch: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	for _, id := range ids {
 		if err := reapSessionTx(ctx, tx, id, at); err != nil {
@@ -3014,10 +3022,11 @@ func (s *Store) ReapSession(ctx context.Context, sessionID string, at int64) err
 	if at == 0 {
 		return errors.New("event timestamp is required")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin reap session: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	if err := requireTombstonedTx(ctx, tx, sessionID); err != nil {
 		return err
@@ -3473,7 +3482,7 @@ func (s *Store) MarkViewed(ctx context.Context, sessionID string) (bool, error) 
 	if sessionID == "" {
 		return false, errors.New("session id is required")
 	}
-	result, err := s.db.ExecContext(ctx,
+	result, err := s.execWithin(ctx,
 		`UPDATE sessions SET last_seen_at = last_output_at WHERE id = ? AND last_seen_at <> last_output_at`, sessionID)
 	if err != nil {
 		return false, fmt.Errorf("mark viewed: %w", err)
@@ -3517,7 +3526,7 @@ func (s *Store) getUIState(ctx context.Context, key, def string) (string, error)
 }
 
 func (s *Store) setUIState(ctx context.Context, key, value string) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO ui_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
+	if _, err := s.execWithin(ctx, `INSERT INTO ui_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
 		return fmt.Errorf("write ui_state %s: %w", key, err)
 	}
 	return nil
@@ -3720,10 +3729,11 @@ func (s *Store) PromoteRecentCwd(ctx context.Context, path string, limit int) er
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("recent cwd path %q must be an absolute, resolved path", path)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin promote recent cwd: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	var maxSeq sql.NullInt64
 	if err := tx.QueryRowContext(ctx, `SELECT MAX(used_seq) FROM recent_cwds`).Scan(&maxSeq); err != nil {
@@ -3794,7 +3804,7 @@ func (s *Store) RecentCwds(ctx context.Context) ([]RecentCwd, error) {
 // it is unconditionally `DELETE FROM recent_cwds`, not a caller-supplied
 // limit's eviction.
 func (s *Store) ClearRecentCwds(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM recent_cwds`); err != nil {
+	if _, err := s.execWithin(ctx, `DELETE FROM recent_cwds`); err != nil {
 		return fmt.Errorf("clear recent cwds: %w", err)
 	}
 	return nil

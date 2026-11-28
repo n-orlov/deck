@@ -82,7 +82,7 @@ func (s *Store) CreateGroup(ctx context.Context, name string) (Group, error) {
 	if err != nil {
 		return Group{}, err
 	}
-	result, err := s.db.ExecContext(ctx, `INSERT INTO groups (name) VALUES (?)`, trimmed)
+	result, err := s.execWithin(ctx, `INSERT INTO groups (name) VALUES (?)`, trimmed)
 	if err != nil {
 		if isGroupNameUniqueConstraintErr(err) {
 			return Group{}, fmt.Errorf("group name %q already exists", trimmed)
@@ -106,7 +106,7 @@ func (s *Store) RenameGroup(ctx context.Context, id int64, newName string) error
 	if err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE groups SET name = ? WHERE id = ?`, trimmed, id)
+	result, err := s.execWithin(ctx, `UPDATE groups SET name = ? WHERE id = ?`, trimmed, id)
 	if err != nil {
 		if isGroupNameUniqueConstraintErr(err) {
 			return fmt.Errorf("group name %q already exists", trimmed)
@@ -132,7 +132,7 @@ func (s *Store) RenameGroup(ctx context.Context, id int64, newName string) error
 // group_id now dangles reads back under `default` (SPEC §11) via the
 // existing LEFT JOIN in sessionsFromClause, never an error.
 func (s *Store) DeleteGroup(ctx context.Context, id int64) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM groups WHERE id = ?`, id)
+	result, err := s.execWithin(ctx, `DELETE FROM groups WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete group: %w", err)
 	}

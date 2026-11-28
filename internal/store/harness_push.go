@@ -32,7 +32,7 @@ func (s *Store) writePendingHarnessName(ctx context.Context, sessionID, name str
 	if name != "" {
 		nameArg, atArg = name, at
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET pending_harness_name = ?, pending_harness_name_at = ? WHERE id = ?`,
+	if _, err := s.execWithin(ctx, `UPDATE sessions SET pending_harness_name = ?, pending_harness_name_at = ? WHERE id = ?`,
 		nameArg, atArg, sessionID); err != nil {
 		return fmt.Errorf("write pending harness name: %w", err)
 	}
@@ -48,7 +48,7 @@ func (s *Store) RecordSessionEvent(ctx context.Context, sessionID, kind, reason 
 	if at == 0 {
 		return errors.New("event timestamp is required")
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
+	if _, err := s.execWithin(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
 		VALUES (?, ?, ?, ?, '')`, sessionID, at, kind, reason); err != nil {
 		return fmt.Errorf("record session event %q: %w", kind, err)
 	}
@@ -64,7 +64,7 @@ func (s *Store) ClaimSessionEvent(ctx context.Context, sessionID, kind, reason s
 	if sessionID == "" || kind == "" || at == 0 {
 		return false, errors.New("session id, event kind and timestamp are required")
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
+	res, err := s.execWithin(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
 		SELECT ?, ?, ?, ?, ''
 		WHERE (SELECT reason FROM events WHERE session_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1) IS NOT ?`,
 		sessionID, at, kind, reason, sessionID, kind, reason)
@@ -103,7 +103,7 @@ func (s *Store) RecordSessionEventPayload(ctx context.Context, sessionID, kind, 
 	if at == 0 {
 		return errors.New("event timestamp is required")
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
+	if _, err := s.execWithin(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
 		VALUES (?, ?, ?, ?, ?)`, sessionID, at, kind, reason, payload); err != nil {
 		return fmt.Errorf("record session event %q: %w", kind, err)
 	}

@@ -27,10 +27,11 @@ func (s *Store) AssignBookmark(ctx context.Context, slot int, sessionID string) 
 	if sessionID == "" {
 		return errors.New("session id is required")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin assign bookmark: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 	var deletedAt int64
 	if err := tx.QueryRowContext(ctx, `SELECT deleted_at FROM sessions WHERE id = ?`, sessionID).Scan(&deletedAt); err != nil {
@@ -54,7 +55,7 @@ func (s *Store) ClearBookmark(ctx context.Context, slot int) error {
 	if err := validBookmarkSlot(slot); err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM bookmarks WHERE slot = ?`, slot); err != nil {
+	if _, err := s.execWithin(ctx, `DELETE FROM bookmarks WHERE slot = ?`, slot); err != nil {
 		return fmt.Errorf("clear bookmark %d: %w", slot, err)
 	}
 	return nil

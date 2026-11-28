@@ -11,7 +11,7 @@ import (
 // recording a binding can never move a row into any state. An id absent from
 // sessions updates zero rows and is not an error, like SetSessionsPinned.
 func (s *Store) SetHookExecutable(ctx context.Context, sessionID, path string) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET hook_executable = ? WHERE id = ?`, path, sessionID); err != nil {
+	if _, err := s.execWithin(ctx, `UPDATE sessions SET hook_executable = ? WHERE id = ?`, path, sessionID); err != nil {
 		return fmt.Errorf("record hook executable for session %q: %w", sessionID, err)
 	}
 	return nil

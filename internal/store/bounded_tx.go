@@ -21,30 +21,31 @@ const busyBoundMargin = 20 * time.Millisecond
 
 // beginWithin starts a write transaction whose wait for SQLite's write lock
 // ends with ctx's deadline. The connection's busy_timeout (busyTimeoutMillis)
-// does not watch the context, so a caller bounded tighter than that, such as
-// the hook's liveness pass (R416), would otherwise wait out the full
-// busy_timeout behind another writer and overrun its bound. The shortened wait
-// is set on the pool's one connection, held exclusively until the returned
-// done runs, which restores busy_timeout and releases the connection; the
-// caller runs done after the transaction has committed or rolled back. A
-// context with no deadline, or one at least busy_timeout away, takes the
-// ordinary path.
+// does not watch the context, and neither does SQLite's interrupt, which the
+// driver raises on cancellation but SQLite only checks between steps, never
+// inside a lock wait. So a caller bounded tighter than busy_timeout, such as
+// the hook's liveness pass (R416) or a `-ctl wait --timeout` (SPEC §3.4),
+// would otherwise wait out the full busy_timeout behind another writer and
+// overrun its bound. The shortened wait is set on the pool's one connection,
+// held exclusively until the returned done runs, which restores busy_timeout
+// and releases the connection; the caller runs done after the transaction has
+// committed or rolled back. A context with no deadline, or one at least
+// busy_timeout away, takes the ordinary path. Every write transaction the
+// store begins goes through here.
 func (s *Store) beginWithin(ctx context.Context) (*sql.Tx, func(), error) {
-	deadline, bounded := ctx.Deadline()
-	remaining := time.Until(deadline)
-	if !bounded || remaining <= 0 || remaining+busyBoundMargin >= busyTimeoutMillis*time.Millisecond {
-		tx, err := s.db.BeginTx(ctx, nil)
-		return tx, func() {}, err
-	}
-	conn, err := s.db.Conn(ctx)
+	conn, deadline, done, err := s.boundedConn(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	done := func() {
-		_, _ = conn.ExecContext(context.Background(), "PRAGMA busy_timeout="+strconv.Itoa(busyTimeoutMillis))
-		_ = conn.Close()
+	if conn == nil {
+		tx, err := s.db.BeginTx(ctx, nil)
+		return tx, func() {}, err
 	}
-	tx, err := beginBeforeDeadline(ctx, conn, deadline)
+	var tx *sql.Tx
+	err = untilDeadline(ctx, conn, deadline, func() (err error) {
+		tx, err = conn.BeginTx(ctx, nil)
+		return err
+	})
 	if err != nil {
 		done()
 		return nil, nil, err
@@ -52,20 +53,61 @@ func (s *Store) beginWithin(ctx context.Context) (*sql.Tx, func(), error) {
 	return tx, done, nil
 }
 
-// beginBeforeDeadline begins on conn, waiting for the write lock until
-// deadline. SQLite's busy wait can end a few milliseconds before the timeout
-// it was given, so a busy answer that arrives before the deadline is retried
-// with what is left, and the caller never reads a lock that ran out the bound
+// execWithin runs one statement outside a transaction, its wait for SQLite's
+// write lock ending with ctx's deadline exactly as beginWithin's does. Every
+// plain write the store makes goes through here.
+func (s *Store) execWithin(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	conn, deadline, done, err := s.boundedConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if conn == nil {
+		return s.db.ExecContext(ctx, query, args...)
+	}
+	defer done()
+	var result sql.Result
+	err = untilDeadline(ctx, conn, deadline, func() (err error) {
+		result, err = conn.ExecContext(ctx, query, args...)
+		return err
+	})
+	return result, err
+}
+
+// boundedConn is the pool's connection, held for a lock wait bounded by ctx's
+// deadline, and the done that restores busy_timeout and releases it. conn is
+// nil when ctx has no deadline tighter than busy_timeout: the caller then
+// takes the ordinary path.
+func (s *Store) boundedConn(ctx context.Context) (conn *sql.Conn, deadline time.Time, done func(), err error) {
+	deadline, bounded := ctx.Deadline()
+	remaining := time.Until(deadline)
+	if !bounded || remaining <= 0 || remaining+busyBoundMargin >= busyTimeoutMillis*time.Millisecond {
+		return nil, deadline, nil, nil
+	}
+	conn, err = s.db.Conn(ctx)
+	if err != nil {
+		return nil, deadline, nil, err
+	}
+	done = func() {
+		_, _ = conn.ExecContext(context.Background(), "PRAGMA busy_timeout="+strconv.Itoa(busyTimeoutMillis))
+		_ = conn.Close()
+	}
+	return conn, deadline, done, nil
+}
+
+// untilDeadline runs op on conn, waiting for the write lock until deadline.
+// SQLite's busy wait can end a few milliseconds before the timeout it was
+// given, so a busy answer that arrives before the deadline is retried with
+// what is left, and the caller never reads a lock that ran out the bound
 // before the bound has passed.
-func beginBeforeDeadline(ctx context.Context, conn *sql.Conn, deadline time.Time) (*sql.Tx, error) {
+func untilDeadline(ctx context.Context, conn *sql.Conn, deadline time.Time, op func() error) error {
 	for {
 		wait := (time.Until(deadline) + busyBoundMargin).Milliseconds() + 1
 		if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout="+strconv.FormatInt(wait, 10)); err != nil {
-			return nil, fmt.Errorf("bound busy wait: %w", err)
+			return fmt.Errorf("bound busy wait: %w", err)
 		}
-		tx, err := conn.BeginTx(ctx, nil)
+		err := op()
 		if err == nil || !isBusy(err) || !time.Now().Before(deadline) {
-			return tx, err
+			return err
 		}
 	}
 }

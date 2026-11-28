@@ -201,7 +201,7 @@ func (s *Store) ReleaseLaunchLease(ctx context.Context, sessionID, heldOwner str
 	if heldOwner == "" {
 		return false, errors.New("lease owner is required")
 	}
-	result, err := s.db.ExecContext(ctx,
+	result, err := s.execWithin(ctx,
 		`UPDATE sessions SET launch_lease_until = 0
 		 WHERE id = ? AND launch_lease_owner = ? AND launch_lease_until != 0`,
 		sessionID, heldOwner)
@@ -266,10 +266,11 @@ func (s *Store) AcquireLaunchLease(ctx context.Context, sessionID, owner string,
 	}
 	storedOwner := composeLeaseOwner(owner, generation)
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return LaunchLeaseResult{}, fmt.Errorf("begin acquire launch lease: %w", err)
 	}
+	defer done()
 	defer rollbackTx(tx)
 
 	status, curOwner, curUntil, err := readLeaseRowTx(ctx, tx, sessionID)

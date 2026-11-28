@@ -114,10 +114,11 @@ func (s *Store) SetEventHook(ctx context.Context, sessionID string, enabled *boo
 // the spawn (SPEC §10.4, "Dispatch never happens twice for one event"). Two
 // deck processes claiming different pairs both win.
 func (s *Store) ClaimHookPair(ctx context.Context, sessionID, kind, reason string) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("claim hook_fired: %w", err)
 	}
+	defer done()
 	defer func() { _ = tx.Rollback() }()
 	var current string
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(hook_fired, '') FROM sessions WHERE id = ?`, sessionID).Scan(&current); err != nil {
@@ -174,7 +175,7 @@ type EventHookResult struct {
 // spawn, so a missing row is an error, not an insert: the hook can never
 // create an event of its own.
 func (s *Store) RecordEventHookResult(ctx context.Context, eventSeq int64, result EventHookResult) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE events SET hook_kind = ?, hook_exit = ?, hook_timed_out = ?,
+	res, err := s.execWithin(ctx, `UPDATE events SET hook_kind = ?, hook_exit = ?, hook_timed_out = ?,
 		hook_output = ?, hook_error = ? WHERE seq = ?`,
 		result.Kind, result.ExitCode, boolInt(result.TimedOut), result.Output, result.Error, eventSeq)
 	if err != nil {
