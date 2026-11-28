@@ -355,7 +355,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 7 | the session stopped or errored while being waited on |
 
   `list`, `show` and `read` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
-  6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume` and `stop` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); code 4 belongs to the verbs that change a session.
+  5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume` and `stop` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); code 4 belongs to the verbs that change a session.
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
   state database first, and a status that already ends the wait ends it with no tmux call at all.
@@ -382,7 +382,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   and no event-hook spawn, so a TUI opened later finds the row already settled and records
   nothing for it either.
 - **`-ctl new` creates a session and can deliver its first prompt.** `deck [<profile>] -ctl new
-  [--agent <kind>] [--name <n>] [--cwd <dir>] [--permission <p>] [--wait [--print]] [--attach] [--json]
+  [--agent <kind>] [--name <n>] [--cwd <dir>] [--permission <p>] [--wait [--timeout <duration>] [--print]] [--attach] [--json]
   [-m <message> | -] [--] [<message>]` takes `deck new`'s
   options (each also as `--option=value`; `--agent` defaults to config.toml's `agent` key, `--cwd`
   to the working directory, a blank `--name` to the derived default, `--permission` to `safe`) and
@@ -401,9 +401,10 @@ so that work and home, or two organisations, never share a session list. (It is 
   detached create, with nothing delivered. A stdin read for the message is read in full before the session is
   created, so a script that holds stdin open with no message to give runs `new` with `-m ""`.
   **`--wait`** blocks, after the message is delivered, until the session's first turn has ended, exactly
-  as `wait` does (the same scoped reconcile and pane probe, no timeout): exit 0 when the session reaches
-  `idle` (a shell: when its pane is alive), 6 when it is `waiting`, 7 when it stopped or errored. The
-  name (or the `--json` document) is printed on every exit that ends the wait, and for 6 and 7 the
+  as `wait` does (the same scoped reconcile and pane probe): exit 0 when the session reaches
+  `idle` (a shell: when its pane is alive), 6 when it is `waiting`, 7 when it stopped or errored. **`--timeout <duration>`** (only with `--wait`; Go duration syntax, positive,
+  default none) bounds that wait as `wait`'s does: if no turn outcome has come when the duration has passed, the exit is 5 with `timed out waiting for session` on stderr and the outcome is `timeout`. A zero, negative or unparseable duration, a `--timeout` given twice, or one without `--wait` is exit 2 and nothing is created. The
+  name (or the `--json` document) is printed on every exit that ends the wait, and for 5, 6 and 7 the
   cause is also one line on stderr. **`--print`** (only with `--wait`; without it exit 2 and nothing
   is created) also prints the session's reply, read as `-ctl read` reads it, on the lines after the
   name; with `--json` the document carries it as `reply`. Only a turn that ended `idle` has a reply
@@ -418,7 +419,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   printed before the attach. **`--json`** replaces the name with exactly one JSON object followed by a
   newline: the created session's fields as `show --json` prints them (`id`, `name`, `name_source`,
   `agent`, `status`, `status_source`, `cwd`, `permission`, `conversation_id`, `created_at`, the row as
-  read after any wait), plus `outcome` (`idle`, `waiting`, `stopped` or `error`) when `--wait` was given.
+  read after any wait), plus `outcome` (`idle`, `waiting`, `stopped`, `error` or `timeout`) when `--wait` was given.
   An agent that takes
   its first prompt on the launch command line (**argv**: claude, codex, copilot, pi; the position is
   in §8's table) gets the message there, for that launch only. A **typed** agent (shell) is launched

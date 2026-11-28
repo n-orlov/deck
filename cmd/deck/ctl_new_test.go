@@ -47,6 +47,17 @@ func TestParseCtlNewArgs(t *testing.T) {
 		{name: "- and an argument", args: []string{"-", "b"}, wantErr: "one source only"},
 		{name: "-m twice", args: []string{"-m", "a", "-m", "b"}, wantErr: "one source only"},
 		{name: "switches", args: []string{"--wait", "--attach", "--agent", "shell"}, want: ctlNewArgs{create: newCreateArgs{agent: "shell"}, wait: true, attach: true}},
+		{name: "--timeout with --wait", args: []string{"--wait", "--timeout", "30s"}, want: ctlNewArgs{wait: true, timeout: 30 * time.Second, timeouts: 1}},
+		{name: "--timeout=value", args: []string{"--timeout=2m", "--wait", "x"}, want: ctlNewArgs{wait: true, timeout: 2 * time.Minute, timeouts: 1, message: "x", sources: 1}},
+		{name: "a message after -- may be --timeout", args: []string{"--", "--timeout"}, want: ctlNewArgs{message: "--timeout", sources: 1}},
+		{name: "--timeout needs a value", args: []string{"--wait", "--timeout"}, wantErr: "--timeout needs a duration"},
+		{name: "--timeout not a duration", args: []string{"--wait", "--timeout", "soon"}, wantErr: "positive duration"},
+		{name: "--timeout without a unit", args: []string{"--wait", "--timeout=5"}, wantErr: "positive duration"},
+		{name: "--timeout empty", args: []string{"--wait", "--timeout="}, wantErr: "positive duration"},
+		{name: "--timeout zero", args: []string{"--wait", "--timeout=0s"}, wantErr: "positive duration"},
+		{name: "--timeout negative", args: []string{"--wait", "--timeout", "-1s"}, wantErr: "positive duration"},
+		{name: "--timeout twice", args: []string{"--wait", "--timeout=1s", "--timeout", "2s"}, wantErr: "given twice"},
+		{name: "--timeout without --wait", args: []string{"--timeout", "5s"}, wantErr: "--timeout needs --wait"},
 		{name: "--json", args: []string{"--json", "--wait"}, want: ctlNewArgs{asJSON: true, wait: true}},
 		{name: "--attach with --json", args: []string{"--attach", "--json"}, wantErr: "cannot be combined"},
 	}
@@ -289,4 +300,127 @@ func TestFinishCtlNewReadinessOutcomes(t *testing.T) {
 			t.Errorf("outcome %q wait=%v: exit %d, want %d (stderr %q)", tc.outcome, tc.wait, got, tc.want, errb.String())
 		}
 	}
+}
+
+// ctlNewFakeClaude runs the real `-ctl new --agent claude` against a fake claude
+// executable that stays alive and never reports a turn outcome, so nothing but
+// a --timeout ends a wait on it.
+func ctlNewFakeClaude(t *testing.T, args ...string) (code int, stdout, stderr string, elapsed time.Duration) {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux to launch a pane")
+	}
+	clearDeckProfile(t)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexec sleep 120\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	socket := "ctlnewfc" + strings.NewReplacer("/", "", "_", "", "-", "").Replace(strings.ToLower(t.Name()))
+	if len(socket) > 40 {
+		socket = socket[len(socket)-40:]
+	}
+	env := append(tempDeckEnv(t), "DECK_TMUX_SOCKET="+socket, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+	t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
+	var out, errb bytes.Buffer
+	argv := append([]string{"deck", "-ctl", "new", "--agent", "claude", "--name", "slow-claude", "--cwd", t.TempDir()}, args...)
+	started := time.Now()
+	code = run(argv, strings.NewReader(""), &out, &errb)
+	return code, out.String(), errb.String(), time.Since(started)
+}
+
+// R434: new --wait --timeout ends a wait that no turn outcome ends with exit 5
+// once the deadline has passed (not before), naming the session on stdout and
+// the timeout on stderr, in the text, `=` and JSON spellings and with a message.
+func TestCtlNewWaitTimeoutExpiresWithExit5(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		json bool
+	}{
+		{"separate", []string{"--wait", "--timeout", "1s"}, false},
+		{"equals", []string{"--wait", "--timeout=1s"}, false},
+		{"json", []string{"--wait", "--timeout", "1s", "--json"}, true},
+		{"message", []string{"--wait", "--timeout", "1s", "-m", "do the thing"}, false},
+		{"print", []string{"--wait", "--print", "--timeout", "1s", "--json"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, stderr, elapsed := ctlNewFakeClaude(t, tc.args...)
+			if code != 5 || !strings.HasPrefix(stderr, `deck -ctl new: timed out waiting for session "slow-claude"`) {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want 5 and `deck -ctl new: timed out waiting for session ...`", code, stdout, stderr)
+			}
+			if elapsed < time.Second || elapsed > 20*time.Second {
+				t.Errorf("--timeout 1s returned after %s", elapsed)
+			}
+			if !tc.json {
+				if stdout != "slow-claude\n" {
+					t.Errorf("stdout=%q, want only the session name", stdout)
+				}
+				return
+			}
+			var doc map[string]any
+			if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+				t.Fatalf("stdout %q is not one JSON document: %v", stdout, err)
+			}
+			if doc["name"] != "slow-claude" || doc["outcome"] != "timeout" {
+				t.Errorf("document %v: want name slow-claude and outcome timeout", doc)
+			}
+			if _, has := doc["reply"]; has {
+				t.Errorf("document %v carries a reply for a turn that never ended", doc)
+			}
+		})
+	}
+}
+
+// R434: an invalid --timeout is exit 2 before anything is created, whatever the
+// agent and whichever way it is invalid.
+func TestCtlNewTimeoutUsageErrorsCreateNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"not a duration", []string{"--wait", "--timeout", "soon"}, "positive duration"},
+		{"zero", []string{"--wait", "--timeout=0s"}, "positive duration"},
+		{"negative", []string{"--wait", "--timeout=-5s"}, "positive duration"},
+		{"no value", []string{"--wait", "--timeout"}, "--timeout needs a duration"},
+		{"twice", []string{"--wait", "--timeout=1s", "--timeout=2s"}, "given twice"},
+		{"without --wait", []string{"--timeout=1s"}, "--timeout needs --wait"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearDeckProfile(t)
+			env := tempDeckEnv(t)
+			code, stdout, stderr := runWithEnv(t, env, append([]string{"-ctl", "new", "--agent", "shell", "--name", "never"}, tc.args...)...)
+			if code != 2 || stdout != "" || !strings.HasPrefix(stderr, "deck -ctl new: ") || !strings.Contains(stderr, tc.want) {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want 2, nothing on stdout and `deck -ctl new: ... %s ...`", code, stdout, stderr, tc.want)
+			}
+			code, stdout, _ = runWithEnv(t, env, "-ctl", "list", "--json")
+			if code != 0 || strings.Contains(stdout, "never") {
+				t.Errorf("list after the refusal: exit=%d stdout=%q, want no session named never", code, stdout)
+			}
+		})
+	}
+}
+
+// R434: a turn outcome that arrives before the deadline wins over --timeout: a
+// ready typed shell is exit 0 (outcome idle), a stopped one exit 7, and the
+// default (no --timeout) is unbounded as before.
+func TestCtlNewWaitTimeoutDoesNotPreemptAnOutcome(t *testing.T) {
+	t.Run("ready", func(t *testing.T) {
+		code, stdout, stderr := ctlNewTypedShell(t, "/bin/sh", "", "--wait", "--timeout", "30s", "--json", "true")
+		if code != 0 || stderr != "" {
+			t.Fatalf("exit=%d stdout=%q stderr=%q, want 0 and no stderr", code, stdout, stderr)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(stdout), &doc); err != nil || doc["outcome"] != "idle" {
+			t.Errorf("stdout %q: want one document with outcome idle (%v)", stdout, err)
+		}
+	})
+	t.Run("stopped", func(t *testing.T) {
+		code, stdout, stderr := ctlNewTypedShell(t, "/bin/true", "", "--wait", "--timeout=30s", "echo never-typed")
+		assertCtlNewEndedBeforeReady(t, "stopped", true, false, code, stdout, stderr)
+	})
 }

@@ -26,7 +26,8 @@ func init() {
 		name:    "new",
 		summary: "create and launch a session, optionally with a first prompt",
 		usage: `usage: deck [<profile>] -ctl new [--agent KIND] [--name N] [--cwd DIR] [--permission P]
-                                 [--wait [--print]] [--attach] [--json] [-m MSG | -] [--] [<message>]
+                                 [--wait [--timeout <duration>] [--print]] [--attach] [--json]
+                                 [-m MSG | -] [--] [<message>]
 Creates and launches one session in the profile through the service the TUI's
 create dialog uses, prints its name and exits 0. The options are deck new's:
 --agent defaults to config.toml's agent key, --cwd to the working directory and
@@ -42,13 +43,16 @@ argument. The message is never stored on the session, never written to the audit
 log and never sent again when the session is resumed.
 --wait blocks, as wait does, until the first turn has ended: exit 0 when the
 session is idle, 6 when it is waiting for an answer, 7 when it stopped or
-errored. --print (with --wait only) then prints the session's reply after its
+errored. --timeout <duration> (with --wait only; Go duration syntax, positive,
+default none) ends that wait with exit 5 if no turn outcome has come by then;
+the name (or document, outcome timeout) is printed first. --print (with --wait only) then prints the session's reply after its
 name, as read does (--json adds it as the key reply). --attach then attaches this terminal to the session (it needs a
 terminal on stdin and stdout, and refuses --json). --json prints one JSON
 object, the session's fields as show prints them (plus outcome with --wait),
 instead of the name.
   exit 2  a usage error, such as an unknown option or kind
   exit 4  a multi-line message for an agent that cannot take one typed
+  exit 5  --wait --timeout elapsed before the first turn ended
   exit 6  --wait: the session is waiting for an answer
   exit 7  --wait: the session stopped or errored (also a typed session that did
           before it was ready, with or without --wait: its message was not typed)
@@ -64,14 +68,16 @@ const ctlMessageLimit = 64 << 10
 
 // ctlNewArgs is the parsed command line of `-ctl new`.
 type ctlNewArgs struct {
-	create  newCreateArgs
-	message string // the <message> argument or -m's value
-	sources int    // how many message sources were given: argument, -m, "-"
-	stdin   bool   // the "-" source was given
-	wait    bool
-	print   bool // --print: also print the reply once the turn has ended
-	attach  bool
-	asJSON  bool
+	create   newCreateArgs
+	message  string // the <message> argument or -m's value
+	sources  int    // how many message sources were given: argument, -m, "-"
+	stdin    bool   // the "-" source was given
+	wait     bool
+	timeout  time.Duration // --wait's deadline; 0: none
+	timeouts int           // how many --timeout options were given
+	print    bool          // --print: also print the reply once the turn has ended
+	attach   bool
+	asJSON   bool
 }
 
 // parseCtlNewArgs reads deck new's options (`--opt value` or `--opt=value`),
@@ -99,17 +105,41 @@ func parseCtlNewArgs(args []string) (ctlNewArgs, error) {
 		case switches[arg] != nil:
 			*switches[arg] = true
 		default:
-			next, err := setCtlNewOption(targets, args, i)
+			next, err := out.option(targets, args, i)
 			if err != nil {
 				return out, err
-			}
-			if strings.HasPrefix(args[i], "-m") {
-				out.sources++
 			}
 			i = next
 		}
 	}
 	return out, out.check()
+}
+
+// option stores the value option at args[i] (--timeout, -m, or one of deck
+// new's) and returns the index of the last argument it used.
+func (a *ctlNewArgs) option(targets map[string]*string, args []string, i int) (int, error) {
+	if ctlWaitFlagIsTimeout(args[i]) {
+		return a.setTimeout(args, i)
+	}
+	next, err := setCtlNewOption(targets, args, i)
+	if err == nil && strings.HasPrefix(args[i], "-m") {
+		a.sources++
+	}
+	return next, err
+}
+
+// setTimeout reads the --timeout at args[i] (a positive Go duration) and
+// returns the index of the last argument it used.
+func (a *ctlNewArgs) setTimeout(args []string, i int) (int, error) {
+	text, next, err := ctlTimeoutValue(args, i)
+	if err != nil {
+		return next, err
+	}
+	if a.timeouts++; a.timeouts > 1 {
+		return next, errors.New("--timeout is given twice")
+	}
+	a.timeout, err = parseCtlTimeout(text)
+	return next, err
 }
 
 // check rejects the combinations of the parsed command line that no run could
@@ -120,6 +150,8 @@ func (a ctlNewArgs) check() error {
 		return errors.New("a message comes from one source only: the <message> argument, -m, or stdin (-)")
 	case a.print && !a.wait:
 		return errors.New("--print needs --wait: the reply exists once the first turn has ended")
+	case a.timeouts > 0 && !a.wait:
+		return errors.New("--timeout needs --wait: it bounds the wait for the first turn to end")
 	case a.attach && a.asJSON:
 		return errors.New("--attach and --json cannot be combined: attaching hands the terminal to the session")
 	}
@@ -305,7 +337,7 @@ func driveCtlNew(inv ctlInvocation, settings config.Settings, session store.Sess
 	if !typed && !args.wait {
 		return session, "", 0
 	}
-	row, outcome, err := waitCtlTurn(settings, session)
+	row, outcome, err := waitCtlTurn(settings, session, args.timeout)
 	if err == nil && typed {
 		err = typeWhenIdle(settings, row, outcome, args.message)
 	}
@@ -319,9 +351,13 @@ func driveCtlNew(inv ctlInvocation, settings config.Settings, session store.Sess
 }
 
 // waitCtlTurn runs the scoped wait for session until its turn has ended.
-func waitCtlTurn(settings config.Settings, session store.Session) (store.Session, string, error) {
+// A positive timeout bounds it: the outcome is then "timeout" once it passes.
+func waitCtlTurn(settings config.Settings, session store.Session, timeout time.Duration) (store.Session, string, error) {
 	w := &ctlWaiter{settings: settings}
 	defer w.close()
+	if timeout > 0 {
+		w.deadline = time.Now().Add(timeout)
+	}
 	return w.untilTurnEnds(session)
 }
 
@@ -394,13 +430,8 @@ func finishCtlNew(inv ctlInvocation, settings config.Settings, args ctlNewArgs, 
 	if turn.readErr != nil {
 		return ctlFail(inv, ctlExitFailure, "session %q: its reply could not be read: %s", row.Name, ctlReadReason(turn.readErr))
 	}
-	switch turn.outcome {
-	case "waiting":
-		return ctlFail(inv, ctlExitWaiting, "session %q is waiting for an answer", row.Name)
-	case "stopped", "error":
-		return ctlFail(inv, ctlExitStopped, "session %q is %s", row.Name, row.Status)
-	case "timeout":
-		return ctlFail(inv, ctlExitTimeout, "timed out waiting for session %q (status %s)", row.Name, row.Status)
+	if code := failCtlNewOutcome(inv, turn); code != 0 {
+		return code
 	}
 	if !args.attach {
 		return 0
@@ -408,6 +439,21 @@ func finishCtlNew(inv ctlInvocation, settings config.Settings, args ctlNewArgs, 
 	client := tmux.Client{Socket: settings.Socket, Mouse: settings.TmuxMouse}
 	if err := client.Attach(context.Background(), row.Slug); err != nil {
 		return ctlFail(inv, ctlExitFailure, "%v", err)
+	}
+	return 0
+}
+
+// failCtlNewOutcome reports a wait that did not end idle with its exit code and
+// the one line of cause on stderr; 0 when the turn ended well (or was not waited for).
+func failCtlNewOutcome(inv ctlInvocation, turn ctlTurn) int {
+	row := turn.row
+	switch turn.outcome {
+	case "waiting":
+		return ctlFail(inv, ctlExitWaiting, "session %q is waiting for an answer", row.Name)
+	case "stopped", "error":
+		return ctlFail(inv, ctlExitStopped, "session %q is %s", row.Name, row.Status)
+	case "timeout":
+		return ctlFail(inv, ctlExitTimeout, "timed out waiting for session %q (status %s)", row.Name, row.Status)
 	}
 	return 0
 }
