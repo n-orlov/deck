@@ -92,3 +92,20 @@ func (s *Store) LastSessionEventReason(ctx context.Context, sessionID, kind stri
 	}
 	return reason, true, nil
 }
+
+// RecordSessionEventPayload is RecordSessionEvent with a payload: one event of
+// an arbitrary kind appended to a row's history (a tombstoned row included),
+// never changing the row.
+func (s *Store) RecordSessionEventPayload(ctx context.Context, sessionID, kind, reason, payload string, at int64) error {
+	if sessionID == "" || kind == "" {
+		return errors.New("session id and event kind are required")
+	}
+	if at == 0 {
+		return errors.New("event timestamp is required")
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
+		VALUES (?, ?, ?, ?, ?)`, sessionID, at, kind, reason, payload); err != nil {
+		return fmt.Errorf("record session event %q: %w", kind, err)
+	}
+	return nil
+}

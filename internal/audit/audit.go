@@ -77,6 +77,31 @@ type OutputRebaselinedRecord struct {
 	NewSize string `json:"new_size"`
 }
 
+// MessageDigest stands for a message that was sent: its length in bytes and the
+// first 12 hex digits of its SHA-256. The text is never recorded.
+type MessageDigest struct {
+	Bytes  int    `json:"bytes"`
+	SHA256 string `json:"sha256"`
+}
+
+// CtlRecord is written for each changing `-ctl` verb: the event is
+// ctl.<verb>, and Message is set for a verb that carried one (new, send).
+type CtlRecord struct {
+	Record
+	Message *MessageDigest `json:"message,omitempty"`
+}
+
+// Ctl appends one ctl.<verb> line for the session the verb changed.
+func (l *Logger) Ctl(sessionID, verb string, message *MessageDigest) error {
+	if sessionID == "" || verb == "" {
+		return fmt.Errorf("audit ctl requires a session id and a verb")
+	}
+	return l.write(CtlRecord{
+		Record:  Record{Event: "ctl." + verb, SessionID: sessionID, Timestamp: l.clock.Now().Format(time.RFC3339Nano), DurationMS: positiveMilliseconds(l.clock.Elapsed())},
+		Message: message,
+	})
+}
+
 // OutputRecorded appends one output.recorded line.
 func (l *Logger) OutputRecorded(sessionID string, rec OutputRecordedRecord) error {
 	rec.Record = Record{Event: "output.recorded", SessionID: sessionID, Timestamp: l.clock.Now().Format(time.RFC3339Nano), DurationMS: positiveMilliseconds(l.clock.Elapsed())}

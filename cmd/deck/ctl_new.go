@@ -200,6 +200,9 @@ func runCtlNew(inv ctlInvocation) int {
 	if code != 0 {
 		return code
 	}
+	if code := recordCtlNew(inv, settings, session, args); code != 0 {
+		return code
+	}
 	row, outcome, code := driveCtlNew(inv, settings, session, args)
 	if code != 0 {
 		return code
@@ -247,6 +250,24 @@ func createCtlSession(inv ctlInvocation, args ctlNewArgs) (config.Settings, stor
 		return settings, session, ctlFail(inv, ctlExitFailure, "%v", err)
 	}
 	return settings, session, 0
+}
+
+// recordCtlNew writes the ctl.new event and audit line of the session just
+// created; a first message is recorded as its length and hash only.
+func recordCtlNew(inv ctlInvocation, settings config.Settings, session store.Session, args ctlNewArgs) int {
+	db, sessions, err := openDetachedService(settings, newAgentRegistry())
+	if err != nil {
+		return ctlFail(inv, ctlExitFailure, "session %q was created but its audit record failed: %v", session.Name, err)
+	}
+	defer func() { _ = db.Close() }()
+	var message *string
+	if args.message != "" {
+		message = &args.message
+	}
+	if err := sessions.RecordCtl(context.Background(), session.ID, "new", message); err != nil {
+		return ctlFail(inv, ctlExitFailure, "session %q was created but its audit record failed: %v", session.Name, err)
+	}
+	return 0
 }
 
 // ctlNewInput resolves the profile's settings, the agent kind and the create

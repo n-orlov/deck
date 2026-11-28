@@ -294,6 +294,9 @@ func (s ctlSender) deliver(row store.Session) int {
 		}
 		return ctlFail(s.inv, code, "send to %q: %v", row.Name, err)
 	}
+	if err := sessions.RecordCtl(context.Background(), row.ID, "send", &s.message); err != nil {
+		return ctlFail(s.inv, ctlExitFailure, "message to %q was sent but its audit record failed: %v", row.Name, err)
+	}
 	if s.args.asJSON {
 		if err := writeCtlJSON(s.inv.stdout, ctlSendView{Session: row.Name, ID: row.ID, Status: row.Status, Bytes: len(s.message)}); err != nil {
 			return ctlFail(s.inv, ctlExitFailure, "%v", err)

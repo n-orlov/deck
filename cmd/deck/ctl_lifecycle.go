@@ -174,6 +174,15 @@ func (l ctlLifecycle) finish(view ctlLifecycleView, line string) int {
 	return 0
 }
 
+// record writes the verb's ctl.<verb> event and audit line once its action has
+// happened.
+func (l ctlLifecycle) record(verb string) int {
+	if err := l.svc.RecordCtl(context.Background(), l.session.ID, verb, nil); err != nil {
+		return ctlFail(l.inv, ctlExitFailure, "%s of session %q happened but its audit record failed: %v", verb, l.session.Name, err)
+	}
+	return 0
+}
+
 // view is the lifecycle document for the session as the store now holds it.
 func (l ctlLifecycle) view(action string) ctlLifecycleView {
 	row, err := l.db.GetSession(context.Background(), l.session.ID)
@@ -208,6 +217,9 @@ func runCtlResume(inv ctlInvocation) int {
 		if code, cause := ctlResumeFailure(outcome, err, row); code != 0 {
 			return ctlFail(l.inv, code, "session %q %s", l.session.Name, cause)
 		}
+		if code := l.record("resume"); code != 0 {
+			return code
+		}
 		return l.finish(l.view("resumed"), l.session.Name+": resumed")
 	})
 }
@@ -237,6 +249,9 @@ func runCtlStop(inv ctlInvocation) int {
 		if err := l.svc.Kill(context.Background(), l.session); err != nil {
 			return ctlFail(l.inv, ctlExitFailure, "stop session %q: %v", l.session.Name, err)
 		}
+		if code := l.record("stop"); code != 0 {
+			return code
+		}
 		return l.finish(l.view("stopped"), l.session.Name+": stopped")
 	})
 }
@@ -249,6 +264,9 @@ func runCtlRename(inv ctlInvocation) int {
 		row, push, err := l.svc.RenameAndPush(context.Background(), l.session.ID, l.extra[0])
 		if err != nil {
 			return ctlFail(l.inv, ctlExitFailure, "rename session %q: %v", l.session.Name, err)
+		}
+		if code := l.record("rename"); code != 0 {
+			return code
 		}
 		view := ctlLifecycleView{Session: row.Name, ID: row.ID, Status: row.Status, Action: "renamed", Previous: l.session.Name, Pushed: &push.Sent}
 		if !push.Sent {
@@ -266,6 +284,9 @@ func runCtlDelete(inv ctlInvocation) int {
 		note, err := l.svc.Delete(context.Background(), l.session)
 		if err != nil {
 			return ctlFail(l.inv, ctlExitFailure, "delete session %q: %v", l.session.Name, err)
+		}
+		if code := l.record("delete"); code != 0 {
+			return code
 		}
 		return l.finish(l.deleteView(note), l.session.Name+": deleted")
 	})

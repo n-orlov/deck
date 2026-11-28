@@ -489,7 +489,7 @@ so that work and home, or two organisations, never share a session list. (It is 
 - **`-ctl resume`, `stop`, `rename` and `delete` are the TUI's `r`, `x`, rename dialog and `dd`, without the TUI.**
   Each opens the profile's store and calls the service function the key calls (`Service.Resume`,
   `Service.Kill`, `Service.RenameAndPush`, `Service.Delete`), so a row, an event and an audit line
-  are what the key would have written. `<session>` is addressed as above; a session that matches
+  are what the key would have written, plus the verb's own `ctl.<verb>` record (below). `<session>` is addressed as above; a session that matches
   nothing is exit 3. Output is one line `<name>: resumed`, `<name>: stopped`, `<old>: renamed to <new>`
   or `<name>: deleted`; with `--json` exactly one object with the keys `session` (the name after the
   action), `id`, `status` (the row's status after it) and `action` (`resumed`, `stopped`, `renamed`,
@@ -509,6 +509,22 @@ so that work and home, or two organisations, never share a session list. (It is 
   terminal is asked `delete "<name>". [y/N]` on stderr and only an answer that is exactly `y` deletes (any
   other answer is exit 1 and nothing is deleted); a stdin that is not a terminal is exit 2 and nothing is
   deleted.
+- **Each changing `-ctl` verb writes one `ctl.<verb>` event and one audit line; a message is recorded as a
+  length and a hash, never as text.** `new`, `send`, `resume`, `stop`, `rename` and `delete` each, once the
+  action has happened, append exactly one `events` row of kind `ctl.new`, `ctl.send`, `ctl.resume`, `ctl.stop`,
+  `ctl.rename` or `ctl.delete` for the session they changed (a `delete`d row's own row too: it is a tombstone
+  until it is reaped, with its events) and one line of the audit log (`log/deck.jsonl`) whose `event` is the
+  same name, with the session's `session_id`, a `timestamp` and a `duration_ms`. The `events` columns are the
+  existing ones: `reason` is empty and `payload` is empty, except that `new` with a first prompt and `send`
+  carry `{"bytes":<N>,"sha256":"<12 hex digits>"}`: the message's length in bytes and the first 12 hex digits
+  of its SHA-256. The audit line carries the same two values as `message` (`{"bytes":N,"sha256":"…"}`). The
+  message text is in neither `state.db` nor the audit log, and `new` without a message and the other four verbs
+  carry no `message`. The record is in addition to what the service already writes for the action (the
+  `killed` and `renamed` events, the `deleted` audit transition, the launch line). A verb that is refused or
+  fails before acting (exit 1-4 with nothing changed) writes no record; `send --resume` writes `ctl.send` only,
+  and `new --wait` or `--print` writes its `ctl.new` when the session is created. The read-only verbs `list`,
+  `show`, `wait` and `read` write no `events` row and no audit line. If the action happened but its record
+  could not be written, the verb exits 1 and says so on stderr. There is no schema change.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no
