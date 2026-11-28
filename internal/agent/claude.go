@@ -51,6 +51,8 @@ func (Claude) Capabilities() Caps {
 		Resumable:             true,
 		HasTranscript:         true,
 		Executable:            "claude",
+		InitialMessage:        InitialMessageArgv,
+		BracketedPaste:        true,
 		TranscriptEnvKeys:     []string{claudeConfigDirKey},
 		Name: NameCaps{
 			LaunchName: NameLaunchFlag, AutoTitle: true, PushRename: NamePushSendKeys,
@@ -165,7 +167,7 @@ func (c Claude) Launch(in LaunchInput) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return claudeArgv([]string{"claude", "--session-id", in.ConversationID}, permArgs, in.Name, in.ExtraArgs)
+	return claudeArgv([]string{"claude", "--session-id", in.ConversationID}, permArgs, in.Name, in.ExtraArgs, in.InitialMessage)
 }
 
 // Resume returns the argv that resumes the Claude conversation named by
@@ -179,7 +181,7 @@ func (c Claude) Resume(in ResumeInput) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return claudeArgv([]string{"claude", "--resume", in.ConversationID}, permArgs, in.Name, in.ExtraArgs)
+	return claudeArgv([]string{"claude", "--resume", in.ConversationID}, permArgs, in.Name, in.ExtraArgs, "")
 }
 
 // claudeArgv assembles head, the permission flags, the name flag and extra.
@@ -188,8 +190,10 @@ func (c Claude) Resume(in ResumeInput) ([]string, error) {
 // `-` is never a flag of its own: Claude shows it in its own session list and
 // resume picker. A blank name passes no flag at all, so
 // a derived or harness row keeps Claude's own auto-title. Extra arguments
-// that spell the name flag are refused: deck owns the name.
-func claudeArgv(head, permArgs []string, name string, extra []string) ([]string, error) {
+// that spell the name flag are refused: deck owns the name. A non-empty
+// message is the last element, after `--` so that a leading `-` is text and
+// not an option and a variadic option in extra cannot take it as a value.
+func claudeArgv(head, permArgs []string, name string, extra []string, message string) ([]string, error) {
 	for _, arg := range extra {
 		if bad := claudeForbiddenExtraFlag(arg); bad != "" {
 			return nil, fmt.Errorf("claude: extra argument %q is refused: %s is not allowed in launch args (deck passes the session name itself)", arg, bad)
@@ -199,7 +203,11 @@ func claudeArgv(head, permArgs []string, name string, extra []string) ([]string,
 	if clean, ok := SanitisePushName("claude", name); ok {
 		argv = append(argv, "--name="+clean)
 	}
-	return append(argv, extra...), nil
+	argv = append(argv, extra...)
+	if message != "" {
+		argv = append(argv, "--", message)
+	}
+	return argv, nil
 }
 
 // claudeForbiddenExtraFlag returns the name flag arg spells (`-n`, `--name`,

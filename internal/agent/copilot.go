@@ -51,6 +51,8 @@ func (Copilot) Capabilities() Caps {
 		Resumable:             true,
 		HasTranscript:         true,
 		Executable:            "copilot",
+		InitialMessage:        InitialMessageArgv,
+		BracketedPaste:        true,
 		TranscriptEnvKeys:     []string{"COPILOT_HOME"},
 		RowBadge:              "copilot",
 		Name:                  NameCaps{LaunchName: NameLaunchFlagNewSessionOnly, AutoTitle: true, PushRename: NamePushSendKeys, ObserveName: []string{ObserveHook, ObserveYAML}},
@@ -62,7 +64,7 @@ func (Copilot) Capabilities() Caps {
 // UUID is refused here, because Copilot would exit 1 on it and the failure
 // would otherwise surface as a dead pane.
 func (Copilot) Launch(in LaunchInput) ([]string, error) {
-	return copilotArgv(in.ConversationID, in.Profile, copilotLaunchName(in.Name), in.ExtraArgs)
+	return copilotArgv(in.ConversationID, in.Profile, copilotLaunchName(in.Name), in.ExtraArgs, in.InitialMessage)
 }
 
 // Resume returns the argv Launch returns for the same conversation id,
@@ -71,7 +73,7 @@ func (Copilot) Launch(in LaunchInput) ([]string, error) {
 // whereas `--resume` fails for one killed before its first message, so Resume
 // never emits `--resume` (nor --continue, --connect, --remote or --acp).
 func (Copilot) Resume(in ResumeInput) ([]string, error) {
-	return copilotArgv(in.ConversationID, in.Profile, "", in.ExtraArgs)
+	return copilotArgv(in.ConversationID, in.Profile, "", in.ExtraArgs, "")
 }
 
 // copilotLaunchName is the value `--name=` carries: the name with `"` replaced by
@@ -105,7 +107,12 @@ func copilotForbiddenExtraFlag(arg string) string {
 	return ""
 }
 
-func copilotArgv(conversationID, profile, name string, extra []string) ([]string, error) {
+// copilotArgv builds the argv Launch and Resume share. A non-empty message
+// rides as the single attached element `--interactive=<message>`: the
+// interactive prompt flag, which starts the session and runs the prompt as its
+// first turn, attached so that a message beginning with `-` is a value and
+// not a flag.
+func copilotArgv(conversationID, profile, name string, extra []string, message string) ([]string, error) {
 	flags, ok := copilotProfileFlags[profile]
 	if !ok {
 		return nil, fmt.Errorf("copilot: unsupported permission profile %q", profile)
@@ -122,6 +129,9 @@ func copilotArgv(conversationID, profile, name string, extra []string) ([]string
 	argv = append(argv, flags...)
 	if name != "" {
 		argv = append(argv, "--name="+name)
+	}
+	if message != "" {
+		argv = append(argv, "--interactive="+message)
 	}
 	argv = append(argv, "--no-auto-update")
 	return append(argv, extra...), nil

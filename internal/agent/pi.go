@@ -40,6 +40,8 @@ func (Pi) Capabilities() Caps {
 		Resumable:             true,
 		HasTranscript:         true,
 		Executable:            "pi",
+		InitialMessage:        InitialMessageArgv,
+		BracketedPaste:        true,
 		Name:                  NameCaps{LaunchName: NameLaunchFlag, AutoTitle: false, PushRename: NamePushSendKeys, ObserveName: []string{ObserveExtension}},
 	}
 }
@@ -51,7 +53,7 @@ func (p Pi) Launch(in LaunchInput) ([]string, error) {
 	if in.ConversationID == "" {
 		return nil, fmt.Errorf("pi: launch requires a caller-assigned conversation id")
 	}
-	return piArgv(in.ConversationID, in.Profile, in.Name, in.ExtraArgs)
+	return piArgv(in.ConversationID, in.Profile, in.Name, in.ExtraArgs, in.InitialMessage)
 }
 
 // Resume returns the argv that resumes the Pi session named by
@@ -61,12 +63,14 @@ func (p Pi) Resume(in ResumeInput) ([]string, error) {
 	if in.ConversationID == "" {
 		return nil, fmt.Errorf("pi: resume requires a conversation id")
 	}
-	return piArgv(in.ConversationID, in.Profile, in.Name, in.ExtraArgs)
+	return piArgv(in.ConversationID, in.Profile, in.Name, in.ExtraArgs, "")
 }
 
 // piArgv builds the argv Launch and Resume share: Pi reuses --session-id for
-// both. -n/--name in extra is refused; a blank name passes no flag.
-func piArgv(conversationID, profile, name string, extra []string) ([]string, error) {
+// both. -n/--name in extra is refused; a blank name passes no flag. A
+// non-empty message is the last element (`[messages...]`), preceded by `--`
+// only when it begins with `-`, the documented way to make it text.
+func piArgv(conversationID, profile, name string, extra []string, message string) ([]string, error) {
 	for _, arg := range extra {
 		if bad := piForbiddenExtraFlag(arg); bad != "" {
 			return nil, fmt.Errorf("pi: extra argument %q is refused: %s is not allowed in launch args (deck passes the session name itself)", arg, bad)
@@ -81,7 +85,14 @@ func piArgv(conversationID, profile, name string, extra []string) ([]string, err
 	if clean, ok := SanitisePushName("pi", name); ok {
 		argv = append(argv, "--name="+clean)
 	}
-	return append(argv, extra...), nil
+	argv = append(argv, extra...)
+	if strings.HasPrefix(message, "-") {
+		argv = append(argv, "--")
+	}
+	if message != "" {
+		argv = append(argv, message)
+	}
+	return argv, nil
 }
 
 // piForbiddenExtraFlag returns the name flag arg spells (`-n`, `--name`,

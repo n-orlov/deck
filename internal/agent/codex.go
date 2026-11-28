@@ -53,6 +53,8 @@ func (Codex) Capabilities() Caps {
 		Resumable:             true,
 		HasTranscript:         true,
 		Executable:            "codex",
+		InitialMessage:        InitialMessageArgv,
+		BracketedPaste:        true,
 		// Codex's own transcript convention keys its search root on a
 		// session-level CODEX_HOME override (SPEC §6.1) -- see
 		// TranscriptPaths below. Naming it here, rather than tui.go
@@ -70,7 +72,8 @@ func (Codex) Capabilities() Caps {
 	}
 }
 
-// Launch returns `codex` plus the profile's -a/-s flags plus ExtraArgs. It
+// Launch returns `codex` plus the profile's -a/-s flags plus ExtraArgs, then
+// `-- <message>` when the launch has an initial message. It
 // never emits an id argument: codex mints its own conversation id, so
 // in.ConversationID (always empty for this adapter — Caps declares
 // AssignsConversationID false) is not consulted at all.
@@ -80,7 +83,12 @@ func (Codex) Launch(in LaunchInput) ([]string, error) {
 		return nil, fmt.Errorf("codex: unsupported permission profile %q", in.Profile)
 	}
 	argv := append([]string{"codex"}, flags...)
-	return append(argv, in.ExtraArgs...), nil
+	argv = append(argv, in.ExtraArgs...)
+	if in.InitialMessage != "" {
+		// `[PROMPT]` is the last positional; `--` makes a leading `-` text.
+		argv = append(argv, "--", in.InitialMessage)
+	}
+	return argv, nil
 }
 
 // Resume returns `codex resume <id>` plus the profile's -a/-s flags plus

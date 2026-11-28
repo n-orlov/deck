@@ -50,6 +50,9 @@ type options struct {
 	allowAll     bool
 	noAutoUpdate bool
 	name         string
+	// prompt is the -i/--interactive value: the first prompt, played once the
+	// session is up, as a typed one is.
+	prompt string
 }
 
 func main() {
@@ -84,6 +87,10 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 	app, code := startApp(opts, args, stdout, stderr, getenv, getwd)
 	if app == nil {
 		return code
+	}
+	if err := app.playInitialPrompt(); err != nil {
+		sayf(stderr, "fake-copilot: %v\n", err)
+		return 2
 	}
 	if getenv(commandsEnvironment) == "1" {
 		if app.screen != nil {
@@ -266,10 +273,11 @@ func parse(args []string) (options, string) {
 
 var knownFlags = map[string]bool{
 	"--session-id": true, "--plugin-dir": true, "--allow-tool": true, "--allow-all": true, "--no-auto-update": true, "-n": true, "--name": true,
+	"-i": true, "--interactive": true,
 }
 
 func flagTakesValue(name string) bool {
-	return name == "--session-id" || name == "--plugin-dir" || name == "--allow-tool" || name == "-n" || name == "--name"
+	return name == "--session-id" || name == "--plugin-dir" || name == "--allow-tool" || name == "-n" || name == "--name" || name == "-i" || name == "--interactive"
 }
 
 func assign(result *options, name, value string) {
@@ -282,6 +290,8 @@ func assign(result *options, name, value string) {
 		result.allowTools = append(result.allowTools, value)
 	case "-n", "--name":
 		result.name = value
+	case "-i", "--interactive":
+		result.prompt = value
 	case "--allow-all":
 		result.allowAll = true
 	case "--no-auto-update":
@@ -302,6 +312,7 @@ Options:
   --plugin-dir <dir>    Load hooks.json from this plugin directory and run its hook commands.
   --allow-tool=<tool>   Accepted (echoed in the banner), grants nothing.
   --allow-all           Accepted (echoed in the banner), grants nothing.
+  -i, --interactive <prompt>  Play the prompt as the session's first turn, as a typed one would.
   -n <name>             Names a new session: workspace.yaml gets name: and user_named: true.
   --no-auto-update      Accepted.
   --help, -h            Show this help.

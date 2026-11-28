@@ -68,7 +68,28 @@ type Caps struct {
 	// name (SPEC §8, R249). The zero value claims nothing: no launch name,
 	// no auto-title, no push, no observation.
 	Name NameCaps
+	// InitialMessage declares how this adapter takes the message a session is
+	// created with (SPEC §8, R433): InitialMessageArgv puts it on the launch
+	// command line, InitialMessageTyped has deck type it once the pane is
+	// ready. Every kind declares one.
+	InitialMessage InitialMessage
+	// BracketedPaste reports whether the agent's input line reads a bracketed
+	// paste as one insertion, so deck may wrap typed multi-line text in it.
+	// An adapter that does not declare it is typed single-line text only.
+	BracketedPaste bool
 }
+
+// InitialMessage is how an adapter takes the message a session is created with.
+type InitialMessage string
+
+// The two ways an adapter takes an initial message.
+const (
+	// InitialMessageArgv: the message rides on the launch argv, for that
+	// launch only (LaunchInput.InitialMessage); Resume never carries one.
+	InitialMessageArgv InitialMessage = "argv"
+	// InitialMessageTyped: the launch argv carries no message; deck types it.
+	InitialMessageTyped InitialMessage = "typed"
+)
 
 // SupportsProfile reports whether p is one of the profiles Caps declares.
 func (c Caps) SupportsProfile(p string) bool {
@@ -131,6 +152,11 @@ type LaunchInput struct {
 	// harness name (or a blank one) never reaches the agent and never
 	// suppresses the agent's own auto-title (R250).
 	Name string
+	// InitialMessage is the message this one launch starts the conversation
+	// with, honoured only when Caps.InitialMessage is InitialMessageArgv. It
+	// is never persisted and has no counterpart in ResumeInput: a resume
+	// never sends it again. Empty means no message.
+	InitialMessage string
 }
 
 // LaunchGenerationEnv names the pane environment variable carrying the

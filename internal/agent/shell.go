@@ -34,6 +34,11 @@ func (Shell) Capabilities() Caps {
 		Resumable:             false,
 		HasTranscript:         false,
 		Executable:            "",
+		// A shell has no argv slot for a first line: deck types it once the
+		// pane is up. Its line editor is whatever the user's shell is, so
+		// bracketed paste is not declared and multi-line text is refused.
+		InitialMessage: InitialMessageTyped,
+		BracketedPaste: false,
 	}
 }
 

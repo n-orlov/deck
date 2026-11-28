@@ -1690,11 +1690,15 @@ type Caps struct {
     Profiles              []string // the §5 profiles this adapter really supports
     AssignsConversationID bool     // accepts a deck-minted id at launch
     Resumable             bool     // Resume is meaningful at all
+    InitialMessage        InitialMessage // argv | typed: how a session's first message is delivered
+    BracketedPaste        bool     // typed multi-line text may be wrapped in a bracketed paste
 }
 ```
 
 `LaunchInput`/`ResumeInput` carry the cwd, the conversation id (when deck assigns it), the
-already-resolved permission profile, and the row's extra `launch_args`. They are
+already-resolved permission profile, and the row's extra `launch_args`. `LaunchInput` alone
+also carries `InitialMessage`, the message one launch starts the conversation with: it is
+never stored on the row and `ResumeInput` has no counterpart, so a resume argv never holds it. They are
 deliberately not store rows: `internal/agent` has no dependency on the persistence layer,
 which is what keeps an adapter unit-testable as a pure function of its input.
 
@@ -1855,6 +1859,19 @@ unconfirmed name still times out as above.
 | **id discovery** | not needed | not needed | **§8.2** — `SessionStart` reports it; no filesystem search, no lease | not needed | n/a |
 | **status** | **hooks → `deck _hook`** (live) | **extension → `deck _hook`** (live), probe until its first event (§8.3) | **hooks → `deck _hook`** (live), probe until the first prompt (§8.2) | **hooks → `deck _hook`** (live, §8.4); the pane probe (§7) covers the window before the first prompt, aborted turns, error lines and degraded launches (no `--plugin-dir`) | probe (sampled) |
 | **banned** | `--continue` | `--continue` | `resume --last` | `--continue`, `--resume`, `--connect`, `--remote`, `--acp` | — |
+| **initial message** (`Caps.InitialMessage`) | **argv**: the last element, after `--` (`claude … -- <message>`) | **argv**: the last element (`pi … <message>`), preceded by `--` only when the message begins with `-` | **argv**: the last element, after `--` (`codex … -- <message>`) | **argv**: the attached `--interactive=<message>` (the first turn runs on start) | **typed**: the launch argv carries none; deck types it once the pane is alive and promoted |
+| **bracketed paste** (`Caps.BracketedPaste`) | yes | yes | yes | yes | no: the line editor is the user's own shell, so typed multi-line text is refused |
+
+**Initial message on argv (R433).** The message is one argv element, never split, quoted or run
+through a shell, so spaces, quotes, newlines and a leading `-` reach the agent unchanged; it is
+placed after every other element, including the row's `launch_args`. A launch without a message
+adds no `--` and no flag. Pi's parser has no end-of-options marker as of pi 0.84.1, which reads a
+leading-`-` message as an option (and reports it unknown) whichever way it is placed; deck writes
+the documented `--` form and the message reaches a pi that honours it. The fake agents
+(`cmd/fake-claude`, `cmd/fake-codex`, `cmd/fake-copilot`, `cmd/fake-pi`) take the same
+argument and play it as the first prompt: the hooks a typed first prompt fires (`UserPromptSubmit`
+for claude and pi, `SessionStart` then `UserPromptSubmit` for codex, `userPromptSubmitted`,
+`sessionStart` and `agentStop` for copilot) fire with the text verbatim.
 
 **A conversation id is one path component.** A conversation id reaches deck in a hook payload, so
 it is untrusted. Claude's, Codex's, Copilot's and Pi's `TranscriptPaths` decline (`ok = false`, no file

@@ -174,6 +174,9 @@ func runNamedSession(options options, stdin io.Reader, stdout, stderr io.Writer,
 	if err := sessionNames.launch(options.name); err != nil {
 		fmt.Fprintln(os.Stderr, "fake-claude: name unavailable:", err)
 	}
+	if err := fireInitialPrompt(options, stdout, stderr, sessionNames); err != nil {
+		return err
+	}
 	if getenv(commandsEnvironment) == "1" {
 		if err := runCommandsNamed(stdin, stdout, stderr, options.settings, getenv(fixtureDirectoryEnvironment), sessionNames); err != nil {
 			return err

@@ -117,3 +117,14 @@ func runHookCommand(executable string, payload []byte, stderr io.Writer) error {
 	process.Stderr = stderr
 	return process.Run()
 }
+
+// firePrompt plays one submitted prompt: UserPromptSubmit with the text. It is
+// what the launch's trailing prompt fires (R433), and nothing else a typed first
+// prompt does is the prompt's own: session_start is the "start" pane command. A
+// launch that loaded no extension has no hook to fire.
+func (h extensionHooks) firePrompt(stdout io.Writer, prompt string) error {
+	if prompt == "" || h.extension == "" {
+		return nil
+	}
+	return h.fire(stdout, "UserPromptSubmit", map[string]any{"prompt": prompt})
+}

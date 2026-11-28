@@ -113,9 +113,25 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		return 0, fmt.Errorf("encode argv: %w", err)
 	}
 
-	// Keep this output deliberately small and deterministic, exactly like
-	// fake-claude's own banner/argv record: proof that the fixture started
-	// and which argv reached it.
+	announceLaunch(stdout, parsed, encoded)
+
+	hooks := hookCommandsFromOverrides(parsed.configOverrides)
+
+	if getenv(commandsEnvironment) == "1" {
+		if err := runCommands(stdin, stdout, stderr, hooks, parsed.trustHooks, parsed.resume, resolveCodexHome(getenv), parsed.message); err != nil {
+			return 0, err
+		}
+	} else if err := newCommandRunner(stdout, stderr, hooks, parsed.trustHooks, parsed.resume, resolveCodexHome(getenv)).initialPrompt(parsed.message); err != nil {
+		return 0, err
+	}
+
+	return configuredExitCode(getenv(exitCodeEnvironment))
+}
+
+// announceLaunch prints the startup banner, deliberately small and deterministic
+// exactly like fake-claude's own banner/argv record: proof that the fixture
+// started and which argv reached it.
+func announceLaunch(stdout io.Writer, parsed options, encoded []byte) {
 	sayln(stdout, "Fake Codex")
 	sayf(stdout, "fake-codex argv: %s\n", encoded)
 	if parsed.resume != "" {
@@ -127,16 +143,6 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 	if parsed.sandbox != "" {
 		sayf(stdout, "fake-codex sandbox: %s\n", parsed.sandbox)
 	}
-
-	hooks := hookCommandsFromOverrides(parsed.configOverrides)
-
-	if getenv(commandsEnvironment) == "1" {
-		if err := runCommands(stdin, stdout, stderr, hooks, parsed.trustHooks, parsed.resume, resolveCodexHome(getenv)); err != nil {
-			return 0, err
-		}
-	}
-
-	return configuredExitCode(getenv(exitCodeEnvironment))
 }
 
 // parse implements codex-cli 0.154.0's own argv contract, narrowed to
@@ -162,21 +168,16 @@ func parse(args []string) (options, error) {
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
 
-		if index == 0 && argument == "resume" {
-			following := args[index+1:]
-			if len(following) == 0 {
-				return result, errors.New(`"resume" requires a conversation id`)
-			}
-			result.resume = following[0]
-			index++
-			continue
+		if argument == "--" {
+			message = append(message, args[index+1:]...) // Everything after `--` is the prompt, even a leading '-'.
+			break
 		}
-
-		if err := rejectedFlag(argument); err != nil {
+		next, handled, err := result.takeKnown(args, index)
+		if err != nil {
 			return result, err
 		}
-		if argument == dangerouslyBypassHookTrustFlag {
-			result.trustHooks = true
+		if handled {
+			index = next
 			continue
 		}
 
@@ -192,6 +193,29 @@ func parse(args []string) (options, error) {
 	}
 	result.message = strings.Join(message, " ")
 	return result, nil
+}
+
+// takeKnown takes the argument at args[index] when it is the leading `resume`
+// subcommand (and the conversation id after it) or the one boolean flag codex
+// has, and rejects a Claude-shaped flag codex does not have. handled reports
+// that it was taken, and next is the index of the last argument it consumed.
+func (o *options) takeKnown(args []string, index int) (next int, handled bool, err error) {
+	argument := args[index]
+	if index == 0 && argument == "resume" {
+		if len(args) == 1 {
+			return index, false, errors.New(`"resume" requires a conversation id`)
+		}
+		o.resume = args[1]
+		return 1, true, nil
+	}
+	if err := rejectedFlag(argument); err != nil {
+		return index, false, err
+	}
+	if argument == dangerouslyBypassHookTrustFlag {
+		o.trustHooks = true
+		return index, true, nil
+	}
+	return index, false, nil
 }
 
 // takeValuedOption applies the option at args[index] to its value, the
@@ -347,7 +371,7 @@ func fireHook(stdout, stderr io.Writer, hooks map[string]string, trusted bool, e
 // line, an invocation that is never sent a command (and never closes its
 // input) simply hangs here -- cmd/fake-claude's own "long-running" mode,
 // reused unchanged rather than reinvented.
-func runCommands(input io.Reader, stdout, stderr io.Writer, hooks map[string]string, trusted bool, resumeID, codexHome string) error {
+func runCommands(input io.Reader, stdout, stderr io.Writer, hooks map[string]string, trusted bool, resumeID, codexHome, message string) error {
 	// Real codex-cli renders its composer prompt ("Ask Codex to do
 	// anything", testdata/probes/codex/starting.txt) the instant its TUI
 	// comes up, before any prompt is ever submitted -- this is what a
@@ -359,35 +383,13 @@ func runCommands(input io.Reader, stdout, stderr io.Writer, hooks map[string]str
 	// same literal the "state" pane command renders, so this is one
 	// template, not a duplicated rule.
 	say(stdout, codexPaneStates["starting"])
-	runner := &commandRunner{
-		stdout:    stdout,
-		stderr:    stderr,
-		hooks:     hooks,
-		trusted:   trusted,
-		resumeID:  resumeID,
-		codexHome: codexHome,
-		names:     newThreadNames(codexHome, stdout),
+	runner := newCommandRunner(stdout, stderr, hooks, trusted, resumeID, codexHome)
+	if err := runner.initialPrompt(message); err != nil {
+		return err
 	}
 	scanner := bufio.NewScanner(input)
 	for scanner.Scan() {
-		draft, command := splitRenameDraft(scanner.Text())
-		if draft != "" {
-			if err := runner.names.rename(draft); err != nil {
-				return err
-			}
-		}
-		// A real composer ignores a submit with nothing typed. Deck submits
-		// its "/rename" draft with a separate, later Enter, so that Enter can
-		// arrive after the rename was already consumed with a scenario
-		// command glued behind it; it is an empty line, not a bad command.
-		if strings.TrimSpace(command) == "" {
-			continue
-		}
-		var request paneRequest
-		if err := json.Unmarshal([]byte(command), &request); err != nil {
-			return fmt.Errorf("decode command: %w", err)
-		}
-		done, err := runner.run(request)
+		done, err := runner.runLine(scanner.Text())
 		if err != nil {
 			return err
 		}
@@ -399,6 +401,29 @@ func runCommands(input io.Reader, stdout, stderr io.Writer, hooks map[string]str
 		return fmt.Errorf("read command: %w", err)
 	}
 	return nil
+}
+
+// runLine plays one input line: a typed "/rename" draft, then the JSON pane
+// command glued behind it, if any.
+func (r *commandRunner) runLine(line string) (done bool, err error) {
+	draft, command := splitRenameDraft(line)
+	if draft != "" {
+		if err := r.names.rename(draft); err != nil {
+			return false, err
+		}
+	}
+	// A real composer ignores a submit with nothing typed. Deck submits
+	// its "/rename" draft with a separate, later Enter, so that Enter can
+	// arrive after the rename was already consumed with a scenario
+	// command glued behind it; it is an empty line, not a bad command.
+	if strings.TrimSpace(command) == "" {
+		return false, nil
+	}
+	var request paneRequest
+	if err := json.Unmarshal([]byte(command), &request); err != nil {
+		return false, fmt.Errorf("decode command: %w", err)
+	}
+	return r.run(request)
 }
 
 // paneRequest is one decoded input line of the pane-side control surface.
@@ -422,6 +447,30 @@ type commandRunner struct {
 	codexHome      string
 	session        *codexSession
 	names          *threadNames
+}
+
+func newCommandRunner(stdout, stderr io.Writer, hooks map[string]string, trusted bool, resumeID, codexHome string) *commandRunner {
+	return &commandRunner{
+		stdout:    stdout,
+		stderr:    stderr,
+		hooks:     hooks,
+		trusted:   trusted,
+		resumeID:  resumeID,
+		codexHome: codexHome,
+		names:     newThreadNames(codexHome, stdout),
+	}
+}
+
+// initialPrompt submits the prompt the launch carried on its argv (`codex
+// [PROMPT]`, R433) as the first prompt: exactly what a "prompt" pane command
+// does, so SessionStart and UserPromptSubmit fire the same way. An empty
+// message is no prompt.
+func (r *commandRunner) initialPrompt(message string) (err error) {
+	if message == "" {
+		return nil
+	}
+	r.session, err = submitPrompt(r.stdout, r.stderr, r.hooks, r.trusted, r.session, r.resumeID, r.codexHome, message, r.names)
+	return err
 }
 
 // run executes one pane command; done is true once a clean "exit" ended the

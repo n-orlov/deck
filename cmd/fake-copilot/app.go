@@ -177,6 +177,17 @@ func (a *app) prompt(text string, hold bool) error {
 	return a.stop()
 }
 
+// playInitialPrompt plays the -i/--interactive prompt as the first turn: the
+// same call a typed "prompt" command makes, so it fires userPromptSubmitted,
+// sessionStart and agentStop, and starts the session's events.jsonl. No prompt
+// is nothing to play.
+func (a *app) playInitialPrompt() error {
+	if a.opts.prompt == "" {
+		return nil
+	}
+	return a.prompt(a.opts.prompt, false)
+}
+
 // stop ends the open turn: the reply is recorded and agentStop fires with the
 // transcript path.
 func (a *app) stop() error {

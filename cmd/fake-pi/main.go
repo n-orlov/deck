@@ -92,6 +92,9 @@ func serveCommands(opts options, stdin io.Reader, stdout io.Writer, getenv func(
 	out := &lockedWriter{w: stdout}
 	hooks := newExtensionHooks(opts, getenv).withSession(opts, getenv, getwd)
 	defer hooks.close()
+	if err := hooks.firePrompt(out, opts.message); err != nil {
+		return err
+	}
 	return runCommands(stdin, out, getenv(fixtureDirectoryEnvironment), hooks)
 }
 
@@ -125,6 +128,12 @@ func runWithIO(args []string, stdin io.Reader, stdout io.Writer, getenv func(str
 		return 0, fmt.Errorf("encode argv: %w", err)
 	}
 
+	return playLaunch(opts, encoded, stdin, stdout, getenv, getwd)
+}
+
+// playLaunch records the launch name, announces the launch, plays the pane
+// commands and the launch's own prompt, and persists the transcript.
+func playLaunch(opts options, encoded []byte, stdin io.Reader, stdout io.Writer, getenv func(string) string, getwd func() (string, error)) (int, error) {
 	recordLaunchName(opts, getenv, getwd)
 
 	announceLaunch(stdout, opts, encoded)
@@ -133,6 +142,8 @@ func runWithIO(args []string, stdin io.Reader, stdout io.Writer, getenv func(str
 		if err := serveCommands(opts, stdin, stdout, getenv, getwd); err != nil {
 			return 0, err
 		}
+	} else if err := newExtensionHooks(opts, getenv).firePrompt(stdout, opts.message); err != nil {
+		return 0, err
 	}
 
 	if err := replayAndRecord(opts, getenv, getwd, stdout); err != nil {
