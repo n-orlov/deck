@@ -5,8 +5,8 @@ Feature: `deck -ctl read` prints a session's last assistant message from its tra
   no TUI. `--json` prints one {"session","source","text"} document. A session
   whose transcript cannot be located, or holds no assistant message yet, is exit
   1 with the reason and an empty stdout, never an empty success. The fake claude
-  agent writes the reply to the prompt it was launched with into its transcript
-  as an assistant entry, in Claude's own format.
+  and codex agents write the reply to the prompt they were launched with into
+  their transcript, in the real agent's own format.
 
   Background:
     Given the fake "claude" agent is on PATH for deck runs
@@ -55,3 +55,36 @@ Feature: `deck -ctl read` prints a session's last assistant message from its tra
     When I run deck with the arguments "-ctl read" and a pipe on stdin
     Then deck exits with code 2
     And deck stdout is empty
+
+  Scenario: codex read prints the fake's last reply from its rollout
+    Given the fake "codex" agent is on PATH for deck runs
+    When I run deck -ctl new for a "codex" session named "answered-codex" with the message "summarise the repo"
+    Then deck exits with code 0
+    And the fake "codex" agent has replied to "summarise the repo" in session "answered-codex"
+    When I run deck with the arguments "-ctl read answered-codex" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout is exactly "fake-codex reply to: summarise the repo\n"
+
+  Scenario: codex read --json prints one valid document
+    Given the fake "codex" agent is on PATH for deck runs
+    When I run deck -ctl new for a "codex" session named "answered-codex-json" with the message "list the failing tests"
+    Then deck exits with code 0
+    And the fake "codex" agent has replied to "list the failing tests" in session "answered-codex-json"
+    When I run deck with the arguments "-ctl read answered-codex-json --json" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout is one JSON object
+    And every JSON object in deck stdout has exactly the keys "session,source,text"
+    And the deck stdout JSON object has "session" equal to "answered-codex-json"
+    And the deck stdout JSON object has "source" equal to "transcript"
+    And the deck stdout JSON object has "text" equal to "fake-codex reply to: list the failing tests"
+
+  Scenario: a codex rollout with no assistant message yet is exit 1 with the reason
+    Given the fake "codex" agent is on PATH for deck runs
+    When I run deck -ctl new for a "codex" session named "unanswered-codex" with the message "summarise the repo"
+    Then deck exits with code 0
+    And the fake "codex" agent has replied to "summarise the repo" in session "unanswered-codex"
+    Given the fake codex rollout of session "unanswered-codex" is cut back to its prompt
+    When I run deck with the arguments "-ctl read unanswered-codex --json" and a pipe on stdin
+    Then deck exits with code 1
+    And deck stdout is empty
+    And deck stderr contains "deck -ctl read: session \"unanswered-codex\": its transcript holds no assistant message yet"

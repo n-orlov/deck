@@ -442,7 +442,11 @@ so that work and home, or two organisations, never share a session list. (It is 
   assistant entry of only tool calls or thinking is not a message, an entry of a sub-agent
   (`isSidechain`) is not the conversation's own, and a last line that is not yet a complete JSON
   object is ignored, so the answer is the last complete message even while the agent is writing the
-  next. A session whose transcript cannot be located or read, one whose transcript holds no
+  next. Codex's adapter reads the conversation's rollout (`<CODEX_HOME, else $HOME/.codex>/sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<conversation
+  id>.jsonl`, located by glob on the conversation id): the last `response_item` line whose payload is an assistant `message`
+  (its `output_text` blocks joined one per line) or `event_msg` line of type `agent_message`, whichever
+  comes last. Reasoning, tool calls and their outputs are not messages, and a last line that is not yet a
+  complete JSON object is ignored. A session whose transcript cannot be located or read, one whose transcript holds no
   assistant message yet, and one whose agent has no transcript reader are exit 1 with the reason on
   stderr and nothing on stdout, never an empty success. `--json` prints exactly one object
   `{"session","source":"transcript","text"}`, `session` being the session's name.
@@ -5049,7 +5053,8 @@ in the help view.
   honour the real argument contracts (`--session-id`, `--resume`, `--permission-mode` — and,
   for `fake-codex`, the differently-shaped one codex actually has: no id at launch,
   `resume <id>`, `-a`/`-s`, and hooks arriving as an inline `-c hooks.…` override instead of
-  a settings file; and for `fake-copilot`, `--session-id <uuid>` that creates or resumes, a
+  a settings file; `fake-codex` also answers every prompt in its rollout, as an assistant `message` response item
+  and an `agent_message` event, which is what `-ctl read` reads; and for `fake-copilot`, `--session-id <uuid>` that creates or resumes, a
   `session-state/<id>/` directory under `$COPILOT_HOME` with `workspace.yaml` at launch and
   `events.jsonl` only at the first prompt or a clean shutdown, and the hook commands of the
   `--plugin-dir` `hooks.json` run with Copilot's camelCase payloads, `sessionStart` at the first

@@ -2,6 +2,7 @@ package features
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 func registerCtlReadSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the fake claude transcript of session "([^"]+)" holds only the prompt "([^"]+)"$`, ctlTranscriptHoldsOnlyPrompt)
 	sc.Step(`^the fake "claude" agent has replied to "((?:[^"\\]|\\.)+)" in session "([^"]+)"$`, ctlFakeClaudeReplied)
+	sc.Step(`^the fake "codex" agent has replied to "((?:[^"\\]|\\.)+)" in session "([^"]+)"$`, ctlFakeCodexReplied)
+	sc.Step(`^the fake codex rollout of session "([^"]+)" is cut back to its prompt$`, ctlCodexRolloutCutBack)
 }
 
 // ctlFakeClaudeReplied waits for the fake claude agent's transcript of session
@@ -75,4 +78,69 @@ func ctlTranscriptHoldsOnlyPrompt(ctx context.Context, name, prompt string) erro
 	}
 	line := `{"type":"user","message":{"role":"user","content":` + strconv.Quote(prompt) + `}}` + "\n"
 	return os.WriteFile(path, []byte(line), 0o600)
+}
+
+// ctlCodexRolloutFile is the one rollout the fake codex agent wrote under the
+// fixture HOME: a scenario runs one codex session at a time.
+func ctlCodexRolloutFile(h *ScenarioHarness) (string, error) {
+	pattern := filepath.Join(h.agentHOMEDir, ".codex", "sessions", "*", "*", "*", "rollout-*.jsonl")
+	files, err := filepath.Glob(pattern)
+	if err != nil || len(files) != 1 {
+		return "", fmt.Errorf("want one codex rollout at %s, found %v (err %w)", pattern, files, err)
+	}
+	return files[0], nil
+}
+
+// ctlFakeCodexReplied waits for the fake codex agent's rollout to hold both
+// lines of its reply to prompt: it writes them as it starts, which can be just
+// after `-ctl new` has returned.
+func ctlFakeCodexReplied(ctx context.Context, prompt, name string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	want := `"text":"fake-codex reply to: ` + ctlMessageText(prompt)
+	deadline := time.Now().Add(ctlNewObserveDeadline)
+	for {
+		path, pathErr := ctlCodexRolloutFile(h)
+		var data []byte
+		if pathErr == nil {
+			data, err = os.ReadFile(path)
+		}
+		if err == nil && pathErr == nil && strings.Contains(string(data), want) && strings.Contains(string(data), `"type":"agent_message"`) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the fake codex rollout of session %q never held a reply to %q (%w)", name, prompt, errors.Join(pathErr, err))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// ctlCodexRolloutCutBack leaves the rollout holding what a conversation that has
+// received a prompt and answered nothing yet holds: its session_meta line and
+// the prompt, no assistant line.
+func ctlCodexRolloutCutBack(ctx context.Context, name string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	path, err := ctlCodexRolloutFile(h)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var kept []string
+	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+		if !strings.Contains(line, `"role":"assistant"`) && !strings.Contains(line, `"type":"agent_message"`) {
+			kept = append(kept, line)
+		}
+	}
+	if len(kept) != 2 {
+		return fmt.Errorf("session %q: the rollout holds %d lines without a reply, want its session_meta and its prompt", name, len(kept))
+	}
+	return os.WriteFile(path, []byte(strings.Join(kept, "\n")+"\n"), 0o600) //nolint:gosec // G703: the path is the rollout the fake agent wrote under the fixture HOME
 }
