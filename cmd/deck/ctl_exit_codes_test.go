@@ -92,3 +92,20 @@ func TestCtlExitCode7StoppedOrErrored(t *testing.T) {
 		}
 	}
 }
+
+// Exit 1 again, for `new`: an agent whose executable is not on PATH. The create
+// fails, the cause is one line on stderr, nothing is written to stdout and no
+// session row is left behind.
+func TestCtlExitCode1NewMissingAgentExecutable(t *testing.T) {
+	clearDeckProfile(t)
+	env := tempDeckEnv(t)
+	t.Setenv("PATH", t.TempDir())
+	code, stdout, stderr := runWithEnv(t, env, "-ctl", "new", "--agent", "claude", "--name", "ghost", "--cwd", t.TempDir())
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "deck -ctl new: ") || !strings.Contains(stderr, "claude") {
+		t.Errorf("exit=%d stdout=%q stderr=%q, want 1, nothing on stdout and `deck -ctl new: ... claude ...`", code, stdout, stderr)
+	}
+	code, stdout, stderr = runWithEnv(t, env, "-ctl", "list", "--json")
+	if code != 0 || strings.TrimSpace(stdout) != "[]" || stderr != "" {
+		t.Errorf("list after the failed create: exit=%d stdout=%q stderr=%q, want an empty list", code, stdout, stderr)
+	}
+}

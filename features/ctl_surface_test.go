@@ -84,6 +84,12 @@ func ctlRunDeck(ctx context.Context, args string, onTerminal bool) error {
 // ctlRunDeckArgv is ctlRunDeck for an argument list that is already split, so
 // one argument (a message) may hold spaces, quotes and newlines.
 func ctlRunDeckArgv(ctx context.Context, argv []string, onTerminal bool) error {
+	return ctlRunDeckInput(ctx, argv, onTerminal, "")
+}
+
+// ctlRunDeckInput is ctlRunDeckArgv with stdin's text: on a pipe, stdin holds
+// exactly input and then ends.
+func ctlRunDeckInput(ctx context.Context, argv []string, onTerminal bool, input string) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -105,7 +111,7 @@ func ctlRunDeckArgv(ctx context.Context, argv []string, onTerminal bool) error {
 		defer tty.Close()
 		cmd.Stdin = tty
 	} else {
-		cmd.Stdin = strings.NewReader("")
+		cmd.Stdin = strings.NewReader(input)
 	}
 	runErr := cmd.Run()
 	code := 0

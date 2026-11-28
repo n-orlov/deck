@@ -354,8 +354,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 6 | a wait (or a `--wait`) ended because the session is `waiting` |
   | 7 | the session stopped or errored while being waited on |
 
-  `list` and `show` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4
-  and 7; code 4 belongs to the verbs that change a session.
+  `list` and `show` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
+  6 and 7; code 4 belongs to the verbs that change a session.
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
   state database first, and a status that already ends the wait ends it with no tmux call at all.
@@ -382,14 +382,39 @@ so that work and home, or two organisations, never share a session list. (It is 
   and no event-hook spawn, so a TUI opened later finds the row already settled and records
   nothing for it either.
 - **`-ctl new` creates a session and can deliver its first prompt.** `deck [<profile>] -ctl new
-  [--agent <kind>] [--name <n>] [--cwd <dir>] [--permission <p>] [--] [<message>]` takes `deck new`'s
+  [--agent <kind>] [--name <n>] [--cwd <dir>] [--permission <p>] [--wait] [--attach] [--json]
+  [-m <message> | -] [--] [<message>]` takes `deck new`'s
   options (each also as `--option=value`; `--agent` defaults to config.toml's `agent` key, `--cwd`
   to the working directory, a blank `--name` to the derived default, `--permission` to `safe`) and
   creates and launches the session through the create service the TUI's create dialog uses, with no
   TUI. It prints the session's name on stdout and exits 0. A missing or unregistered kind, an unknown
-  option, and more than one message are exit 2; an unknown profile or a failed create (an agent
-  executable that is not on `PATH` included) is exit 1 and leaves no session behind. The message is
-  the one positional argument; one that begins with `-` follows a `--` argument. An agent that takes
+  option, and more than one message source are exit 2; an unknown profile or a failed create (an agent
+  executable that is not on `PATH` included) is exit 1 and leaves no session behind.
+  **Message sources.** The message is exactly one of: the positional `<message>` argument (one that
+  begins with `-` follows a `--` argument, and everything after `--` is message text); `-m <message>`
+  (or `-m=<message>`); or stdin, read when the argument is `-`, or, when no other source is given,
+  whenever stdin is not a terminal. One trailing newline of stdin's text is dropped (`\n` or `\r\n`);
+  any other text is kept as written, multi-line text included. Giving more than one source (an argument
+  and `-m`, `-m` twice, `-m` and `-`) is exit 2. A message over 64 KiB (65536 bytes, after that newline
+  is dropped) is exit 2 with `the message is over the 64 KiB limit` on stderr, found before anything is
+  created, so no row exists. An empty message (an empty `-m`, an empty stdin) is no message: a plain
+  detached create, with nothing delivered. A stdin read for the message is read in full before the session is
+  created, so a script that holds stdin open with no message to give runs `new` with `-m ""`.
+  **`--wait`** blocks, after the message is delivered, until the session's first turn has ended, exactly
+  as `wait` does (the same scoped reconcile and pane probe, no timeout): exit 0 when the session reaches
+  `idle` (a shell: when its pane is alive), 6 when it is `waiting`, 7 when it stopped or errored. The
+  name (or the `--json` document) is printed on every exit that ends the wait, and for 6 and 7 the
+  cause is also one line on stderr. **`--attach`** attaches this terminal to the session's tmux pane
+  (the attach the TUI's `a` key makes, directly: `tmux -L <socket> attach -t deck_<slug>`) after the
+  message is delivered, and after `--wait`'s wait when both are given, so a wait that ended 6 or 7
+  does not attach; detaching returns exit 0, and an attach tmux refuses is exit 1. It needs a terminal
+  on both stdin and stdout, so a pipe on either is exit 2 with nothing created (and a message from
+  stdin therefore cannot be combined with it), and it cannot be combined with `--json` (exit 2). The name is
+  printed before the attach. **`--json`** replaces the name with exactly one JSON object followed by a
+  newline: the created session's fields as `show --json` prints them (`id`, `name`, `name_source`,
+  `agent`, `status`, `status_source`, `cwd`, `permission`, `conversation_id`, `created_at`, the row as
+  read after any wait), plus `outcome` (`idle`, `waiting`, `stopped` or `error`) when `--wait` was given.
+  An agent that takes
   its first prompt on the launch command line (**argv**: claude, codex, copilot, pi; the position is
   in §8's table) gets the message there, for that launch only. A **typed** agent (shell) is launched
   with no message; `new` then waits, as `wait` does and with the same scoped reconcile, until the pane

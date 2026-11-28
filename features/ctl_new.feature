@@ -79,3 +79,105 @@ Feature: `deck -ctl new` creates a session and delivers its first prompt (SPEC Â
     Then deck exits with code 2
     And deck stderr contains "deck -ctl new: unknown option --bogus"
     And no session "odd" was created
+
+  Scenario: --json prints one JSON document naming the created session
+    When I run deck -ctl new for a "shell" session named "json-made" with the arguments "--json"
+    Then deck exits with code 0
+    And the deck stdout JSON object has "name" equal to "json-made"
+    And the deck stdout JSON object has "agent" equal to "shell"
+    And the deck stdout JSON object has "cwd" equal to the new-session directory
+    And the state database session "json-made" has the id the deck stdout JSON object names
+
+  Scenario: --wait --json for a shell names the session and its outcome
+    When I run deck -ctl new for a "shell" session named "json-waited" with the arguments "--wait --json"
+    Then deck exits with code 0
+    And the deck stdout JSON object has "name" equal to "json-waited"
+    And the deck stdout JSON object has "outcome" equal to "idle"
+
+  Scenario: --wait exits 0 only after the agent's first turn has ended
+    Given the long-running fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "turn-waited" with the arguments "--wait 'summarise the repo'" and the agent fires "Stop" once the session is running
+    Then deck exits with code 0
+    And deck stdout is exactly "turn-waited\n"
+    And the state database session "turn-waited" has status "idle"
+
+  Scenario: --wait --json reports the turn's outcome in the document
+    Given the long-running fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "turn-json" with the arguments "--wait --json -m 'one more task'" and the agent fires "Stop" once the session is running
+    Then deck exits with code 0
+    And the deck stdout JSON object has "name" equal to "turn-json"
+    And the deck stdout JSON object has "status" equal to "idle"
+    And the deck stdout JSON object has "outcome" equal to "idle"
+
+  Scenario: --attach attaches to the session once the message has been delivered
+    When I run deck -ctl new for a "shell" session named "attached-shell" with the arguments "--attach 'echo typed-then-attached'" on a terminal and detach once the session is attached
+    Then deck exits with code 0
+    And deck stdout contains "attached-shell"
+    And the pane of session "attached-shell" shows the line "typed-then-attached"
+
+  Scenario: --attach without a terminal is a usage error that creates nothing
+    When I run deck -ctl new for a "shell" session named "no-tty" with the arguments "--attach"
+    Then deck exits with code 2
+    And deck stderr contains "deck -ctl new: --attach needs a terminal"
+    And no session "no-tty" was created
+
+  Scenario: --attach with --json is a usage error that creates nothing
+    When I run deck -ctl new for a "shell" session named "attach-json" with the arguments "--attach --json"
+    Then deck exits with code 2
+    And deck stderr contains "--attach and --json cannot be combined"
+    And no session "attach-json" was created
+
+  Scenario: a positional message without a dash needs no -- argument
+    Given the fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "positional" with the arguments "'a plain positional message'"
+    Then deck exits with code 0
+    And the fake "claude" agent received "a plain positional message" as the first prompt of session "positional"
+
+  Scenario: -m delivers its text as the first prompt
+    Given the fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "dash-m" with the arguments "-m 'text from the m option'"
+    Then deck exits with code 0
+    And the fake "claude" agent received "text from the m option" as the first prompt of session "dash-m"
+
+  Scenario: a - argument reads the message from stdin, dropping one trailing newline
+    Given the fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "from-dash" with the arguments "-" and the stdin "line one\nline two\n"
+    Then deck exits with code 0
+    And the fake "claude" agent received "line one\nline two" as the first prompt of session "from-dash"
+
+  Scenario: a stdin that is not a terminal is the message when no other source is given
+    Given the fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "from-pipe" with the arguments "" and the stdin "piped in\n"
+    Then deck exits with code 0
+    And the fake "claude" agent received "piped in" as the first prompt of session "from-pipe"
+
+  Scenario: a stdin message is typed into a shell like any other
+    When I run deck -ctl new for a "shell" session named "pipe-shell" with the arguments "-" and the stdin "echo typed-from-stdin\n"
+    Then deck exits with code 0
+    And the pane of session "pipe-shell" shows the line "typed-from-stdin"
+
+  Scenario: an argument and -m together are exit 2 and create nothing
+    When I run deck -ctl new for a "shell" session named "two-sources" with the arguments "-m first second"
+    Then deck exits with code 2
+    And deck stderr contains "deck -ctl new: a message comes from one source only"
+    And no session "two-sources" was created
+
+  Scenario: -m and a piped - together are exit 2 and create nothing
+    When I run deck -ctl new for a "shell" session named "m-and-dash" with the arguments "-m first -" and the stdin "second"
+    Then deck exits with code 2
+    And deck stderr contains "a message comes from one source only"
+    And no session "m-and-dash" was created
+
+  Scenario: a message over 64 KiB is exit 2 and creates nothing
+    When I run deck -ctl new for a "shell" session named "too-long" with the arguments "-" and a stdin of 65537 bytes
+    Then deck exits with code 2
+    And deck stderr contains "deck -ctl new: the message is over the 64 KiB limit"
+    And no session "too-long" was created
+
+  Scenario: an empty message is a plain detached create with no first prompt
+    Given the fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "no-message" with the arguments "-m ''"
+    Then deck exits with code 0
+    And deck stdout is exactly "no-message\n"
+    And the state database session "no-message" has launch_args "[]"
+    And the audit log's most recent launch argv for session "no-message" does not contain "initial message"

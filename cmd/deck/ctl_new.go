@@ -3,14 +3,18 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/service"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/tmux"
 )
 
 // ctlExitRefused is exit 4: the request is refused by the state or the nature of
@@ -21,57 +25,100 @@ func init() {
 	registerCtlVerb(ctlVerb{
 		name:    "new",
 		summary: "create and launch a session, optionally with a first prompt",
-		usage: `usage: deck [<profile>] -ctl new [--agent KIND] [--name N] [--cwd DIR] [--permission P] [--] [<message>]
+		usage: `usage: deck [<profile>] -ctl new [--agent KIND] [--name N] [--cwd DIR] [--permission P]
+                                 [--wait] [--attach] [--json] [-m MSG | -] [--] [<message>]
 Creates and launches one session in the profile through the service the TUI's
 create dialog uses, prints its name and exits 0. The options are deck new's:
 --agent defaults to config.toml's agent key, --cwd to the working directory and
---permission to safe. A <message> is delivered as the session's first prompt:
+--permission to safe. A message is delivered as the session's first prompt:
 an agent that takes a prompt on its command line (claude, codex, copilot, pi)
 gets it there, for this launch only; a shell has it typed once its pane is
-alive. A message that begins with - follows a "--" argument. The message is never stored
-on the session, never written to the audit log and never sent again when the
-session is resumed.
+alive. The message is one source: the <message> argument, -m MSG, or stdin
+(the argument -, or a stdin that is not a terminal when no other source is
+given; one trailing newline is dropped). More than one source, or a message
+over 64 KiB, is exit 2 and creates nothing; an empty message creates the
+session with no first prompt. A message that begins with - follows a "--"
+argument. The message is never stored on the session, never written to the audit
+log and never sent again when the session is resumed.
+--wait blocks, as wait does, until the first turn has ended: exit 0 when the
+session is idle, 6 when it is waiting for an answer, 7 when it stopped or
+errored. --attach then attaches this terminal to the session (it needs a
+terminal on stdin and stdout, and refuses --json). --json prints one JSON
+object, the session's fields as show prints them (plus outcome with --wait),
+instead of the name.
   exit 2  a usage error, such as an unknown option or kind
   exit 4  a multi-line message for an agent that cannot take one typed
+  exit 6  --wait: the session is waiting for an answer
+  exit 7  --wait: the session stopped or errored (also a typed session that did
+          before it was ready)
   exit 1  the session could not be created (an unknown profile or a missing agent
           executable, for example); no session is left behind`,
 		run: runCtlNew,
 	})
 }
 
+// ctlMessageLimit is the longest message `new` accepts, in bytes (SPEC §3.4).
+const ctlMessageLimit = 64 << 10
+
 // ctlNewArgs is the parsed command line of `-ctl new`.
 type ctlNewArgs struct {
 	create  newCreateArgs
-	message string
+	message string // the <message> argument or -m's value
+	sources int    // how many message sources were given: argument, -m, "-"
+	stdin   bool   // the "-" source was given
+	wait    bool
+	attach  bool
+	asJSON  bool
 }
 
-// parseCtlNewArgs reads deck new's options (`--opt value` or `--opt=value`)
-// and the one optional positional message; everything after a `--` argument is
-// the message.
+// parseCtlNewArgs reads deck new's options (`--opt value` or `--opt=value`),
+// --wait, --attach, --json, `-m <message>` and the one optional positional
+// message (`-` meaning stdin); everything after a `--` argument is the message.
 func parseCtlNewArgs(args []string) (ctlNewArgs, error) {
 	var out ctlNewArgs
-	targets := map[string]*string{"--agent": &out.create.agent, "--name": &out.create.name, "--cwd": &out.create.cwd, "--permission": &out.create.permission}
-	messages, options := 0, true
+	targets := map[string]*string{
+		"--agent": &out.create.agent, "--name": &out.create.name, "--cwd": &out.create.cwd,
+		"--permission": &out.create.permission, "-m": &out.message,
+	}
+	switches := map[string]*bool{"--wait": &out.wait, "--attach": &out.attach, "--json": &out.asJSON}
+	options := true
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case options && arg == "--":
 			options = false
-		case !options || !strings.HasPrefix(arg, "-") || arg == "-":
-			messages++
+		case !options || !strings.HasPrefix(arg, "-"):
 			out.message = arg
+			out.sources++
+		case arg == "-":
+			out.stdin = true
+			out.sources++
+		case switches[arg] != nil:
+			*switches[arg] = true
 		default:
 			next, err := setCtlNewOption(targets, args, i)
 			if err != nil {
 				return out, err
 			}
+			if strings.HasPrefix(args[i], "-m") {
+				out.sources++
+			}
 			i = next
 		}
 	}
-	if messages > 1 {
-		return out, errors.New("new takes one message, got several arguments")
+	return out, out.check()
+}
+
+// check rejects the combinations of the parsed command line that no run could
+// honour.
+func (a ctlNewArgs) check() error {
+	switch {
+	case a.sources > 1:
+		return errors.New("a message comes from one source only: the <message> argument, -m, or stdin (-)")
+	case a.attach && a.asJSON:
+		return errors.New("--attach and --json cannot be combined: attaching hands the terminal to the session")
 	}
-	return out, nil
+	return nil
 }
 
 // setCtlNewOption stores the value of the option at args[i] (after its `=`, or
@@ -92,20 +139,61 @@ func setCtlNewOption(targets map[string]*string, args []string, i int) (int, err
 	return i, nil
 }
 
+// ctlIsTerminal reports whether stream is a terminal (an *os.File on one).
+func ctlIsTerminal(stream any) bool {
+	file, ok := stream.(*os.File)
+	return ok && term.IsTerminal(file.Fd())
+}
+
+// resolveCtlMessage settles the first prompt: the argument or -m text, or
+// stdin's when `-` was given or, with no other source, stdin is not a terminal.
+// One trailing newline of stdin's text is dropped. A message over 64 KiB is a
+// usage error, found before anything is created.
+func resolveCtlMessage(inv ctlInvocation, args ctlNewArgs) (string, int) {
+	message := args.message
+	if args.stdin || (args.sources == 0 && !ctlIsTerminal(inv.stdin)) {
+		raw, err := io.ReadAll(io.LimitReader(inv.stdin, ctlMessageLimit+3))
+		if err != nil {
+			return "", ctlFail(inv, ctlExitFailure, "read the message from stdin: %v", err)
+		}
+		message = strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+	}
+	if len(message) > ctlMessageLimit {
+		return "", ctlFail(inv, ctlExitUsage, "the message is over the %d KiB limit", ctlMessageLimit>>10)
+	}
+	return message, 0
+}
+
+// checkCtlNewTerminal refuses --attach, before anything is created, when stdin
+// or stdout is not a terminal.
+func checkCtlNewTerminal(inv ctlInvocation, args ctlNewArgs) int {
+	if args.attach && (!ctlIsTerminal(inv.stdin) || !ctlIsTerminal(inv.stdout)) {
+		return ctlFail(inv, ctlExitUsage, "--attach needs a terminal on stdin and stdout")
+	}
+	return 0
+}
+
 func runCtlNew(inv ctlInvocation) int {
 	args, err := parseCtlNewArgs(inv.args)
 	if err != nil {
 		return ctlFail(inv, ctlExitUsage, "%v", err)
 	}
+	if code := checkCtlNewTerminal(inv, args); code != 0 {
+		return code
+	}
+	var code int
+	if args.message, code = resolveCtlMessage(inv, args); code != 0 {
+		return code
+	}
 	settings, session, code := createCtlSession(inv, args)
 	if code != 0 {
 		return code
 	}
-	if code := deliverTypedInitialMessage(inv, settings, session, args.message); code != 0 {
+	row, outcome, code := driveCtlNew(inv, settings, session, args)
+	if code != 0 {
 		return code
 	}
-	sayln(inv.stdout, session.Name)
-	return 0
+	return finishCtlNew(inv, settings, args, row, outcome)
 }
 
 // createCtlSession creates and launches the session `new` asked for, through
@@ -146,29 +234,56 @@ func ctlNewInput(inv ctlInvocation, args ctlNewArgs) (config.Settings, *agent.Re
 	return settings, registry, input, 0
 }
 
-// deliverTypedInitialMessage types message into a session whose agent takes its
-// first prompt typed: it waits, with no TUI, for the pane to be alive and
-// promoted (a stopped or errored session ends the wait), then types it.
-func deliverTypedInitialMessage(inv ctlInvocation, settings config.Settings, session store.Session, message string) int {
-	if message == "" || !typesInitialMessage(session.Agent) {
-		return 0
+// driveCtlNew carries a created session through what `new` was asked to do
+// after the create: a typed agent has its message typed once ready, and --wait
+// blocks until the first turn has ended. outcome is "" when nothing was waited
+// for, else the wait's outcome (idle, waiting, stopped or error).
+func driveCtlNew(inv ctlInvocation, settings config.Settings, session store.Session, args ctlNewArgs) (store.Session, string, int) {
+	typed := args.message != "" && typesInitialMessage(session.Agent)
+	if !typed && !args.wait {
+		return session, "", 0
 	}
-	ctx := context.Background()
+	row, outcome, err := waitCtlTurn(settings, session)
+	if err == nil && typed {
+		err = typeWhenIdle(settings, row, outcome, args.message)
+	}
+	if err != nil {
+		return row, outcome, ctlFail(inv, ctlExitFailure, "%v", err)
+	}
+	if !args.wait {
+		outcome = ""
+	}
+	return row, outcome, 0
+}
+
+// waitCtlTurn runs the scoped wait for session until its turn has ended.
+func waitCtlTurn(settings config.Settings, session store.Session) (store.Session, string, error) {
 	w := &ctlWaiter{settings: settings}
 	defer w.close()
-	row, code := w.untilIdle(inv, session)
-	if code != 0 {
-		return code
+	return w.untilTurnEnds(session)
+}
+
+// typeWhenIdle types message once the wait ended idle; a session that stopped
+// or is waiting is left alone and reported by the wait's outcome.
+func typeWhenIdle(settings config.Settings, row store.Session, outcome, message string) error {
+	if outcome != "idle" {
+		return nil
 	}
+	return deliverTypedInitialMessage(settings, row, message)
+}
+
+// deliverTypedInitialMessage types message into a session whose agent takes its
+// first prompt typed, now that its pane is alive and promoted.
+func deliverTypedInitialMessage(settings config.Settings, row store.Session, message string) error {
 	db, sessions, err := openDetachedService(settings, newAgentRegistry())
 	if err != nil {
-		return ctlFail(inv, ctlExitFailure, "%v", err)
+		return err
 	}
 	defer func() { _ = db.Close() }()
-	if err := sessions.DeliverTypedMessage(ctx, row, message); err != nil {
-		return ctlFail(inv, ctlExitFailure, "deliver the message to %q: %v", row.Name, err)
+	if err := sessions.DeliverTypedMessage(context.Background(), row, message); err != nil {
+		return fmt.Errorf("deliver the message to %q: %w", row.Name, err)
 	}
-	return 0
+	return nil
 }
 
 // typesInitialMessage reports whether the agent kind takes its first prompt
@@ -178,22 +293,60 @@ func typesInitialMessage(kind string) bool {
 	return ok && adapter.Capabilities().InitialMessage == "typed"
 }
 
-// untilIdle runs the scoped reconcile until the session has reached idle (a
-// shell: its pane is alive). A session that stopped or errored first is exit 7,
-// one that is waiting for an answer is exit 6.
-func (w *ctlWaiter) untilIdle(inv ctlInvocation, session store.Session) (store.Session, int) {
+// untilTurnEnds runs the scoped reconcile until the wait ends (ctlWaitOutcome)
+// and returns the row and the outcome: idle (a shell: its pane is alive),
+// waiting, stopped or error.
+func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string, error) {
 	for {
 		row, err := w.pass(context.Background(), session.ID)
 		if err != nil {
-			return row, ctlFail(inv, ctlExitFailure, "%v", err)
+			return row, "", err
 		}
-		outcome, done := ctlWaitOutcome(row)
-		if done && outcome == "idle" {
-			return row, 0
-		}
-		if done {
-			return row, finishCtlWait(inv, row, outcome, false)
+		if outcome, done := ctlWaitOutcome(row); done {
+			return row, outcome, nil
 		}
 		time.Sleep(w.settings.Reconcile)
 	}
+}
+
+// ctlNewView is the document `new --json` prints: the session as `show`
+// prints it, and with --wait the outcome the wait ended with.
+type ctlNewView struct {
+	ctlSessionView
+	Outcome string `json:"outcome,omitempty"`
+}
+
+// finishCtlNew prints the created session (its name, or its JSON document) and
+// ends with the exit code of the wait, then attaches when asked and the
+// session is fit to attach to.
+func finishCtlNew(inv ctlInvocation, settings config.Settings, args ctlNewArgs, row store.Session, outcome string) int {
+	if code := printCtlNew(inv, args, row, outcome); code != 0 {
+		return code
+	}
+	switch outcome {
+	case "waiting":
+		return ctlFail(inv, ctlExitWaiting, "session %q is waiting for an answer", row.Name)
+	case "stopped", "error":
+		return ctlFail(inv, ctlExitStopped, "session %q is %s", row.Name, row.Status)
+	}
+	if !args.attach {
+		return 0
+	}
+	client := tmux.Client{Socket: settings.Socket, Mouse: settings.TmuxMouse}
+	if err := client.Attach(context.Background(), row.Slug); err != nil {
+		return ctlFail(inv, ctlExitFailure, "%v", err)
+	}
+	return 0
+}
+
+// printCtlNew writes the created session's name, or its JSON document.
+func printCtlNew(inv ctlInvocation, args ctlNewArgs, row store.Session, outcome string) int {
+	if !args.asJSON {
+		sayln(inv.stdout, row.Name)
+		return 0
+	}
+	if err := writeCtlJSON(inv.stdout, ctlNewView{ctlSessionView: newCtlSessionView(row), Outcome: outcome}); err != nil {
+		return ctlFail(inv, ctlExitFailure, "%v", err)
+	}
+	return 0
 }
