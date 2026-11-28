@@ -19,8 +19,9 @@ func init() {
 		summary: "type a message into a session that is ready for it (--wait, --resume, --json)",
 		usage: `usage: deck [<profile>] -ctl send <session> [--wait] [--resume] [--timeout <duration>] [--json]
                                [-m MSG | -] [--] [<message>]
-Types the message into the session's pane followed by one submit keystroke,
-without attaching. The message is one source: the <message> argument, -m MSG,
+Types the message into the session's pane, without attaching: as one bracketed
+paste (so a multi-line message stays one prompt) when the agent reads one, then
+one submit keystroke. The message is one source: the <message> argument, -m MSG,
 or stdin (the argument -, or a stdin that is not a terminal when no other
 source is given; one trailing newline is dropped). More than one source, an
 empty message, or a message over 64 KiB is exit 2 and types nothing. A message
@@ -288,7 +289,7 @@ func (s ctlSender) deliver(row store.Session) int {
 	defer func() { _ = db.Close() }()
 	if err := sessions.TypeMessage(context.Background(), row, s.message); err != nil {
 		code := ctlExitFailure
-		if errors.Is(err, service.ErrMultilineUntyped) || errors.Is(err, service.ErrMultilineSend) {
+		if errors.Is(err, service.ErrMultilineUntyped) {
 			code = ctlExitRefused
 		}
 		return ctlFail(s.inv, code, "send to %q: %v", row.Name, err)

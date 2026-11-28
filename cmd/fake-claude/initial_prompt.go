@@ -54,3 +54,54 @@ func submitTypedPrompt(stdout, stderr io.Writer, commands map[string]string, ses
 	sessionNames.annotate("UserPromptSubmit", payload)
 	return fireHook(stdout, stderr, commands, "UserPromptSubmit", payload)
 }
+
+// Bracketed-paste markers, as an agent that asked for bracketed paste reads
+// them off its input.
+const (
+	pasteStartMarker = "\x1b[200~"
+	pasteEndMarker   = "\x1b[201~"
+)
+
+// extraSubmitMarker is what the transcript records for an Enter typed straight
+// after a pasted prompt was submitted: a second submit keystroke the paste did
+// not need. A scenario that expects exactly one submit sees it as a prompt.
+const extraSubmitMarker = "<extra submit>"
+
+// pasteDecoder turns the lines the pane's tty hands the fake into the lines an
+// agent reading a bracketed paste would act on: the lines between the markers,
+// newlines kept, are one line (one prompt), submitted by the Enter that follows
+// the end marker.
+type pasteDecoder struct {
+	inPaste bool
+	text    []string
+	// pasted: the previous line acted on was a pasted prompt.
+	pasted bool
+}
+
+// pasteLine is what the decoder made of one input line.
+type pasteLine struct {
+	text string
+	// pending: a paste is still being read, so there is nothing to act on yet.
+	pending bool
+	// extraSubmit: an empty Enter straight after a pasted prompt was submitted.
+	extraSubmit bool
+}
+
+func (d *pasteDecoder) line(text string) pasteLine {
+	previouslyPasted := d.pasted
+	d.pasted = false
+	if !d.inPaste {
+		rest, started := strings.CutPrefix(text, pasteStartMarker)
+		if !started {
+			return pasteLine{text: text, extraSubmit: previouslyPasted && strings.TrimSpace(text) == ""}
+		}
+		d.inPaste, d.text, text = true, nil, rest
+	}
+	before, _, ended := strings.Cut(text, pasteEndMarker)
+	d.text = append(d.text, before)
+	if !ended {
+		return pasteLine{pending: true}
+	}
+	d.inPaste, d.pasted = false, true
+	return pasteLine{text: strings.Join(d.text, "\n")}
+}

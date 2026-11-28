@@ -38,7 +38,7 @@ Feature: Claude hook status truth
     When fake Claude session "hook truth" fires "UserPromptSubmit" for itself using conversation identity:
       | prompt | status please |
     Then the state database session "hook truth" has hook status "running", reason "", message "permission granted; work is complete", unseen, and notify_epoch 1
-    And session "hook truth" has one "user_prompt_submitted" event with payload field "prompt" equal to "status please"
+    And session "hook truth" has one "user_prompt_submitted" event with payload field "prompt" equal to "[prompt withheld: 13 bytes]"
 
     When fake Claude session "hook truth" fires "Notification" for itself using injected identity:
       | notification_type | permission_prompt |
@@ -67,7 +67,7 @@ Feature: Claude hook status truth
     When fake Claude session "hook truth" fires "UserPromptSubmit" for itself using injected identity:
       | prompt | retry after failure |
     Then the state database session "hook truth" has hook status "running", reason "", message "permission granted; work is complete", unseen, and notify_epoch 2
-    And session "hook truth" has an audited "user_prompt_submitted" event with payload field "prompt" equal to "retry after failure"
+    And session "hook truth" has an audited "user_prompt_submitted" event with payload field "prompt" equal to "[prompt withheld: 19 bytes]"
 
     # SessionEnd cannot be posed by firing it through the fake claude pane
     # while that pane is still alive: SPEC section 7's self-heal

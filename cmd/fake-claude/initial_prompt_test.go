@@ -61,3 +61,34 @@ func TestNoInitialPromptFiresNoHook(t *testing.T) {
 		t.Fatal("a hook fired with no prompt")
 	}
 }
+
+// The lines of a bracketed paste are one prompt, submitted by the Enter after
+// the end marker, and an Enter after that is a second submit.
+func TestPasteDecoderJoinsPastedLinesIntoOnePrompt(t *testing.T) {
+	var d pasteDecoder
+	for _, text := range []string{"\x1b[200~first", "second"} {
+		if got := d.line(text); !got.pending {
+			t.Fatalf("line %q inside a paste: %+v, want it pending", text, got)
+		}
+	}
+	got := d.line("third\x1b[201~")
+	if got.pending || got.text != "first\nsecond\nthird" || got.extraSubmit {
+		t.Fatalf("end of the paste: %+v, want one prompt %q", got, "first\nsecond\nthird")
+	}
+	if got := d.line(""); !got.extraSubmit {
+		t.Fatalf("an empty Enter after a pasted prompt: %+v, want an extra submit", got)
+	}
+	if got := d.line(""); got.extraSubmit {
+		t.Fatalf("a second empty Enter: %+v, want it plain", got)
+	}
+	if got := d.line("typed"); got.pending || got.text != "typed" || got.extraSubmit {
+		t.Fatalf("a typed line: %+v, want it passed through", got)
+	}
+}
+
+func TestPasteDecoderTakesAOneLinePaste(t *testing.T) {
+	var d pasteDecoder
+	if got := d.line("\x1b[200~hello\x1b[201~"); got.pending || got.text != "hello" {
+		t.Fatalf("one-line paste: %+v", got)
+	}
+}

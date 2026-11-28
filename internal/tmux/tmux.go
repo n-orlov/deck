@@ -361,6 +361,29 @@ func (c Client) SetEnvironment(ctx context.Context, slug, key, value string) err
 // send-keys argv, so this method and every later dispatch primitive stay
 // on the single reviewed `-l --` code path.
 func (c Client) SendKeys(ctx context.Context, slug, literal string) error {
+	return c.sendLine(ctx, slug, literal)
+}
+
+// Bracketed-paste markers: a terminal app that has asked for bracketed paste
+// reads what lies between them as pasted text, newlines included, instead of
+// as keystrokes.
+const (
+	pasteStart = "\x1b[200~"
+	pasteEnd   = "\x1b[201~"
+)
+
+// SendPasted types literal into a deck-owned session's single pane as one
+// bracketed paste (`send-keys -l` of the text between the paste markers),
+// followed by exactly one Enter that submits it. A newline in literal is part
+// of the paste, never a submit. The caller has checked that the pane's agent
+// reads a bracketed paste.
+func (c Client) SendPasted(ctx context.Context, slug, literal string) error {
+	return c.sendLine(ctx, slug, pasteStart+literal+pasteEnd)
+}
+
+// sendLine sends payload as literal text and then one Enter, through a
+// Dispatcher on the session's verified pane id.
+func (c Client) sendLine(ctx context.Context, slug, payload string) error {
 	if c.Socket == "" {
 		return errors.New("tmux socket name is required")
 	}
@@ -375,7 +398,7 @@ func (c Client) SendKeys(ctx context.Context, slug, literal string) error {
 	if err != nil {
 		return fmt.Errorf("send keys to session %q: %w", slug, err)
 	}
-	if err := dispatcher.SendLiteral(ctx, literal); err != nil {
+	if err := dispatcher.SendLiteral(ctx, payload); err != nil {
 		return fmt.Errorf("send keys to session %q: %w", slug, err)
 	}
 	if err := dispatcher.Send(ctx, "send-keys", "Enter"); err != nil {

@@ -18,7 +18,14 @@ const ctlSentinel = "deck-ctl-sentinel"
 
 func registerCtlSendSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^a claude session "([^"]+)" is created and set to the status "([^"]+)"$`, ctlCreateClaudeSession)
+	sc.Step(`^a shell session "([^"]+)" is created and set to the status "([^"]+)"$`, ctlCreateShellSession)
 	sc.Step(`^the state database session "([^"]+)" reaches the status "([^"]+)"$`, ctlSessionReachesStatus)
+	sc.Step(`^I run deck with the arguments "((?:[^"\\]|\\.)*)" and the stdin "((?:[^"\\]|\\.)*)"$`, ctlRunWithStdinText)
+	sc.Step(`^I run deck with the arguments "([^"]*)" and a stdin of (\d+) bytes$`, func(ctx context.Context, args string, size int) error {
+		return ctlRunDeckInput(ctx, ctlSplitArguments(args), false, strings.Repeat("x", size))
+	})
+	sc.Step(`^the fake "claude" agent received "((?:[^"\\]|\\.)+)" as one pasted prompt followed by one submit in session "([^"]+)"$`, ctlReceivedOnePaste)
+	sc.Step(`^deck typed nothing into the shell session "([^"]+)": its pane never shows "([^"]+)"$`, ctlShellTypedNothing)
 	sc.Step(`^deck typed nothing into the session "([^"]+)"$`, ctlTypedNothing)
 	sc.Step(`^I run deck with the arguments "([^"]*)" and a pipe on stdin while the session "([^"]+)" is set to "([^"]+)" by its hook after (\d+) ms, with no prompt recorded by its fake agent until then$`, ctlRunWhileHookNoPrompt)
 	sc.Step(`^the session "([^"]+)" is stopped: its pane is killed and its launch lease cleared$`, ctlStopSession)
@@ -44,11 +51,19 @@ func ctlSetStatus(ctx context.Context, h *ScenarioHarness, name, status string) 
 }
 
 func ctlCreateClaudeSession(ctx context.Context, name, status string) error {
+	return ctlCreateSession(ctx, "claude", name, status)
+}
+
+func ctlCreateShellSession(ctx context.Context, name, status string) error {
+	return ctlCreateSession(ctx, "shell", name, status)
+}
+
+func ctlCreateSession(ctx context.Context, kind, name, status string) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
 	}
-	argv, err := ctlNewArgv(h, "claude", name, "")
+	argv, err := ctlNewArgv(h, kind, name, "")
 	if err != nil {
 		return err
 	}
@@ -229,3 +244,77 @@ func ctlLaunchLeaseHeld(ctx context.Context, name string) error {
 	return nil
 }
 
+// ctlRunWithStdinText runs deck with the step's arguments (a quoted word may
+// hold spaces; \n is a newline) and stdin holding exactly the step's text.
+func ctlRunWithStdinText(ctx context.Context, args, input string) error {
+	return ctlRunDeckInput(ctx, ctlSplitArguments(ctlMessageText(args)), false, ctlMessageText(input))
+}
+
+// ctlReceivedOnePaste checks that the fake claude agent read message as ONE
+// prompt, the lines of a bracketed paste, and that exactly one submit followed
+// it: the scenario types a sentinel itself afterwards, and anything deck typed
+// before it, a stray second Enter included, would be recorded before it.
+func ctlReceivedOnePaste(ctx context.Context, message, name string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	want := ctlMessageText(message)
+	if _, err := ctlWaitForPrompts(h, "claude", name, func(p []string) bool { return len(p) > 0 }); err != nil {
+		return err
+	}
+	if err := ctlTypeSentinel(ctx, h, name); err != nil {
+		return err
+	}
+	prompts, err := ctlWaitForPrompts(h, "claude", name, func(p []string) bool { return slices.Contains(p, ctlSentinel) })
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(prompts, []string{want, ctlSentinel}) {
+		return fmt.Errorf("the fake agent recorded %q, want the one prompt %q and then the sentinel", prompts, want)
+	}
+	return nil
+}
+
+// ctlTypeSentinel types the sentinel line into session name's pane.
+func ctlTypeSentinel(ctx context.Context, h *ScenarioHarness, name string) error {
+	slug, err := sessionSlugByName(h, name)
+	if err != nil {
+		return err
+	}
+	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", "deck_"+slug, "-l", ctlSentinel); err != nil {
+		return err
+	}
+	_, err = tmuxOutput(ctx, h, "send-keys", "-t", "deck_"+slug, "Enter")
+	return err
+}
+
+// ctlShellTypedNothing has the shell run a sentinel command and, once its output
+// is on the pane, checks the pane never showed token: whatever deck had typed
+// would have reached the shell, and been echoed, before the sentinel.
+func ctlShellTypedNothing(ctx context.Context, name, token string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	slug, err := sessionSlugByName(h, name)
+	if err != nil {
+		return err
+	}
+	for _, keys := range [][]string{{"-l", "echo " + ctlSentinel}, {"Enter"}} {
+		if _, err := tmuxOutput(ctx, h, append([]string{"send-keys", "-t", "deck_" + slug}, keys...)...); err != nil {
+			return err
+		}
+	}
+	if err := ctlPaneShowsLine(ctx, name, ctlSentinel); err != nil {
+		return err
+	}
+	out, err := tmuxOutput(ctx, h, "capture-pane", "-p", "-S", "-", "-t", "deck_"+slug)
+	if err != nil {
+		return err
+	}
+	if strings.Contains(string(out), token) {
+		return fmt.Errorf("the pane of session %q shows %q, which deck must not have typed:\n%s", name, token, out)
+	}
+	return nil
+}

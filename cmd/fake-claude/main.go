@@ -494,24 +494,13 @@ func runCommandsNamed(input io.Reader, stdout, stderr io.Writer, rawSettings, fi
 		return fmt.Errorf("decode hook settings: %w", err)
 	}
 	scanner := bufio.NewScanner(input)
+	var paste pasteDecoder
 	for scanner.Scan() {
-		if name, ok := typedRename(scanner.Text()); ok {
-			if err := sessionNames.rename(name); err != nil {
-				return err
-			}
+		decoded := paste.line(scanner.Text())
+		if decoded.pending {
 			continue
 		}
-		if prompt, ok := typedPrompt(scanner.Text()); ok {
-			if err := submitTypedPrompt(stdout, stderr, commands, sessionNames, prompt); err != nil {
-				return err
-			}
-			continue
-		}
-		var request fixtureCommand
-		if err := json.Unmarshal(scanner.Bytes(), &request); err != nil {
-			return fmt.Errorf("decode command: %w", err)
-		}
-		done, err := runCommand(stdout, stderr, commands, fixtureDirectory, request, sessionNames)
+		done, err := runInputLine(stdout, stderr, commands, fixtureDirectory, sessionNames, decoded)
 		if err != nil {
 			return err
 		}
@@ -523,6 +512,26 @@ func runCommandsNamed(input io.Reader, stdout, stderr io.Writer, rawSettings, fi
 		return fmt.Errorf("read command: %w", err)
 	}
 	return nil
+}
+
+// runInputLine acts on one decoded input line: an extra submit, a rename, a
+// typed prompt or a JSON pane command. done reports an "exit" command.
+func runInputLine(stdout, stderr io.Writer, commands map[string]string, fixtureDirectory string, sessionNames *names, decoded pasteLine) (done bool, err error) {
+	line := decoded.text
+	if decoded.extraSubmit {
+		return false, sessionNames.recordPrompt(extraSubmitMarker)
+	}
+	if name, ok := typedRename(line); ok {
+		return false, sessionNames.rename(name)
+	}
+	if prompt, ok := typedPrompt(line); ok {
+		return false, submitTypedPrompt(stdout, stderr, commands, sessionNames, prompt)
+	}
+	var request fixtureCommand
+	if err := json.Unmarshal([]byte(line), &request); err != nil {
+		return false, fmt.Errorf("decode command: %w", err)
+	}
+	return runCommand(stdout, stderr, commands, fixtureDirectory, request, sessionNames)
 }
 
 // runCommand executes one pane command; done reports that the command was

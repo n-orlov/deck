@@ -430,8 +430,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   builds its argv from the row, which holds no message, so the message is not delivered again.
 - **`-ctl send` types a message into an existing session, by the session's state.**
   `deck [<profile>] -ctl send <session> [--wait] [--resume] [--timeout <duration>] [--json]
-  [-m <message> | -] [--] [<message>]` types the message and one submit keystroke into the
-  session's pane without attaching, and prints `<name>: sent` (or, with `--json`, one object with
+  [-m <message> | -] [--] [<message>]` types the message into the session's pane without
+  attaching, and prints `<name>: sent` (or, with `--json`, one object with
   the keys `session`, `id`, `status` and `bytes`). The state rules are §11.1's: a session that is
   `idle` or `error` takes the message; `running` and `starting` refuse it (exit 4) unless
   `--wait` blocks until `idle` (with `--timeout`, exit 5 on expiry); `waiting` always refuses
@@ -441,7 +441,13 @@ so that work and home, or two organisations, never share a session list. (It is 
   (`-`, or a stdin that is not a terminal when none was given); more than one source, an empty
   message and one over 64 KiB are exit 2 and nothing is typed; a message that starts with `-`
   follows `--`. A session that matches nothing is exit 3. `send` types into the pane only after the
-  state allows it, and an error is one line on stderr with nothing on stdout.
+  state allows it, and an error is one line on stderr with nothing on stdout. **Typing:** an agent
+  whose `Caps.BracketedPaste` is set (claude, codex, copilot, pi) gets the message as one
+  bracketed paste, `send-keys -l` of the text between the paste markers (`ESC[200~`, `ESC[201~`),
+  so a newline in it stays part of the one prompt; an agent without it (shell) gets the text as it
+  is. A message read from stdin loses one trailing newline. Exactly one Enter follows, as its own
+  `send-keys` call, and it is the only submit. A multi-line message (one holding a CR or LF) for an agent that reads no bracketed paste is exit 4
+  with `bracketed paste` in the cause, checked before anything is waited for or typed.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no
@@ -3557,9 +3563,10 @@ and it is narrow on purpose. Its state rules, from the row's status (§7):
 - **A shell session** has no turns and never holds `idle` (§7): its pane being alive and the row
   promoted to `running` is what `idle` means here, so `send` types into such a shell at once and
   `starting` is the state it waits out.
-- **Delivery is literal** (`send-keys -l`) followed by a single explicit submit keystroke, one
-  line only: a multi-line message is refused, exit 4, with the reason on stderr. A message that is
-  empty is exit 2, one over 64 KiB is exit 2, and a state that refuses a send changes nothing.
+- **Delivery is literal** (`send-keys -l`), wrapped in a bracketed paste for an agent that reads
+  one and followed by a single explicit submit keystroke: a multi-line message stays one prompt,
+  and for an agent that reads no bracketed paste it is refused, exit 4, with the reason on stderr.
+  A message that is empty is exit 2, one over 64 KiB is exit 2, and a state that refuses a send changes nothing.
 - On success stdout holds `<name>: sent`, or with `--json` one object with the keys `session`,
   `id`, `status` (the row's status when the message was typed) and `bytes` (the message length).
 

@@ -130,15 +130,15 @@ func TestMultilineMessageIsRefusedForAnAdapterWithoutBracketedPaste(t *testing.T
 	}
 }
 
-// `send` refuses a multi-line message before waiting for anything: with the
-// bracketed-paste reason for an input that cannot read one, and a one-line
+// `send` refuses a multi-line message before waiting for anything when the
+// input cannot read a bracketed paste, accepts it when it can, and a one-line
 // message is always acceptable.
-func TestCheckTypedMessageRefusesMultiline(t *testing.T) {
+func TestCheckTypedMessageRefusesMultilineOnlyWithoutBracketedPaste(t *testing.T) {
 	if err := CheckTypedMessage(agent.NewShell().Capabilities(), "one\ntwo"); !errors.Is(err, ErrMultilineUntyped) {
 		t.Fatalf("multi-line message for a shell: %v, want ErrMultilineUntyped", err)
 	}
-	if err := CheckTypedMessage(agent.NewClaude().Capabilities(), "one\r\ntwo"); !errors.Is(err, ErrMultilineSend) {
-		t.Fatalf("multi-line message for claude: %v, want ErrMultilineSend", err)
+	if err := CheckTypedMessage(agent.NewClaude().Capabilities(), "one\r\ntwo"); err != nil {
+		t.Fatalf("multi-line message for claude: %v, want it accepted as a bracketed paste", err)
 	}
 	for _, adapter := range []agent.Adapter{agent.NewShell(), agent.NewClaude()} {
 		if err := CheckTypedMessage(adapter.Capabilities(), "one line"); err != nil {

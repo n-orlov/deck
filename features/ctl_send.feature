@@ -115,3 +115,73 @@ Feature: `deck -ctl send` types a message into a session by its state, with no T
     And every JSON object in deck stdout has exactly the keys "session,id,status,bytes"
     And the deck stdout JSON object has "session" equal to "calm"
     And the deck stdout JSON object has "status" equal to "idle"
+
+  Scenario: a multi-line message arrives as one bracketed paste followed by one submit
+    Given a claude session "calm" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send calm -m 'first line\nsecond line\nthird line'" and the stdin ""
+    Then deck exits with code 0
+    And deck stdout contains "calm: sent"
+    And the fake "claude" agent received "first line\nsecond line\nthird line" as one pasted prompt followed by one submit in session "calm"
+
+  Scenario: a one-line message is also one paste and one submit
+    Given a claude session "calm" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send calm hello" and a pipe on stdin
+    Then deck exits with code 0
+    And the fake "claude" agent received "hello" as one pasted prompt followed by one submit in session "calm"
+
+  Scenario: a multi-line message to an agent without bracketed paste is refused with exit 4
+    Given a shell session "plain" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send plain -m 'echo multi-aaa\necho multi-bbb'" and the stdin ""
+    Then deck exits with code 4
+    And deck stdout is empty
+    And deck stderr contains "bracketed paste"
+    And deck typed nothing into the shell session "plain": its pane never shows "multi-aaa"
+
+  Scenario: -m is a message source
+    Given a claude session "calm" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send calm -m 'from the m option'" and the stdin ""
+    Then deck exits with code 0
+    And the fake "claude" agent received "from the m option" as one pasted prompt followed by one submit in session "calm"
+
+  Scenario: a - argument reads the message from stdin, dropping one trailing newline
+    Given a claude session "calm" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send calm -" and the stdin "line one\nline two\n"
+    Then deck exits with code 0
+    And the fake "claude" agent received "line one\nline two" as one pasted prompt followed by one submit in session "calm"
+
+  Scenario: a stdin that is not a terminal is the message when no other source is given
+    Given a claude session "calm" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send calm" and the stdin "piped in\n"
+    Then deck exits with code 0
+    And the fake "claude" agent received "piped in" as one pasted prompt followed by one submit in session "calm"
+
+  Scenario: an argument and -m together are exit 2 and nothing is typed
+    Given a claude session "calm" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send calm -m first second" and a pipe on stdin
+    Then deck exits with code 2
+    And deck stdout is empty
+    And deck stderr contains "a message comes from one source only"
+    And deck typed nothing into the session "calm"
+
+  Scenario: -m and a piped - together are exit 2 and nothing is typed
+    Given a claude session "calm" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send calm -m first -" and the stdin "second"
+    Then deck exits with code 2
+    And deck stderr contains "a message comes from one source only"
+    And deck typed nothing into the session "calm"
+
+  Scenario: an empty message is exit 2 and nothing is typed
+    Given a claude session "calm" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send calm -m ''" and the stdin ""
+    Then deck exits with code 2
+    And deck stdout is empty
+    And deck stderr contains "the message is empty"
+    And deck typed nothing into the session "calm"
+
+  Scenario: a message over 64 KiB is exit 2 and nothing is typed
+    Given a claude session "calm" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send calm -" and a stdin of 65537 bytes
+    Then deck exits with code 2
+    And deck stdout is empty
+    And deck stderr contains "the message is over the 64 KiB limit"
+    And deck typed nothing into the session "calm"

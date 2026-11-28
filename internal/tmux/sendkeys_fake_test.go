@@ -55,3 +55,15 @@ func TestSendKeysNamesTheStepThatFailed(t *testing.T) {
 		}
 	}
 }
+
+func TestSendPastedWrapsTheLiteralInPasteMarkersAndSubmitsOnce(t *testing.T) {
+	client := sendKeysFake(t, livePaneList, liveIdentity, `echo "$*" >> "$0.sent"`)
+	if err := client.SendPasted(context.Background(), "a", "one\ntwo"); err != nil {
+		t.Fatal(err)
+	}
+	sent := readFakeSent(t, client)
+	want := "-L fake-socket send-keys -t %1 -l -- \x1b[200~one\ntwo\x1b[201~\n-L fake-socket send-keys -t %1 Enter\n"
+	if sent != want {
+		t.Fatalf("send-keys calls = %q, want %q", sent, want)
+	}
+}
