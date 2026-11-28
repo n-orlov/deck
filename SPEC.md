@@ -164,7 +164,8 @@ internal/unit/            embedded systemd user unit template (optional install)
              ┌────────────▼──────────────┐
              │ tmux server   -L deck     │      No daemon. Nothing runs when you
              │ sessions: deck_<slug>     │      aren't looking except the agents.
-             └───────────────────────────┘
+             └───────────────────────────┘      (A `-ctl wait` you started is the
+                                                one other short-lived process, §3.4.)
 ```
 
 **Truth model.** tmux is authoritative for *liveness* (does the pane exist). SQLite is
@@ -174,10 +175,10 @@ session is `stopped` — the normal state after a reboot.
 
 **No daemon, by construction.** Status is written by `deck _hook`, a short-lived process
 the agent's own hook system spawns. The event hook (§10) is spawned by that same process. If no TUI is running, hook-instrumented agents still record status and still
-fire it. Liveness is reconciled by whichever TUI is running, and lazily by `_hook`.
+fire it. Liveness is reconciled by whichever TUI is running, lazily by `_hook`, and, for the one session it waits on, by a `-ctl wait` (§3.4) for as long as that command runs. A `-ctl wait` is a second short-lived driver of the same reconcile and pane probe, scoped to one session, with no TUI: it is a command that runs and exits, never a daemon, and nothing runs it periodically in the background.
 
 **Honest limitation to surface in the UI:** agents without a hook mechanism (`bash`)
-are classified by pane heuristics, which only run while a TUI is open. Their rows show a
+are classified by pane heuristics, which only run while a TUI is open or a `-ctl wait` on that session is running (§3.4). Their rows show a
 "sampled" indicator; a hook-instrumented row shows "live". Do not paper over this. The
 badge follows the **event source of the row's last verdict, never the agent kind** — which
 is exactly what keeps it honest for Codex, whose hooks are real but do not begin firing
@@ -192,7 +193,7 @@ undocumented in the UI, excluded from help, and prefixed `_`:
 
 | verb | invoked by | contract |
 |---|---|---|
-| `deck _hook` | agent hook config | reads one JSON object on stdin, writes one status update + one event, then spawns the event hook (§10) and — on the non-session-end path only — runs one bounded liveness pass while that script runs (§10.4), before exiting (a process death it records spawns the event hook too, §10.4), which is what "lazily by `_hook`" in §3 and "the next `_hook` invocation" in §7 mean. It never probes: pane heuristics are the TUI's, and putting them on the agent's critical path would also falsify §10.3's second limitation. **Two separate budgets:** the store write completes in < 20 ms **uncontended** (measured on a monotonic clock, §13.1 — under multi-client write contention SQLite may legally hold a writer up to `busy_timeout`, so the budget assertion belongs in a single-writer scenario, not a `@multiclient` one; it is a budget for a normal build, so a `-race` build, several times slower by design, does not assert it); event-hook dispatch runs only after the status update and its event row are committed, is bounded separately by `event_hook_timeout` (§10.3), and on the session-end path is started detached (no timeout, no recorded result) and never waited for. A missing, failing or slow script changes neither `_hook`'s exit code nor anything it prints: the dispatch outcome is never an error of the hook. **A liveness pass that runs out of its bound** (`DECK_RECONCILE_MS`, on one of its tmux or store calls) leaves `_hook`'s exit status as its own event handling earned: the hook exits 0, writes one line on stderr that names the call that ran out (never any text the call printed, so never pane text), and stays inside `event_hook_timeout` plus the reconcile budget; the next reconcile or `_hook` repairs what that pass skipped. Any other failure of the pass, such as no tmux binary at all, still exits 1. **A state database newer than the hook binary** (the agent keeps the hook command of the deck that launched it, so after deck is upgraded an older `_hook` can meet a newer schema) exits 1 without touching the database and prints, on stderr, a message naming the hook executable's absolute path, its version and its schema, and the database's schema, and saying to restart the session from deck (`R`) so it gets the current hook command. It never says "upgrade deck": that wording stays on the TUI's own store-open path, where the user can upgrade the binary they are running. **Auto-heal:** every store open records, in the `meta` table's `writer_binary` row, the absolute path of the deck binary that last migrated or opened the database for writing (an additive row, not a schema change; the write is skipped when the row already names the running binary, and a failed write never fails the open). Before printing that message, an older `_hook` that has already buffered its stdin payload re-execs the recorded binary once, with the same argv (`_hook`), the buffered payload on stdin and `DECK_HOOK_REEXEC=1` in the environment, and exits with the re-exec'd process's exit code, so the status update lands and the session never notices. The re-exec happens only when the recorded file exists, is an executable regular file, is not the hook's own file, and reports a schema at least as new as the database's (asked with the hidden `deck _schema` verb, which prints the newest schema that binary supports, bounded at 3 s). The re-exec'd writer itself runs under a 10 s timeout: a writer still running at that point is killed and `_hook` prints the restart message above instead, so a wedged writer cannot hold the agent's hook open. `DECK_HOOK_REEXEC` is the loop guard: a process that carries it never re-execs. When any condition fails, `_hook` prints the restart message above and does not re-exec. **The message, the auto-heal with its loop guard and the stale-binding hint (§11.4) hold the same way for Claude, Codex and Pi.** A `copilot` agent session gets its hook command from deck's plugin directory (§8.4): each plugin hook runs `"$DECK_EXE" _hook`, with `DECK_EXE` the launching deck binary in the pane environment, so the session is bound to that binary like the other kinds (the row records it, §11.4) and the pane probe (§7) still carries the status wherever no hook fires. `_hook` does not tell the agent kinds apart (it applies the payload to the row it names), and Claude and Codex embed the identical command, the single-quoted absolute path of the launching deck binary followed by ` _hook`, in `--settings` JSON and in each `-c hooks.<Event>` override respectively; Pi gets the same binary through `DECK_PI_HOOK_EXECUTABLE` for its deck-owned extension (§8.3), which runs it with `_hook` as a separate argv element and no shell, so a Pi session is bound to its launching deck binary and goes stale the same way. |
+| `deck _hook` | agent hook config | reads one JSON object on stdin, writes one status update + one event, then spawns the event hook (§10) and — on the non-session-end path only — runs one bounded liveness pass while that script runs (§10.4), before exiting (a process death it records spawns the event hook too, §10.4), which is what "lazily by `_hook`" in §3 and "the next `_hook` invocation" in §7 mean. It never probes: pane heuristics belong to the TUI and to `-ctl wait` (§3.4), and putting them on the agent's critical path would also falsify §10.3's second limitation. **Two separate budgets:** the store write completes in < 20 ms **uncontended** (measured on a monotonic clock, §13.1 — under multi-client write contention SQLite may legally hold a writer up to `busy_timeout`, so the budget assertion belongs in a single-writer scenario, not a `@multiclient` one; it is a budget for a normal build, so a `-race` build, several times slower by design, does not assert it); event-hook dispatch runs only after the status update and its event row are committed, is bounded separately by `event_hook_timeout` (§10.3), and on the session-end path is started detached (no timeout, no recorded result) and never waited for. A missing, failing or slow script changes neither `_hook`'s exit code nor anything it prints: the dispatch outcome is never an error of the hook. **A liveness pass that runs out of its bound** (`DECK_RECONCILE_MS`, on one of its tmux or store calls) leaves `_hook`'s exit status as its own event handling earned: the hook exits 0, writes one line on stderr that names the call that ran out (never any text the call printed, so never pane text), and stays inside `event_hook_timeout` plus the reconcile budget; the next reconcile or `_hook` repairs what that pass skipped. Any other failure of the pass, such as no tmux binary at all, still exits 1. **A state database newer than the hook binary** (the agent keeps the hook command of the deck that launched it, so after deck is upgraded an older `_hook` can meet a newer schema) exits 1 without touching the database and prints, on stderr, a message naming the hook executable's absolute path, its version and its schema, and the database's schema, and saying to restart the session from deck (`R`) so it gets the current hook command. It never says "upgrade deck": that wording stays on the TUI's own store-open path, where the user can upgrade the binary they are running. **Auto-heal:** every store open records, in the `meta` table's `writer_binary` row, the absolute path of the deck binary that last migrated or opened the database for writing (an additive row, not a schema change; the write is skipped when the row already names the running binary, and a failed write never fails the open). Before printing that message, an older `_hook` that has already buffered its stdin payload re-execs the recorded binary once, with the same argv (`_hook`), the buffered payload on stdin and `DECK_HOOK_REEXEC=1` in the environment, and exits with the re-exec'd process's exit code, so the status update lands and the session never notices. The re-exec happens only when the recorded file exists, is an executable regular file, is not the hook's own file, and reports a schema at least as new as the database's (asked with the hidden `deck _schema` verb, which prints the newest schema that binary supports, bounded at 3 s). The re-exec'd writer itself runs under a 10 s timeout: a writer still running at that point is killed and `_hook` prints the restart message above instead, so a wedged writer cannot hold the agent's hook open. `DECK_HOOK_REEXEC` is the loop guard: a process that carries it never re-execs. When any condition fails, `_hook` prints the restart message above and does not re-exec. **The message, the auto-heal with its loop guard and the stale-binding hint (§11.4) hold the same way for Claude, Codex and Pi.** A `copilot` agent session gets its hook command from deck's plugin directory (§8.4): each plugin hook runs `"$DECK_EXE" _hook`, with `DECK_EXE` the launching deck binary in the pane environment, so the session is bound to that binary like the other kinds (the row records it, §11.4) and the pane probe (§7) still carries the status wherever no hook fires. `_hook` does not tell the agent kinds apart (it applies the payload to the row it names), and Claude and Codex embed the identical command, the single-quoted absolute path of the launching deck binary followed by ` _hook`, in `--settings` JSON and in each `-c hooks.<Event>` override respectively; Pi gets the same binary through `DECK_PI_HOOK_EXECUTABLE` for its deck-owned extension (§8.3), which runs it with `_hook` as a separate argv element and no shell, so a Pi session is bound to its launching deck binary and goes stale the same way. |
 | `deck _serve-tmux` | optional systemd unit | starts the `deck` tmux server with the right server options and exits. |
 | `deck _debug ...` | developers | inspection helpers, built only with the `debug` build tag. Not in release binaries. |
 
@@ -362,6 +363,12 @@ so that work and home, or two organisations, never share a session list. (It is 
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
   state database first, and a status that already ends the wait ends it with no tmux call at all.
+  `wait` is an additional, short-lived, session-scoped driver of that reconcile with no TUI, never
+  a daemon: it exists only while the command runs and nothing schedules it in the background. It
+  drives two different things, and they stay distinct: the **liveness verdict**, which takes
+  a vanished pane to `stopped` and promotes a live `shell` row to `running` (tmux supplies liveness
+  and nothing more, §7), and the **agent pane probe**, which classifies an agent's screen
+  and is the only thing that can move a hook-less agent to `idle` or `waiting`.
   While the status has not ended it, `wait` runs, every `DECK_RECONCILE_MS`, the same liveness
   reconcile and pane probe the TUI runs (§7), **scoped to the one session**: no other row is read
   for a verdict or written, no other pane is touched, and no adoption or rename runs. The pane is
@@ -1305,7 +1312,7 @@ Rules:
 - **Idle probe cadence (R314).** An `idle` row is probe-eligible once its verdict age (`status_at`, or `hook_at` for
   a hook-sourced row, see the hook-evidence clock below) is at least
   **4 × `stale_after`** old (`starting`, `running` and `waiting` stay at 1 × `stale_after`). The multiple is
-  fixed, not a setting, and it applies only on the TUI's probing path, never in `deck _hook`. This is the
+  fixed, not a setting, and it applies only on the probing paths of the TUI and of `-ctl wait` (§3.4), never in `deck _hook`. This is the
   sparse check for a turn begun without a hook: a probe that sees the working indicator moves the row to
   `running` with source `probe`; a probe that matches nothing leaves it `idle` (`last_probe_at` only). The
   cadence repeats: after any sample of an `idle` row (a miss, a matching `idle` verdict that repeats the
@@ -1337,7 +1344,7 @@ Rules:
   movement write over a `hook` verdict whose `hook_at` is younger than `stale_after` (a repeated hook included), so a fresh hook always wins and a stale
   one does not. The streak lives in memory beside the clock (a restart starts from a baseline), the write
   is an ordinary status write with an event (`movement.running`, `movement.idle`), and it runs only on the
-  TUI's probing path with `stale_after` above 0. The pass that writes it takes no probe of that row. Its
+  TUI's probing path with `stale_after` above 0 (`-ctl wait` keeps no streak and never runs it). The pass that writes it takes no probe of that row. Its
   quality badge reads `sampled`, like a probe.
 - **Precedence:** `user-terminal` > `hook` > `probe` > `tmux`. A user kill sets
   `killed_by_user`, which an in-flight hook arriving milliseconds later cannot undo —
@@ -1603,8 +1610,8 @@ Rules:
   R4: collection is **idempotent and unleased** — the tail is written once (`WHERE
   pane_exit_status IS NULL`, first writer wins) and killing an already-gone session is a
   no-op, not an error, so N clients seeing one corpse need no lease between them — and with
-  no TUI running nothing collects at all, which is the unattended gap stated below rather
-  than a new one.
+  no TUI and no `-ctl wait` running nothing collects at all, which is the unattended gap stated below rather
+  than a new one. A `-ctl wait` collects the one corpse of the session it waits on (§3.4) and no other.
 
   **A terminal row that denies a live pane is an invariant violation, and the same pass
   repairs it.** A `stopped` row — whatever wrote it — and an `error` row that carries a
@@ -1646,7 +1653,7 @@ Rules:
   suffix names a signal a shell will never have, so it is agent-only copy.
 - **Crash detection is not instantaneous when unattended.** A `SIGKILL`ed or OOM-killed
   agent fires no hook, so the transition to `error` — and its event hook — happens on the
-  next TUI tick or the next non-session-end `_hook` invocation of any session on the deck
+  next TUI tick, the next pass of a `-ctl wait` on that session (§3.4), or the next non-session-end `_hook` invocation of any session on the deck
   (its liveness pass, §3.1), whichever comes first; the process that records the `error`
   dispatches its event hook (§10.4). The same holds for a clean disappearance (the tmux
   session is simply gone, recorded `stopped` as `tmux.session_gone`), which offers `ended`.
@@ -3093,14 +3100,14 @@ The three limits this accepts, all of which belong in the help view rather than 
 
 1. **There is no retry**, and so no outbox to drain: a hook that fails at 02:00 has failed,
    and the only record is the exit status on the event.
-2. **Probe-classified agents fire only while a TUI runs.** Shell sessions have no
+2. **Probe-classified agents fire only while a TUI runs.** (A `-ctl wait` probes too, but offers no event hook, §3.4.) Shell sessions have no
    event source of their own (§8), so unattended they change status — and therefore fire the
    hook — never. Claude, Codex and Pi sessions fire unattended (Codex from its first prompt on,
    §8.2; Pi from its first extension event, §8.3, and only for the transitions that table
    lists). Only Claude reports turn and API failures that way, via the stop-failure hook:
    Codex has no equivalent event, so an unattended codex failure waits for a TUI.
 3. **Process death is detected late.** A `SIGKILL`ed or OOM-killed agent of any kind fires no
-   hook, so its `error` event waits for the next TUI tick or the next `_hook` of any session (§7).
+   hook, so its `error` event waits for the next TUI tick or the next `_hook` of any session (§7); a `-ctl wait` on that session notices it too but fires no event hook.
 
 The help view (`?`) carries this contract under "Event hook": argv, the environment names,
 stdin, the timeout, no retry, the epoch dedupe and the three limits above, and the README
@@ -5411,7 +5418,7 @@ redesign upstream is a one-fixture fix.
    for codex rather than §5's degrade-to-`safe`.
 3. **Scrollback default.** 5 000 lines with escapes is generous and writes screen contents
    to disk. Smaller default, or `sensitive` inverted (opt-in capture)?
-4. **Probe cadence when no TUI runs.** Non-hook agents go unclassified while unattended.
+4. **Probe cadence when no TUI runs.** Non-hook agents go unclassified while unattended, except for the one session a running `-ctl wait` is waiting on.
    Accept, or allow an opt-in periodic probe (which reintroduces something daemon-shaped)?
 5. **Fork-on-resume.** Resuming a conversation that another client already resumed can, on
    some agents, produce divergent transcripts. Detect and offer fork, or refuse the second
