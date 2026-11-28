@@ -210,16 +210,13 @@ var Schema = []Field{
 			"last-known pane on an unattended session. Restart-to-apply: saving " +
 			"here writes config.toml immediately, but nothing in the already-" +
 			"running client reads it again until deck restarts.",
-		// requirement 19: §9.4's opportunistic-capture throttle has no
-		// consumer anywhere in this tree yet (`grep -rn CaptureMinInterval`
-		// outside config/settings plumbing finds nothing in internal/tui,
-		// internal/service or cmd/deck) — it is schema/parse/write/edit
-		// plumbing only, deferred to whichever future phase wires the
-		// _hook-triggered capture SPEC §9.4 describes. There is nothing a
-		// running client could apply live even in principle today, so this
-		// is labelled restart-to-apply as the honest, conservative default
-		// pending that consumer, rather than ScopeGlobal implying a live
-		// effect this tree cannot demonstrate.
+		// requirement 19: the one consumer is `deck -ctl wait`
+		// (service.SessionWatch), which reads it once at start and spaces
+		// its pane captures by it. The _hook-triggered capture SPEC §9.4
+		// describes has no consumer in this tree yet, and nothing in a
+		// running client reads the value again, so this stays
+		// restart-to-apply rather than ScopeGlobal implying a live effect
+		// this tree cannot demonstrate.
 		Scope: ScopeRestartToApply,
 	},
 	{

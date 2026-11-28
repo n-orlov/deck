@@ -354,8 +354,29 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 6 | a wait (or a `--wait`) ended because the session is `waiting` |
   | 7 | the session stopped or errored while being waited on |
 
-  `list` and `show` return 0, 1, 2 and 3; codes 4 to 7 belong to the verbs that change or wait on
-  a session.
+  `list` and `show` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; code 4 belongs to
+  the verbs that change a session.
+- **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
+  [--json]` blocks until the session's turn has ended. It reads the session's status from the
+  state database first, and a status that already ends the wait ends it with no tmux call at all.
+  While the status has not ended it, `wait` runs, every `DECK_RECONCILE_MS`, the same liveness
+  reconcile and pane probe the TUI runs (§7), **scoped to the one session**: no other row is read
+  for a verdict or written, no other pane is touched, and no adoption or rename runs. The pane is
+  captured at most once per `capture_min_interval` (a pass inside that spacing still takes the
+  liveness verdict, so a vanished pane is `stopped` at once, and a live shell is promoted, but
+  samples nothing), so a session with no hook (a shell, or an agent before its first prompt) cannot
+  wait forever. "The turn ended" means the session reached `idle`; for a `shell` session, which
+  has no turns and no agent signal (§7), it means the pane is alive and promoted to `running`.
+  The wait ends with 0 on that, with 6 when the status is `waiting`, with 7 when it is `stopped`
+  or `error`, and with 5 when `--timeout` (Go duration syntax, positive, default none) elapses
+  first. A session that matches nothing is exit 3; a missing or extra `<session>`, an unknown
+  option, or a `--timeout` that is not a positive duration is exit 2. On every exit that ends the
+  wait (0, 5, 6, 7) stdout holds `<name>: <status>`, or with `--json` one object with the keys
+  `session`, `id`, `status` (the row's status when the wait ended) and `outcome` (`idle`,
+  `waiting`, `stopped`, `error` or `timeout`); for 5, 6 and 7 the cause is also one line on stderr.
+  `wait` writes no `ctl.*` event and no audit line of its own; the status changes its reconcile
+  records (a vanished pane, a promoted shell, a probe verdict) are the ones the TUI's reconcile
+  records, with the same events.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no

@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // R431 exit codes, one test per code, each reached through a real `list` or
@@ -52,6 +53,42 @@ func TestCtlExitCode3UnknownSession(t *testing.T) {
 		code, stdout, stderr := runWithEnv(t, env, "-ctl", "show", ref)
 		if code != 3 || stdout != "" || !strings.HasPrefix(stderr, "deck -ctl show: ") {
 			t.Errorf("deck -ctl show %q: exit=%d stdout=%q stderr=%q, want 3 and `deck -ctl show: <cause>`", ref, code, stdout, stderr)
+		}
+	}
+}
+
+// Exit 5: --timeout elapsed before the turn ended. The session is running with
+// a live pane and a fresh hook verdict, so nothing ends the wait but the clock.
+func TestCtlExitCode5Timeout(t *testing.T) {
+	env, slug := seedCtlWaitSession(t, "busy", "claude", "running")
+	liveCtlPane(t, slug)
+	started := time.Now()
+	code, stdout, stderr := runWithEnv(t, env, "-ctl", "wait", "busy", "--timeout", "1s")
+	if code != 5 || !strings.HasPrefix(stderr, "deck -ctl wait: ") || !strings.Contains(stderr, "timed out") || stdout != "busy: running\n" {
+		t.Errorf("exit=%d stdout=%q stderr=%q, want 5, the status on stdout and `deck -ctl wait: timed out ...`", code, stdout, stderr)
+	}
+	if elapsed := time.Since(started); elapsed < time.Second || elapsed > 15*time.Second {
+		t.Errorf("wait --timeout 1s returned after %s", elapsed)
+	}
+}
+
+// Exit 6: the session is waiting for an answer.
+func TestCtlExitCode6Waiting(t *testing.T) {
+	env, _ := seedCtlWaitSession(t, "asking", "claude", "waiting")
+	code, _, stderr := runWithEnv(t, env, "-ctl", "wait", "asking")
+	if code != 6 || !strings.HasPrefix(stderr, "deck -ctl wait: ") || !strings.Contains(stderr, "waiting") {
+		t.Errorf("exit=%d stderr=%q, want 6 and `deck -ctl wait: ... waiting ...`", code, stderr)
+	}
+}
+
+// Exit 7: the session stopped or errored while being waited on: an error row
+// directly, and a running row whose pane is gone through the scoped reconcile.
+func TestCtlExitCode7StoppedOrErrored(t *testing.T) {
+	for _, tc := range []struct{ status, word string }{{"error", "error"}, {"stopped", "stopped"}, {"running", "stopped"}} {
+		env, _ := seedCtlWaitSession(t, "dead", "claude", tc.status)
+		code, _, stderr := runWithEnv(t, env, "-ctl", "wait", "dead", "--timeout", "20s")
+		if code != 7 || !strings.HasPrefix(stderr, "deck -ctl wait: ") || !strings.Contains(stderr, tc.word) {
+			t.Errorf("status %s: exit=%d stderr=%q, want 7 and `deck -ctl wait: ... %s`", tc.status, code, stderr, tc.word)
 		}
 	}
 }

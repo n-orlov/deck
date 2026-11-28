@@ -70,19 +70,30 @@ func (s Service) reconcile(ctx context.Context, staleAfter time.Duration) error 
 // absent session is recorded as gone, a dead non-zero pane is collected, and a
 // live pane is repaired, promoted or probed.
 func (s Service) reconcileRow(ctx context.Context, session store.Session, liveByName map[string]tmux.Session, staleAfter time.Duration) error {
-	observed, present := liveByName["deck_"+session.Slug]
-	if !present {
-		return s.recordSessionGone(ctx, session)
-	}
-	if pane, crashed := crashedPane(observed); crashed {
-		return s.collectCrashedPane(ctx, session, pane)
-	}
-	if err := s.reconcileLivePane(ctx, session, observed, staleAfter); err != nil {
+	livePane, err := s.reconcileRowVerdict(ctx, session, liveByName, staleAfter)
+	if err != nil || !livePane {
 		return err
 	}
 	// The existing tick is also an adoption trigger (SPEC §8); never a new poll.
 	s.adoptOnTick(ctx, session)
 	return nil
+}
+
+// reconcileRowVerdict is reconcileRow without the adoption trigger. livePane
+// reports that the row's pane is present and not crashed, the one case in
+// which the tick goes on to adoption.
+func (s Service) reconcileRowVerdict(ctx context.Context, session store.Session, liveByName map[string]tmux.Session, staleAfter time.Duration) (livePane bool, err error) {
+	observed, present := liveByName["deck_"+session.Slug]
+	if !present {
+		return false, s.recordSessionGone(ctx, session)
+	}
+	if pane, crashed := crashedPane(observed); crashed {
+		return false, s.collectCrashedPane(ctx, session, pane)
+	}
+	if err := s.reconcileLivePane(ctx, session, observed, staleAfter); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // rowIsTerminal marks the rows this pass takes no *liveness verdict* from. A
