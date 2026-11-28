@@ -637,42 +637,8 @@ func appendRolloutUserMessage(path, text string) error {
 // it through the rest of the pane-command loop.
 func submitPrompt(stdout, stderr io.Writer, hooks map[string]string, trusted bool, session *codexSession, resumeID, codexHome, text string, names *threadNames) (*codexSession, error) {
 	if session == nil {
-		id := resumeID
-		source := "startup"
-		if id != "" {
-			source = "resume"
-		} else {
-			id = uuid.NewString()
-		}
-		cwd, err := os.Getwd()
-		if err != nil {
-			return nil, fmt.Errorf("resolve cwd: %w", err)
-		}
-		rolloutPath, err := writeRolloutSessionMeta(codexHome, id, cwd)
-		if err != nil {
-			return nil, err
-		}
-		session = &codexSession{id: id, cwd: cwd, rolloutPath: rolloutPath}
-		if err := names.start(id, rolloutPath); err != nil {
-			return session, err
-		}
-		// Announced so a black-box scenario (or this package's own tests)
-		// that only invoked the pane, never argv, can still learn the id
-		// this fixture minted -- exactly the id a real deck would adopt off
-		// the SessionStart hook it fires next (SPEC §8.2, task 018).
-		sayf(stdout, "fake-codex session-id: %s\n", id)
-		// Announced alongside the id so a black-box scenario can also learn
-		// this invocation's own rollout transcript path independently of
-		// anything a caller's store might later persist -- the SAME path
-		// SessionStart's own payload carries (session.payload above), never
-		// a second, differently-derived value. Omitted (not printed) when
-		// writeRolloutSessionMeta degraded to "" (no CODEX_HOME, no HOME):
-		// there is nothing to announce, matching SessionStart's own payload
-		// which likewise omits transcript_path in that case.
-		if rolloutPath != "" {
-			sayf(stdout, "fake-codex transcript-path: %s\n", rolloutPath)
-		}
-		if err := fireHook(stdout, stderr, hooks, trusted, "SessionStart", session.payload(map[string]any{"source": source})); err != nil {
+		var err error
+		if session, err = startCodexSession(stdout, stderr, hooks, trusted, resumeID, codexHome, names); err != nil {
 			return session, err
 		}
 	}
@@ -684,6 +650,52 @@ func submitPrompt(stdout, stderr io.Writer, hooks map[string]string, trusted boo
 	}
 	sayln(stdout, "• Working (5s • esc to interrupt)")
 	sayln(stdout, "› Ask Codex to do anything")
+	return session, nil
+}
+
+// startCodexSession is submitPrompt's first-call half: it mints (or, for a
+// `resume <id>` invocation, reuses) the conversation id, creates the rollout
+// transcript, announces both and fires SessionStart. On a hook failure the
+// session built so far is returned with the error.
+func startCodexSession(stdout, stderr io.Writer, hooks map[string]string, trusted bool, resumeID, codexHome string, names *threadNames) (*codexSession, error) {
+	id := resumeID
+	source := "startup"
+	if id != "" {
+		source = "resume"
+	} else {
+		id = uuid.NewString()
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("resolve cwd: %w", err)
+	}
+	rolloutPath, err := writeRolloutSessionMeta(codexHome, id, cwd)
+	if err != nil {
+		return nil, err
+	}
+	session := &codexSession{id: id, cwd: cwd, rolloutPath: rolloutPath}
+	if err := names.start(id, rolloutPath); err != nil {
+		return session, err
+	}
+	// Announced so a black-box scenario (or this package's own tests)
+	// that only invoked the pane, never argv, can still learn the id
+	// this fixture minted -- exactly the id a real deck would adopt off
+	// the SessionStart hook it fires next (SPEC §8.2, task 018).
+	sayf(stdout, "fake-codex session-id: %s\n", id)
+	// Announced alongside the id so a black-box scenario can also learn
+	// this invocation's own rollout transcript path independently of
+	// anything a caller's store might later persist -- the SAME path
+	// SessionStart's own payload carries (session.payload above), never
+	// a second, differently-derived value. Omitted (not printed) when
+	// writeRolloutSessionMeta degraded to "" (no CODEX_HOME, no HOME):
+	// there is nothing to announce, matching SessionStart's own payload
+	// which likewise omits transcript_path in that case.
+	if rolloutPath != "" {
+		sayf(stdout, "fake-codex transcript-path: %s\n", rolloutPath)
+	}
+	if err := fireHook(stdout, stderr, hooks, trusted, "SessionStart", session.payload(map[string]any{"source": source})); err != nil {
+		return session, err
+	}
 	return session, nil
 }
 
