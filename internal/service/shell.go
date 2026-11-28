@@ -66,6 +66,13 @@ type Service struct {
 	// dispatches: `deck new` and the post-hook liveness pass.
 	EventHook func() EventHookDispatcher
 
+	// NoEvents makes the reconcile a read-only caller's: it still writes the
+	// verdicts it reaches to the session row, but appends no events row,
+	// writes no audit transition line or permission-profile reason, and
+	// offers no event hook. `-ctl wait`'s scoped pass (SPEC §3.4) is the one
+	// caller that sets it.
+	NoEvents bool
+
 	// Output is the R304 output clock the TUI's probing reconcile feeds
 	// sessions.last_output_at from. nil (every other caller) writes nothing.
 	Output *OutputClock

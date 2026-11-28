@@ -570,6 +570,10 @@ type StatusUpdateInput struct {
 	// record the script's result against that very row. It is an output: the
 	// store writes it after the row is inserted and before commit returns.
 	EventSeq *int64
+	// NoEvent applies the transition without appending its events row (and
+	// leaves EventSeq untouched). Only a read-only verb's own reconcile sets
+	// it: `-ctl wait` (SPEC §3.4) writes a session's status, never an event.
+	NoEvent bool
 }
 
 // EventInput records an event which could not be resolved to a session. It is
@@ -1320,9 +1324,12 @@ func clearProbeMissStreakTx(ctx context.Context, tx *sql.Tx, sessionID string) e
 	return nil
 }
 
-// recordStatusEventTx appends the status update's source event and commits
-// UpdateSessionStatus's transaction.
+// recordStatusEventTx appends the status update's source event (unless the
+// update is NoEvent) and commits UpdateSessionStatus's transaction.
 func recordStatusEventTx(ctx context.Context, tx *sql.Tx, input StatusUpdateInput) error {
+	if input.NoEvent {
+		return commitStatusUpdateTx(tx)
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
 		VALUES (?, ?, ?, ?, ?)`, input.SessionID, input.At, input.EventKind, input.Reason, input.Payload)
 	if err != nil {
@@ -1333,6 +1340,11 @@ func recordStatusEventTx(ctx context.Context, tx *sql.Tx, input StatusUpdateInpu
 			return fmt.Errorf("read session status event seq: %w", err)
 		}
 	}
+	return commitStatusUpdateTx(tx)
+}
+
+// commitStatusUpdateTx commits UpdateSessionStatus's transaction.
+func commitStatusUpdateTx(tx *sql.Tx) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit session status update: %w", err)
 	}

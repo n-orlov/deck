@@ -139,7 +139,7 @@ func (s Service) recordSessionGone(ctx context.Context, session store.Session) e
 	var seq int64
 	at := s.Clock.Now()
 	const reason = "tmux session disappeared"
-	if err := s.Store.UpdateSessionStatus(ctx, store.StatusUpdateInput{
+	if err := s.writeStatus(ctx, store.StatusUpdateInput{
 		SessionID: session.ID,
 		Status:    "stopped",
 		Reason:    reason,
@@ -150,7 +150,7 @@ func (s Service) recordSessionGone(ctx context.Context, session store.Session) e
 	}); err != nil {
 		return fmt.Errorf("mark session %q stopped: %w", session.ID, err)
 	}
-	if err := s.Audit.Transition(session.ID, "tmux.session_gone"); err != nil {
+	if err := s.auditTransition(session.ID, "tmux.session_gone"); err != nil {
 		return fmt.Errorf("audit disappeared tmux session %q: %w", session.ID, err)
 	}
 	// A clean disappearance is a process death too (SPEC §10.4): it offers
@@ -191,7 +191,7 @@ func (s Service) recordCrashedPane(ctx context.Context, session store.Session, p
 	at := s.Clock.Now()
 	reason := fmt.Sprintf("tmux pane exited with status %d", exitStatus)
 	tail := crashTail(captured, 200)
-	if err := s.Store.UpdateSessionStatus(ctx, store.StatusUpdateInput{
+	if err := s.writeStatus(ctx, store.StatusUpdateInput{
 		SessionID:      session.ID,
 		Status:         "error",
 		Reason:         reason,
@@ -204,7 +204,7 @@ func (s Service) recordCrashedPane(ctx context.Context, session store.Session, p
 	}); err != nil {
 		return fmt.Errorf("record crashed pane for session %q: %w", session.ID, err)
 	}
-	if err := s.Audit.Transition(session.ID, "tmux.pane_dead"); err != nil {
+	if err := s.auditTransition(session.ID, "tmux.pane_dead"); err != nil {
 		return fmt.Errorf("audit crashed tmux pane %q: %w", session.ID, err)
 	}
 	s.offerHook(ctx, HookEvent{SessionID: session.ID, StoredKind: "tmux.pane_dead", Reason: reason,
@@ -330,13 +330,13 @@ func (s Service) applyMovement(ctx context.Context, session store.Session, stale
 		return false, nil
 	}
 	kind := "movement." + status
-	if err := s.Store.UpdateSessionStatus(ctx, store.StatusUpdateInput{
+	if err := s.writeStatus(ctx, store.StatusUpdateInput{
 		SessionID: session.ID, Status: status, Reason: reason, Source: "movement", At: now.UnixMilli(),
 		StaleAfter: stale, EventKind: kind, ExpectedStatus: session.Status,
 	}); err != nil {
 		return false, fmt.Errorf("record output movement for session %q: %w", session.ID, err)
 	}
-	if err := s.Audit.Transition(session.ID, kind); err != nil {
+	if err := s.auditTransition(session.ID, kind); err != nil {
 		return false, fmt.Errorf("audit output movement for session %q: %w", session.ID, err)
 	}
 	return true, nil
@@ -366,6 +366,22 @@ func movementStaleAfter(session store.Session, status string, now time.Time, sta
 	return stale, status == "running" && session.StatusSource == "hook" && now.UnixMilli()-session.VerdictAt() < stale
 }
 
+// writeStatus is every status write the reconcile makes. A NoEvents service
+// (`-ctl wait`'s scoped pass) applies the transition without its events row.
+func (s Service) writeStatus(ctx context.Context, input store.StatusUpdateInput) error {
+	input.NoEvent = s.NoEvents
+	return s.Store.UpdateSessionStatus(ctx, input)
+}
+
+// auditTransition writes the audit line of a reconcile transition; a NoEvents
+// service writes none.
+func (s Service) auditTransition(sessionID, kind string) error {
+	if s.NoEvents {
+		return nil
+	}
+	return s.Audit.Transition(sessionID, kind)
+}
+
 // promoteLiveShell: shells have no higher-quality signal or probe, so a live
 // pane is their sound starting → running transition. For agents it remains
 // liveness evidence only and must never fabricate working state.
@@ -373,7 +389,7 @@ func (s Service) promoteLiveShell(ctx context.Context, session store.Session) er
 	if session.Agent != "shell" || session.Status != "starting" {
 		return nil
 	}
-	if err := s.Store.UpdateSessionStatus(ctx, store.StatusUpdateInput{
+	if err := s.writeStatus(ctx, store.StatusUpdateInput{
 		SessionID:              session.ID,
 		Status:                 "running",
 		Reason:                 "tmux pane is alive",
@@ -384,7 +400,7 @@ func (s Service) promoteLiveShell(ctx context.Context, session store.Session) er
 	}); err != nil {
 		return fmt.Errorf("promote live shell session %q: %w", session.ID, err)
 	}
-	if err := s.Audit.Transition(session.ID, "tmux.shell_live"); err != nil {
+	if err := s.auditTransition(session.ID, "tmux.shell_live"); err != nil {
 		return fmt.Errorf("audit live shell session %q: %w", session.ID, err)
 	}
 	return nil
@@ -420,7 +436,7 @@ func (s Service) probeLivePane(ctx context.Context, session store.Session, obser
 // rewritten on every pass.
 func (s Service) auditProfile(ctx context.Context, session store.Session, adapter agent.Adapter, pane string) error {
 	auditor, ok := adapter.(agent.ProfileAuditor)
-	if !ok {
+	if !ok || s.NoEvents {
 		return nil
 	}
 	reason := auditor.AuditProfile(session.PermissionProfile, pane)
@@ -450,7 +466,7 @@ func (s Service) recordProbe(ctx context.Context, session store.Session, status,
 		return nil
 	}
 	var seq int64
-	if err := s.Store.UpdateSessionStatus(ctx, store.StatusUpdateInput{
+	if err := s.writeStatus(ctx, store.StatusUpdateInput{
 		SessionID: session.ID, Status: status, Reason: reason, Source: "probe", At: now,
 		StaleAfter: staleAfter.Milliseconds(), EventKind: "probe." + status, EventSeq: &seq,
 	}); err != nil {
@@ -508,7 +524,7 @@ func (s Service) repairTerminalRowWithLivePane(ctx context.Context, session stor
 	if session.Agent == "shell" {
 		status, reason, eventKind = "running", "tmux pane is alive", "tmux.shell_live"
 	}
-	if err := s.Store.UpdateSessionStatus(ctx, store.StatusUpdateInput{
+	if err := s.writeStatus(ctx, store.StatusUpdateInput{
 		SessionID:         session.ID,
 		Status:            status,
 		Reason:            reason,
@@ -520,7 +536,7 @@ func (s Service) repairTerminalRowWithLivePane(ctx context.Context, session stor
 	}); err != nil {
 		return fmt.Errorf("repair terminal row with live pane for session %q: %w", session.ID, err)
 	}
-	if err := s.Audit.Transition(session.ID, eventKind); err != nil {
+	if err := s.auditTransition(session.ID, eventKind); err != nil {
 		return fmt.Errorf("audit terminal-row repair for session %q: %w", session.ID, err)
 	}
 	return nil

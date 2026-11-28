@@ -132,8 +132,9 @@ func parseCtlTimeout(text string) (time.Duration, error) {
 }
 
 // ctlWaitOutcome says whether the row ends the wait, and how. A shell has no
-// turns and no agent signal, so its settled state is the one liveness gives it:
-// the pane is alive and promoted to `running`.
+// turns and no agent signal (its probe always declines, SPEC §7), so it never
+// holds the `idle` status: it has reached idle when its pane is alive and the
+// row is promoted to `running` (PRD #138's definition, SPEC §3.4).
 func ctlWaitOutcome(s store.Session) (outcome string, done bool) {
 	switch s.Status {
 	case "idle":
@@ -259,17 +260,27 @@ func (w *ctlWaiter) run(inv ctlInvocation, session store.Session, asJSON bool) i
 
 // newCtlSessionWatch builds the scoped reconcile and probe pass a wait runs.
 // The service it opens is the post-hook liveness pass's, plus the agent
-// registry the probe needs.
+// registry the probe needs; it offers no event hook, and the pass itself
+// writes no event (service.SessionWatch).
 func newCtlSessionWatch(settings config.Settings, sessionID string) (*service.SessionWatch, error) {
 	_, sessions, err := openDetachedService(settings, newAgentRegistry())
 	if err != nil {
 		return nil, fmt.Errorf("open the reconcile service: %w", err)
 	}
-	sessions.EventHook = hookEventHookSource(settings)
 	return &service.SessionWatch{
 		Service: sessions, SessionID: sessionID,
 		StaleAfter: settings.StaleAfter, CaptureMinInterval: settings.CaptureMinInterval,
 	}, nil
+}
+
+// ctlWaitLine is the human line a wait ends with: `<name>: <status>`, the
+// row's status when the wait ended. A shell that reached idle holds `running`,
+// so its line is `<name>: idle (status running)`.
+func ctlWaitLine(s store.Session, outcome string) string {
+	if outcome == "idle" && s.Status != "idle" {
+		return fmt.Sprintf("%s: idle (status %s)", s.Name, s.Status)
+	}
+	return s.Name + ": " + s.Status
 }
 
 // finishCtlWait prints the result of a wait and returns its exit code.
@@ -280,7 +291,7 @@ func finishCtlWait(inv ctlInvocation, s store.Session, outcome string, asJSON bo
 			return ctlFail(inv, ctlExitFailure, "%v", err)
 		}
 	} else {
-		sayf(inv.stdout, "%s: %s\n", s.Name, s.Status)
+		sayf(inv.stdout, "%s\n", ctlWaitLine(s, outcome))
 	}
 	switch outcome {
 	case "waiting":

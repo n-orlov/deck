@@ -45,7 +45,7 @@ type EventHookDispatcher struct {
 // offer is queued and dispatched once the pass returns, so a script never
 // spends the pass's budget and the pass never cuts a script short.
 func (s Service) offerHook(ctx context.Context, ev HookEvent) {
-	if s.EventHook == nil {
+	if s.EventHook == nil || s.NoEvents {
 		return
 	}
 	if queue, ok := ctx.Value(deferredHooksKey{}).(*deferredHooks); ok {

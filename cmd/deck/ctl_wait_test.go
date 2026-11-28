@@ -92,7 +92,7 @@ func TestCtlWaitPromotesALiveShellWithoutATUI(t *testing.T) {
 	env, slug := seedCtlWaitSession(t, "sh", "shell", "starting")
 	liveCtlPane(t, slug)
 	code, stdout, stderr := runWithEnv(t, env, "-ctl", "wait", "sh", "--timeout", "20s")
-	if code != 0 || stdout != "sh: running\n" || stderr != "" {
-		t.Fatalf("exit=%d stdout=%q stderr=%q, want 0 and `sh: running`", code, stdout, stderr)
+	if code != 0 || stdout != "sh: idle (status running)\n" || stderr != "" {
+		t.Fatalf("exit=%d stdout=%q stderr=%q, want 0 and `sh: idle (status running)`", code, stdout, stderr)
 	}
 }

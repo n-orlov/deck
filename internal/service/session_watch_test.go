@@ -177,3 +177,77 @@ func readLines(t *testing.T, path string) []string {
 	}
 	return lines
 }
+
+// TestSessionWatchWritesNoEvent proves a wait is a read-only verb (SPEC §3.4):
+// the verdicts its pass reaches go to the session row -- a live shell is
+// promoted from starting to running, a row whose tmux session vanished is
+// stopped -- but no events row and no audit line is written for either. The
+// same verdicts from the TUI's reconcile do write their events (the control at
+// the end), so the silence is the watch's, not the fixture's.
+func TestSessionWatchWritesNoEvent(t *testing.T) {
+	home := t.TempDir()
+	clock, err := config.NewClock("2025-01-02T03:04:05Z", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := config.Paths{Home: home, LogDir: filepath.Join(home, "log"), StateDB: filepath.Join(home, "state.db")}
+	db, err := store.Open(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	logger, err := audit.New(paths, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	mk := func(id, name, kind, status, source string) store.Session {
+		s, err := db.CreateSession(ctx, store.CreateSessionInput{
+			ID: id, Name: name, CWD: t.TempDir(), Agent: kind, CapturedPath: "/bin",
+			Status: status, StatusSource: source, StatusAt: 1, CreatedAt: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	shell := mk("00000000-0000-4000-8000-000000000601", "sh", "shell", "starting", "tmux")
+	gone := mk("00000000-0000-4000-8000-000000000602", "gone", "claude", "running", "hook")
+	// tmux lists the shell's pane and some other session's; gone's is absent.
+	script, _ := twoPaneFakeTMux(t, home, shell.Slug, "unrelated")
+	registry := agent.NewRegistry()
+	registry.Register(agent.NewClaude())
+	registry.Register(agent.NewShell())
+	svc := Service{Store: db, TMux: tmux.Client{Binary: script, Socket: "watch"}, Audit: logger, Clock: clock, Agents: registry}
+
+	for _, row := range []struct {
+		session store.Session
+		want    string
+	}{{shell, "running"}, {gone, "stopped"}} {
+		watch := &SessionWatch{Service: svc, SessionID: row.session.ID, StaleAfter: 45 * time.Second, CaptureMinInterval: time.Second}
+		after, err := watch.Pass(ctx)
+		if err != nil {
+			t.Fatalf("pass for %s: %v", row.session.Name, err)
+		}
+		if after.Status != row.want {
+			t.Fatalf("after the pass %s has status %q, want %q", row.session.Name, after.Status, row.want)
+		}
+		if n := countEvents(t, db, row.session.ID); n != 0 {
+			t.Fatalf("the pass for %s wrote %d events rows; a wait writes none", row.session.Name, n)
+		}
+	}
+	for _, line := range readLines(t, logger.Path()) {
+		if strings.Contains(line, shell.ID) || strings.Contains(line, gone.ID) {
+			t.Fatalf("the watch wrote an audit line: %s", line)
+		}
+	}
+
+	// Control: the TUI's reconcile reaching the same verdict does record it.
+	control := mk("00000000-0000-4000-8000-000000000603", "ctl-control", "claude", "running", "hook")
+	if err := svc.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := countEvents(t, db, control.ID); n != 1 {
+		t.Fatalf("the TUI reconcile wrote %d events rows for a vanished session, want 1", n)
+	}
+}

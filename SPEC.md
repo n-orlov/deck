@@ -366,17 +366,21 @@ so that work and home, or two organisations, never share a session list. (It is 
   liveness verdict, so a vanished pane is `stopped` at once, and a live shell is promoted, but
   samples nothing), so a session with no hook (a shell, or an agent before its first prompt) cannot
   wait forever. "The turn ended" means the session reached `idle`; for a `shell` session, which
-  has no turns and no agent signal (§7), it means the pane is alive and promoted to `running`.
+  has no turns and no agent signal (§7: its probe always declines, so a shell row never holds
+  `idle`), it means the pane is alive and the row is promoted to `running`.
   The wait ends with 0 on that, with 6 when the status is `waiting`, with 7 when it is `stopped`
   or `error`, and with 5 when `--timeout` (Go duration syntax, positive, default none) elapses
   first. A session that matches nothing is exit 3; a missing or extra `<session>`, an unknown
   option, or a `--timeout` that is not a positive duration is exit 2. On every exit that ends the
-  wait (0, 5, 6, 7) stdout holds `<name>: <status>`, or with `--json` one object with the keys
+  wait (0, 5, 6, 7) stdout holds `<name>: <status>` (for a shell that reached idle,
+  `<name>: idle (status running)`), or with `--json` one object with the keys
   `session`, `id`, `status` (the row's status when the wait ended) and `outcome` (`idle`,
   `waiting`, `stopped`, `error` or `timeout`); for 5, 6 and 7 the cause is also one line on stderr.
-  `wait` writes no `ctl.*` event and no audit line of its own; the status changes its reconcile
-  records (a vanished pane, a promoted shell, a probe verdict) are the ones the TUI's reconcile
-  records, with the same events.
+  `wait` is a read-only verb and writes no `events` row and no audit line: the verdicts its
+  scoped reconcile reaches (a vanished pane, a promoted shell, a probe verdict) are written to
+  the session row only, with no event, no audit transition line, no permission-profile reason
+  and no event-hook spawn, so a TUI opened later finds the row already settled and records
+  nothing for it either.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no

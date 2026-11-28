@@ -16,7 +16,9 @@ import (
 // for a verdict or written, and no other pane is captured. Only that session's
 // pane is captured, and no more often than CaptureMinInterval: a pass inside
 // that spacing still takes the liveness verdict (a vanished pane is `stopped`,
-// a live shell is promoted) but takes no sample.
+// a live shell is promoted) but takes no sample. A pass writes the verdicts it
+// reaches to the session row and nothing else: no events row, no audit
+// transition line and no event-hook offer (Service.NoEvents).
 type SessionWatch struct {
 	// Service carries the store, tmux client, audit logger, clock and agent
 	// registry the pass needs.
@@ -43,6 +45,9 @@ func (w *SessionWatch) Pass(ctx context.Context) (store.Session, error) {
 		return store.Session{}, err
 	}
 	s := w.Service
+	// A wait is a read-only verb: the verdicts it reaches go to the row, but
+	// no events row, audit transition line or event-hook offer is written.
+	s.NoEvents = true
 	// Durable intent is read before tmux is observed, for the ordering reason
 	// reconcile documents.
 	row, err := s.Store.GetSession(ctx, w.SessionID)
