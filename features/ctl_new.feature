@@ -109,6 +109,29 @@ Feature: `deck -ctl new` creates a session and delivers its first prompt (SPEC Â
     And the deck stdout JSON object has "status" equal to "idle"
     And the deck stdout JSON object has "outcome" equal to "idle"
 
+  Scenario: --wait --print prints the agent's reply after the session's name
+    Given the long-running fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "print-turn" with the arguments "--wait --print 'summarise the repo'" and the agent fires "Stop" once the session is running
+    Then deck exits with code 0
+    And deck stdout is exactly "print-turn\nfake-claude reply to: summarise the repo\n"
+    And the state database session "print-turn" has status "idle"
+
+  Scenario: --wait --print --json carries the reply in the document
+    Given the long-running fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "print-json" with the arguments "--wait --print --json 'one more task'" and the agent fires "Stop" once the session is running
+    Then deck exits with code 0
+    And deck stdout is one JSON object
+    And the deck stdout JSON object has "outcome" equal to "idle"
+    And the deck stdout JSON object has "reply" equal to "fake-claude reply to: one more task"
+
+  Scenario: --print without --wait is a usage error that creates nothing
+    Given the fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "print-alone" with the arguments "--print 'summarise the repo'"
+    Then deck exits with code 2
+    And deck stdout is empty
+    And deck stderr contains "--print needs --wait"
+    And no session "print-alone" was created
+
   Scenario: --attach attaches to the session once the message has been delivered
     When I run deck -ctl new for a "shell" session named "attached-shell" with the arguments "--attach 'echo typed-then-attached'" on a terminal and detach once the session is attached
     Then deck exits with code 0

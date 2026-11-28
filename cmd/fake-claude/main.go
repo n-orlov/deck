@@ -177,14 +177,13 @@ func runNamedSession(options options, stdin io.Reader, stdout, stderr io.Writer,
 	if err := fireInitialPrompt(options, stdout, stderr, sessionNames); err != nil {
 		return err
 	}
+	if err := recordInitialTurn(options.message, sessionNames); err != nil {
+		// Best-effort, like the rest of the transcript scaffolding.
+		fmt.Fprintln(os.Stderr, "fake-claude: transcript unavailable:", err)
+	}
 	if getenv(commandsEnvironment) == "1" {
 		if err := runCommandsNamed(stdin, stdout, stderr, options.settings, getenv(fixtureDirectoryEnvironment), sessionNames); err != nil {
 			return err
-		}
-	}
-	if options.message != "" {
-		if err := sessionNames.flush(); err != nil {
-			fmt.Fprintln(os.Stderr, "fake-claude: name unavailable:", err)
 		}
 	}
 	return nil
@@ -214,8 +213,7 @@ func announceLaunch(stdout io.Writer, options options, encodedArgv []byte) {
 // replayAndRecord implements the per-conversation transcript persisted at the real
 // Claude on-disk path/naming convention: $HOME/.claude/projects/<escaped-cwd>/<id>.jsonl,
 // one JSON object per line. On --resume it prints ("replays") the resumed id's own last
-// recorded message before appending anything new, and on either --session-id or --resume
-// with trailing prompt text it appends that text as a new message keyed to that id.
+// recorded prompt.
 func replayAndRecord(options options, getenv func(string) string, getwd func() (string, error), stdout io.Writer) error {
 	conversationID := options.conversationID()
 	if conversationID == "" {
@@ -232,12 +230,6 @@ func replayAndRecord(options options, getenv func(string) string, getwd func() (
 
 	if options.resume != "" {
 		if err := replayLastMessage(stdout, path); err != nil {
-			return err
-		}
-	}
-
-	if options.message != "" {
-		if err := appendMessage(path, options.message); err != nil {
 			return err
 		}
 	}
@@ -286,12 +278,29 @@ func transcriptPath(getenv func(string) string, getwd func() (string, error), co
 	return filepath.Join(home, ".claude", "projects", project, conversationID+".jsonl"), nil
 }
 
+// transcriptEntry is the part of a transcript line the replay reads: the prompt
+// text a prompt line records. An assistant line's message is an object, not a
+// prompt, so it is kept raw and never decoded as text.
 type transcriptEntry struct {
+	Message json.RawMessage `json:"message"`
+}
+
+// prompt is the prompt the line records, "" for any other line.
+func (e transcriptEntry) prompt() string {
+	var text string
+	if json.Unmarshal(e.Message, &text) != nil {
+		return ""
+	}
+	return text
+}
+
+// promptEntry is the line a prompt is recorded as.
+type promptEntry struct {
 	Message string `json:"message"`
 }
 
 func appendMessage(path, message string) error {
-	return appendJSON(path, transcriptEntry{Message: message})
+	return appendJSON(path, promptEntry{Message: message})
 }
 
 // appendJSON appends one JSON object as a line of the transcript at path.
@@ -340,8 +349,8 @@ func lastMessage(path string) (string, error) {
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
 			return "", fmt.Errorf("decode transcript entry: %w", err)
 		}
-		if entry.Message != "" {
-			last = entry.Message // name records carry no message and never replace one
+		if prompt := entry.prompt(); prompt != "" {
+			last = prompt // name and reply records carry no prompt and never replace one
 		}
 	}
 	if err := scanner.Err(); err != nil {

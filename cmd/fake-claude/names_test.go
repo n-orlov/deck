@@ -57,8 +57,10 @@ func TestClaudeNameLaunchPersistsCustomTitleAndAgentName(t *testing.T) {
 		{"type": "agent-name", "agentName": "Billing audit", "sessionId": firstUUID},
 		{"message": "first prompt"},
 	}
-	if len(records) != len(want) {
-		t.Fatalf("records = %v, want %v", records, want)
+	// The prompt is answered: the last record is the fake's assistant reply
+	// (reply_test.go pins its shape).
+	if len(records) != len(want)+1 || records[len(want)]["type"] != "assistant" {
+		t.Fatalf("records = %v, want %v then one assistant reply", records, want)
 	}
 	for i := range want {
 		if got, w := toJSON(t, records[i]), toJSON(t, want[i]); got != w {
@@ -298,7 +300,9 @@ func TestClaudeTypedLineIsRecordedAsAPrompt(t *testing.T) {
 	}
 	var got []string
 	for _, rec := range transcriptRecords(t, home, cwdOf(t)) {
-		got = append(got, rec["message"].(string))
+		if prompt, isPrompt := rec["message"].(string); isPrompt { // an assistant reply's message is an object
+			got = append(got, prompt)
+		}
 	}
 	if want := "typed one"; strings.Join(got, "|") != want {
 		t.Fatalf("recorded prompts = %q, want %q (a blank line is not a prompt; nothing after exit is read)", got, want)

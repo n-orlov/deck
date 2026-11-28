@@ -33,6 +33,19 @@ func fireInitialPrompt(options options, stdout, stderr io.Writer, sessionNames *
 	return fireHook(stdout, stderr, commands, "UserPromptSubmit", payload)
 }
 
+// recordInitialTurn records the prompt a launch carried on its argv and the
+// fake's reply to it, right at launch as the real agent writes them as the turn
+// runs. A launch with no prompt records nothing.
+func recordInitialTurn(message string, sessionNames *names) error {
+	if message == "" || sessionNames == nil {
+		return nil
+	}
+	if err := sessionNames.recordPrompt(message); err != nil {
+		return err
+	}
+	return sessionNames.recordReply(message)
+}
+
 // submitTypedPrompt plays a prompt typed into the pane the way the real agent
 // takes one on submit: the transcript records it and UserPromptSubmit fires
 // with the prompt text and the conversation id, when the launch's --settings
@@ -44,15 +57,17 @@ func submitTypedPrompt(stdout, stderr io.Writer, commands map[string]string, ses
 	if err := sessionNames.recordPrompt(prompt); err != nil {
 		return err
 	}
-	if commands["UserPromptSubmit"] == "" {
-		return nil
+	if commands["UserPromptSubmit"] != "" {
+		payload := map[string]any{"prompt": prompt}
+		if sessionNames != nil {
+			payload["session_id"] = sessionNames.sessionID
+		}
+		sessionNames.annotate("UserPromptSubmit", payload)
+		if err := fireHook(stdout, stderr, commands, "UserPromptSubmit", payload); err != nil {
+			return err
+		}
 	}
-	payload := map[string]any{"prompt": prompt}
-	if sessionNames != nil {
-		payload["session_id"] = sessionNames.sessionID
-	}
-	sessionNames.annotate("UserPromptSubmit", payload)
-	return fireHook(stdout, stderr, commands, "UserPromptSubmit", payload)
+	return sessionNames.recordReply(prompt)
 }
 
 // Bracketed-paste markers, as an agent that asked for bracketed paste reads

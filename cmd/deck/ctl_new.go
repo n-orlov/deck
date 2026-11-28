@@ -26,7 +26,7 @@ func init() {
 		name:    "new",
 		summary: "create and launch a session, optionally with a first prompt",
 		usage: `usage: deck [<profile>] -ctl new [--agent KIND] [--name N] [--cwd DIR] [--permission P]
-                                 [--wait] [--attach] [--json] [-m MSG | -] [--] [<message>]
+                                 [--wait [--print]] [--attach] [--json] [-m MSG | -] [--] [<message>]
 Creates and launches one session in the profile through the service the TUI's
 create dialog uses, prints its name and exits 0. The options are deck new's:
 --agent defaults to config.toml's agent key, --cwd to the working directory and
@@ -42,7 +42,8 @@ argument. The message is never stored on the session, never written to the audit
 log and never sent again when the session is resumed.
 --wait blocks, as wait does, until the first turn has ended: exit 0 when the
 session is idle, 6 when it is waiting for an answer, 7 when it stopped or
-errored. --attach then attaches this terminal to the session (it needs a
+errored. --print (with --wait only) then prints the session's reply after its
+name, as read does (--json adds it as the key reply). --attach then attaches this terminal to the session (it needs a
 terminal on stdin and stdout, and refuses --json). --json prints one JSON
 object, the session's fields as show prints them (plus outcome with --wait),
 instead of the name.
@@ -52,7 +53,8 @@ instead of the name.
   exit 7  --wait: the session stopped or errored (also a typed session that did
           before it was ready)
   exit 1  the session could not be created (an unknown profile or a missing agent
-          executable, for example); no session is left behind`,
+          executable, for example); no session is left behind. Also --print when
+          the reply cannot be read (after the name has been printed)`,
 		run: runCtlNew,
 	})
 }
@@ -67,6 +69,7 @@ type ctlNewArgs struct {
 	sources int    // how many message sources were given: argument, -m, "-"
 	stdin   bool   // the "-" source was given
 	wait    bool
+	print   bool // --print: also print the reply once the turn has ended
 	attach  bool
 	asJSON  bool
 }
@@ -80,7 +83,7 @@ func parseCtlNewArgs(args []string) (ctlNewArgs, error) {
 		"--agent": &out.create.agent, "--name": &out.create.name, "--cwd": &out.create.cwd,
 		"--permission": &out.create.permission, "-m": &out.message,
 	}
-	switches := map[string]*bool{"--wait": &out.wait, "--attach": &out.attach, "--json": &out.asJSON}
+	switches := map[string]*bool{"--wait": &out.wait, "--print": &out.print, "--attach": &out.attach, "--json": &out.asJSON}
 	options := true
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -115,6 +118,8 @@ func (a ctlNewArgs) check() error {
 	switch {
 	case a.sources > 1:
 		return errors.New("a message comes from one source only: the <message> argument, -m, or stdin (-)")
+	case a.print && !a.wait:
+		return errors.New("--print needs --wait: the reply exists once the first turn has ended")
 	case a.attach && a.asJSON:
 		return errors.New("--attach and --json cannot be combined: attaching hands the terminal to the session")
 	}
@@ -199,7 +204,31 @@ func runCtlNew(inv ctlInvocation) int {
 	if code != 0 {
 		return code
 	}
-	return finishCtlNew(inv, settings, args, row, outcome)
+	return finishCtlNew(inv, settings, args, readCtlReply(settings, args, row, outcome))
+}
+
+// ctlTurn is what `new` reports once the session is created and its first
+// turn, if waited for, has ended.
+type ctlTurn struct {
+	row     store.Session
+	outcome string
+	// reply is the session's last assistant message, read for --print once the
+	// turn ended idle; replied says it was read, and readErr why it was not.
+	reply   string
+	replied bool
+	readErr error
+}
+
+// readCtlReply reads the reply --print asks for. Only a turn that ended idle
+// has one to print: a waiting, stopped or errored session is reported by its
+// exit code alone.
+func readCtlReply(settings config.Settings, args ctlNewArgs, row store.Session, outcome string) ctlTurn {
+	turn := ctlTurn{row: row, outcome: outcome}
+	if args.print && outcome == "idle" {
+		turn.reply, turn.readErr = readCtlTranscript(settings, row)
+		turn.replied = turn.readErr == nil
+	}
+	return turn
 }
 
 // createCtlSession creates and launches the session `new` asked for, through
@@ -327,17 +356,22 @@ func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string,
 // prints it, and with --wait the outcome the wait ended with.
 type ctlNewView struct {
 	ctlSessionView
-	Outcome string `json:"outcome,omitempty"`
+	Outcome string  `json:"outcome,omitempty"`
+	Reply   *string `json:"reply,omitempty"`
 }
 
 // finishCtlNew prints the created session (its name, or its JSON document) and
 // ends with the exit code of the wait, then attaches when asked and the
 // session is fit to attach to.
-func finishCtlNew(inv ctlInvocation, settings config.Settings, args ctlNewArgs, row store.Session, outcome string) int {
-	if code := printCtlNew(inv, args, row, outcome); code != 0 {
+func finishCtlNew(inv ctlInvocation, settings config.Settings, args ctlNewArgs, turn ctlTurn) int {
+	row := turn.row
+	if code := printCtlNew(inv, args, turn); code != 0 {
 		return code
 	}
-	switch outcome {
+	if turn.readErr != nil {
+		return ctlFail(inv, ctlExitFailure, "session %q: its reply could not be read: %s", row.Name, ctlReadReason(turn.readErr))
+	}
+	switch turn.outcome {
 	case "waiting":
 		return ctlFail(inv, ctlExitWaiting, "session %q is waiting for an answer", row.Name)
 	case "stopped", "error":
@@ -353,13 +387,21 @@ func finishCtlNew(inv ctlInvocation, settings config.Settings, args ctlNewArgs, 
 	return 0
 }
 
-// printCtlNew writes the created session's name, or its JSON document.
-func printCtlNew(inv ctlInvocation, args ctlNewArgs, row store.Session, outcome string) int {
+// printCtlNew writes the created session's name (then its reply, with --print),
+// or its JSON document.
+func printCtlNew(inv ctlInvocation, args ctlNewArgs, turn ctlTurn) int {
 	if !args.asJSON {
-		sayln(inv.stdout, row.Name)
+		sayln(inv.stdout, turn.row.Name)
+		if turn.replied {
+			sayln(inv.stdout, turn.reply)
+		}
 		return 0
 	}
-	if err := writeCtlJSON(inv.stdout, ctlNewView{ctlSessionView: newCtlSessionView(row), Outcome: outcome}); err != nil {
+	view := ctlNewView{ctlSessionView: newCtlSessionView(turn.row), Outcome: turn.outcome}
+	if turn.replied {
+		view.Reply = &turn.reply
+	}
+	if err := writeCtlJSON(inv.stdout, view); err != nil {
 		return ctlFail(inv, ctlExitFailure, "%v", err)
 	}
 	return 0

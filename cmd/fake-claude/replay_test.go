@@ -72,7 +72,9 @@ func TestReplayAndRecordReportsACorruptTranscript(t *testing.T) {
 	}
 }
 
-func TestReplayAndRecordReportsAnUnwritableTranscript(t *testing.T) {
+// The launch prompt is recorded by recordInitialTurn (it is no longer
+// replayAndRecord's job): an unwritable transcript is reported by it.
+func TestRecordInitialTurnReportsAnUnwritableTranscript(t *testing.T) {
 	home := t.TempDir()
 	getwd := testGetwd(t)
 	path, err := transcriptPath(testGetenv(home), getwd, firstUUID)
@@ -86,8 +88,9 @@ func TestReplayAndRecordReportsAnUnwritableTranscript(t *testing.T) {
 	if err := os.WriteFile(filepath.Dir(path), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err = replayAndRecord(options{sessionID: firstUUID, message: "hello"}, testGetenv(home), getwd, &bytes.Buffer{})
+	sessionNames := newNames(options{sessionID: firstUUID, message: "hello"}, testGetenv(home), getwd, &bytes.Buffer{})
+	err = recordInitialTurn("hello", sessionNames)
 	if err == nil || !strings.Contains(err.Error(), "create transcript directory") {
-		t.Fatalf("replayAndRecord error = %v, want the create-directory failure", err)
+		t.Fatalf("recordInitialTurn error = %v, want the create-directory failure", err)
 	}
 }

@@ -354,7 +354,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 6 | a wait (or a `--wait`) ended because the session is `waiting` |
   | 7 | the session stopped or errored while being waited on |
 
-  `list` and `show` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
+  `list`, `show` and `read` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
   6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; code 4 belongs to the verbs that change a session.
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
@@ -382,7 +382,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   and no event-hook spawn, so a TUI opened later finds the row already settled and records
   nothing for it either.
 - **`-ctl new` creates a session and can deliver its first prompt.** `deck [<profile>] -ctl new
-  [--agent <kind>] [--name <n>] [--cwd <dir>] [--permission <p>] [--wait] [--attach] [--json]
+  [--agent <kind>] [--name <n>] [--cwd <dir>] [--permission <p>] [--wait [--print]] [--attach] [--json]
   [-m <message> | -] [--] [<message>]` takes `deck new`'s
   options (each also as `--option=value`; `--agent` defaults to config.toml's `agent` key, `--cwd`
   to the working directory, a blank `--name` to the derived default, `--permission` to `safe`) and
@@ -404,7 +404,12 @@ so that work and home, or two organisations, never share a session list. (It is 
   as `wait` does (the same scoped reconcile and pane probe, no timeout): exit 0 when the session reaches
   `idle` (a shell: when its pane is alive), 6 when it is `waiting`, 7 when it stopped or errored. The
   name (or the `--json` document) is printed on every exit that ends the wait, and for 6 and 7 the
-  cause is also one line on stderr. **`--attach`** attaches this terminal to the session's tmux pane
+  cause is also one line on stderr. **`--print`** (only with `--wait`; without it exit 2 and nothing
+  is created) also prints the session's reply, read as `-ctl read` reads it, on the lines after the
+  name; with `--json` the document carries it as `reply`. Only a turn that ended `idle` has a reply
+  to print: a wait that ended 6 or 7 prints none, and a reply that cannot be read (the session's
+  agent has no transcript reader, no transcript, or no assistant message in it) is exit 1 with the
+  reason on stderr after the name. **`--attach`** attaches this terminal to the session's tmux pane
   (the attach the TUI's `a` key makes, directly: `tmux -L <socket> attach -t deck_<slug>`) after the
   message is delivered, and after `--wait`'s wait when both are given, so a wait that ended 6 or 7
   does not attach; detaching returns exit 0, and an attach tmux refuses is exit 1. It needs a terminal
@@ -428,6 +433,19 @@ so that work and home, or two organisations, never share a session list. (It is 
   (`UserPromptSubmit`, `userPromptSubmitted`) is stored in the event's `payload` as
   `[prompt withheld: N bytes]`, so neither `state.db` nor the audit log holds the text; and a resume
   builds its argv from the row, which holds no message, so the message is not delivered again.
+- **`-ctl read` prints a session's last assistant message from its agent's transcript.**
+  `deck [<profile>] -ctl read <session> [--json]` prints the text of the last assistant message of
+  the session's conversation, read from the agent's own transcript through its adapter, with no TUI,
+  and writes no row, event or log line. Claude's adapter reads the conversation's transcript
+  (`<CLAUDE_CONFIG_DIR, else $HOME/.claude>/projects/<cwd with each path separator as "-">/<conversation
+  id>.jsonl`): the text blocks of the last `assistant` entry that has any, joined one per line. An
+  assistant entry of only tool calls or thinking is not a message, an entry of a sub-agent
+  (`isSidechain`) is not the conversation's own, and a last line that is not yet a complete JSON
+  object is ignored, so the answer is the last complete message even while the agent is writing the
+  next. A session whose transcript cannot be located or read, one whose transcript holds no
+  assistant message yet, and one whose agent has no transcript reader are exit 1 with the reason on
+  stderr and nothing on stdout, never an empty success. `--json` prints exactly one object
+  `{"session","source":"transcript","text"}`, `session` being the session's name.
 - **`-ctl send` types a message into an existing session, by the session's state.**
   `deck [<profile>] -ctl send <session> [--wait] [--resume] [--timeout <duration>] [--json]
   [-m <message> | -] [--] [<message>]` types the message into the session's pane without

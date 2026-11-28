@@ -164,30 +164,39 @@ func claudeTranscriptName(path string) (name string, explicit, ok bool) {
 // claudeReadTail returns up to claudeTailBytes from the end of path. When the
 // read starts mid-file, the first (cut) line is dropped.
 func claudeReadTail(path string) ([]byte, bool) {
+	data, _, ok := claudeReadTailBytes(path, claudeTailBytes)
+	return data, ok
+}
+
+// claudeReadTailBytes is claudeReadTail for a window of limit bytes. whole
+// reports that the data starts at the beginning of the file; a window holding
+// no line break yields no data but is not a failure.
+func claudeReadTailBytes(path string, limit int64) (data []byte, whole, ok bool) {
 	f, size, err := claudeOpen(path)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	defer func() { _ = f.Close() }()
 	offset := int64(0)
-	if size > claudeTailBytes {
-		offset = size - claudeTailBytes
+	if size > limit {
+		offset = size - limit
 	}
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return nil, false
+		return nil, false, false
 	}
-	data, err := io.ReadAll(io.LimitReader(f, claudeTailBytes))
+	data, err = io.ReadAll(io.LimitReader(f, limit))
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	if offset > 0 {
 		cut := bytes.IndexByte(data, '\n')
 		if cut < 0 {
-			return nil, false
+			// One line longer than the window: nothing whole to read yet.
+			return nil, false, true
 		}
 		data = data[cut+1:]
 	}
-	return data, true
+	return data, offset == 0, true
 }
 
 // claudeTitleRecord is the part of a transcript line ReadName understands.

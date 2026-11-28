@@ -1717,13 +1717,14 @@ func sessionLastMessage(h *ScenarioHarness, name string) (string, error) {
 			continue
 		}
 		var entry struct {
-			Message string `json:"message"`
+			Message json.RawMessage `json:"message"`
 		}
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
 			return "", fmt.Errorf("decode transcript entry %q: %w", line, err)
 		}
-		if entry.Message != "" {
-			last = entry.Message // name records carry no message
+		var prompt string
+		if json.Unmarshal(entry.Message, &prompt) == nil && prompt != "" {
+			last = prompt // name records carry no message, an assistant reply's message is an object
 		}
 	}
 	return last, nil
