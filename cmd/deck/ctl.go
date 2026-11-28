@@ -71,47 +71,73 @@ func runCtl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		positional, provided = args[1], true
 		rest = args[3:]
 	}
+	verb, word, code := lookupCtlVerb(rest, stderr)
+	if verb == nil {
+		return code
+	}
+	profile, code := resolveCtlProfile(verb.name, positional, provided, stderr)
+	if code != 0 {
+		return code
+	}
+	inv := ctlInvocation{profile: profile, verb: verb.name, args: rest[1:], stdin: stdin, stdout: stdout, stderr: stderr}
+	if word != "help" && wantsCtlHelp(inv.args) {
+		sayln(stdout, strings.TrimRight(verb.usage, "\n"))
+		return 0
+	}
+	return verb.run(inv)
+}
+
+// lookupCtlVerb finds the verb named by the first of rest (`--help` and `-h`
+// name help). A missing or unknown verb is a usage error: verb is nil and code
+// is 2, with the usage on stderr.
+func lookupCtlVerb(rest []string, stderr io.Writer) (verb *ctlVerb, word string, code int) {
 	if len(rest) == 0 {
 		sayln(stderr, "deck -ctl: a verb is required")
 		writeCtlUsage(stderr)
-		return 2
+		return nil, "", 2
 	}
-	word := rest[0]
+	word = rest[0]
 	if word == "--help" || word == "-h" {
 		word = "help"
 	}
-	verb, ok := ctlVerbs[word]
+	found, ok := ctlVerbs[word]
 	if !ok {
 		sayf(stderr, "deck -ctl: unknown verb %q\n", rest[0])
 		writeCtlUsage(stderr)
-		return 2
+		return nil, "", 2
 	}
+	return &found, word, 0
+}
+
+// resolveCtlProfile settles the profile a ctl call acts on: an invalid name is
+// exit 2, a profile that does not exist yet is exit 1 (nothing is created).
+func resolveCtlProfile(verb, positional string, provided bool, stderr io.Writer) (profile string, code int) {
 	if err := validateResolvedProfile(positional, provided, os.Getenv); err != nil {
-		sayf(stderr, "deck -ctl %s: %v\n", verb.name, err)
-		return 2
+		sayf(stderr, "deck -ctl %s: %v\n", verb, err)
+		return "", 2
 	}
-	profile := config.ResolveProfileName(positional, os.Getenv)
+	profile = config.ResolveProfileName(positional, os.Getenv)
 	exists, err := config.ProfileExists(os.Getenv, os.UserHomeDir, profile)
 	if err != nil {
-		sayf(stderr, "deck -ctl %s: %v\n", verb.name, err)
-		return 1
+		sayf(stderr, "deck -ctl %s: %v\n", verb, err)
+		return "", 1
 	}
 	if !exists {
 		known, _ := config.KnownProfiles(os.Getenv, os.UserHomeDir)
-		sayf(stderr, "deck -ctl %s: no profile %q (known: %s)\n", verb.name, profile, strings.Join(known, ", "))
-		return 1
+		sayf(stderr, "deck -ctl %s: no profile %q (known: %s)\n", verb, profile, strings.Join(known, ", "))
+		return "", 1
 	}
-	inv := ctlInvocation{profile: profile, verb: verb.name, args: rest[1:], stdin: stdin, stdout: stdout, stderr: stderr}
-	if word == "help" {
-		return verb.run(inv)
-	}
-	for _, a := range inv.args {
+	return profile, 0
+}
+
+// wantsCtlHelp reports whether a verb's own arguments ask for its usage.
+func wantsCtlHelp(args []string) bool {
+	for _, a := range args {
 		if a == "--help" || a == "-h" {
-			sayln(stdout, strings.TrimRight(verb.usage, "\n"))
-			return 0
+			return true
 		}
 	}
-	return verb.run(inv)
+	return false
 }
 
 // runCtlHelp prints the usage and the profile the call resolved to.
