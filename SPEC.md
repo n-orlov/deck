@@ -419,7 +419,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   **`--wait`** blocks, after the message is delivered, until the session's first turn has ended, exactly
   as `wait` does (the same scoped reconcile and pane probe): exit 0 when the session reaches
   `idle` (a shell: when its pane is alive), 6 when it is `waiting`, 7 when it stopped or errored. **`--timeout <duration>`** (only with `--wait`; Go duration syntax, positive,
-  default none) bounds that wait as `wait`'s does: if no turn outcome has come when the duration has passed, the exit is 5 with `timed out waiting for session` on stderr and the outcome is `timeout`. A zero, negative or unparseable duration, a `--timeout` given twice, or one without `--wait` is exit 2 and nothing is created. The
+  default none) bounds that wait as `wait`'s does: if no turn outcome has come when the duration has passed, the exit is 5 with `timed out waiting for session` on stderr and the outcome is `timeout`. The duration covers the whole wait, a scoped reconcile, pane probe or store read still in flight included: such an operation is cancelled when the duration passes, and neither a later row nor a later failure of it replaces the `timeout` (`wait --timeout` is bounded the same way). A zero, negative or unparseable duration, a `--timeout` given twice, or one without `--wait` is exit 2 and nothing is created. The
   name (or the `--json` document) is printed on every exit that ends the wait, and for 5, 6 and 7 the
   cause is also one line on stderr. **`--print`** (only with `--wait`; without it exit 2 and nothing
   is created) also prints the session's reply, read as a plain `-ctl read` reads it (the adapter's transcript for an

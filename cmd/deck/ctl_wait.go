@@ -193,6 +193,22 @@ func (w *ctlWaiter) close() {
 	}
 }
 
+// context is the context every operation of the wait runs under: cancelled
+// when the deadline passes, never when there is none.
+func (w *ctlWaiter) context() (context.Context, context.CancelFunc) {
+	if w.deadline.IsZero() {
+		return context.WithCancel(context.Background())
+	}
+	return context.WithDeadline(context.Background(), w.deadline)
+}
+
+// expired reports whether the wait's deadline has passed, by the clock or by
+// the cancellation of ctx. An operation that returns after it is not a result
+// of the wait.
+func (w *ctlWaiter) expired(ctx context.Context) bool {
+	return ctx.Err() != nil || (!w.deadline.IsZero() && !time.Now().Before(w.deadline))
+}
+
 // pause is how long to sleep before the next pass: the reconcile interval,
 // cut short by the deadline, and expired once the deadline has passed.
 func (w *ctlWaiter) pause() (d time.Duration, expired bool) {
@@ -236,15 +252,20 @@ func runCtlWait(inv ctlInvocation) int {
 // run is the wait loop: the stored status first, then a scoped pass, then a
 // sleep, until the status ends the wait or the deadline passes.
 func (w *ctlWaiter) run(inv ctlInvocation, session store.Session, asJSON bool) int {
-	ctx := context.Background()
+	ctx, cancel := w.context()
+	defer cancel()
 	for {
 		if outcome, done := ctlWaitOutcome(session); done {
 			return finishCtlWait(inv, session, outcome, asJSON)
 		}
-		var err error
-		if session, err = w.pass(ctx, session.ID); err != nil {
+		row, err := w.pass(ctx, session.ID)
+		if w.expired(ctx) {
+			return finishCtlWait(inv, session, "timeout", asJSON)
+		}
+		if err != nil {
 			return ctlFail(inv, ctlExitFailure, "%v", err)
 		}
+		session = row
 		if outcome, done := ctlWaitOutcome(session); done {
 			return finishCtlWait(inv, session, outcome, asJSON)
 		}
@@ -253,9 +274,14 @@ func (w *ctlWaiter) run(inv ctlInvocation, session store.Session, asJSON bool) i
 			return finishCtlWait(inv, session, "timeout", asJSON)
 		}
 		time.Sleep(pause)
-		if session, err = w.db.GetSession(ctx, session.ID); err != nil {
+		row, err = w.db.GetSession(ctx, session.ID)
+		if w.expired(ctx) {
+			return finishCtlWait(inv, session, "timeout", asJSON)
+		}
+		if err != nil {
 			return ctlFail(inv, ctlExitFailure, "%v", err)
 		}
+		session = row
 	}
 }
 

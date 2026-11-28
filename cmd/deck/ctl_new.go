@@ -396,12 +396,21 @@ func typesInitialMessage(kind string) bool {
 // untilTurnEnds runs the scoped reconcile until the wait ends (ctlWaitOutcome)
 // and returns the row and the outcome: idle (a shell: its pane is alive),
 // waiting, stopped or error, or timeout once the waiter's deadline has passed.
+// The deadline bounds the whole wait, a pass in flight included: a pass that
+// is still running when it passes is cancelled, and whatever it would have
+// reported (a later row or a later failure) is not accepted.
 func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string, error) {
+	ctx, cancel := w.context()
+	defer cancel()
 	for {
-		row, err := w.pass(context.Background(), session.ID)
+		row, err := w.pass(ctx, session.ID)
+		if w.expired(ctx) {
+			return session, "timeout", nil
+		}
 		if err != nil {
 			return row, "", err
 		}
+		session = row
 		if outcome, done := ctlWaitOutcome(row); done {
 			return row, outcome, nil
 		}

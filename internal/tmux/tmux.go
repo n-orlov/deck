@@ -124,8 +124,17 @@ func (c Client) timeout() time.Duration {
 }
 
 func (c Client) command(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, c.binary(), append([]string{"-L", c.Socket}, args...)...) //nolint:gosec // G204: the tmux binary and socket are the Client's own configuration, never external input
+	cmd := exec.CommandContext(ctx, c.binary(), append([]string{"-L", c.Socket}, args...)...) //nolint:gosec // G204: the tmux binary and socket are the Client's own configuration, never external input
+	// A cancelled command is not waited for: a descendant that still holds
+	// its output pipe open must not keep the caller past its cancellation.
+	cmd.WaitDelay = cancelledCommandGrace
+	return cmd
 }
+
+// cancelledCommandGrace is how long a command whose context has ended may take
+// to release its output pipes after it was killed. It applies only after
+// cancellation, so it never lengthens a command that is still within its bound.
+const cancelledCommandGrace = 20 * time.Millisecond
 
 func (c Client) run(ctx context.Context, args ...string) ([]byte, error) {
 	commandCtx, cancel := context.WithTimeout(ctx, c.timeout())
