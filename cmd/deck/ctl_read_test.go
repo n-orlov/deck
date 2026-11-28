@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -81,11 +82,34 @@ func TestPrintCtlReadTextAndJSON(t *testing.T) {
 	var out bytes.Buffer
 	inv := ctlInvocation{verb: "read", stdout: &out, stderr: &bytes.Buffer{}}
 	session := store.Session{Name: "asked"}
-	if code := printCtlRead(inv, session, "line one\nline two", false); code != 0 || out.String() != "line one\nline two\n" {
+	if code := printCtlRead(inv, session, "transcript", "line one\nline two", false); code != 0 || out.String() != "line one\nline two\n" {
 		t.Fatalf("text: %d, %q", code, out.String())
 	}
 	out.Reset()
-	if code := printCtlRead(inv, session, "a \"quoted\" reply", true); code != 0 || out.String() != `{"session":"asked","source":"transcript","text":"a \"quoted\" reply"}`+"\n" {
+	if code := printCtlRead(inv, session, "transcript", "a \"quoted\" reply", true); code != 0 || out.String() != `{"session":"asked","source":"transcript","text":"a \"quoted\" reply"}`+"\n" {
 		t.Fatalf("json: %d, %q", code, out.String())
+	}
+}
+
+func TestParseCtlReadPaneTakesPaneAndLines(t *testing.T) {
+	for _, c := range []struct {
+		args  []string
+		pane  bool
+		lines int
+		rest  []string
+		ok    bool
+	}{
+		{[]string{"s", "--pane"}, true, 0, []string{"s"}, true},
+		{[]string{"s", "--pane", "--lines", "7", "--json"}, true, 7, []string{"s", "--json"}, true},
+		{[]string{"--lines=3", "s"}, false, 3, []string{"s"}, true},
+		{[]string{"s", "--lines"}, false, 0, nil, false},
+		{[]string{"s", "--lines", "0"}, false, 0, nil, false},
+		{[]string{"s", "--lines=x"}, false, 0, nil, false},
+	} {
+		inv := ctlInvocation{verb: "read", args: c.args, stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}}
+		pane, lines, rest, ok := parseCtlReadPane(inv)
+		if ok != c.ok || (ok && (pane != c.pane || lines != c.lines || !slices.Equal(rest.args, c.rest))) {
+			t.Errorf("%v: pane %v lines %d rest %v ok %v", c.args, pane, lines, rest.args, ok)
+		}
 	}
 }

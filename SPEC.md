@@ -434,7 +434,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   `[prompt withheld: N bytes]`, so neither `state.db` nor the audit log holds the text; and a resume
   builds its argv from the row, which holds no message, so the message is not delivered again.
 - **`-ctl read` prints a session's last assistant message from its agent's transcript.**
-  `deck [<profile>] -ctl read <session> [--json]` prints the text of the last assistant message of
+  `deck [<profile>] -ctl read <session> [--pane [--lines <n>]] [--json]` prints the text of the last assistant message of
   the session's conversation, read from the agent's own transcript through its adapter, with no TUI,
   and writes no row, event or log line. Claude's adapter reads the conversation's transcript
   (`<CLAUDE_CONFIG_DIR, else $HOME/.claude>/projects/<cwd with each path separator as "-">/<conversation
@@ -458,7 +458,14 @@ so that work and home, or two organisations, never share a session list. (It is 
   a `user` message; a last line that is not yet a complete JSON object is ignored. A session whose transcript cannot be located or read, one whose transcript holds no
   assistant message yet, and one whose agent has no transcript reader are exit 1 with the reason on
   stderr and nothing on stdout, never an empty success. `--json` prints exactly one object
-  `{"session","source":"transcript","text"}`, `session` being the session's name.
+  `{"session","source","text"}`, `session` being the session's name and `source` `"transcript"`.
+  `--pane` reads the session's tmux pane instead of its transcript: the visible screen as plain
+  text (no escape sequences), or with `--lines <n>` the last `n` rows of the pane's content,
+  scrollback included, with trailing blank rows dropped; with `--json`, `source` is `"pane"` and
+  `text` is that capture. A shell session has no transcript, so its `read` is always the pane,
+  with or without `--pane`. `--lines` takes a positive number and, on an agent session, needs
+  `--pane` (exit 2 otherwise). A session with no live pane is exit 1 with the reason. The capture
+  touches no row, event or log line.
 - **`-ctl send` types a message into an existing session, by the session's state.**
   `deck [<profile>] -ctl send <session> [--wait] [--resume] [--timeout <duration>] [--json]
   [-m <message> | -] [--] [<message>]` types the message into the session's pane without

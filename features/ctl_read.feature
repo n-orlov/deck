@@ -152,3 +152,72 @@ Feature: `deck -ctl read` prints a session's last assistant message from its tra
     Then deck exits with code 1
     And deck stdout is empty
     And deck stderr contains "deck -ctl read: session \"unanswered-pi\": its transcript holds no assistant message yet"
+
+  Scenario: read --pane prints the visible pane of an agent session instead of its transcript
+    When I run deck -ctl new for a "claude" session named "paned" with the message "summarise the repo"
+    Then deck exits with code 0
+    And the fake "claude" agent has replied to "summarise the repo" in session "paned"
+    When I run deck with the arguments "-ctl read paned --pane" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout contains "fake-claude"
+    And deck stdout does not contain the line "fake-claude reply to: summarise the repo"
+    And deck stdout has at most 60 lines
+
+  Scenario: read --pane --json is one document with source pane
+    When I run deck -ctl new for a "claude" session named "paned-json" with the message "summarise the repo"
+    Then deck exits with code 0
+    And the fake "claude" agent has replied to "summarise the repo" in session "paned-json"
+    When I run deck with the arguments "-ctl read paned-json --pane --json" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout is one JSON object
+    And every JSON object in deck stdout has exactly the keys "session,source,text"
+    And the deck stdout JSON object has "session" equal to "paned-json"
+    And the deck stdout JSON object has "source" equal to "pane"
+
+  Scenario: read --pane --lines N prints the last N rows of the pane's scrollback
+    When I run deck -ctl new for a "shell" session named "scrolled" with the message "seq 1 300; printf tail-marker; sleep 600"
+    Then deck exits with code 0
+    And the pane of session "scrolled" shows the line "299"
+    When I run deck with the arguments "-ctl read scrolled --pane" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout has at most 60 lines
+    And deck stdout does not contain the line "1"
+    When I run deck with the arguments "-ctl read scrolled --pane --lines 100" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout has 100 lines
+    And deck stdout line 1 is "202"
+    And deck stdout line 100 is "tail-marker"
+    When I run deck with the arguments "-ctl read scrolled --pane --lines 5 --json" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout is one JSON object
+    And the deck stdout JSON object has "source" equal to "pane"
+    When I run deck with the arguments "-ctl read scrolled --pane --lines=5" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout is exactly "297\n298\n299\n300\ntail-marker\n"
+
+  Scenario: a shell session's plain read is its pane, with or without --pane
+    When I run deck -ctl new for a "shell" session named "plain-shell" with the message "echo shell-marker; sleep 600"
+    Then deck exits with code 0
+    And the pane of session "plain-shell" shows the line "shell-marker"
+    When I run deck with the arguments "-ctl read plain-shell" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout contains "shell-marker"
+    When I run deck with the arguments "-ctl read plain-shell --json" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout is one JSON object
+    And the deck stdout JSON object has "source" equal to "pane"
+    When I run deck with the arguments "-ctl read plain-shell --pane" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout contains "shell-marker"
+
+  Scenario: --lines needs a positive number and, on an agent session, --pane
+    When I run deck -ctl new for a "claude" session named "lined" with the arguments ""
+    Then deck exits with code 0
+    When I run deck with the arguments "-ctl read lined --lines 5" and a pipe on stdin
+    Then deck exits with code 2
+    And deck stdout is empty
+    And deck stderr contains "--lines needs --pane"
+    When I run deck with the arguments "-ctl read lined --pane --lines 0" and a pipe on stdin
+    Then deck exits with code 2
+    And deck stdout is empty
+    And deck stderr contains "--lines takes a positive number"

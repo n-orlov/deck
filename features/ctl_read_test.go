@@ -14,6 +14,9 @@ import (
 )
 
 func registerCtlReadSteps(sc *godog.ScenarioContext) {
+	sc.Step(`^deck stdout has at most (\d+) lines$`, ctlStdoutAtMostLines)
+	sc.Step(`^deck stdout line (\d+) is "([^"]*)"$`, ctlStdoutLineIs)
+	sc.Step(`^deck stdout does not contain the line "([^"]+)"$`, ctlStdoutLacksLine)
 	sc.Step(`^the fake claude transcript of session "([^"]+)" holds only the prompt "([^"]+)"$`, ctlTranscriptHoldsOnlyPrompt)
 	sc.Step(`^the fake "claude" agent has replied to "((?:[^"\\]|\\.)+)" in session "([^"]+)"$`, ctlFakeClaudeReplied)
 	sc.Step(`^the fake "codex" agent has replied to "((?:[^"\\]|\\.)+)" in session "([^"]+)"$`, ctlFakeCodexReplied)
@@ -244,4 +247,52 @@ func ctlPiTranscriptCutBack(ctx context.Context, name string) error {
 		return fmt.Errorf("session %q: the transcript holds %d lines without a reply, want its header, its name and its prompt", name, len(kept))
 	}
 	return os.WriteFile(path, []byte(strings.Join(kept, "\n")+"\n"), 0o600) //nolint:gosec // G703: the path is the session jsonl the fake agent wrote under the fixture HOME
+}
+
+// ctlStdoutLines is the last run's stdout split into its lines, the final
+// newline not starting another.
+func ctlStdoutLines(ctx context.Context) ([]string, *ctlRun, error) {
+	_, run, err := ctlLastRun(ctx)
+	if err != nil {
+		return nil, run, err
+	}
+	return strings.Split(strings.TrimSuffix(run.stdout, "\n"), "\n"), run, nil
+}
+
+// ctlStdoutAtMostLines checks that stdout has no more than n lines.
+func ctlStdoutAtMostLines(ctx context.Context, n int) error {
+	lines, run, err := ctlStdoutLines(ctx)
+	if err != nil {
+		return err
+	}
+	if len(lines) > n {
+		return fmt.Errorf("deck %v stdout has %d lines, want at most %d:\n%s", run.args, len(lines), n, run.stdout)
+	}
+	return nil
+}
+
+// ctlStdoutLineIs checks one stdout line, counted from 1.
+func ctlStdoutLineIs(ctx context.Context, n int, want string) error {
+	lines, run, err := ctlStdoutLines(ctx)
+	if err != nil {
+		return err
+	}
+	if n < 1 || n > len(lines) || lines[n-1] != want {
+		return fmt.Errorf("deck %v stdout line %d is not %q (%d lines):\n%s", run.args, n, want, len(lines), run.stdout)
+	}
+	return nil
+}
+
+// ctlStdoutLacksLine checks that no stdout line is exactly line.
+func ctlStdoutLacksLine(ctx context.Context, line string) error {
+	lines, run, err := ctlStdoutLines(ctx)
+	if err != nil {
+		return err
+	}
+	for _, got := range lines {
+		if got == line {
+			return fmt.Errorf("deck %v stdout holds the line %q:\n%s", run.args, line, run.stdout)
+		}
+	}
+	return nil
 }

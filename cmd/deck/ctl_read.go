@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/config"
@@ -15,16 +17,19 @@ import (
 func init() {
 	registerCtlVerb(ctlVerb{
 		name:    "read",
-		summary: "print a session's last assistant message from its agent's transcript",
-		usage: `usage: deck [<profile>] -ctl read <session> [--json]
+		summary: "print a session's last assistant message, or its pane's text",
+		usage: `usage: deck [<profile>] -ctl read <session> [--pane [--lines <n>]] [--json]
 Prints the last assistant message of the session's conversation, taken from the
-agent's own transcript through its adapter (claude so far). A session whose
-transcript cannot be located, or holds no assistant message yet, is exit 1 with
-the reason, never an empty success. --json prints one JSON object
-{"session","source":"transcript","text"}.
+agent's own transcript through its adapter. A session whose transcript cannot be
+located, or holds no assistant message yet, is exit 1 with the reason, never an
+empty success. --pane prints the text of the session's pane instead: the visible
+screen, or with --lines <n> the last n rows of its content, scrollback included.
+A shell session has no transcript, so its read is always the pane. --json prints
+one JSON object {"session","source","text"}, source being "transcript" or "pane".
   exit 3  no such session
-  exit 1  no transcript, no assistant message yet, or an agent whose adapter
-          cannot read a transcript`,
+  exit 2  --lines without --pane on an agent session, or n not a positive number
+  exit 1  no transcript, no assistant message yet, an agent whose adapter
+          cannot read a transcript, or no live pane to capture`,
 		run: runCtlRead,
 	})
 }
@@ -37,6 +42,10 @@ type ctlReadView struct {
 }
 
 func runCtlRead(inv ctlInvocation) int {
+	pane, lines, inv, ok := parseCtlReadPane(inv)
+	if !ok {
+		return ctlExitUsage
+	}
 	asJSON, positional, ok := ctlParseArgs(inv)
 	if !ok {
 		return ctlExitUsage
@@ -48,11 +57,59 @@ func runCtlRead(inv ctlInvocation) int {
 	if code != 0 {
 		return code
 	}
-	text, err := readCtlTranscript(settings, session)
+	return readCtlSession(inv, settings, session, pane, lines, asJSON)
+}
+
+// readCtlSession prints the session's pane (always, for a shell session) or its
+// last transcript message.
+func readCtlSession(inv ctlInvocation, settings config.Settings, session store.Session, pane bool, lines int, asJSON bool) int {
+	pane = pane || session.Agent == "shell"
+	if lines > 0 && !pane {
+		return ctlFail(inv, ctlExitUsage, "--lines needs --pane")
+	}
+	source, read := "transcript", func() (string, error) { return readCtlTranscript(settings, session) }
+	if pane {
+		source, read = "pane", func() (string, error) { return readCtlPane(settings, session, lines) }
+	}
+	text, err := read()
 	if err != nil {
 		return ctlFail(inv, ctlExitFailure, "session %q: %s", session.Name, ctlReadReason(err))
 	}
-	return printCtlRead(inv, session, text, asJSON)
+	return printCtlRead(inv, session, source, text, asJSON)
+}
+
+// parseCtlReadPane takes --pane and --lines <n> (or --lines=<n>) out of the
+// arguments and returns the invocation holding the rest. ok is false once a
+// usage error has been reported.
+func parseCtlReadPane(inv ctlInvocation) (pane bool, lines int, rest ctlInvocation, ok bool) {
+	var kept []string
+	for i := 0; i < len(inv.args); i++ {
+		arg := inv.args[i]
+		value, isLines := strings.CutPrefix(arg, "--lines=")
+		switch {
+		case arg == "--pane":
+			pane = true
+		case arg == "--lines" && i+1 < len(inv.args):
+			i++
+			value, isLines = inv.args[i], true
+		case arg == "--lines":
+			ctlFail(inv, ctlExitUsage, "--lines needs a number of rows")
+			return false, 0, inv, false
+		case !isLines:
+			kept = append(kept, arg)
+		}
+		if !isLines {
+			continue
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 {
+			ctlFail(inv, ctlExitUsage, "--lines takes a positive number of rows, got %q", value)
+			return false, 0, inv, false
+		}
+		lines = n
+	}
+	inv.args = kept
+	return pane, lines, inv, true
 }
 
 // findCtlReadSession loads the profile's settings and resolves ref to a
@@ -78,12 +135,12 @@ func findCtlReadSession(inv ctlInvocation, ref string) (config.Settings, store.S
 }
 
 // printCtlRead writes the message, or its JSON document.
-func printCtlRead(inv ctlInvocation, session store.Session, text string, asJSON bool) int {
+func printCtlRead(inv ctlInvocation, session store.Session, source, text string, asJSON bool) int {
 	if !asJSON {
 		sayln(inv.stdout, text)
 		return 0
 	}
-	if err := writeCtlJSON(inv.stdout, ctlReadView{Session: session.Name, Source: "transcript", Text: text}); err != nil {
+	if err := writeCtlJSON(inv.stdout, ctlReadView{Session: session.Name, Source: source, Text: text}); err != nil {
 		return ctlFail(inv, ctlExitFailure, "%v", err)
 	}
 	return 0
@@ -100,11 +157,19 @@ func readCtlTranscript(settings config.Settings, session store.Session) (string,
 	return reads.LastAssistantMessage(context.Background(), session)
 }
 
+// readCtlPane reads the session's pane through the service.
+func readCtlPane(settings config.Settings, session store.Session, lines int) (string, error) {
+	reads := service.Service{TMux: tmux.Client{Socket: settings.Socket, Mouse: settings.TmuxMouse}}
+	return reads.ReadPane(context.Background(), session, lines)
+}
+
 // ctlReadReason words why a read gave nothing.
 func ctlReadReason(err error) string {
 	switch {
 	case errors.Is(err, agent.ErrNoTranscript):
 		return "no transcript could be found for its conversation"
+	case errors.Is(err, service.ErrNoLivePane):
+		return "it has no live pane to read"
 	case errors.Is(err, agent.ErrNoAssistantMessage):
 		return "its transcript holds no assistant message yet"
 	}
