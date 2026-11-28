@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
@@ -116,56 +119,153 @@ func TestCtlNewAttachNeedsATerminal(t *testing.T) {
 	assertEmptyDirs(t, env)
 }
 
-// ctlNewDeadShell runs the real `-ctl new` for a typed shell whose pane exits
-// at once ($SHELL is /bin/false), so the session stops before it is ready and
-// the message cannot be typed.
-func ctlNewDeadShell(t *testing.T, extra ...string) (code int, stdout, stderr string) {
+// ctlNewTypedShell runs the real `-ctl new` for a typed shell session. shell is
+// the pane's $SHELL: /bin/true exits cleanly at once (the session is stopped
+// before it is ready), /bin/false exits non-zero at once (error), and /bin/sh
+// stays alive and has the message typed.
+// stdin feeds a `-` message source; args carry the message source itself.
+func ctlNewTypedShell(t *testing.T, shell, stdin string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("no tmux to launch a pane")
 	}
 	clearDeckProfile(t)
 	env := tempDeckEnv(t)
-	socket := "ctlnewdead" + strings.NewReplacer("/", "", "_", "").Replace(strings.ToLower(t.Name()))
+	socket := "ctlnew" + strings.NewReplacer("/", "", "_", "", "-", "").Replace(strings.ToLower(t.Name()))
 	if len(socket) > 40 {
 		socket = socket[len(socket)-40:]
 	}
-	env = append(env, "DECK_TMUX_SOCKET="+socket, "SHELL=/bin/false")
+	env = append(env, "DECK_TMUX_SOCKET="+socket, "SHELL="+shell)
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
 	t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
-	args := append([]string{"-ctl", "new", "--agent", "shell", "--name", "dies-early"}, extra...)
-	return runWithEnv(t, env, append(args, "echo never-typed")...)
+	var out, errb bytes.Buffer
+	argv := append([]string{"deck", "-ctl", "new", "--agent", "shell", "--name", "typed-shell"}, args...)
+	code = run(argv, strings.NewReader(stdin), &out, &errb)
+	return code, out.String(), errb.String()
 }
 
-// R434, R431: a typed session that stopped or errored before it was ready is
-// exit 7 and never reports the message delivered, with and without --wait.
+// R434, R431: a typed session that stopped (/bin/true) or errored (/bin/false)
+// before it was ready is exit 7 with its terminal status named, and never
+// reports the message delivered -- with and without --wait, in text and JSON.
 func TestCtlNewTypedSessionStoppedBeforeReadyIsExit7(t *testing.T) {
-	for _, extra := range [][]string{nil, {"--wait"}, {"--json"}, {"--wait", "--json"}} {
-		code, stdout, stderr := ctlNewDeadShell(t, extra...)
-		if code != 7 {
-			t.Errorf("args %v: exit=%d stdout=%q stderr=%q, want 7", extra, code, stdout, stderr)
-		}
-		if !strings.Contains(stdout, "dies-early") || !strings.Contains(stderr, "dies-early") {
-			t.Errorf("args %v: stdout=%q stderr=%q, want the name on stdout and the cause on stderr", extra, stdout, stderr)
+	for _, shell := range []struct{ path, status string }{{"/bin/true", "stopped"}, {"/bin/false", "error"}} {
+		for _, mode := range []struct {
+			name       string
+			wait, json bool
+		}{{"plain", false, false}, {"wait", true, false}, {"json", false, true}, {"wait-json", true, true}} {
+			t.Run(shell.status+"-"+mode.name, func(t *testing.T) {
+				args := []string{}
+				if mode.wait {
+					args = append(args, "--wait")
+				}
+				if mode.json {
+					args = append(args, "--json")
+				}
+				code, stdout, stderr := ctlNewTypedShell(t, shell.path, "", append(args, "echo never-typed")...)
+				assertCtlNewEndedBeforeReady(t, shell.status, mode.wait, mode.json, code, stdout, stderr)
+			})
 		}
 	}
 }
 
-// R434: --json without --wait carries no outcome even when the readiness wait
-// ended stopped; with --wait it does.
-func TestCtlNewJSONOutcomeOnlyWithWait(t *testing.T) {
+// R434, R431: the same rule holds whichever source carries the message: -m
+// and a `-` stdin message are typed only once the session is ready, so a
+// session that ended first is exit 7 for them too, with and without --wait.
+func TestCtlNewTypedSessionEndedBeforeReadyAnySource(t *testing.T) {
+	for _, src := range []struct {
+		name, stdin string
+		args        []string
+	}{{"m-flag", "", []string{"-m", "echo never-typed"}}, {"stdin", "echo never-typed\n", []string{"-"}}} {
+		for _, shell := range []struct{ path, status string }{{"/bin/true", "stopped"}, {"/bin/false", "error"}} {
+			for _, wait := range []bool{false, true} {
+				name := src.name + "-" + shell.status + "-nowait"
+				args := append([]string{"--json"}, src.args...)
+				if wait {
+					name = src.name + "-" + shell.status + "-wait"
+					args = append([]string{"--wait"}, args...)
+				}
+				t.Run(name, func(t *testing.T) {
+					code, stdout, stderr := ctlNewTypedShell(t, shell.path, src.stdin, args...)
+					assertCtlNewEndedBeforeReady(t, shell.status, wait, true, code, stdout, stderr)
+				})
+			}
+		}
+	}
+}
+
+// R434: a typed shell that becomes ready has its message typed and run, and
+// new exits 0, with and without --wait.
+func TestCtlNewTypedSessionReadyRunsTheMessage(t *testing.T) {
 	for _, wait := range []bool{false, true} {
-		extra := []string{"--json"}
+		name := "nowait"
 		if wait {
-			extra = append(extra, "--wait")
+			name = "wait"
 		}
-		_, stdout, _ := ctlNewDeadShell(t, extra...)
-		var doc map[string]any
-		if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
-			t.Fatalf("wait=%v: stdout %q is not one JSON document: %v", wait, stdout, err)
+		t.Run(name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "typed")
+			args := []string{"--json"}
+			if wait {
+				args = append(args, "--wait")
+			}
+			code, stdout, stderr := ctlNewTypedShell(t, "/bin/sh", "", append(args, "touch "+marker)...)
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want 0 and no stderr", code, stdout, stderr)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal([]byte(stdout), &doc); err != nil || doc["name"] != "typed-shell" {
+				t.Fatalf("stdout %q: want one JSON document naming typed-shell (%v)", stdout, err)
+			}
+			if outcome, has := doc["outcome"]; has != wait || (wait && outcome != "idle") {
+				t.Errorf("wait=%v: document %v: want outcome idle only with --wait", wait, doc)
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				if _, err := os.Stat(marker); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the typed message never ran: %s was not created", marker)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		})
+	}
+}
+
+// assertCtlNewEndedBeforeReady checks a `-ctl new` whose typed session ended
+// before its message could be typed: exit 7, the name on stdout, the terminal
+// status on stderr, and with --json one document whose status is that status
+// and which carries an outcome (equal to it) only with --wait.
+func assertCtlNewEndedBeforeReady(t *testing.T, status string, wait, asJSON bool, code int, stdout, stderr string) {
+	t.Helper()
+	if code != 7 {
+		t.Errorf("exit=%d stdout=%q stderr=%q, want 7", code, stdout, stderr)
+	}
+	if want := `deck -ctl new: session "typed-shell" is ` + status; !strings.HasPrefix(stderr, want) {
+		t.Errorf("stderr=%q, want it to start with %q", stderr, want)
+	}
+	if !asJSON {
+		if stdout != "typed-shell\n" {
+			t.Errorf("stdout=%q, want only the session name", stdout)
 		}
-		if _, has := doc["outcome"]; has != wait {
-			t.Errorf("wait=%v: document %v: outcome present = %v, want %v", wait, doc, has, wait)
-		}
+		return
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("stdout %q is not one JSON document: %v", stdout, err)
+	}
+	if doc["name"] != "typed-shell" || doc["status"] != status {
+		t.Errorf("document %v: want name typed-shell and status %q", doc, status)
+	}
+	outcome, has := doc["outcome"]
+	if has != wait || (wait && outcome != status) {
+		t.Errorf("wait=%v: document %v: outcome %v (present %v), want %q only with --wait", wait, doc, outcome, has, status)
+	}
+	if _, has := doc["reply"]; has {
+		t.Errorf("document %v carries a reply for a message that was never typed", doc)
 	}
 }
 
