@@ -431,8 +431,10 @@ so that work and home, or two organisations, never share a session list. (It is 
   Once the session's
   `user_prompt_submitted` event exists it is the boundary of that turn: a working sample or `probe.running`
   event dated at or before that event's moment (a capture begun before the prompt hook, however late it returned
-  or was recorded, or one in the hook's own millisecond, which cannot be ordered after it), or a `stop`
-  before it, is a start-up observation of no turn of the delivered message, so it neither
+  or was recorded, or one in the hook's own millisecond, which cannot be ordered after it), or a `stop` or
+  `stop_failure` event before it in either order (inserted before it, or dated before it however late it
+  committed: a stop is dated by the moment its hook arrived; one dated in the prompt's own millisecond
+  and inserted after it ends the turn), is a start-up observation of no turn of the delivered message, so it neither
   begins nor ends the turn, earns no later `idle`, and does not hide a working sample of the turn itself
   that a later pass finds. The turn has ended when a `stop` or
   `stop_failure` event follows that sign (or comes with no sign before it: its prompt hook was
@@ -1562,7 +1564,11 @@ Rules:
   capture, before the capture runs, and that moment is the verdict's `status_at` (when it changes the
   status), its `probe.*` event's `at` and its idle-cadence sample (R314). The pane is read no earlier than
   that moment, so a capture that began before a hook and returned after it is never dated after the hook,
-  and a hook that landed while the capture ran is fresher than the verdict it outranks.
+  and a hook that landed while the capture ran is fresher than the verdict it outranks. A probe
+  also never replaces newer evidence: a verdict dated before the row's `status_at` (a capture that began
+  before the row's last write, whatever that write's source, and committed after it) leaves the row
+  untouched, so a late start-up probe cannot mask the idle sample that settled a turn; its `probe.*`
+  event is still recorded, under its own `at`. A probe dated at or after the row's `status_at` writes as usual.
 - **Copilot rows.** A `copilot` row's hook statuses are the table in §8.4: `userPromptSubmitted`
   → `running` (`prompt`), `sessionStart` → `idle` (the payload's `source`), `notification`
   of type `permission_prompt` or `elicitation_dialog` → `waiting` (that type), `agentStop` →

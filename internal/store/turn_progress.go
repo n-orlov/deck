@@ -99,11 +99,13 @@ func (s *Store) firstTurnBounds(ctx context.Context, sessionID string, seenBegan
 	return s.turnEndedUnseen(ctx, sessionID)
 }
 
-// The two stop queries: a stop after the start event's seq, and a stop at or
-// after the millisecond a caller's probe saw the row running.
+// The two stop queries: a stop inserted after the start event's seq AND dated
+// at or after that event (a stop dated before the start belongs to an earlier
+// moment however late it committed), and a stop at or after the millisecond a
+// caller's probe saw the row running.
 const (
 	stopAfterSeq = `SELECT EXISTS(SELECT 1 FROM events
-		WHERE session_id = ? AND seq > ? AND kind IN ` + turnEndedKinds + `)`
+		WHERE session_id = ? AND seq > ? AND at >= (SELECT at FROM events WHERE seq = ?) AND kind IN ` + turnEndedKinds + `)`
 	stopSinceAt = `SELECT EXISTS(SELECT 1 FROM events
 		WHERE session_id = ? AND at >= ? AND kind IN ` + turnEndedKinds + `)`
 )
@@ -112,7 +114,11 @@ const (
 // finds a stop event past bound.
 func (s *Store) turnEndedAfter(ctx context.Context, sessionID string, progress TurnProgress, query string, bound int64) (TurnProgress, error) {
 	var ended int
-	err := s.db.QueryRowContext(ctx, query, sessionID, bound).Scan(&ended)
+	args := []any{sessionID, bound}
+	if query == stopAfterSeq {
+		args = append(args, bound)
+	}
+	err := s.db.QueryRowContext(ctx, query, args...).Scan(&ended)
 	if err != nil {
 		return progress, fmt.Errorf("read the first turn's stop event of session %q: %w", sessionID, err)
 	}

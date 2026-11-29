@@ -181,6 +181,8 @@ func TestSpecDatesAProbeVerdictByItsCapture(t *testing.T) {
 		"takes its moment when it issues the pane\n  capture, before the capture runs",
 		"its `probe.*` event's `at`",
 		"a capture that began before a hook and returned after it is never dated after the hook",
+		"a verdict dated before the row's `status_at`",
+		"leaves the row\n  untouched",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("§7 probe-dating paragraph lacks %q", want)
@@ -204,6 +206,22 @@ func TestSpecNewWaitDeadlineCoversTranscriptInspection(t *testing.T) {
 	} {
 		if !strings.Contains(spec, want) {
 			t.Errorf("SPEC §3.4 lacks %q", want)
+		}
+	}
+}
+
+// SPEC §3.4: a stop is ordered against the delivered prompt by its own moment as
+// well as by insertion order (TestNewWaitOrdersEvidenceByItsMomentNotItsCommit,
+// TestFirstTurnProgressReadsOnlyTheSessionsOwnPromptAndStop,
+// TestProbeOlderThanTheRowLosesToIt).
+func TestSpecOrdersAStopAgainstThePromptByItsMoment(t *testing.T) {
+	spec := readCtlSpec(t)
+	for _, want := range []string{
+		"dated before it however late it\n  committed",
+		"one dated in the prompt's own millisecond\n  and inserted after it ends the turn",
+	} {
+		if !strings.Contains(spec, want) {
+			t.Errorf("§3.4 lacks %q", want)
 		}
 	}
 }

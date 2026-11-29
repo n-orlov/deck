@@ -1025,6 +1025,7 @@ var statusVetoes = []func(in StatusUpdateInput, cur statusRow) bool{
 	vetoTmuxStopOverStopped,
 	vetoHookRunningAfterCrash,
 	vetoFreshHookOverProbe,
+	vetoProbeOlderThanRow,
 	vetoMovementOutOfBounds,
 	vetoTmuxInventedState,
 	vetoSecondCrashCollection,
@@ -1096,6 +1097,15 @@ func freshHook(in StatusUpdateInput, cur statusRow) bool {
 // vetoFreshHookOverProbe: a probe never replaces a hook verdict that is still fresh.
 func vetoFreshHookOverProbe(in StatusUpdateInput, cur statusRow) bool {
 	return in.Source == "probe" && freshHook(in, cur)
+}
+
+// vetoProbeOlderThanRow: a probe is dated by the moment its capture was issued,
+// so one that commits after the row took newer evidence (a hook, another
+// probe, a repair) read the pane before that evidence and describes a state the
+// row has already left. It loses to the row, whatever the row's source; its
+// event is still recorded under its own sample time.
+func vetoProbeOlderThanRow(in StatusUpdateInput, cur statusRow) bool {
+	return in.Source == "probe" && in.At < cur.at
 }
 
 // vetoMovementOutOfBounds: the output-movement fallback (R316) may only move

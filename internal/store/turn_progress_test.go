@@ -29,6 +29,15 @@ func TestFirstTurnProgressReadsOnlyTheSessionsOwnPromptAndStop(t *testing.T) {
 		{"a stop after the prompt ended it", []event{{"s", "session_start", 0}, {"s", "user_prompt_submitted", 0}, {"s", "stop", 0}}, TurnProgress{Began: true, BeganAt: 10, Ended: true, Prompted: true}},
 		{"a stop_failure after the prompt ended it", []event{{"s", "user_prompt_submitted", 0}, {"s", "stop_failure", 0}}, TurnProgress{Began: true, BeganAt: 10, Ended: true, Prompted: true}},
 		{"a stop before the prompt ended nothing", []event{{"s", "stop", 0}, {"s", "user_prompt_submitted", 0}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
+		// A stop is dated when its hook arrived, so one dated before the prompt
+		// belongs to an earlier moment however late it committed.
+		{"a stop dated before the prompt but committed after it ended nothing", []event{{"s", "user_prompt_submitted", 0}, {"s", "stop", 5}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
+		{"a stop_failure dated before the prompt but committed after it ended nothing", []event{{"s", "user_prompt_submitted", 0}, {"s", "stop_failure", 5}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
+		{"a stop dated before the prompt does not hide a later genuine stop", []event{{"s", "user_prompt_submitted", 0}, {"s", "stop", 5}, {"s", "stop", 30}}, TurnProgress{Began: true, BeganAt: 10, Ended: true, Prompted: true}},
+		{"a stop dated in the prompt's own millisecond and committed after it ended it", []event{{"s", "user_prompt_submitted", 0}, {"s", "stop", 10}}, TurnProgress{Began: true, BeganAt: 10, Ended: true, Prompted: true}},
+		{"a stop dated just after the prompt ended it", []event{{"s", "user_prompt_submitted", 0}, {"s", "stop", 11}}, TurnProgress{Began: true, BeganAt: 10, Ended: true, Prompted: true}},
+		{"a stop dated before a recorded probe.running but committed after it ended nothing", []event{{"s", "probe.running", 30}, {"s", "stop", 25}}, TurnProgress{Began: true, BeganAt: 30, RanAt: 30}},
+		{"another session's late stop dated before the prompt changes nothing", []event{{"s", "user_prompt_submitted", 0}, {"other", "stop", 5}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
 		{"another session's prompt and stop count for nothing", []event{{"other", "user_prompt_submitted", 0}, {"other", "stop", 0}}, TurnProgress{}},
 		{"another session's stop does not end this turn", []event{{"s", "user_prompt_submitted", 0}, {"other", "stop", 0}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
 		{"a superseded stop does not end the turn", []event{{"s", "user_prompt_submitted", 0}, {"s", "stop_superseded", 0}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
