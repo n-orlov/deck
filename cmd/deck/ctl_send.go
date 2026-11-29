@@ -289,11 +289,7 @@ func (s ctlSender) deliver(row store.Session) int {
 	}
 	defer func() { _ = db.Close() }()
 	if err := sessions.TypeMessage(context.Background(), row, s.message); err != nil {
-		code := ctlExitFailure
-		if errors.Is(err, service.ErrMultilineUntyped) || errors.Is(err, service.ErrControlCharacter) {
-			code = ctlExitRefused
-		}
-		return ctlFail(s.inv, code, "send to %q: %v", row.Name, err)
+		return ctlFail(s.inv, typeMessageExitCode(err), "send to %q: %v", row.Name, err)
 	}
 	if err := sessions.RecordCtl(context.Background(), row.ID, "send", &s.message); err != nil {
 		return ctlFail(s.inv, ctlExitFailure, "message to %q was sent but its audit record failed: %v", row.Name, err)
@@ -306,4 +302,14 @@ func (s ctlSender) deliver(row store.Session) int {
 	}
 	sayf(s.inv.stdout, "%s: sent\n", row.Name)
 	return 0
+}
+
+// typeMessageExitCode maps a TypeMessage failure to its exit code: a message
+// the agent cannot take typed (multi-line without bracketed paste, or holding
+// a control character) is refused with exit 4, anything else is exit 1.
+func typeMessageExitCode(err error) int {
+	if errors.Is(err, service.ErrMultilineUntyped) || errors.Is(err, service.ErrControlCharacter) {
+		return ctlExitRefused
+	}
+	return ctlExitFailure
 }

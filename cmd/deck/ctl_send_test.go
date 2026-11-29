@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/n-orlov/deck/internal/service"
 	"github.com/n-orlov/deck/internal/store"
 )
 
@@ -124,6 +127,28 @@ func TestCtlSendRealHelpOptionStillPrintsUsage(t *testing.T) {
 		code, stdout, stderr := runWithEnv(t, env, append([]string{"-ctl", "send"}, args...)...)
 		if code != 0 || stderr != "" || !strings.HasPrefix(stdout, "usage: deck [<profile>] -ctl send") {
 			t.Errorf("send %v: exit=%d stdout=%.60q stderr=%q, want the usage and 0", args, code, stdout, stderr)
+		}
+	}
+}
+
+// Exit 4 (SPEC §3.4): a message the agent cannot take typed is refused with exit 4 even
+// when TypeMessage itself is the one to say so (bare or wrapped); any other
+// typing failure (a pane that is gone, no adapter) is exit 1.
+func TestTypeMessageExitCode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"multi-line without bracketed paste", service.ErrMultilineUntyped, 4},
+		{"control character", service.ErrControlCharacter, 4},
+		{"wrapped multi-line", fmt.Errorf("typing: %w", service.ErrMultilineUntyped), 4},
+		{"wrapped control character", fmt.Errorf("typing: %w", service.ErrControlCharacter), 4},
+		{"pane gone", errors.New("can't find pane: deck-x"), 1},
+		{"no adapter", errors.New(`no adapter for agent kind "nosuch"`), 1},
+	} {
+		if got := typeMessageExitCode(tc.err); got != tc.want {
+			t.Errorf("%s: exit %d, want %d", tc.name, got, tc.want)
 		}
 	}
 }
