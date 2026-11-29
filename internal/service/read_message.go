@@ -33,11 +33,43 @@ func (s Service) LastAssistantMessage(ctx context.Context, session store.Session
 	if session.ConversationID == "" {
 		return "", agent.ErrNoTranscript
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	home, _ := os.UserHomeDir()
-	return reader.LastAssistantMessage(agent.TranscriptInput{
+	in := agent.TranscriptInput{
 		Home:           home,
 		CWD:            session.CWD,
 		ConversationID: session.ConversationID,
 		Env:            s.probeEnv(ctx, adapter.Capabilities().TranscriptEnvKeys, session),
-	})
+		Done:           ctx.Done(),
+	}
+	return readTranscriptUnder(ctx, reader, in)
+}
+
+// transcriptRead is what one adapter read returned.
+type transcriptRead struct {
+	text string
+	err  error
+}
+
+// readTranscriptUnder runs the adapter's read (its lookup, file read and parse)
+// under ctx: the read itself stops at ctx.Done (TranscriptInput.Done), and the
+// caller is released at that moment even when a file operation is stuck, with
+// ctx's error. A read that finishes after ctx ended is never returned.
+func readTranscriptUnder(ctx context.Context, reader agent.TranscriptReader, in agent.TranscriptInput) (string, error) {
+	result := make(chan transcriptRead, 1)
+	go func() {
+		text, err := reader.LastAssistantMessage(in)
+		result <- transcriptRead{text, err}
+	}()
+	select {
+	case r := <-result:
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return r.text, r.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 }

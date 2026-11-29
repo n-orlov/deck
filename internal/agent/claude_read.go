@@ -20,19 +20,7 @@ func (Claude) LastAssistantMessage(in TranscriptInput) (string, error) {
 	if path == "" {
 		return "", ErrNoTranscript
 	}
-	for _, window := range claudeReadWindows {
-		tail, whole, ok := claudeReadTailBytes(path, window)
-		if !ok {
-			return "", ErrNoTranscript
-		}
-		if text, found := claudeLastAssistantText(tail); found {
-			return text, nil
-		}
-		if whole {
-			break
-		}
-	}
-	return "", ErrNoAssistantMessage
+	return lastAssistantFromTail(path, in.Done, claudeLastAssistantText)
 }
 
 // claudeEntry is the part of a transcript line LastAssistantMessage reads.
@@ -57,14 +45,8 @@ type claudeBlock struct {
 
 // claudeLastAssistantText scans lines from the end for the last assistant
 // entry with text. A line that is not a complete JSON object is skipped.
-func claudeLastAssistantText(data []byte) (string, bool) {
-	lines := strings.Split(string(data), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if text, ok := claudeEntryText(lines[i]); ok {
-			return text, true
-		}
-	}
-	return "", false
+func claudeLastAssistantText(data []byte, done <-chan struct{}) (string, bool) {
+	return scanLinesBackward(data, done, claudeEntryText)
 }
 
 // claudeEntryText is the text of one transcript line, when it is an assistant

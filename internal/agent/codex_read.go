@@ -17,19 +17,7 @@ func (c Codex) LastAssistantMessage(in TranscriptInput) (string, error) {
 	if !ok {
 		return "", ErrNoTranscript
 	}
-	for _, window := range claudeReadWindows {
-		tail, whole, ok := claudeReadTailBytes(path, window)
-		if !ok {
-			return "", ErrNoTranscript
-		}
-		if text, found := codexLastAssistantText(tail); found {
-			return text, nil
-		}
-		if whole {
-			break
-		}
-	}
-	return "", ErrNoAssistantMessage
+	return lastAssistantFromTail(path, in.Done, codexLastAssistantText)
 }
 
 // codexRolloutLine is the part of a rollout line LastAssistantMessage reads.
@@ -51,14 +39,8 @@ type codexBlock struct {
 
 // codexLastAssistantText scans lines from the end for the last assistant
 // message with text. A line that is not a complete JSON object is skipped.
-func codexLastAssistantText(data []byte) (string, bool) {
-	lines := strings.Split(string(data), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if text, ok := codexLineText(lines[i]); ok {
-			return text, true
-		}
-	}
-	return "", false
+func codexLastAssistantText(data []byte, done <-chan struct{}) (string, bool) {
+	return scanLinesBackward(data, done, codexLineText)
 }
 
 // codexLineText is the text of one rollout line, when it is an assistant

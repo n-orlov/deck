@@ -180,6 +180,10 @@ type ResumeInput struct {
 // transcript file for a conversation. It is deliberately independent of
 // internal/store, mirroring LaunchInput/ResumeInput.
 type TranscriptInput struct {
+	// Done, when non-nil, is closed by the caller to stop a transcript read in
+	// progress: LastAssistantMessage then returns ErrTranscriptReadStopped
+	// promptly, between the windows, chunks and lines it works through.
+	Done <-chan struct{}
 	// Home is the resolved $HOME to search under. An adapter whose
 	// Capabilities().HasTranscript is false ignores this entirely.
 	Home string

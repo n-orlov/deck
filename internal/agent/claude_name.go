@@ -164,14 +164,14 @@ func claudeTranscriptName(path string) (name string, explicit, ok bool) {
 // claudeReadTail returns up to claudeTailBytes from the end of path. When the
 // read starts mid-file, the first (cut) line is dropped.
 func claudeReadTail(path string) ([]byte, bool) {
-	data, _, ok := claudeReadTailBytes(path, claudeTailBytes)
+	data, _, ok := claudeReadTailBytes(path, claudeTailBytes, nil)
 	return data, ok
 }
 
 // claudeReadTailBytes is claudeReadTail for a window of limit bytes. whole
 // reports that the data starts at the beginning of the file; a window holding
 // no line break yields no data but is not a failure.
-func claudeReadTailBytes(path string, limit int64) (data []byte, whole, ok bool) {
+func claudeReadTailBytes(path string, limit int64, done <-chan struct{}) (data []byte, whole, ok bool) {
 	f, size, err := claudeOpen(path)
 	if err != nil {
 		return nil, false, false
@@ -184,7 +184,7 @@ func claudeReadTailBytes(path string, limit int64) (data []byte, whole, ok bool)
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		return nil, false, false
 	}
-	data, err = io.ReadAll(io.LimitReader(f, limit))
+	data, err = readAllUntil(io.LimitReader(f, limit), done)
 	if err != nil {
 		return nil, false, false
 	}
@@ -235,4 +235,24 @@ func claudeLastTitle(data []byte) (string, bool, bool) {
 		}
 	}
 	return "", false, false
+}
+
+// readAllUntil is io.ReadAll that gives up (with an error) once done is
+// closed, checked between chunks.
+func readAllUntil(r io.Reader, done <-chan struct{}) ([]byte, error) {
+	var out []byte
+	chunk := make([]byte, 1<<20)
+	for {
+		if readStopped(done) {
+			return nil, ErrTranscriptReadStopped
+		}
+		n, err := r.Read(chunk)
+		out = append(out, chunk[:n]...)
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 }

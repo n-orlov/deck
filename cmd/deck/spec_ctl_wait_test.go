@@ -187,3 +187,18 @@ func TestSpecDatesAProbeVerdictByItsCapture(t *testing.T) {
 		}
 	}
 }
+
+// SPEC §3.4: the first-turn wait's --timeout covers the transcript inspection
+// (TestNewWaitDeadlineCoversATranscriptReadInFlight).
+func TestSpecNewWaitDeadlineCoversTranscriptInspection(t *testing.T) {
+	spec := readCtlSpec(t)
+	for _, want := range []string{
+		"store write or transcript inspection (the lookup of the agent's transcript, the read of its file and the parse of what was read",
+		"a transcript inspection is told to stop and its caller released at that moment",
+		"a reply it would have found a moment later is never accepted as the turn's end",
+	} {
+		if !strings.Contains(spec, want) {
+			t.Errorf("SPEC §3.4 lacks %q", want)
+		}
+	}
+}

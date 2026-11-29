@@ -17,19 +17,7 @@ func (c Copilot) LastAssistantMessage(in TranscriptInput) (string, error) {
 	if !ok {
 		return "", ErrNoTranscript
 	}
-	for _, window := range claudeReadWindows {
-		tail, whole, ok := claudeReadTailBytes(path, window)
-		if !ok {
-			return "", ErrNoTranscript
-		}
-		if text, found := copilotLastAssistantText(tail); found {
-			return text, nil
-		}
-		if whole {
-			break
-		}
-	}
-	return "", ErrNoAssistantMessage
+	return lastAssistantFromTail(path, in.Done, copilotLastAssistantText)
 }
 
 // copilotEventLine is the part of an events.jsonl line LastAssistantMessage reads.
@@ -43,16 +31,19 @@ type copilotEventLine struct {
 
 // copilotLastAssistantText scans lines from the end for the last assistant
 // message with text. A line that is not a complete JSON object is skipped.
-func copilotLastAssistantText(data []byte) (string, bool) {
-	lines := strings.Split(string(data), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		var event copilotEventLine
-		if json.Unmarshal([]byte(lines[i]), &event) != nil {
-			continue
-		}
-		if event.Type == "assistant.message" && event.Data.ParentToolCallID == "" && strings.TrimSpace(event.Data.Content) != "" {
-			return event.Data.Content, true
-		}
+func copilotLastAssistantText(data []byte, done <-chan struct{}) (string, bool) {
+	return scanLinesBackward(data, done, copilotLineText)
+}
+
+// copilotLineText is the content of one event line, when it is an assistant
+// message of the main conversation that has any.
+func copilotLineText(line string) (string, bool) {
+	var event copilotEventLine
+	if json.Unmarshal([]byte(line), &event) != nil {
+		return "", false
+	}
+	if event.Type == "assistant.message" && event.Data.ParentToolCallID == "" && strings.TrimSpace(event.Data.Content) != "" {
+		return event.Data.Content, true
 	}
 	return "", false
 }

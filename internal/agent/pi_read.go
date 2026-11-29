@@ -18,19 +18,7 @@ func (p Pi) LastAssistantMessage(in TranscriptInput) (string, error) {
 	if !ok {
 		return "", ErrNoTranscript
 	}
-	for _, window := range claudeReadWindows {
-		tail, whole, ok := claudeReadTailBytes(path, window)
-		if !ok {
-			return "", ErrNoTranscript
-		}
-		if text, found := piLastAssistantText(tail); found {
-			return text, nil
-		}
-		if whole {
-			break
-		}
-	}
-	return "", ErrNoAssistantMessage
+	return lastAssistantFromTail(path, in.Done, piLastAssistantText)
 }
 
 // piEntryLine is the part of a session jsonl line LastAssistantMessage reads.
@@ -44,16 +32,17 @@ type piEntryLine struct {
 
 // piLastAssistantText scans lines from the end for the last assistant message
 // with text. A line that is not a complete JSON object is skipped.
-func piLastAssistantText(data []byte) (string, bool) {
-	lines := strings.Split(string(data), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		var entry piEntryLine
-		if json.Unmarshal([]byte(lines[i]), &entry) != nil || entry.Type != "message" || entry.Message.Role != "assistant" {
-			continue
-		}
-		if text := claudeContentText(entry.Message.Content); strings.TrimSpace(text) != "" {
-			return text, true
-		}
+func piLastAssistantText(data []byte, done <-chan struct{}) (string, bool) {
+	return scanLinesBackward(data, done, piLineText)
+}
+
+// piLineText is the text of one entry line, when it is an assistant message
+// that has any.
+func piLineText(line string) (string, bool) {
+	var entry piEntryLine
+	if json.Unmarshal([]byte(line), &entry) != nil || entry.Type != "message" || entry.Message.Role != "assistant" {
+		return "", false
 	}
-	return "", false
+	text := claudeContentText(entry.Message.Content)
+	return text, strings.TrimSpace(text) != ""
 }
