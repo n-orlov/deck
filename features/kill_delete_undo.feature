@@ -641,6 +641,14 @@ Feature: Undo toast after x, and the dd delete/tombstone chord
     And the state database contains session "batch-beta" with status "stopped"
     And the state database contains session "batch-gamma" with status "stopped"
     And deck client "A" screen contains "Killed 2 sessions"
+    # The toast can paint one frame before the rows reload (the bulk-kill
+    # result sets the note, then a session load repaints the rows), so that
+    # frame still shows both rows `running`. Wait for both rows to read
+    # stopped before u: the `running` waits below are then met only by the
+    # resumed panes, never by the pre-kill frame, and the has-session checks
+    # after them cannot run while the batch resume is still launching.
+    And deck client "A" screen contains "batch-beta stopped"
+    And deck client "A" screen contains "batch-gamma stopped"
     When deck client "A" presses u
     Then deck client "A" screen contains "batch-beta running"
     And deck client "A" screen contains "batch-gamma running"
