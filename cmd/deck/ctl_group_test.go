@@ -97,7 +97,7 @@ func TestCtlNewGroupCreatesIntoTheNamedGroupCaseInsensitively(t *testing.T) {
 	}
 }
 
-// R434, steer 002: `--group default` (any case) and `--group ''` create into
+// R434, steer 002: `--group default` (any case) and an empty `--group` value create into
 // the implicit default group (group_id NULL), as does no --group.
 func TestCtlNewGroupDefaultAndEmptyAreTheDefaultGroup(t *testing.T) {
 	settings, _ := ctlGroupProfile(t, "Ops")
