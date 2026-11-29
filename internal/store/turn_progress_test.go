@@ -159,3 +159,56 @@ func TestFirstTurnProgressTakesTheCallersProbeSeenStart(t *testing.T) {
 		})
 	}
 }
+
+// R434, SPEC §3.4: the turn's outcome is read from evidence inserted after the
+// session's prompt event and dated at or after it, the newest deciding; a stop,
+// failure or question dated before the prompt gives none however late it
+// committed, and a notification that asks nothing is no question.
+func TestFirstTurnVerdictReadsOnlyEvidenceOfTheTurn(t *testing.T) {
+	type ev struct {
+		kind, reason string
+		at           int64
+	}
+	cases := []struct {
+		name   string
+		events []ev
+		want   string
+	}{
+		{"no prompt event gives no verdict", []ev{{"stop_failure", "", 1000}}, ""},
+		{"a stop failure dated before the prompt committed after it gives none", []ev{{"user_prompt_submitted", "", 3000}, {"stop_failure", "", 1700}}, ""},
+		{"a question dated before the prompt committed after it gives none", []ev{{"user_prompt_submitted", "", 3000}, {"notification", "permission_prompt", 2000}}, ""},
+		{"an idle_prompt notification after the prompt asks nothing", []ev{{"user_prompt_submitted", "", 3000}, {"notification", "idle_prompt", 4000}}, ""},
+		{"a stop failure in the prompt's millisecond after it is the turn's", []ev{{"user_prompt_submitted", "", 3000}, {"stop_failure", "", 3000}}, "error"},
+		{"a stop failure inserted before the prompt gives none", []ev{{"stop_failure", "", 3000}, {"user_prompt_submitted", "", 3000}}, ""},
+		{"a stop after the prompt is idle", []ev{{"user_prompt_submitted", "", 3000}, {"stop", "", 4000}}, "idle"},
+		{"a permission request after the prompt is waiting", []ev{{"user_prompt_submitted", "", 3000}, {"permission_request", "Bash", 3100}}, "waiting"},
+		{"a probe's question after the prompt is waiting", []ev{{"user_prompt_submitted", "", 3000}, {"probe.waiting", "", 3100}}, "waiting"},
+		{"the newest evidence decides", []ev{{"user_prompt_submitted", "", 3000}, {"notification", "elicitation_dialog", 3500}, {"stop", "", 4000}}, "idle"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			home := t.TempDir()
+			db, err := OpenPath(home, filepath.Join(home, "state.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			if _, err := db.CreateSession(ctx, CreateSessionInput{
+				ID: "s", Name: "s", CWD: "/work", Agent: "claude", CapturedPath: "/bin",
+				Status: "idle", StatusSource: "hook", StatusAt: 1, CreatedAt: 1,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range tc.events {
+				if err := db.RecordSessionEvent(ctx, "s", e.kind, e.reason, e.at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := db.FirstTurnVerdict(ctx, "s")
+			if err != nil || got != tc.want {
+				t.Fatalf("FirstTurnVerdict = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}

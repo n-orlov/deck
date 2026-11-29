@@ -455,19 +455,48 @@ func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string,
 // as firstTurnEnded says: a stop event, a probe's idle after a probe saw the
 // turn at work, or the transcript's reply with a probe of the pane after it
 // reading idle. So a turn whose hooks were missed
-// still ends the wait on what the pane probe saw. Waiting, stopped and error
-// end the wait at once, as they do for `wait`.
+// still ends the wait on what the pane probe saw. Waiting and error end the
+// wait at once, as they do for `wait`, unless the row's status is dated before
+// the delivered prompt (startupVerdict); stopped always does.
 func (w *ctlWaiter) turnOutcome(ctx context.Context, row store.Session) (outcome string, done bool, err error) {
 	w.noteTurnSign(row)
 	outcome, done = ctlWaitOutcome(row)
-	if !done || !w.ownsTurnOf(row, outcome) {
+	if !done || !w.ownTurn || row.Agent == "shell" {
 		return outcome, done, nil
 	}
-	ended, err := w.firstTurnEnded(ctx, row)
-	if err != nil || !ended {
-		return "", false, err
+	switch outcome {
+	case "idle":
+		ended, err := w.firstTurnEnded(ctx, row)
+		if err != nil || !ended {
+			return "", false, err
+		}
+	case "waiting", "error":
+		return w.startupVerdict(ctx, row, outcome)
 	}
 	return outcome, true, nil
+}
+
+// startupVerdict judges a waiting or error row in a wait that owns the
+// delivered message's turn. A status dated before the session's prompt event
+// (a start-up Stop failure or question whose hook committed after the prompt's,
+// however late) is no outcome of that turn: the turn's own events decide it
+// instead (store.FirstTurnVerdict: the newest stop, stop failure or question
+// after the prompt), and the wait goes on while they give none. A status dated
+// at or after the prompt, or a row with no prompt event, ends the wait as it
+// reads. A stopped row takes no later hook (§7), so it is never held this way.
+func (w *ctlWaiter) startupVerdict(ctx context.Context, row store.Session, outcome string) (string, bool, error) {
+	progress, err := w.watch.Service.Store.FirstTurnProgress(ctx, row.ID, w.turnSeenAt, w.turnRanAt)
+	if err != nil {
+		return "", false, err
+	}
+	if !progress.Prompted || row.StatusAt >= progress.BeganAt {
+		return outcome, true, nil
+	}
+	verdict, err := w.watch.Service.Store.FirstTurnVerdict(ctx, row.ID)
+	if err != nil || verdict == "" {
+		return "", false, err
+	}
+	return verdict, true, nil
 }
 
 // noteTurnSign remembers the earliest and the latest working sample this
@@ -501,12 +530,6 @@ func (w *ctlWaiter) noteWorking(at int64) {
 		w.turnSeenAt = at
 	}
 	w.turnRanAt = max(w.turnRanAt, at)
-}
-
-// ownsTurnOf reports whether the own-turn rule decides this outcome: an
-// agent's idle, in a wait that owns the delivered message's turn.
-func (w *ctlWaiter) ownsTurnOf(row store.Session, outcome string) bool {
-	return w.ownTurn && outcome == "idle" && row.Agent != "shell"
 }
 
 // firstTurnEnded reports whether the first turn has ended: a stop event says

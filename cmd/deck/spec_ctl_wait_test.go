@@ -225,3 +225,20 @@ func TestSpecOrdersAStopAgainstThePromptByItsMoment(t *testing.T) {
 		}
 	}
 }
+
+// R434, R444: SPEC §3.4 says a waiting or error status dated before the
+// prompt event is no outcome of the delivered turn, and what decides it
+// instead (TestNewWaitHoldsAStatusDatedBeforeThePrompt pins the runtime).
+func TestSpecHoldsAStatusDatedBeforeThePrompt(t *testing.T) {
+	spec := readCtlSpec(t)
+	for _, want := range []string{
+		"The same boundary holds for `waiting` and `error`",
+		"`waiting` or `error` status whose `status_at` is before the prompt event's moment is no outcome of the\n  delivered turn",
+		"the newest `stop` (`idle`),\n  `stop_failure` (`error`) or question",
+		"`stopped` ends it whatever its date",
+	} {
+		if !strings.Contains(spec, want) {
+			t.Errorf("§3.4 lacks %q", want)
+		}
+	}
+}

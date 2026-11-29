@@ -158,3 +158,48 @@ func earliestSign(a, b int64) int64 {
 	}
 	return a
 }
+
+// firstTurnVerdictQuery finds the newest event, inserted after the session's
+// prompt event and dated at or after it, that gives the turn an outcome: a
+// stop (idle), a stop_failure (error), or a question asked of the operator (a
+// permission_request, a notification of an asking type, a probe that read a
+// question on the pane).
+const firstTurnVerdictQuery = `SELECT kind FROM events
+	WHERE session_id = ? AND seq > ? AND at >= ?
+	AND (kind IN ('stop', 'stop_failure', 'permission_request', 'probe.waiting')
+		OR (kind = 'notification' AND reason IN ('permission_prompt', 'elicitation_dialog')))
+	ORDER BY seq DESC LIMIT 1`
+
+// FirstTurnVerdict is the outcome sessionID's events give the delivered
+// message's turn: "idle" for a stop, "error" for a stop_failure, "waiting" for
+// a question, each inserted after the session's first user_prompt_submitted
+// event and dated at or after it, the newest of them deciding; "" when no
+// prompt event exists or nothing after it gives an outcome. Evidence dated
+// before the prompt is a start-up observation however late it committed, so
+// it gives the turn no outcome.
+func (s *Store) FirstTurnVerdict(ctx context.Context, sessionID string) (string, error) {
+	var promptSeq, promptAt int64
+	err := s.db.QueryRowContext(ctx, `SELECT seq, at FROM events
+		WHERE session_id = ? AND kind = 'user_prompt_submitted' ORDER BY seq ASC LIMIT 1`, sessionID).Scan(&promptSeq, &promptAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the first turn's prompt event of session %q: %w", sessionID, err)
+	}
+	var kind string
+	err = s.db.QueryRowContext(ctx, firstTurnVerdictQuery, sessionID, promptSeq, promptAt).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the first turn's outcome event of session %q: %w", sessionID, err)
+	}
+	switch kind {
+	case "stop":
+		return "idle", nil
+	case "stop_failure":
+		return "error", nil
+	}
+	return "waiting", nil
+}
