@@ -13,11 +13,7 @@ import (
 // `parentToolCallId`. Neither is the conversation's answer. A last line the
 // agent has only partly written is ignored.
 func (c Copilot) LastAssistantMessage(in TranscriptInput) (string, error) {
-	path, ok := c.TranscriptPaths(in)
-	if !ok {
-		return "", ErrNoTranscript
-	}
-	return lastAssistantFromTail(path, in.Done, copilotLastAssistantText)
+	return lastAssistantLocated(in, c.TranscriptPaths, copilotLastAssistantText)
 }
 
 // copilotEventLine is the part of an events.jsonl line LastAssistantMessage reads.

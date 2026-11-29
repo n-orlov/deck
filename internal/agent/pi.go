@@ -2,7 +2,6 @@ package agent
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -138,7 +137,8 @@ func (Pi) Probe(pane string) (string, string) { return probe("pi", pane) }
 // returns ok=false -- never an error -- when Home or ConversationID is
 // empty, ConversationID is not a single safe path component (a separator,
 // "." or ".."), the directory does not exist, or no entry matches: a missing HOME
-// and "no matching file" both degrade to "cannot locate".
+// and "no matching file" both degrade to "cannot locate". A lookup whose
+// in.Done closes stops reading and scanning the directory and declines.
 func (Pi) TranscriptPaths(in TranscriptInput) (string, bool) {
 	if in.Home == "" || !safeConversationID(in.ConversationID) {
 		return "", false
@@ -151,12 +151,15 @@ func (Pi) TranscriptPaths(in TranscriptInput) (string, bool) {
 		cwd = filepath.Clean(cwd)
 	}
 	dir := filepath.Join(in.Home, ".pi", "agent", "sessions", piEncodeCwd(cwd))
-	entries, err := piReadDir(dir)
+	entries, err := piReadDir(dir, in.Done)
 	if err != nil {
 		return "", false
 	}
 	suffix := "_" + in.ConversationID + ".jsonl"
 	for _, entry := range entries {
+		if readStopped(in.Done) {
+			return "", false
+		}
 		if !entry.IsDir() && strings.HasSuffix(entry.Name(), suffix) {
 			return filepath.Join(dir, entry.Name()), true
 		}
@@ -166,8 +169,9 @@ func (Pi) TranscriptPaths(in TranscriptInput) (string, bool) {
 
 // piReadDir is the directory read Pi's TranscriptPaths performs; a package
 // variable so a test can observe that an unsafe id is declined before the
-// transcript directory is touched at all.
-var piReadDir = os.ReadDir
+// transcript directory is touched at all, and can hold the lookup mid-scan.
+// It stops reading once done (TranscriptInput.Done) is closed.
+var piReadDir = readDirUntil
 
 // piEncodeCwd reproduces pi's own encoding exactly (pi-mono's
 // session-manager.ts getDefaultSessionDirPath, and cmd/fake-pi's own

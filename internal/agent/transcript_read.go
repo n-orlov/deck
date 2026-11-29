@@ -2,6 +2,11 @@ package agent
 
 import (
 	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -80,4 +85,106 @@ func scanLinesBackward(data []byte, done <-chan struct{}, fn func(line string) (
 		}
 	}
 	return "", false
+}
+
+// lastAssistantLocated is LastAssistantMessage for an adapter whose transcript
+// is found by locate: the lookup is part of the read, so a read stopped before
+// or during it reports ErrTranscriptReadStopped, and a path the lookup only
+// produced after done closed is never read.
+func lastAssistantLocated(in TranscriptInput, locate func(TranscriptInput) (string, bool), scan func(data []byte, done <-chan struct{}) (string, bool)) (string, error) {
+	if readStopped(in.Done) {
+		return "", ErrTranscriptReadStopped
+	}
+	path, ok := locate(in)
+	if readStopped(in.Done) {
+		return "", ErrTranscriptReadStopped
+	}
+	if !ok {
+		return "", ErrNoTranscript
+	}
+	return lastAssistantFromTail(path, in.Done, scan)
+}
+
+// readDirBatch is how many directory entries readDirUntil reads between two
+// looks at done.
+const readDirBatch = 256
+
+// readDirUntil reads dir's entries sorted by name, as os.ReadDir does, but in
+// batches of readDirBatch, and gives up with ErrTranscriptReadStopped as soon
+// as done is closed.
+func readDirUntil(dir string, done <-chan struct{}) ([]fs.DirEntry, error) {
+	if readStopped(done) {
+		return nil, ErrTranscriptReadStopped
+	}
+	f, err := os.Open(dir) //nolint:gosec // G304: a directory listed read-only under the transcript root; nothing in it is executed
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	var entries []fs.DirEntry
+	for {
+		batch, err := f.ReadDir(readDirBatch)
+		entries = append(entries, batch...)
+		if readStopped(done) {
+			return nil, ErrTranscriptReadStopped
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, nil
+}
+
+// errNoMatch reports that firstMatchUntil found nothing.
+var errNoMatch = errors.New("no entry matches")
+
+// firstMatchUntil returns the first path, in filepath.Glob's order, under dir
+// whose successive components match patterns (one filepath.Match pattern per
+// level; dir itself is literal), listing each directory with readDir
+// (readDirUntil, or a test's stand-in). It looks at done before every directory read
+// and every entry, and returns ErrTranscriptReadStopped once done is closed,
+// so a lookup over a large tree stops when its caller does; errNoMatch when
+// nothing matches. An unreadable directory, like a bad pattern, matches
+// nothing, as in filepath.Glob.
+func firstMatchUntil(readDir func(string, <-chan struct{}) ([]fs.DirEntry, error), dir string, patterns []string, done <-chan struct{}) (string, error) {
+	if readStopped(done) {
+		return "", ErrTranscriptReadStopped
+	}
+	if len(patterns) == 0 {
+		return "", errNoMatch
+	}
+	pattern, rest := patterns[0], patterns[1:]
+	entries, err := readDir(dir, done)
+	if errors.Is(err, ErrTranscriptReadStopped) {
+		return "", err
+	}
+	for _, entry := range entries {
+		found, err := matchEntryUntil(readDir, dir, entry, pattern, rest, done)
+		if !errors.Is(err, errNoMatch) {
+			return found, err
+		}
+	}
+	return "", errNoMatch
+}
+
+// matchEntryUntil is firstMatchUntil's step for one entry of dir: the entry's
+// path when its name matches pattern and no level is left, the first match
+// below it for the rest, ErrTranscriptReadStopped once done is closed, and
+// errNoMatch otherwise.
+func matchEntryUntil(readDir func(string, <-chan struct{}) ([]fs.DirEntry, error), dir string, entry fs.DirEntry, pattern string, rest []string, done <-chan struct{}) (string, error) {
+	if readStopped(done) {
+		return "", ErrTranscriptReadStopped
+	}
+	if ok, _ := filepath.Match(pattern, entry.Name()); !ok {
+		return "", errNoMatch
+	}
+	path := filepath.Join(dir, entry.Name())
+	if len(rest) == 0 {
+		return path, nil
+	}
+	return firstMatchUntil(readDir, path, rest, done)
 }

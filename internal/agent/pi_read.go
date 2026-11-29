@@ -14,11 +14,7 @@ import (
 // that only calls tools or that ended in an error, is not the conversation's
 // answer. A last line the agent has only partly written is ignored.
 func (p Pi) LastAssistantMessage(in TranscriptInput) (string, error) {
-	path, ok := p.TranscriptPaths(in)
-	if !ok {
-		return "", ErrNoTranscript
-	}
-	return lastAssistantFromTail(path, in.Done, piLastAssistantText)
+	return lastAssistantLocated(in, p.TranscriptPaths, piLastAssistantText)
 }
 
 // piEntryLine is the part of a session jsonl line LastAssistantMessage reads.

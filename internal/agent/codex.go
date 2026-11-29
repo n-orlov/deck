@@ -228,7 +228,8 @@ func (Codex) Probe(pane string) (string, string) { return probe("codex", pane) }
 // -- when ConversationID is empty or not a single safe path component
 // (a separator, "." or ".."), both Home and the resolved codex home
 // are empty, or nothing on disk matches: a miss is always "cannot
-// locate", never a guess.
+// locate", never a guess. The walk across the date directories looks at
+// in.Done before every directory read and entry, and declines once it closes.
 func (Codex) TranscriptPaths(in TranscriptInput) (string, bool) {
 	if !safeConversationID(in.ConversationID) {
 		return "", false
@@ -240,10 +241,14 @@ func (Codex) TranscriptPaths(in TranscriptInput) (string, bool) {
 		}
 		codexHome = filepath.Join(in.Home, ".codex")
 	}
-	pattern := filepath.Join(codexHome, "sessions", "*", "*", "*", "rollout-*-"+in.ConversationID+".jsonl")
-	matches, err := filepath.Glob(pattern)
-	if err != nil || len(matches) == 0 {
+	patterns := []string{"*", "*", "*", "rollout-*-" + in.ConversationID + ".jsonl"}
+	path, err := firstMatchUntil(codexReadDir, filepath.Join(codexHome, "sessions"), patterns, in.Done)
+	if err != nil {
 		return "", false
 	}
-	return matches[0], true
+	return path, true
 }
+
+// codexReadDir is the directory read Codex's TranscriptPaths walks the date
+// directories with; a package variable so a test can stop the walk mid-way.
+var codexReadDir = readDirUntil

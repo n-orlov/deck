@@ -16,11 +16,13 @@ var claudeReadWindows = []int64{claudeTailBytes, 8 << 20, 64 << 20}
 // an assistant entry made only of tool calls or thinking is not a message.
 // Entries of a sub-agent (isSidechain) are not the conversation's own reply.
 func (Claude) LastAssistantMessage(in TranscriptInput) (string, error) {
+	return lastAssistantLocated(in, claudeReadPath, claudeLastAssistantText)
+}
+
+// claudeReadPath is the transcript LastAssistantMessage reads, when there is one.
+func claudeReadPath(in TranscriptInput) (string, bool) {
 	path := claudeNamePath(NameProbeInput{Home: in.Home, CWD: in.CWD, ConversationID: in.ConversationID, Env: in.Env})
-	if path == "" {
-		return "", ErrNoTranscript
-	}
-	return lastAssistantFromTail(path, in.Done, claudeLastAssistantText)
+	return path, path != ""
 }
 
 // claudeEntry is the part of a transcript line LastAssistantMessage reads.

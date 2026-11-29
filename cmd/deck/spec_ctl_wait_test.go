@@ -189,12 +189,14 @@ func TestSpecDatesAProbeVerdictByItsCapture(t *testing.T) {
 }
 
 // SPEC §3.4: the first-turn wait's --timeout covers the transcript inspection
-// (TestNewWaitDeadlineCoversATranscriptReadInFlight).
+// (TestNewWaitDeadlineCoversATranscriptReadInFlight; the lookup's own stop is
+// TestPiLookupStopsScanningEntriesOnceDone and TestCodexLookupStopsWalkingOnceDone).
 func TestSpecNewWaitDeadlineCoversTranscriptInspection(t *testing.T) {
 	spec := readCtlSpec(t)
 	for _, want := range []string{
 		"store write or transcript inspection (the lookup of the agent's transcript, the read of its file and the parse of what was read",
 		"a transcript inspection is told to stop and its caller released at that moment",
+		"the lookup lists and scans no further directory entry, and the read reads and parses no further chunk or line",
 		"a reply it would have found a moment later is never accepted as the turn's end",
 	} {
 		if !strings.Contains(spec, want) {

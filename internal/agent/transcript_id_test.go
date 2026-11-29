@@ -110,9 +110,9 @@ func recordPiReadDir(t *testing.T) *[]string {
 	t.Helper()
 	var reads []string
 	orig := piReadDir
-	piReadDir = func(dir string) ([]os.DirEntry, error) {
+	piReadDir = func(dir string, done <-chan struct{}) ([]os.DirEntry, error) {
 		reads = append(reads, dir)
-		return orig(dir)
+		return orig(dir, done)
 	}
 	t.Cleanup(func() { piReadDir = orig })
 	return &reads

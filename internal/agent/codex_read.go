@@ -13,11 +13,7 @@ import (
 // their outputs are other payload types and are never a message, and a last
 // line the agent has only partly written is ignored.
 func (c Codex) LastAssistantMessage(in TranscriptInput) (string, error) {
-	path, ok := c.TranscriptPaths(in)
-	if !ok {
-		return "", ErrNoTranscript
-	}
-	return lastAssistantFromTail(path, in.Done, codexLastAssistantText)
+	return lastAssistantLocated(in, c.TranscriptPaths, codexLastAssistantText)
 }
 
 // codexRolloutLine is the part of a rollout line LastAssistantMessage reads.
