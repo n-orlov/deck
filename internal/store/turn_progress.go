@@ -29,9 +29,12 @@ type TurnProgress struct {
 	Prompted bool
 	// RanAt is the millisecond at which a pane probe first saw the agent
 	// working after that prompt (after the session's start when there is no
-	// prompt event): its first `probe.running` event past the prompt, or the
-	// caller's own seenBeganAt when that is not before the prompt, whichever
-	// came first. 0 while no probe has seen the turn at work.
+	// prompt event): its first `probe.running` event sampled after the
+	// prompt's moment, or the caller's own seen samples when they are after
+	// it, whichever came first. A probe is dated by the moment its capture was
+	// issued, so one recorded after the prompt hook from a capture begun before
+	// it, or begun in the hook's own millisecond, is no sample of the turn.
+	// 0 while no probe has seen the turn at work.
 	RanAt int64
 }
 
@@ -47,8 +50,8 @@ const turnEndedKinds = `('stop', 'stop_failure')`
 // such millisecond; 0 when it has not. Once the session's prompt event
 // exists it is the turn's boundary: a sign before it (a startup probe, a stop
 // the agent's start-up wrote) belongs to no turn of the delivered message, so
-// it neither begins nor ends that turn, and only a working sample after the
-// prompt counts as the turn's.
+// it neither begins nor ends that turn, and only a working sample dated after
+// the prompt's millisecond counts as the turn's.
 func (s *Store) FirstTurnProgress(ctx context.Context, sessionID string, seenBeganAt, seenRunningAt int64) (TurnProgress, error) {
 	var promptSeq, promptAt int64
 	err := s.db.QueryRowContext(ctx, `SELECT seq, at FROM events
@@ -68,7 +71,7 @@ func (s *Store) FirstTurnProgress(ctx context.Context, sessionID string, seenBeg
 	}
 	var ranAt sql.NullInt64
 	err = s.db.QueryRowContext(ctx, `SELECT MIN(at) FROM events
-		WHERE session_id = ? AND seq > ? AND kind = 'probe.running'`, sessionID, promptSeq).Scan(&ranAt)
+		WHERE session_id = ? AND at > ? AND kind = 'probe.running'`, sessionID, promptAt).Scan(&ranAt)
 	if err != nil {
 		return progress, fmt.Errorf("read the first turn's probe.running event of session %q: %w", sessionID, err)
 	}
@@ -132,9 +135,11 @@ func (s *Store) turnEndedUnseen(ctx context.Context, sessionID string) (TurnProg
 	return TurnProgress{Began: true, BeganAt: at, Ended: true}, nil
 }
 
-// seenAfter is seen, or 0 when it is before the prompt at promptAt.
+// seenAfter is seen, or 0 unless it is after the prompt at promptAt. A sample
+// dated in the prompt's own millisecond cannot be ordered after it, so it is a
+// start-up observation like any earlier one.
 func seenAfter(seen, promptAt int64) int64 {
-	if seen < promptAt {
+	if seen <= promptAt {
 		return 0
 	}
 	return seen

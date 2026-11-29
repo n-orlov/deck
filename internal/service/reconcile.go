@@ -411,6 +411,10 @@ func (s Service) probeLivePane(ctx context.Context, session store.Session, obser
 	if len(observed.Panes) == 0 {
 		return nil
 	}
+	// The sample is dated before the capture is issued: the pane is read at
+	// some moment while the command runs, never before it starts, so a moment
+	// taken when it returns could postdate a prompt the pane had not yet shown.
+	sampledAt := s.Clock.Now()
 	captured, err := s.TMux.CapturePane(ctx, observed.Panes[0].ID, tmux.CaptureOptions{StartLine: "-200", EndLine: "-"})
 	if err != nil {
 		if tmux.IsTargetAbsent(err) {
@@ -427,9 +431,9 @@ func (s Service) probeLivePane(ctx context.Context, session store.Session, obser
 	}
 	status, reason := adapter.Probe(string(captured))
 	if s.OnProbe != nil {
-		s.OnProbe(status)
+		s.OnProbe(status, sampledAt.UnixMilli())
 	}
-	return s.recordProbe(ctx, session, status, reason, staleAfter)
+	return s.recordProbeSampled(ctx, session, status, reason, staleAfter, sampledAt)
 }
 
 // auditProfile reports, through the stored permission-profile reason the
@@ -461,7 +465,15 @@ func (s Service) auditProfile(ctx context.Context, session store.Session, adapte
 // recording so the `i` detail dialog can tell "sampled, no rule matched" apart
 // from "never sampled" (task 009).
 func (s Service) recordProbe(ctx context.Context, session store.Session, status, reason string, staleAfter time.Duration) error {
-	now := s.Clock.Now().UnixMilli()
+	return s.recordProbeSampled(ctx, session, status, reason, staleAfter, s.Clock.Now())
+}
+
+// recordProbeSampled is recordProbe for a sample taken at sampledAt, the
+// moment its capture was issued: the verdict's status_at, its probe.* event and
+// the sparse-cadence anchor all carry that moment, so a sample whose capture
+// began before a hook never reads as taken after it (SPEC §7).
+func (s Service) recordProbeSampled(ctx context.Context, session store.Session, status, reason string, staleAfter time.Duration, sampledAt time.Time) error {
+	now := sampledAt.UnixMilli()
 	if status == "" {
 		if err := s.Store.RecordProbeMiss(ctx, session.ID, now); err != nil {
 			return fmt.Errorf("record probe miss for session %q: %w", session.ID, err)

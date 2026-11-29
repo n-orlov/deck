@@ -81,9 +81,10 @@ type Service struct {
 	ProbeIdleNow bool
 
 	// OnProbe, when set, is told every pane probe's own verdict ("" when no
-	// rule matched), whether or not it won the row. Only the scoped pass sets
-	// it (SessionWatch.Verdict).
-	OnProbe func(status string)
+	// rule matched), whether or not it won the row, and the millisecond the
+	// probe sampled at: the moment its capture was issued (recordProbeSampled).
+	// Only the scoped pass sets it (SessionWatch.Verdict, VerdictAt).
+	OnProbe func(status string, sampledAt int64)
 
 	// Output is the R304 output clock the TUI's probing reconcile feeds
 	// sessions.last_output_at from. nil (every other caller) writes nothing.

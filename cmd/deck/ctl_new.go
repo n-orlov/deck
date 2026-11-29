@@ -472,8 +472,8 @@ func (w *ctlWaiter) turnOutcome(ctx context.Context, row store.Session) (outcome
 
 // noteTurnSign remembers the earliest and the latest working sample this
 // wait has seen: this pass's pane probe reading the agent working, dated by
-// the moment it sampled, and a row running by a probe, dated by its
-// status_at. Either is a sign the turn began that no event records. The latest
+// the moment its capture was issued, and a row running by a probe, dated by
+// its status_at (which a probe also stamps with that moment). Either is a sign the turn began that no event records. The latest
 // is kept beside the earliest because the earliest may be a startup sample
 // from before the delivered prompt, which the prompt hook then discards; the
 // latest is what a working sample of the turn itself leaves. The pass's own
@@ -510,8 +510,8 @@ func (w *ctlWaiter) ownsTurnOf(row store.Session, outcome string) bool {
 }
 
 // firstTurnEnded reports whether the first turn has ended: a stop event says
-// so; or the row is idle by a probe taken at or after the moment a probe saw
-// the agent working in that turn; or the agent's transcript holds its reply
+// so; or the row is idle by a probe taken after the moment a probe saw the
+// agent working in that turn (each dated by when its capture was issued); or the agent's transcript holds its reply
 // and a probe of the pane taken after that reply was read finds the agent idle,
 // whether or not its prompt hook reached deck (a turn that ran between two
 // samples, whose stop hook was missed, shows neither a stop nor a working
@@ -528,13 +528,15 @@ func (w *ctlWaiter) firstTurnEnded(ctx context.Context, row store.Session) (bool
 }
 
 // probeSawTurnSettle reports whether a probe read the agent idle after a probe
-// saw the turn at work (progress.RanAt): the row is idle by a probe taken at or
-// after that moment, or this pass's own probe read the idle row later than it.
+// saw the turn at work (progress.RanAt): the row is idle by a probe taken after
+// that moment, or this pass's own probe read the idle row later than it. Every
+// probe is dated by the moment its capture was issued; an idle sample in the
+// working sample's own millisecond cannot be ordered after it.
 func (w *ctlWaiter) probeSawTurnSettle(row store.Session, progress store.TurnProgress) bool {
 	if progress.RanAt == 0 {
 		return false
 	}
-	return (row.StatusSource == "probe" && row.StatusAt >= progress.RanAt) || w.idleAt > progress.RanAt
+	return (row.StatusSource == "probe" && row.StatusAt > progress.RanAt) || w.idleAt > progress.RanAt
 }
 
 // replySettled reports whether a pass after the turn's reply was read probed

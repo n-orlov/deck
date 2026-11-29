@@ -425,15 +425,20 @@ so that work and home, or two organisations, never share a session list. (It is 
   `user_prompt_submitted` event, its `probe.running` event, or a pass of this wait whose pane probe
   finds the agent working (the probe reads it working, or the row is `running` by a probe). A working
   sample of this wait is dated by the moment its probe sampled the pane, not by the row's `status_at`:
-  a `running` verdict that repeats the row's status leaves `status_at` at the earlier sample (§7). Once the session's
-  `user_prompt_submitted` event exists it is the boundary of that turn: a working sample, `probe.running`
-  event or `stop` before it is a start-up observation of no turn of the delivered message, so it neither
+  a `running` verdict that repeats the row's status leaves `status_at` at the earlier sample (§7). Every probe
+  sample, this wait's and any other pane probe's (its `status_at` and `probe.*` event), is dated by the moment its
+  capture of the pane was issued, never by the moment the capture returned (§7): the pane was read no earlier.
+  Once the session's
+  `user_prompt_submitted` event exists it is the boundary of that turn: a working sample or `probe.running`
+  event dated at or before that event's moment (a capture begun before the prompt hook, however late it returned
+  or was recorded, or one in the hook's own millisecond, which cannot be ordered after it), or a `stop`
+  before it, is a start-up observation of no turn of the delivered message, so it neither
   begins nor ends the turn, earns no later `idle`, and does not hide a working sample of the turn itself
   that a later pass finds. The turn has ended when a `stop` or
   `stop_failure` event follows that sign (or comes with no sign before it: its prompt hook was
   missed); when the row is `idle` by a probe taken after a probe saw the agent working in that turn
   (a `probe.running` event after the session's `user_prompt_submitted` event, or a working sample of a pass of this wait,
-  taken after that event when it exists), or is `idle` while a later pass of this wait reads the pane `idle`, with no `stop` hook and no transcript reply needed; or when the agent's transcript holds an assistant message and a pane
+  taken after that event when it exists; the `idle` sample dated after that working sample), or is `idle` while a later pass of this wait reads the pane `idle`, with no `stop` hook and no transcript reply needed; or when the agent's transcript holds an assistant message and a pane
   probe taken after that message was read reads `idle`, whether or not a `user_prompt_submitted` event exists: a turn that ran
   between two probe samples, whose end hook was missed, shows neither a `stop` event nor a working probe, and its written reply is
   what says it ran. From the moment it has read that message, each
@@ -1553,6 +1558,11 @@ Rules:
   probe is what corrects it. This does not violate precedence — by the time a `waiting` row
   is probe-eligible, the hook verdict it would override is at least `stale_after` old, and
   "a probe never overwrites a *fresher* hook verdict" is unchanged.
+- **A probe verdict is dated by its capture.** A pane probe takes its moment when it issues the pane
+  capture, before the capture runs, and that moment is the verdict's `status_at` (when it changes the
+  status), its `probe.*` event's `at` and its idle-cadence sample (R314). The pane is read no earlier than
+  that moment, so a capture that began before a hook and returned after it is never dated after the hook,
+  and a hook that landed while the capture ran is fresher than the verdict it outranks.
 - **Copilot rows.** A `copilot` row's hook statuses are the table in §8.4: `userPromptSubmitted`
   → `running` (`prompt`), `sessionStart` → `idle` (the payload's `source`), `notification`
   of type `permission_prompt` or `elicitation_dialog` → `waiting` (that type), `agentStop` →

@@ -154,6 +154,10 @@ func TestSpecNewWaitNamesTheOwnTurnRule(t *testing.T) {
 		"with no `stop` hook and no transcript reply needed",
 		"A working\n  sample of this wait is dated by the moment its probe sampled the pane, not by the row's `status_at`",
 		"or is `idle` while a later pass of this wait reads the pane `idle`",
+		"is dated by the moment its\n  capture of the pane was issued, never by the moment the capture returned",
+		"dated at or before that event's moment",
+		"or one in the hook's own millisecond, which cannot be ordered after it",
+		"the `idle` sample dated after that working sample",
 		"`stop_failure` event follows that sign",
 		"`idle` by a probe taken after a probe saw the agent working in that turn",
 		"when the agent's transcript holds an assistant message and a pane\n  probe taken after that message was read reads `idle`, whether or not a `user_prompt_submitted` event exists",
@@ -164,6 +168,22 @@ func TestSpecNewWaitNamesTheOwnTurnRule(t *testing.T) {
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("new --wait paragraph lacks %q", want)
+		}
+	}
+}
+
+// SPEC §7: a probe verdict is dated by the moment its capture was issued
+// (TestProbeVerdictIsDatedWhenItsCaptureWasIssued), which §3.4's own-turn rule
+// orders against the prompt hook.
+func TestSpecDatesAProbeVerdictByItsCapture(t *testing.T) {
+	p := specParagraph(t, readCtlSpec(t), "**A probe verdict is dated by its capture.**")
+	for _, want := range []string{
+		"takes its moment when it issues the pane\n  capture, before the capture runs",
+		"its `probe.*` event's `at`",
+		"a capture that began before a hook and returned after it is never dated after the hook",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("§7 probe-dating paragraph lacks %q", want)
 		}
 	}
 }
