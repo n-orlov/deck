@@ -43,16 +43,42 @@ const turnEndedKinds = `('stop', 'stop_failure')`
 
 // FirstTurnProgress reads sessionID's first-turn progress from its events.
 // seenBeganAt is the millisecond at which the caller's own probe, which
-// records no event, saw the row running; 0 when it has not.
-func (s *Store) FirstTurnProgress(ctx context.Context, sessionID string, seenBeganAt int64) (TurnProgress, error) {
-	progress, err := s.firstTurnBounds(ctx, sessionID, seenBeganAt)
+// records no event, first saw the row running; seenRunningAt is the latest
+// such millisecond; 0 when it has not. Once the session's prompt event
+// exists it is the turn's boundary: a sign before it (a startup probe, a stop
+// the agent's start-up wrote) belongs to no turn of the delivered message, so
+// it neither begins nor ends that turn, and only a working sample after the
+// prompt counts as the turn's.
+func (s *Store) FirstTurnProgress(ctx context.Context, sessionID string, seenBeganAt, seenRunningAt int64) (TurnProgress, error) {
+	var promptSeq, promptAt int64
+	err := s.db.QueryRowContext(ctx, `SELECT seq, at FROM events
+		WHERE session_id = ? AND kind = 'user_prompt_submitted' ORDER BY seq ASC LIMIT 1`, sessionID).Scan(&promptSeq, &promptAt)
+	prompted := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return TurnProgress{}, fmt.Errorf("read the first turn's prompt event of session %q: %w", sessionID, err)
+	}
+	var progress TurnProgress
+	if prompted {
+		progress, err = s.turnEndedAfter(ctx, sessionID, TurnProgress{Began: true, BeganAt: promptAt, Prompted: true}, stopAfterSeq, promptSeq)
+	} else {
+		progress, err = s.firstTurnBounds(ctx, sessionID, seenBeganAt)
+	}
 	if err != nil {
 		return progress, err
 	}
-	return s.turnPromptAndRun(ctx, sessionID, seenBeganAt, progress)
+	var ranAt sql.NullInt64
+	err = s.db.QueryRowContext(ctx, `SELECT MIN(at) FROM events
+		WHERE session_id = ? AND seq > ? AND kind = 'probe.running'`, sessionID, promptSeq).Scan(&ranAt)
+	if err != nil {
+		return progress, fmt.Errorf("read the first turn's probe.running event of session %q: %w", sessionID, err)
+	}
+	progress.RanAt = earliestSign(ranAt.Int64, earliestSign(seenAfter(seenBeganAt, promptAt), seenAfter(seenRunningAt, promptAt)))
+	return progress, nil
 }
 
-// firstTurnBounds is FirstTurnProgress's Began, BeganAt and Ended.
+// firstTurnBounds is the Began, BeganAt and Ended of a session with no prompt
+// event: its first `probe.running` event or the caller's seen start, and the
+// stop after it.
 func (s *Store) firstTurnBounds(ctx context.Context, sessionID string, seenBeganAt int64) (TurnProgress, error) {
 	var seq, at int64
 	err := s.db.QueryRowContext(ctx, `SELECT seq, at FROM events
@@ -104,27 +130,6 @@ func (s *Store) turnEndedUnseen(ctx context.Context, sessionID string) (TurnProg
 		return TurnProgress{}, fmt.Errorf("read the first turn's stop event of session %q: %w", sessionID, err)
 	}
 	return TurnProgress{Began: true, BeganAt: at, Ended: true}, nil
-}
-
-// turnPromptAndRun sets progress.Prompted and progress.RanAt: whether the
-// session's prompt event exists, and when a probe first saw the agent working
-// after it.
-func (s *Store) turnPromptAndRun(ctx context.Context, sessionID string, seenBeganAt int64, progress TurnProgress) (TurnProgress, error) {
-	var promptSeq, promptAt int64
-	err := s.db.QueryRowContext(ctx, `SELECT seq, at FROM events
-		WHERE session_id = ? AND kind = 'user_prompt_submitted' ORDER BY seq ASC LIMIT 1`, sessionID).Scan(&promptSeq, &promptAt)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return progress, fmt.Errorf("read the first turn's prompt event of session %q: %w", sessionID, err)
-	}
-	progress.Prompted = err == nil
-	var ranAt sql.NullInt64
-	err = s.db.QueryRowContext(ctx, `SELECT MIN(at) FROM events
-		WHERE session_id = ? AND seq > ? AND kind = 'probe.running'`, sessionID, promptSeq).Scan(&ranAt)
-	if err != nil {
-		return progress, fmt.Errorf("read the first turn's probe.running event of session %q: %w", sessionID, err)
-	}
-	progress.RanAt = earliestSign(ranAt.Int64, seenAfter(seenBeganAt, promptAt))
-	return progress, nil
 }
 
 // seenAfter is seen, or 0 when it is before the prompt at promptAt.

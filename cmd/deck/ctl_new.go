@@ -470,12 +470,19 @@ func (w *ctlWaiter) turnOutcome(ctx context.Context, row store.Session) (outcome
 	return outcome, true, nil
 }
 
-// noteTurnSign remembers the first row a pass found running by a probe: the
-// pane showed the agent working, a sign the turn began that no event records.
+// noteTurnSign remembers the first and the latest row a pass found running by
+// a probe: the pane showed the agent working, a sign the turn began that no
+// event records. The latest is kept beside the first because the first may be
+// a startup sample from before the delivered prompt, which the prompt hook
+// then discards; the latest is what a working sample of the turn itself leaves.
 func (w *ctlWaiter) noteTurnSign(row store.Session) {
-	if w.turnSeenAt == 0 && row.Status == "running" && row.StatusSource == "probe" {
+	if row.Status != "running" || row.StatusSource != "probe" {
+		return
+	}
+	if w.turnSeenAt == 0 {
 		w.turnSeenAt = row.StatusAt
 	}
+	w.turnRanAt = row.StatusAt
 }
 
 // ownsTurnOf reports whether the own-turn rule decides this outcome: an
@@ -495,7 +502,7 @@ func (w *ctlWaiter) ownsTurnOf(row store.Session, outcome string) bool {
 // prompt) reads idle too, and before the reply is written nothing else says
 // the turn ran.
 func (w *ctlWaiter) firstTurnEnded(ctx context.Context, row store.Session) (bool, error) {
-	progress, err := w.watch.Service.Store.FirstTurnProgress(ctx, row.ID, w.turnSeenAt)
+	progress, err := w.watch.Service.Store.FirstTurnProgress(ctx, row.ID, w.turnSeenAt, w.turnRanAt)
 	if err != nil || progress.Ended || probeSawTurnSettle(row, progress) {
 		return err == nil, err
 	}

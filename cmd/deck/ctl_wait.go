@@ -179,6 +179,9 @@ type ctlWaiter struct {
 	// running by a probe (the pane showed the agent working); 0 until then.
 	// The scoped pass records no event, so only the waiter can remember it.
 	turnSeenAt int64
+	// turnRanAt is the status_at of the latest such row: when the first was a
+	// startup sample from before the prompt hook, the turn's own working sample.
+	turnRanAt int64
 	// replyRead is set once the agent's transcript was found holding the
 	// turn's reply (firstTurnEnded); from then on every pass that may sample
 	// probes the idle row (SessionWatch.ProbeIdle).
