@@ -278,7 +278,7 @@ func createCtlSession(inv ctlInvocation, args ctlNewArgs) (config.Settings, stor
 		return settings, store.Session{}, code
 	}
 	session, err := createDetachedSession(settings, registry, input)
-	if errors.Is(err, service.ErrMultilineUntyped) {
+	if errors.Is(err, service.ErrMultilineUntyped) || errors.Is(err, service.ErrControlCharacter) {
 		return settings, session, ctlFail(inv, ctlExitRefused, "%v", err)
 	}
 	if err != nil {

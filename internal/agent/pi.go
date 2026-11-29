@@ -88,7 +88,9 @@ func piArgv(conversationID, profile, name string, extra []string, message string
 	}
 	argv = append(argv, extra...)
 	switch {
-	case strings.HasPrefix(message, "-"):
+	// pi reads a leading `-` as an option and a leading `@` as a file to
+	// attach, so such a message rides in the extension's attached flag.
+	case strings.HasPrefix(message, "-"), strings.HasPrefix(message, "@"):
 		argv = append(argv, "--"+PiInitialMessageFlag+"="+message)
 	case message != "":
 		argv = append(argv, message)

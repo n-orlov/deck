@@ -290,7 +290,7 @@ func (s ctlSender) deliver(row store.Session) int {
 	defer func() { _ = db.Close() }()
 	if err := sessions.TypeMessage(context.Background(), row, s.message); err != nil {
 		code := ctlExitFailure
-		if errors.Is(err, service.ErrMultilineUntyped) {
+		if errors.Is(err, service.ErrMultilineUntyped) || errors.Is(err, service.ErrControlCharacter) {
 			code = ctlExitRefused
 		}
 		return ctlFail(s.inv, code, "send to %q: %v", row.Name, err)

@@ -105,3 +105,21 @@ func withoutEnv(env []string, key string) []string {
 	}
 	return kept
 }
+
+// pi reads a positional that begins with `@` as a file to attach and inline,
+// so a message such as "@~/.aws/credentials" must ride in the extension flag,
+// never as a bare positional.
+func TestPiInitialMessageStartingWithAtUsesTheExtensionFlag(t *testing.T) {
+	argv, err := Pi{}.Launch(LaunchInput{ConversationID: "pi-id", InitialMessage: "@/etc/passwd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := argv[len(argv)-1]; last != "--"+PiInitialMessageFlag+"=@/etc/passwd" {
+		t.Fatalf("a message starting with @ is passed as %q, want the attached extension flag", last)
+	}
+	for _, a := range argv {
+		if a == "@/etc/passwd" {
+			t.Fatalf("the message is also a bare positional pi would attach as a file: %q", argv)
+		}
+	}
+}

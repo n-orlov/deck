@@ -15,11 +15,33 @@ import (
 // submit a line of its own (SPEC §3.4).
 var ErrMultilineUntyped = errors.New("this agent's input does not read a bracketed paste, so a multi-line message cannot be typed into it")
 
+// ErrControlCharacter refuses a typed message that holds a control character
+// other than tab, newline or carriage return. An ESC could end the bracketed
+// paste early (`\x1b[201~`) and the rest would reach the agent as keystrokes:
+// Shift+Tab, Ctrl-U, a `!` shell escape, all submitted by deck's own Enter.
+var ErrControlCharacter = errors.New("the message holds a control character (only tab and newline are allowed), so it cannot be typed into a pane")
+
+// checkTypedText refuses what cannot safely be typed into a pane: any C0
+// control except tab, newline and carriage return, DEL, and the C1 controls.
+func checkTypedText(message string) error {
+	for _, r := range message {
+		switch {
+		case r == '\t' || r == '\n' || r == '\r':
+		case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
+			return ErrControlCharacter
+		}
+	}
+	return nil
+}
+
 // checkInitialMessage refuses an initial message the adapter cannot take,
 // before any row or pane exists.
 func checkInitialMessage(caps agent.Caps, message string) error {
 	if message == "" || caps.InitialMessage != agent.InitialMessageTyped {
 		return nil
+	}
+	if err := checkTypedText(message); err != nil {
+		return err
 	}
 	if !caps.BracketedPaste && strings.ContainsAny(message, "\r\n") {
 		return ErrMultilineUntyped
@@ -117,6 +139,9 @@ func commonAffixes(base, with []string) (prefix, suffix int) {
 // is refused with ErrMultilineUntyped when the input does not read a bracketed
 // paste.
 func CheckTypedMessage(caps agent.Caps, message string) error {
+	if err := checkTypedText(message); err != nil {
+		return err
+	}
 	if !caps.BracketedPaste && strings.ContainsAny(message, "\r\n") {
 		return ErrMultilineUntyped
 	}

