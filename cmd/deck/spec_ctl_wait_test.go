@@ -139,8 +139,9 @@ func TestSpecNeverHasCtlWaitDispatchTheEventHook(t *testing.T) {
 }
 
 // R434: `new --wait` with a delivered message does not take an idle row left by
-// the agent's start for the end of that message's turn, and takes the pane
-// probe's view of the turn when its hooks never reach deck.
+// the agent's start (nor a probe's idle of the screen before its turn is under
+// way) for the end of that message's turn, and takes the pane probe's view of
+// the turn, with its transcript's reply, when its hooks never reach deck.
 func TestSpecNewWaitNamesTheOwnTurnRule(t *testing.T) {
 	p := specParagraph(t, readCtlSpec(t), "**`--wait`** blocks, after the message is delivered")
 	for _, want := range []string{
@@ -148,7 +149,9 @@ func TestSpecNewWaitNamesTheOwnTurnRule(t *testing.T) {
 		"The turn has begun at its first sign",
 		"`probe.running` event, or a pass of this wait whose pane probe\n  finds the agent working",
 		"`stop_failure` event follows that sign",
-		"`idle` by a probe that saw the pane settle after that sign",
+		"`idle` by a probe taken after a probe saw the agent working in that turn",
+		"for a session with no `user_prompt_submitted` event (its\n  prompt hook never reached deck), when the agent's transcript holds an assistant message and a pane\n  probe taken after that message was read reads `idle`",
+		"A probe's `idle` alone is not the end",
 		"whose hooks never reach deck still ends the wait on what the pane probe saw",
 		"`wait` itself takes the\n  row's `idle` as it finds it",
 	} {

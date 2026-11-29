@@ -425,9 +425,17 @@ so that work and home, or two organisations, never share a session list. (It is 
   `user_prompt_submitted` event, its `probe.running` event, or a pass of this wait whose pane probe
   finds the agent working (the row `running` by a probe). It has ended when a `stop` or
   `stop_failure` event follows that sign (or comes with no sign before it: its prompt hook was
-  missed), or when the row is `idle` by a probe that saw the pane settle after that sign. So a turn
+  missed); when the row is `idle` by a probe taken after a probe saw the agent working in that turn
+  (a `probe.running` event after the session's `user_prompt_submitted` event, or a pass of this wait
+  finding the row `running` by a probe); or, for a session with no `user_prompt_submitted` event (its
+  prompt hook never reached deck), when the agent's transcript holds an assistant message and a pane
+  probe taken after that message was read reads `idle`. From the moment it has read that message, each
+  pass of the wait that may capture the pane probes the `idle` row, rather than at the sparse idle
+  cadence (§7), so a pane still at work, whose message was only the turn's first, reads `running` and
+  the wait goes on. A probe's `idle` alone is not the end: the screen an agent shows before its
+  turn is under way (its startup footer, still in view after the prompt) reads `idle` too. So a turn
   whose hooks never reach deck still ends the wait on what the pane probe saw, at the probe's
-  cadence (`stale_after`, `capture_min_interval`). Until then the wait goes on, so a reply read
+  cadence (`stale_after`, `capture_min_interval`), however briefly it ran. Until then the wait goes on, so a reply read
   after it is that turn's reply. A create with no message has no turn, and `wait` itself takes the
   row's `idle` as it finds it. **`--timeout <duration>`** (only with `--wait`; Go duration syntax, positive,
   default none) bounds that wait as `wait`'s does: if no turn outcome has come when the duration has passed, the exit is 5 with `timed out waiting for session` on stderr and the outcome is `timeout`. The duration covers the whole wait, a scoped reconcile, pane probe, store open, store read or store write still in flight included: such an operation is cancelled when the duration passes (a store write waiting behind another client's write lock stops waiting then, rather than at `busy_timeout`, §2; the scoped pass's own store open, its migration and its `writer_binary` record included, so an expired open writes nothing), and neither a later row nor a later failure of it replaces the `timeout` (`wait --timeout` is bounded the same way). A zero, negative or unparseable duration, a `--timeout` given twice, or one without `--wait` is exit 2 and nothing is created. The
@@ -1329,7 +1337,9 @@ Rules:
 - **Idle probe cadence (R314).** An `idle` row is probe-eligible once its verdict age (`status_at`, or `hook_at` for
   a hook-sourced row, see the hook-evidence clock below) is at least
   **4 × `stale_after`** old (`starting`, `running` and `waiting` stay at 1 × `stale_after`). The multiple is
-  fixed, not a setting, and it applies only on the probing paths of the TUI and of `-ctl wait` (§3.4), never in `deck _hook`. This is the
+  fixed, not a setting, and it applies only on the probing paths of the TUI and of `-ctl wait` (§3.4), never in `deck _hook`; the one
+  exception is `-ctl new --wait`'s scoped pass, which, once it has found its turn's reply in the agent's transcript, probes the
+  `idle` row on every pass that may capture its pane (§3.4). This is the
   sparse check for a turn begun without a hook: a probe that sees the working indicator moves the row to
   `running` with source `probe`; a probe that matches nothing leaves it `idle` (`last_probe_at` only). The
   cadence repeats: after any sample of an `idle` row (a miss, a matching `idle` verdict that repeats the

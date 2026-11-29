@@ -73,6 +73,18 @@ type Service struct {
 	// caller that sets it.
 	NoEvents bool
 
+	// ProbeIdleNow makes the reconcile probe an idle agent row on any pass
+	// that may sample, rather than at the sparse idle cadence (R314). Only
+	// `new --wait`'s scoped pass sets it, once it has found its turn's reply
+	// written and needs the pane's view of whether that turn has settled
+	// (SPEC §3.4); the capture spacing still bounds it.
+	ProbeIdleNow bool
+
+	// OnProbe, when set, is told every pane probe's own verdict ("" when no
+	// rule matched), whether or not it won the row. Only the scoped pass sets
+	// it (SessionWatch.Verdict).
+	OnProbe func(status string)
+
 	// Output is the R304 output clock the TUI's probing reconcile feeds
 	// sessions.last_output_at from. nil (every other caller) writes nothing.
 	Output *OutputClock

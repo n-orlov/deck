@@ -36,7 +36,14 @@ func TestNewWaitAcceptsIdleOnlyAfterItsOwnTurnEnded(t *testing.T) {
 		{"a stop before the prompt is not this turn's", "claude", "idle", "hook", 30, []event{{"stop", 10}, {"user_prompt_submitted", 20}}, true, "", false, 0},
 		{"claude: prompt then stop ended the turn", "claude", "idle", "hook", 40, []event{{"session_start", 5}, {"user_prompt_submitted", 20}, {"stop", 40}}, true, "idle", true, 0},
 		{"copilot: prompt, session start, then agentStop", "copilot", "idle", "hook", 50, []event{{"user_prompt_submitted", 20}, {"session_start", 30}, {"stop", 50}}, true, "idle", true, 0},
-		{"a probe that saw the pane settle after the prompt", "codex", "idle", "probe", 45, []event{{"user_prompt_submitted", 20}}, true, "idle", true, 0},
+		// A probe's idle alone is not the end: the screen shown before the turn
+		// began (a startup footer still in view after the prompt) reads idle too.
+		{"prompted: a probe idle after the prompt with no running seen is not the turn's end", "codex", "idle", "probe", 45, []event{{"user_prompt_submitted", 20}}, true, "", false, 0},
+		{"claude prompted: the startup footer's probe idle is not the turn's end", "claude", "idle", "probe", 30, []event{{"session_start", 5}, {"user_prompt_submitted", 20}}, true, "", false, 0},
+		{"prompted: a probe.running before the prompt does not earn a later probe idle", "codex", "idle", "probe", 45, []event{{"probe.running", 10}, {"user_prompt_submitted", 20}}, true, "", false, 0},
+		{"prompted: a probe idle after a probe.running past the prompt ended it", "codex", "idle", "probe", 45, []event{{"user_prompt_submitted", 20}, {"probe.running", 30}}, true, "idle", true, 0},
+		{"prompted: the pass saw the probe running after the prompt, then the probe idle", "claude", "idle", "probe", 45, []event{{"user_prompt_submitted", 20}}, true, "idle", true, 30},
+		{"prompted: a running the pass saw before the prompt does not earn the probe idle", "claude", "idle", "probe", 45, []event{{"user_prompt_submitted", 20}}, true, "", false, 10},
 		{"a probe idle from before the prompt is not the turn's end", "codex", "idle", "probe", 15, []event{{"user_prompt_submitted", 20}}, true, "", false, 0},
 		{"waiting ends the wait with no prompt event", "claude", "waiting", "hook", 30, nil, true, "waiting", true, 0},
 		{"stopped ends the wait with no prompt event", "claude", "stopped", "tmux", 30, nil, true, "stopped", true, 0},
@@ -74,7 +81,7 @@ func TestNewWaitAcceptsIdleOnlyAfterItsOwnTurnEnded(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			w := &ctlWaiter{ownTurn: tc.ownTurn, turnSeenAt: tc.seenAt, watch: &service.SessionWatch{Service: service.Service{Store: db}}}
+			w := &ctlWaiter{ownTurn: tc.ownTurn, turnSeenAt: tc.seenAt, watch: &service.SessionWatch{Service: service.Service{Store: db, Agents: newAgentRegistry()}}}
 			got, done, err := w.turnOutcome(ctx, row)
 			if err != nil {
 				t.Fatal(err)
@@ -104,7 +111,7 @@ func TestNewWaitRemembersAProbeSeenTurnAcrossPasses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &ctlWaiter{ownTurn: true, watch: &service.SessionWatch{Service: service.Service{Store: db}}}
+	w := &ctlWaiter{ownTurn: true, watch: &service.SessionWatch{Service: service.Service{Store: db, Agents: newAgentRegistry()}}}
 	passes := []struct {
 		status, source string
 		at             int64

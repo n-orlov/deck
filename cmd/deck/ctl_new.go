@@ -452,11 +452,11 @@ func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string,
 // before the launch prompt's turn has run, so the row alone cannot say it. The
 // turn began at its first sign (a user_prompt_submitted or probe.running event,
 // or a pass of this wait finding the row running by a probe), and it has ended
-// when a stop event followed that sign, when a stop came with no sign before
-// it, or when the row is idle by a probe that saw the pane settle after the
-// sign. So a turn whose hooks were missed still ends the wait on what the pane
-// probe saw. Waiting, stopped and error end the wait at once, as they do for
-// `wait`.
+// as firstTurnEnded says: a stop event, a probe's idle after a probe saw the
+// turn at work, or (no prompt hook reached deck) the transcript's reply with a
+// probe of the pane after it reading idle. So a turn whose hooks were missed
+// still ends the wait on what the pane probe saw. Waiting, stopped and error
+// end the wait at once, as they do for `wait`.
 func (w *ctlWaiter) turnOutcome(ctx context.Context, row store.Session) (outcome string, done bool, err error) {
 	w.noteTurnSign(row)
 	outcome, done = ctlWaitOutcome(row)
@@ -485,15 +485,41 @@ func (w *ctlWaiter) ownsTurnOf(row store.Session, outcome string) bool {
 }
 
 // firstTurnEnded reports whether the first turn has ended: a stop event says
-// so, or the row is idle by a probe that saw the pane settle after the turn's
-// first sign.
+// so; or the row is idle by a probe taken at or after the moment a probe saw
+// the agent working in that turn; or, for a session whose prompt hook never
+// reached deck, the agent's transcript holds its reply and a probe of the pane
+// taken after that reply was read finds the agent idle. A probe's idle alone
+// is not the end: the screen the agent shows before its turn is under way (a
+// startup footer still in view after the prompt) reads idle too.
 func (w *ctlWaiter) firstTurnEnded(ctx context.Context, row store.Session) (bool, error) {
 	progress, err := w.watch.Service.Store.FirstTurnProgress(ctx, row.ID, w.turnSeenAt)
-	if err != nil {
-		return false, err
+	if err != nil || progress.Ended || probeSawTurnSettle(row, progress) {
+		return err == nil, err
 	}
-	probed := row.StatusSource == "probe" && row.StatusAt >= progress.BeganAt
-	return progress.Ended || (progress.Began && probed), nil
+	return !progress.Prompted && w.replySettled(ctx, row), nil
+}
+
+// probeSawTurnSettle reports whether the row is idle by a probe taken at or
+// after the moment a probe first saw the turn at work (progress.RanAt).
+func probeSawTurnSettle(row store.Session, progress store.TurnProgress) bool {
+	return progress.RanAt > 0 && row.StatusSource == "probe" && row.StatusAt >= progress.RanAt
+}
+
+// replySettled reports whether a pass after the turn's reply was read probed
+// the pane and read it idle. Until the reply is in the transcript it only
+// looks; once it is, it has every later pass that may sample probe the idle
+// row at once rather than at the sparse idle cadence, so a pane still at work
+// (the reply was only the turn's first message) reads running and keeps the
+// wait going, and a settled one ends it.
+func (w *ctlWaiter) replySettled(ctx context.Context, row store.Session) bool {
+	if w.replyRead {
+		return w.watch.Verdict == "idle"
+	}
+	if _, err := w.watch.Service.LastAssistantMessage(ctx, row); err != nil {
+		return false
+	}
+	w.replyRead, w.watch.ProbeIdle = true, true
+	return false
 }
 
 // ctlNewView is the document `new --json` prints: the session as `show`

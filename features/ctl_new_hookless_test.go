@@ -19,6 +19,11 @@ func registerCtlNewHooklessSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the long-running fake "codex" agent whose prompt and stop hooks never reach deck is on PATH for deck runs$`, ctlHooklessFakeCodexOnPATH)
 	sc.Step(`^the deck config probes and captures agent panes every second$`, ctlConfigCapturesEverySecond)
 	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent's pane ends its turn once the session is running$`, ctlRunNewPaneEndsTurn)
+	sc.Step(`^the long-running fake "claude" agent whose prompt and stop hooks never reach deck is on PATH for deck runs$`, ctlHooklessFakeClaudeOnPATH)
+	sc.Step(`^the deck config probes and captures agent panes every second, the fake agent rendering the claude probe corpus$`, ctlConfigCapturesEverySecondWithCorpus)
+	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent's pane shows "([^"]+)" while the session is ([a-z]+), then "([^"]+)" once deck has waited (\d+) seconds$`, ctlRunNewPaneScreens)
+	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent's pane shows "([^"]+)" once the session is created$`, ctlRunNewPaneShows)
+	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent's pane shows "([^"]+)" once the session is running, then the agent fires "([A-Za-z]+)" once deck has waited (\d+) seconds on the idle row$`, ctlRunNewStaleIdleThenHook)
 }
 
 // ctlHooklessFakeCodexOnPATH installs the long-running fake codex behind a
@@ -136,4 +141,220 @@ func ctlPaneEndTurn(ctx context.Context, h *ScenarioHarness, target string) erro
 	}
 	_, err := tmuxOutput(ctx, h, "clear-history", "-t", target)
 	return err
+}
+
+// ctlHooklessFakeClaudeOnPATH installs the long-running fake claude behind a
+// wrapper that renames the UserPromptSubmit and Stop hooks in deck's
+// --settings, so the fixture fires neither: the session's turn (its prompt and
+// reply, written to the transcript at launch) is seen by no hook at all, as a
+// turn that ran between two probe samples.
+func ctlHooklessFakeClaudeOnPATH(ctx context.Context) error {
+	if err := ctlFakeAgentOnPATH(ctx, "claude", true); err != nil {
+		return err
+	}
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	realBinary := filepath.Join(h.agentPATHDir, "fake-claude-real")
+	script := "#!/bin/sh\n" +
+		"for a; do shift\n" +
+		"  a=$(printf '%s' \"$a\" | sed 's/\"UserPromptSubmit\"/\"UserPromptSubmitUnwired\"/; s/\"Stop\"/\"StopUnwired\"/')\n" +
+		"  set -- \"$@\" \"$a\"\n" +
+		"done\n" +
+		"FAKE_CLAUDE_COMMANDS=1 exec \"" + realBinary + "\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(h.agentPATHDir, "claude"), []byte(script), 0o700); err != nil {
+		return fmt.Errorf("write the hookless claude wrapper: %w", err)
+	}
+	return nil
+}
+
+// ctlConfigCapturesEverySecondWithCorpus is ctlConfigCapturesEverySecond with
+// FAKE_AGENT_FIXTURE_DIR set to the claude probe corpus, so the fake's
+// "fixture" pane command renders a real Claude screen.
+func ctlConfigCapturesEverySecondWithCorpus(ctx context.Context) error {
+	h, err := scenarioHarness(ctx)
+	if err != nil {
+		return err
+	}
+	root, err := repositoryRoot()
+	if err != nil {
+		return err
+	}
+	corpus := filepath.Join(root, "internal", "agent", "testdata", "probes", "claude")
+	config := fmt.Sprintf("stale_after = 1\ncapture_min_interval = 1\n[env]\nFAKE_AGENT_FIXTURE_DIR = %q\n", corpus)
+	if err := os.WriteFile(filepath.Join(h.Home, "config.toml"), []byte(config), 0o600); err != nil {
+		return fmt.Errorf("write scenario config.toml: %w", err)
+	}
+	return nil
+}
+
+// ctlRunNewPaneScreens runs `-ctl new ... --wait`, renders the corpus screen
+// first in the fake's pane once the session reads status, checks deck is still
+// waiting after the given seconds, then clears the pane and renders then.
+func ctlRunNewPaneScreens(ctx context.Context, kind, name, args, first, status, then string, seconds int) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	argv, err := ctlNewArgv(h, kind, name, args)
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- ctlRunDeckInput(ctx, argv, false, "") }()
+	fail := ctlFailAfterDeck(done)
+	if err := ctlWaitForStatus(ctx, h, name, status, done); err != nil {
+		return fail(err)
+	}
+	if err := ctlWaitForPane(ctx, h, name, done); err != nil {
+		return fail(err)
+	}
+	slug, err := sessionSlugByName(h, name)
+	if err != nil {
+		return fail(err)
+	}
+	if err := ctlPaneShow(ctx, h, "deck_"+slug, first); err != nil {
+		return fail(err)
+	}
+	if err := ctlStillWaiting(done, name, h, seconds); err != nil {
+		return fail(err)
+	}
+	if err := ctlPaneShow(ctx, h, "deck_"+slug, then); err != nil {
+		return fail(err)
+	}
+	return <-done
+}
+
+// ctlRunNewStaleIdleThenHook runs `-ctl new ... --wait` and, once its prompt
+// hook has made the session running, renders screen in the fake's pane (a
+// screen the probe reads idle, as the agent's startup footer still in view
+// after the prompt). deck must not take the probe's idle row for the turn's
+// end: it is still waiting the given seconds after the row reads idle, and
+// ends only once the agent fires the end hook.
+func ctlRunNewStaleIdleThenHook(ctx context.Context, kind, name, args, screen, endEvent string, seconds int) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	argv, err := ctlNewArgv(h, kind, name, args)
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- ctlRunDeckInput(ctx, argv, false, "") }()
+	fail := ctlFailAfterDeck(done)
+	if err := ctlWaitForStatus(ctx, h, name, "running", done); err != nil {
+		return fail(err)
+	}
+	slug, err := sessionSlugByName(h, name)
+	if err != nil {
+		return fail(err)
+	}
+	if err := ctlPaneShow(ctx, h, "deck_"+slug, screen); err != nil {
+		return fail(err)
+	}
+	if err := ctlWaitForStatus(ctx, h, name, "idle", done); err != nil {
+		return fail(err)
+	}
+	if err := ctlStillWaiting(done, name, h, seconds); err != nil {
+		return fail(err)
+	}
+	if err := ctlFireHookInPane(ctx, h, name, endEvent); err != nil {
+		return fail(err)
+	}
+	return <-done
+}
+
+// ctlFailAfterDeck returns an error once the running deck has returned (or
+// its run deadline passed), so a failed step leaves no deck behind.
+func ctlFailAfterDeck(done <-chan error) func(error) error {
+	return func(err error) error {
+		select {
+		case <-done:
+		case <-time.After(ctlRunDeadline + 5*time.Second):
+		}
+		return err
+	}
+}
+
+// ctlStillWaiting fails when deck returns within seconds.
+func ctlStillWaiting(done <-chan error, name string, h *ScenarioHarness, seconds int) error {
+	select {
+	case err := <-done:
+		return errors.Join(fmt.Errorf("deck ended its wait for %q before its first turn had ended: %+v", name, h.ctlLast), err)
+	case <-time.After(time.Duration(seconds) * time.Second):
+		return nil
+	}
+}
+
+// ctlPaneShow resets the pane in target (its screen and history) and has the
+// fake render the corpus screen, then waits until the pane shows its last
+// line, so the next capture reads that screen alone.
+func ctlPaneShow(ctx context.Context, h *ScenarioHarness, target, screen string) error {
+	root, err := repositoryRoot()
+	if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "internal", "agent", "testdata", "probes", "claude", screen))
+	if err != nil {
+		return err
+	}
+	if _, err := tmuxOutput(ctx, h, "send-keys", "-R", "-t", target); err != nil {
+		return err
+	}
+	if _, err := tmuxOutput(ctx, h, "clear-history", "-t", target); err != nil {
+		return err
+	}
+	request, _ := json.Marshal(map[string]any{"command": "fixture", "name": screen})
+	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", target, "-l", string(request)); err != nil {
+		return err
+	}
+	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", target, "Enter"); err != nil {
+		return err
+	}
+	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	last := strings.TrimSpace(lines[len(lines)-1])
+	deadline := time.Now().Add(ctlNewObserveDeadline)
+	for {
+		captured, err := tmuxOutput(ctx, h, "capture-pane", "-p", "-t", target)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(captured), last) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the pane of %s never showed %s:\n%s", target, screen, captured)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// ctlRunNewPaneShows runs `-ctl new ... --wait` and, once the session row
+// exists, renders the corpus screen in the fake's pane; deck's own wait then
+// decides when the turn has ended.
+func ctlRunNewPaneShows(ctx context.Context, kind, name, args, screen string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	argv, err := ctlNewArgv(h, kind, name, args)
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- ctlRunDeckInput(ctx, argv, false, "") }()
+	fail := ctlFailAfterDeck(done)
+	if err := ctlWaitForPane(ctx, h, name, done); err != nil {
+		return fail(err)
+	}
+	slug, err := sessionSlugByName(h, name)
+	if err != nil {
+		return fail(err)
+	}
+	if err := ctlPaneShow(ctx, h, "deck_"+slug, screen); err != nil {
+		return fail(err)
+	}
+	return <-done
 }

@@ -179,7 +179,11 @@ type ctlWaiter struct {
 	// running by a probe (the pane showed the agent working); 0 until then.
 	// The scoped pass records no event, so only the waiter can remember it.
 	turnSeenAt int64
-	watch      *service.SessionWatch
+	// replyRead is set once the agent's transcript was found holding the
+	// turn's reply (firstTurnEnded); from then on every pass that may sample
+	// probes the idle row (SessionWatch.ProbeIdle).
+	replyRead bool
+	watch     *service.SessionWatch
 }
 
 // pass runs one scoped reconcile and probe pass and returns the row after it.

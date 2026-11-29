@@ -19,20 +19,23 @@ func TestFirstTurnProgressReadsOnlyTheSessionsOwnPromptAndStop(t *testing.T) {
 	}{
 		{"no events", nil, TurnProgress{}},
 		{"a session start alone", []event{{"s", "session_start"}}, TurnProgress{}},
-		{"a prompt alone began the turn", []event{{"s", "user_prompt_submitted"}}, TurnProgress{Began: true, BeganAt: 10}},
-		{"copilot order: prompt then session start", []event{{"s", "user_prompt_submitted"}, {"s", "session_start"}}, TurnProgress{Began: true, BeganAt: 10}},
-		{"a stop after the prompt ended it", []event{{"s", "session_start"}, {"s", "user_prompt_submitted"}, {"s", "stop"}}, TurnProgress{Began: true, BeganAt: 10, Ended: true}},
-		{"a stop_failure after the prompt ended it", []event{{"s", "user_prompt_submitted"}, {"s", "stop_failure"}}, TurnProgress{Began: true, BeganAt: 10, Ended: true}},
-		{"a stop before the prompt ended nothing", []event{{"s", "stop"}, {"s", "user_prompt_submitted"}}, TurnProgress{Began: true, BeganAt: 10}},
+		{"a prompt alone began the turn", []event{{"s", "user_prompt_submitted"}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
+		{"copilot order: prompt then session start", []event{{"s", "user_prompt_submitted"}, {"s", "session_start"}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
+		{"a stop after the prompt ended it", []event{{"s", "session_start"}, {"s", "user_prompt_submitted"}, {"s", "stop"}}, TurnProgress{Began: true, BeganAt: 10, Ended: true, Prompted: true}},
+		{"a stop_failure after the prompt ended it", []event{{"s", "user_prompt_submitted"}, {"s", "stop_failure"}}, TurnProgress{Began: true, BeganAt: 10, Ended: true, Prompted: true}},
+		{"a stop before the prompt ended nothing", []event{{"s", "stop"}, {"s", "user_prompt_submitted"}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
 		{"another session's prompt and stop count for nothing", []event{{"other", "user_prompt_submitted"}, {"other", "stop"}}, TurnProgress{}},
-		{"another session's stop does not end this turn", []event{{"s", "user_prompt_submitted"}, {"other", "stop"}}, TurnProgress{Began: true, BeganAt: 10}},
-		{"a superseded stop does not end the turn", []event{{"s", "user_prompt_submitted"}, {"s", "stop_superseded"}}, TurnProgress{Began: true, BeganAt: 10}},
-		{"a notification does not end the turn", []event{{"s", "user_prompt_submitted"}, {"s", "notification"}}, TurnProgress{Began: true, BeganAt: 10}},
-		{"a recorded probe.running began the turn", []event{{"s", "session_start"}, {"s", "probe.running"}}, TurnProgress{Began: true, BeganAt: 21}},
-		{"a stop after a recorded probe.running ended it", []event{{"s", "probe.running"}, {"s", "stop"}}, TurnProgress{Began: true, BeganAt: 20, Ended: true}},
-		{"a probe.idle is not a stop", []event{{"s", "probe.running"}, {"s", "probe.idle"}}, TurnProgress{Began: true, BeganAt: 20}},
+		{"another session's stop does not end this turn", []event{{"s", "user_prompt_submitted"}, {"other", "stop"}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
+		{"a superseded stop does not end the turn", []event{{"s", "user_prompt_submitted"}, {"s", "stop_superseded"}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
+		{"a notification does not end the turn", []event{{"s", "user_prompt_submitted"}, {"s", "notification"}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
+		{"a recorded probe.running began the turn", []event{{"s", "session_start"}, {"s", "probe.running"}}, TurnProgress{Began: true, BeganAt: 21, RanAt: 21}},
+		{"a stop after a recorded probe.running ended it", []event{{"s", "probe.running"}, {"s", "stop"}}, TurnProgress{Began: true, BeganAt: 20, Ended: true, RanAt: 20}},
+		{"a probe.idle is not a stop", []event{{"s", "probe.running"}, {"s", "probe.idle"}}, TurnProgress{Began: true, BeganAt: 20, RanAt: 20}},
 		{"a stop with no sign before it began and ended a turn", []event{{"s", "session_start"}, {"s", "stop"}}, TurnProgress{Began: true, BeganAt: 21, Ended: true}},
 		{"another session's probe.running counts for nothing", []event{{"other", "probe.running"}}, TurnProgress{}},
+		{"a probe.running before the prompt is not the turn at work", []event{{"s", "probe.running"}, {"s", "user_prompt_submitted"}}, TurnProgress{Began: true, BeganAt: 20, Prompted: true}},
+		{"a probe.running after the prompt is the turn at work", []event{{"s", "user_prompt_submitted"}, {"s", "probe.running"}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true, RanAt: 21}},
+		{"another session's prompt does not make this one prompted", []event{{"other", "user_prompt_submitted"}, {"s", "probe.running"}}, TurnProgress{Began: true, BeganAt: 21, RanAt: 21}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,12 +88,12 @@ func TestFirstTurnProgressTakesTheCallersProbeSeenStart(t *testing.T) {
 		seen   int64
 		want   TurnProgress
 	}{
-		{"seen running, nothing recorded", nil, 30, TurnProgress{Began: true, BeganAt: 30}},
-		{"seen running, then a stop", []event{{"stop", 40}}, 30, TurnProgress{Began: true, BeganAt: 30, Ended: true}},
-		{"a stop before the seen running ended nothing", []event{{"stop", 10}}, 30, TurnProgress{Began: true, BeganAt: 30}},
-		{"an earlier prompt event is the start", []event{{"user_prompt_submitted", 20}, {"stop", 40}}, 30, TurnProgress{Began: true, BeganAt: 20, Ended: true}},
-		{"a later prompt event yields to the seen start", []event{{"user_prompt_submitted", 35}}, 30, TurnProgress{Began: true, BeganAt: 30}},
-		{"a session start does not move the seen start", []event{{"session_start", 5}}, 30, TurnProgress{Began: true, BeganAt: 30}},
+		{"seen running, nothing recorded", nil, 30, TurnProgress{Began: true, BeganAt: 30, RanAt: 30}},
+		{"seen running, then a stop", []event{{"stop", 40}}, 30, TurnProgress{Began: true, BeganAt: 30, Ended: true, RanAt: 30}},
+		{"a stop before the seen running ended nothing", []event{{"stop", 10}}, 30, TurnProgress{Began: true, BeganAt: 30, RanAt: 30}},
+		{"an earlier prompt event is the start", []event{{"user_prompt_submitted", 20}, {"stop", 40}}, 30, TurnProgress{Began: true, BeganAt: 20, Ended: true, Prompted: true, RanAt: 30}},
+		{"a later prompt event yields to the seen start", []event{{"user_prompt_submitted", 35}}, 30, TurnProgress{Began: true, BeganAt: 30, Prompted: true}},
+		{"a session start does not move the seen start", []event{{"session_start", 5}}, 30, TurnProgress{Began: true, BeganAt: 30, RanAt: 30}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -258,7 +258,7 @@ func (s Service) samplePane(ctx context.Context, session store.Session, observed
 	if moved, err := s.applyMovement(ctx, session, staleAfter); err != nil || moved {
 		return err
 	}
-	if session.Agent != "shell" && probeEligible(session, s.Clock.Now(), staleAfter) {
+	if session.Agent != "shell" && (probeEligible(session, s.Clock.Now(), staleAfter) || (s.ProbeIdleNow && session.Status == "idle")) {
 		return s.probeLivePane(ctx, session, observed, staleAfter)
 	}
 	return nil
@@ -426,6 +426,9 @@ func (s Service) probeLivePane(ctx context.Context, session store.Session, obser
 		return err
 	}
 	status, reason := adapter.Probe(string(captured))
+	if s.OnProbe != nil {
+		s.OnProbe(status)
+	}
 	return s.recordProbe(ctx, session, status, reason, staleAfter)
 }
 

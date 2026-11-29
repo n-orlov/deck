@@ -140,6 +140,29 @@ Feature: `deck -ctl new` creates a session and delivers its first prompt (SPEC Â
     And the deck stdout JSON object has "outcome" equal to "timeout"
     And the deck stdout JSON object has "status" equal to "running"
 
+  Scenario: --wait --print ends on the written reply once the pane reads idle, when no turn hook reaches deck
+    Given the long-running fake "claude" agent whose prompt and stop hooks never reach deck is on PATH for deck runs
+    And the deck config probes and captures agent panes every second, the fake agent rendering the claude probe corpus
+    When I run deck -ctl new for a "claude" session named "hookless-fast" with the arguments "--wait --print --timeout 10s 'quick one'" and the agent's pane shows "idle-altscreen.txt" once the session is created
+    Then deck exits with code 0
+    And deck stdout is exactly "hookless-fast\nfake-claude reply to: quick one\n"
+    And the state database holds no event whose kind starts with "user_prompt"
+
+  Scenario: --wait does not take a probe's idle after the prompt hook for the end of the turn
+    Given the long-running fake "claude" agent is on PATH for deck runs
+    And the deck config probes and captures agent panes every second, the fake agent rendering the claude probe corpus
+    When I run deck -ctl new for a "claude" session named "stale-footer" with the arguments "--wait --print 'one more task'" and the agent's pane shows "idle-altscreen.txt" once the session is running, then the agent fires "Stop" once deck has waited 3 seconds on the idle row
+    Then deck exits with code 0
+    And deck stdout is exactly "stale-footer\nfake-claude reply to: one more task\n"
+
+  Scenario: --wait ends on a hookless claude pane once it settles after working
+    Given the long-running fake "claude" agent whose prompt and stop hooks never reach deck is on PATH for deck runs
+    And the deck config probes and captures agent panes every second, the fake agent rendering the claude probe corpus
+    When I run deck -ctl new for a "claude" session named "hookless-worked" with the arguments "--wait --json --timeout 15s 'take a while'" and the agent's pane shows "running.txt" while the session is starting, then "idle-altscreen.txt" once deck has waited 3 seconds
+    Then deck exits with code 0
+    And the deck stdout JSON object has "outcome" equal to "idle"
+    And the deck stdout JSON object has "status" equal to "idle"
+
   Scenario: --wait --json reports the turn's outcome in the document
     Given the long-running fake "claude" agent is on PATH for deck runs
     When I run deck -ctl new for a "claude" session named "turn-json" with the arguments "--wait --json -m 'one more task'" and the agent fires "Stop" once the session is running

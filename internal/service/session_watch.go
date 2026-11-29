@@ -30,6 +30,14 @@ type SessionWatch struct {
 	// CaptureMinInterval is the least spacing between two captures of the pane
 	// (config capture_min_interval).
 	CaptureMinInterval time.Duration
+	// ProbeIdle makes a pass that may sample probe the row when it is idle,
+	// rather than at the sparse idle cadence (Service.ProbeIdleNow).
+	ProbeIdle bool
+	// Verdict is, after each Pass, what that pass's pane probe read on the
+	// capture it took: "" when it took none or no probe rule matched. It is
+	// the pane's own view, whether or not it won the row (a fresh hook verdict
+	// keeps the row's status while the probe still reads another).
+	Verdict string
 	// Now is the wall clock the capture spacing is measured on; nil is
 	// time.Now. It is separate from Service.Clock, which a scenario may freeze.
 	Now func() time.Time
@@ -48,6 +56,7 @@ func (w *SessionWatch) Pass(ctx context.Context) (store.Session, error) {
 	// A wait is a read-only verb: the verdicts it reaches go to the row, but
 	// no events row, audit transition line or event-hook offer is written.
 	s.NoEvents = true
+	s.ProbeIdleNow = w.ProbeIdle
 	// Durable intent is read before tmux is observed, for the ordering reason
 	// reconcile documents.
 	row, err := s.Store.GetSession(ctx, w.SessionID)
@@ -63,6 +72,8 @@ func (w *SessionWatch) Pass(ctx context.Context) (store.Session, error) {
 	if w.captureAllowed() {
 		staleAfter = w.StaleAfter
 	}
+	w.Verdict = ""
+	s.OnProbe = func(status string) { w.Verdict = status }
 	// No adoption: a wait reads and probes, and renames nothing.
 	if _, err := s.reconcileRowVerdict(ctx, row, liveByName, staleAfter); err != nil {
 		return store.Session{}, err
