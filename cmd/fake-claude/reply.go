@@ -68,3 +68,25 @@ func (n *names) recordReply(prompt string) error {
 	}
 	return appendJSON(n.path, newAssistantEntry(n.sessionID, replyText(prompt)))
 }
+
+// recordInitialReply records the reply to the launch prompt, or holds it for
+// the Stop hook command when the fake was asked to (holdReply): the real agent
+// writes its reply as the turn produces it, so a scenario that needs a turn
+// still unanswered after its prompt hook has it written at the turn's end.
+func (n *names) recordInitialReply(prompt string) error {
+	if n != nil && n.holdReply {
+		n.held = prompt
+		return nil
+	}
+	return n.recordReply(prompt)
+}
+
+// releaseReply writes the reply held for the launch prompt, if any.
+func (n *names) releaseReply() error {
+	if n == nil || n.held == "" {
+		return nil
+	}
+	prompt := n.held
+	n.held = ""
+	return n.recordReply(prompt)
+}

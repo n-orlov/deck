@@ -20,6 +20,8 @@ func registerCtlNewHooklessSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the deck config probes and captures agent panes every second$`, ctlConfigCapturesEverySecond)
 	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent's pane ends its turn once the session is running$`, ctlRunNewPaneEndsTurn)
 	sc.Step(`^the long-running fake "claude" agent whose prompt and stop hooks never reach deck is on PATH for deck runs$`, ctlHooklessFakeClaudeOnPATH)
+	sc.Step(`^the long-running fake "claude" agent that writes its reply only when its Stop hook fires is on PATH for deck runs$`, ctlReplyOnStopFakeClaudeOnPATH)
+	sc.Step(`^the long-running fake "claude" agent whose stop hook never reaches deck is on PATH for deck runs$`, ctlStopLessFakeClaudeOnPATH)
 	sc.Step(`^the deck config probes and captures agent panes every second, the fake agent rendering the claude probe corpus$`, ctlConfigCapturesEverySecondWithCorpus)
 	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent's pane shows "([^"]+)" while the session is ([a-z]+), then "([^"]+)" once deck has waited (\d+) seconds$`, ctlRunNewPaneScreens)
 	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent's pane shows "([^"]+)" once the session is created$`, ctlRunNewPaneShows)
@@ -357,4 +359,42 @@ func ctlRunNewPaneShows(ctx context.Context, kind, name, args, screen string) er
 		return fail(err)
 	}
 	return <-done
+}
+
+// ctlReplyOnStopFakeClaudeOnPATH installs the long-running fake claude with
+// FAKE_CLAUDE_REPLY_ON_STOP=1: its reply reaches the transcript when its Stop
+// hook command fires, so until then the turn the prompt hook began is
+// unanswered, as a real agent's is.
+func ctlReplyOnStopFakeClaudeOnPATH(ctx context.Context) error {
+	return ctlWrappedFakeClaude(ctx, "FAKE_CLAUDE_REPLY_ON_STOP=1 ", "")
+}
+
+// ctlStopLessFakeClaudeOnPATH installs the long-running fake claude behind a
+// wrapper that renames the Stop hook in deck's --settings: the prompt hook
+// reaches deck, the end hook never does, and the reply is in the transcript at
+// launch, as a turn that ran between two probe samples.
+func ctlStopLessFakeClaudeOnPATH(ctx context.Context) error {
+	return ctlWrappedFakeClaude(ctx, "", "s/\"Stop\"/\"StopUnwired\"/")
+}
+
+// ctlWrappedFakeClaude installs the long-running fake claude, run with envs
+// set, and with sedExpr (when not empty) applied to every argument.
+func ctlWrappedFakeClaude(ctx context.Context, envs, sedExpr string) error {
+	if err := ctlFakeAgentOnPATH(ctx, "claude", true); err != nil {
+		return err
+	}
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	realBinary := filepath.Join(h.agentPATHDir, "fake-claude-real")
+	script := "#!/bin/sh\n"
+	if sedExpr != "" {
+		script += "for a; do shift\n  a=$(printf '%s' \"$a\" | sed '" + sedExpr + "')\n  set -- \"$@\" \"$a\"\ndone\n"
+	}
+	script += envs + "FAKE_CLAUDE_COMMANDS=1 exec \"" + realBinary + "\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(h.agentPATHDir, "claude"), []byte(script), 0o700); err != nil {
+		return fmt.Errorf("write the claude wrapper: %w", err)
+	}
+	return nil
 }

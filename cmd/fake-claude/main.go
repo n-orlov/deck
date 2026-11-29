@@ -29,6 +29,7 @@ import (
 const (
 	exitCodeEnvironment         = "FAKE_CLAUDE_EXIT_CODE"
 	commandsEnvironment         = "FAKE_CLAUDE_COMMANDS"
+	replyOnStopEnvironment      = "FAKE_CLAUDE_REPLY_ON_STOP"
 	fixtureDirectoryEnvironment = "FAKE_AGENT_FIXTURE_DIR"
 	// silentFixtureEnvironment names a fixture (relative to
 	// FAKE_AGENT_FIXTURE_DIR) to render verbatim and then go silent forever:
@@ -171,6 +172,9 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 // are enabled, and writes a still-held launch name when a message was given.
 func runNamedSession(options options, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string, getwd func() (string, error)) error {
 	sessionNames := newNames(options, getenv, getwd, stdout)
+	if sessionNames != nil {
+		sessionNames.holdReply = getenv(replyOnStopEnvironment) == "1"
+	}
 	if err := sessionNames.launch(options.name); err != nil {
 		fmt.Fprintln(os.Stderr, "fake-claude: name unavailable:", err)
 	}
@@ -558,6 +562,11 @@ func runCommand(stdout, stderr io.Writer, commands map[string]string, fixtureDir
 		}
 		if request.Event == "UserPromptSubmit" {
 			if err := sessionNames.flush(); err != nil {
+				return false, err
+			}
+		}
+		if request.Event == "Stop" {
+			if err := sessionNames.releaseReply(); err != nil {
 				return false, err
 			}
 		}
@@ -982,6 +991,8 @@ repaint-observation mode (mutually exclusive with FAKE_CLAUDE_FIXTURE and FAKE_C
 it prints no banner and reads no commands, it only ever writes "repaint #N" lines to the pane
 per the selected behaviour (sigwinch: on every SIGWINCH; keystroke: on the next byte read from
 stdin after a SIGWINCH; never: not at all) until stdin reaches EOF.
+Set FAKE_CLAUDE_REPLY_ON_STOP=1 to write the reply to the launch prompt to the transcript when
+a Stop hook command is fired (rather than at launch), so the turn reads unanswered until then.
 Set FAKE_CLAUDE_COMMANDS=1 to read newline-delimited commands from the pane. A hook
 command has the form {"command":"hook","event":"SessionStart","payload":{...}}.
 It invokes that event's command from --settings with the payload on stdin and with

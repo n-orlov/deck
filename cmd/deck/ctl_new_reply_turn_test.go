@@ -15,15 +15,16 @@ import (
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
-// R434: a session whose prompt hook never reached deck, and whose turn ran
+// R434: a session whose turn's hooks were missed (its prompt hook never reached
+// deck, or it did and its stop hook did not), and whose turn ran
 // between two probe samples, has its first turn's end in its transcript and
 // its pane: once the transcript holds the reply, the next pass that may sample
 // probes the idle row at once, and the wait ends when that probe finds the
 // pane idle. A reply with the pane still working is the turn's first message
 // (the probe turns the row running); a settled pane with no reply is the
-// screen from before the turn; a pane no probe rule knows is no verdict; a
-// session whose prompt hook did reach deck waits for its stop hook (or the
-// probe's running-then-idle).
+// screen from before the turn; a pane no probe rule knows is no verdict. The
+// same holds for a session whose prompt hook did reach deck but whose stop hook
+// and working sample were both missed.
 func TestNewWaitTakesAWrittenReplyOnlyOnASettledPane(t *testing.T) {
 	const conversation = "7b0d5f10-6a38-4d52-8d6e-0a1d1d5b3c09"
 	corpus := filepath.Join("..", "..", "internal", "agent", "testdata", "probes", "claude")
@@ -41,7 +42,11 @@ func TestNewWaitTakesAWrittenReplyOnlyOnASettledPane(t *testing.T) {
 		{"hookless, no reply yet, pane settled: the screen from before the turn", nil, false, "idle-altscreen.txt", false, "idle", ""},
 		{"hookless, reply written, pane still working: the turn's first message", nil, true, "running.txt", false, "running", ""},
 		{"hookless, reply written, a pane no rule knows is no verdict", nil, true, "text:nothing a probe rule knows\n", false, "idle", ""},
-		{"prompt hook reached deck: a settled pane and a reply wait for the stop", []string{"user_prompt_submitted"}, true, "idle-altscreen.txt", false, "idle", ""},
+		{"prompt hook reached deck, stop and running sample missed: reply written, pane settled", []string{"user_prompt_submitted"}, true, "idle-altscreen.txt", true, "idle", ""},
+		{"prompt hook reached deck, a SessionStart after it: reply written, pane settled", []string{"user_prompt_submitted", "session_start"}, true, "idle-scrolled.txt", true, "idle", ""},
+		{"prompt hook reached deck, no reply yet: the startup footer is not the end", []string{"user_prompt_submitted"}, false, "idle-altscreen.txt", false, "idle", ""},
+		{"prompt hook reached deck, interim reply, pane still working: not the end", []string{"user_prompt_submitted"}, true, "running.txt", false, "running", ""},
+		{"prompt hook reached deck, reply written, a pane no rule knows is no verdict", []string{"user_prompt_submitted"}, true, "text:nothing a probe rule knows\n", false, "idle", ""},
 		{"hookless, a fresh SessionStart idle holds the row while the pane still works", []string{"session_start"}, true, "running.txt", false, "idle", "hook"},
 		{"hookless, a fresh SessionStart idle row, reply written, pane settled", []string{"session_start"}, true, "idle-altscreen.txt", true, "idle", "hook"},
 	}

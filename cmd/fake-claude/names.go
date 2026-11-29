@@ -53,6 +53,10 @@ type names struct {
 	// conversation's transcript with its first prompt, so a --name given to a
 	// conversation that has none is held until then (flush).
 	unwritten string
+	// holdReply makes the launch prompt's reply wait for the Stop hook command
+	// (FAKE_CLAUDE_REPLY_ON_STOP=1): held is the prompt it answers, until then.
+	holdReply bool
+	held      string
 }
 
 // newNames returns the name state for the conversation the options key, or nil

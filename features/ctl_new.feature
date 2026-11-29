@@ -149,11 +149,30 @@ Feature: `deck -ctl new` creates a session and delivers its first prompt (SPEC Â
     And the state database holds no event whose kind starts with "user_prompt"
 
   Scenario: --wait does not take a probe's idle after the prompt hook for the end of the turn
-    Given the long-running fake "claude" agent is on PATH for deck runs
+    Given the long-running fake "claude" agent that writes its reply only when its Stop hook fires is on PATH for deck runs
     And the deck config probes and captures agent panes every second, the fake agent rendering the claude probe corpus
     When I run deck -ctl new for a "claude" session named "stale-footer" with the arguments "--wait --print 'one more task'" and the agent's pane shows "idle-altscreen.txt" once the session is running, then the agent fires "Stop" once deck has waited 3 seconds on the idle row
     Then deck exits with code 0
     And deck stdout is exactly "stale-footer\nfake-claude reply to: one more task\n"
+
+  Scenario: --wait ends on the written reply when the prompt hook came and the stop hook and any working sample were missed
+    Given the long-running fake "claude" agent whose stop hook never reaches deck is on PATH for deck runs
+    And the deck config probes and captures agent panes every second, the fake agent rendering the claude probe corpus
+    When I run deck -ctl new for a "claude" session named "stopless-json" with the arguments "--wait --json --timeout 15s 'quick turn'" and the agent's pane shows "idle-altscreen.txt" once the session is created
+    Then deck exits with code 0
+    And the deck stdout JSON object has "outcome" equal to "idle"
+    And the deck stdout JSON object has "status" equal to "idle"
+
+  Scenario: --wait --print after a missed stop hook prints the reply as read does
+    Given the long-running fake "claude" agent whose stop hook never reaches deck is on PATH for deck runs
+    And the deck config probes and captures agent panes every second, the fake agent rendering the claude probe corpus
+    When I run deck -ctl new for a "claude" session named "stopless-print" with the arguments "--wait --print --timeout 15s 'another quick turn'" and the agent's pane shows "idle-altscreen.txt" once the session is created
+    Then deck exits with code 0
+    And deck stdout is exactly "stopless-print\nfake-claude reply to: another quick turn\n"
+    And the state database session "stopless-print" has status "idle"
+    When I run deck with the arguments "-ctl read stopless-print" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout is exactly "fake-claude reply to: another quick turn\n"
 
   Scenario: --wait ends on a hookless claude pane once it settles after working
     Given the long-running fake "claude" agent whose prompt and stop hooks never reach deck is on PATH for deck runs

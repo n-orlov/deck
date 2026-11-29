@@ -427,14 +427,15 @@ so that work and home, or two organisations, never share a session list. (It is 
   `stop_failure` event follows that sign (or comes with no sign before it: its prompt hook was
   missed); when the row is `idle` by a probe taken after a probe saw the agent working in that turn
   (a `probe.running` event after the session's `user_prompt_submitted` event, or a pass of this wait
-  finding the row `running` by a probe); or, for a session with no `user_prompt_submitted` event (its
-  prompt hook never reached deck), when the agent's transcript holds an assistant message and a pane
-  probe taken after that message was read reads `idle`. From the moment it has read that message, each
+  finding the row `running` by a probe); or when the agent's transcript holds an assistant message and a pane
+  probe taken after that message was read reads `idle`, whether or not a `user_prompt_submitted` event exists: a turn that ran
+  between two probe samples, whose end hook was missed, shows neither a `stop` event nor a working probe, and its written reply is
+  what says it ran. From the moment it has read that message, each
   pass of the wait that may capture the pane probes the `idle` row, rather than at the sparse idle
-  cadence (§7), so a pane still at work, whose message was only the turn's first, reads `running` and
-  the wait goes on. A probe's `idle` alone is not the end: the screen an agent shows before its
-  turn is under way (its startup footer, still in view after the prompt) reads `idle` too. So a turn
-  whose hooks never reach deck still ends the wait on what the pane probe saw, at the probe's
+  cadence (§7), so a pane still at work, whose message was only the turn's first (interim text), reads `running` and
+  the wait goes on. Neither a probe's `idle` alone nor an assistant message alone is the end: the screen an agent shows before its
+  turn is under way (its startup footer, still in view after the prompt) reads `idle` too, and until the reply is written nothing else says
+  the turn ran. So a turn whose hooks never reach deck, or whose end hook alone is missed, still ends the wait on what the pane probe saw and the transcript holds, at the probe's
   cadence (`stale_after`, `capture_min_interval`), however briefly it ran. Until then the wait goes on, so a reply read
   after it is that turn's reply. A create with no message has no turn, and `wait` itself takes the
   row's `idle` as it finds it. **`--timeout <duration>`** (only with `--wait`; Go duration syntax, positive,

@@ -43,7 +43,7 @@ func recordInitialTurn(message string, sessionNames *names) error {
 	if err := sessionNames.recordPrompt(message); err != nil {
 		return err
 	}
-	return sessionNames.recordReply(message)
+	return sessionNames.recordInitialReply(message)
 }
 
 // submitTypedPrompt plays a prompt typed into the pane the way the real agent
