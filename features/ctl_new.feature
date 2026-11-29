@@ -114,6 +114,32 @@ Feature: `deck -ctl new` creates a session and delivers its first prompt (SPEC Â
     Then deck exits with code 0
     And deck stdout is exactly "print-idle-early\nfake-claude reply to: one more task\n"
 
+  Scenario: --wait --print --json ends on the pane probe when the turn's hooks never reach deck
+    Given the long-running fake "codex" agent whose prompt and stop hooks never reach deck is on PATH for deck runs
+    And the deck config probes and captures agent panes every second
+    When I run deck -ctl new for a "codex" session named "hookless-json" with the arguments "--wait --print --timeout 10s --json sample" and the agent's pane ends its turn once the session is running
+    Then deck exits with code 0
+    And the deck stdout JSON object has "name" equal to "hookless-json"
+    And the deck stdout JSON object has "outcome" equal to "idle"
+    And the deck stdout JSON object has "reply" equal to "fake-codex reply to: sample"
+    And the state database holds no event whose kind starts with "user_prompt"
+
+  Scenario: --wait --print ends on the pane probe when the turn's hooks never reach deck
+    Given the long-running fake "codex" agent whose prompt and stop hooks never reach deck is on PATH for deck runs
+    And the deck config probes and captures agent panes every second
+    When I run deck -ctl new for a "codex" session named "hookless-print" with the arguments "--wait --print 'list the files'" and the agent's pane ends its turn once the session is running
+    Then deck exits with code 0
+    And deck stdout is exactly "hookless-print\nfake-codex reply to: list the files\n"
+    And the state database session "hookless-print" has status "idle"
+
+  Scenario: a pane still running when --timeout passes is exit 5 though no turn hook came
+    Given the long-running fake "codex" agent whose prompt and stop hooks never reach deck is on PATH for deck runs
+    And the deck config probes and captures agent panes every second
+    When I run deck -ctl new for a "codex" session named "hookless-busy" with the arguments "--wait --timeout 5s --json 'keep going'"
+    Then deck exits with code 5
+    And the deck stdout JSON object has "outcome" equal to "timeout"
+    And the deck stdout JSON object has "status" equal to "running"
+
   Scenario: --wait --json reports the turn's outcome in the document
     Given the long-running fake "claude" agent is on PATH for deck runs
     When I run deck -ctl new for a "claude" session named "turn-json" with the arguments "--wait --json -m 'one more task'" and the agent fires "Stop" once the session is running

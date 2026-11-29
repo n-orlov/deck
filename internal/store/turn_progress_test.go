@@ -28,6 +28,11 @@ func TestFirstTurnProgressReadsOnlyTheSessionsOwnPromptAndStop(t *testing.T) {
 		{"another session's stop does not end this turn", []event{{"s", "user_prompt_submitted"}, {"other", "stop"}}, TurnProgress{Began: true, BeganAt: 10}},
 		{"a superseded stop does not end the turn", []event{{"s", "user_prompt_submitted"}, {"s", "stop_superseded"}}, TurnProgress{Began: true, BeganAt: 10}},
 		{"a notification does not end the turn", []event{{"s", "user_prompt_submitted"}, {"s", "notification"}}, TurnProgress{Began: true, BeganAt: 10}},
+		{"a recorded probe.running began the turn", []event{{"s", "session_start"}, {"s", "probe.running"}}, TurnProgress{Began: true, BeganAt: 21}},
+		{"a stop after a recorded probe.running ended it", []event{{"s", "probe.running"}, {"s", "stop"}}, TurnProgress{Began: true, BeganAt: 20, Ended: true}},
+		{"a probe.idle is not a stop", []event{{"s", "probe.running"}, {"s", "probe.idle"}}, TurnProgress{Began: true, BeganAt: 20}},
+		{"a stop with no sign before it began and ended a turn", []event{{"s", "session_start"}, {"s", "stop"}}, TurnProgress{Began: true, BeganAt: 21, Ended: true}},
+		{"another session's probe.running counts for nothing", []event{{"other", "probe.running"}}, TurnProgress{}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,7 +60,59 @@ func TestFirstTurnProgressReadsOnlyTheSessionsOwnPromptAndStop(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got, err := db.FirstTurnProgress(ctx, "s")
+			got, err := db.FirstTurnProgress(ctx, "s", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("FirstTurnProgress = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// R434: a caller whose own probe records no event passes the moment it saw the
+// row running; that is the turn's start unless an event shows an earlier one,
+// and only a stop at or after it ends the turn.
+func TestFirstTurnProgressTakesTheCallersProbeSeenStart(t *testing.T) {
+	type event struct {
+		kind string
+		at   int64
+	}
+	cases := []struct {
+		name   string
+		events []event
+		seen   int64
+		want   TurnProgress
+	}{
+		{"seen running, nothing recorded", nil, 30, TurnProgress{Began: true, BeganAt: 30}},
+		{"seen running, then a stop", []event{{"stop", 40}}, 30, TurnProgress{Began: true, BeganAt: 30, Ended: true}},
+		{"a stop before the seen running ended nothing", []event{{"stop", 10}}, 30, TurnProgress{Began: true, BeganAt: 30}},
+		{"an earlier prompt event is the start", []event{{"user_prompt_submitted", 20}, {"stop", 40}}, 30, TurnProgress{Began: true, BeganAt: 20, Ended: true}},
+		{"a later prompt event yields to the seen start", []event{{"user_prompt_submitted", 35}}, 30, TurnProgress{Began: true, BeganAt: 30}},
+		{"a session start does not move the seen start", []event{{"session_start", 5}}, 30, TurnProgress{Began: true, BeganAt: 30}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			home := t.TempDir()
+			db, err := OpenPath(home, filepath.Join(home, "state.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			if _, err := db.CreateSession(ctx, CreateSessionInput{
+				ID: "s", Name: "s", CWD: "/work", Agent: "codex", CapturedPath: "/bin",
+				Status: "idle", StatusSource: "probe", StatusAt: 1, CreatedAt: 1,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range tc.events {
+				if err := db.RecordSessionEvent(ctx, "s", e.kind, "", e.at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := db.FirstTurnProgress(ctx, "s", tc.seen)
 			if err != nil {
 				t.Fatal(err)
 			}

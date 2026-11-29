@@ -19,6 +19,7 @@ import (
 // registerCtlNewOptionSteps drives `deck -ctl new`'s options: message sources,
 // --json, --wait and --attach.
 func registerCtlNewOptionSteps(sc *godog.ScenarioContext) {
+	registerCtlNewHooklessSteps(sc)
 	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)"$`, func(ctx context.Context, kind, name, args string) error {
 		return ctlRunNewWithArguments(ctx, kind, name, args, "")
 	})

@@ -439,21 +439,27 @@ func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string,
 // ends the wait only when the first turn has ended. SessionStart (Claude,
 // Codex) and Copilot's sessionStart after its prompt both leave the row `idle`
 // before the launch prompt's turn has run, so the row alone cannot say it. The
-// turn has ended when the session's events hold a user_prompt_submitted and a
-// stop after it, or when the row is idle by a probe that saw the pane settle
-// after the prompt began. Waiting, stopped and error end the wait at once, as
-// they do for `wait`.
+// turn began at its first sign (a user_prompt_submitted or probe.running event,
+// or a pass of this wait finding the row running by a probe), and it has ended
+// when a stop event followed that sign, when a stop came with no sign before
+// it, or when the row is idle by a probe that saw the pane settle after the
+// sign. So a turn whose hooks were missed still ends the wait on what the pane
+// probe saw. Waiting, stopped and error end the wait at once, as they do for
+// `wait`.
 func (w *ctlWaiter) turnOutcome(ctx context.Context, row store.Session) (outcome string, done bool, err error) {
+	if w.turnSeenAt == 0 && row.Status == "running" && row.StatusSource == "probe" {
+		w.turnSeenAt = row.StatusAt
+	}
 	outcome, done = ctlWaitOutcome(row)
 	if !done || !w.ownTurn || outcome != "idle" || row.Agent == "shell" {
 		return outcome, done, nil
 	}
-	progress, err := w.watch.Service.Store.FirstTurnProgress(ctx, row.ID)
+	progress, err := w.watch.Service.Store.FirstTurnProgress(ctx, row.ID, w.turnSeenAt)
 	if err != nil {
 		return "", false, err
 	}
 	probed := row.StatusSource == "probe" && row.StatusAt >= progress.BeganAt
-	if progress.Began && (progress.Ended || probed) {
+	if progress.Ended || (progress.Began && probed) {
 		return outcome, true, nil
 	}
 	return "", false, nil

@@ -175,7 +175,11 @@ type ctlWaiter struct {
 	// ownTurn makes an agent's idle end the wait only once the turn of the
 	// message delivered at launch has begun and ended (turnOutcome).
 	ownTurn bool
-	watch   *service.SessionWatch
+	// turnSeenAt is the status_at of the first row a pass of this wait found
+	// running by a probe (the pane showed the agent working); 0 until then.
+	// The scoped pass records no event, so only the waiter can remember it.
+	turnSeenAt int64
+	watch      *service.SessionWatch
 }
 
 // pass runs one scoped reconcile and probe pass and returns the row after it.
