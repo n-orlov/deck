@@ -494,7 +494,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   with no message; `new` then waits, as `wait` does and with the same scoped reconcile, until the pane
   is alive and promoted, and types the message as one line followed by one Enter. A multi-line message
   for an agent that reads no bracketed paste (shell) is exit 4 with `bracketed paste` in the cause, and
-  nothing is created. If the typed session ended its readiness wait any other way than alive and promoted (it stopped or errored, exit 7; it is `waiting`, exit 6), the message was not typed, so `new` never reports it delivered: the exit is 7 (or 6) whether or not `--wait` was given, the name (or the `--json` document, which carries `outcome` only with `--wait`) is printed and the cause is one line on stderr. Only a typed message that reached the pane is exit 0.
+  nothing is created. A typed message holding a control character other than tab, LF or CR (any other
+  C0 control, DEL, or a C1 control) is exit 4 with `control character` in the cause, and nothing is created. If the typed session ended its readiness wait any other way than alive and promoted (it stopped or errored, exit 7; it is `waiting`, exit 6), the message was not typed, so `new` never reports it delivered: the exit is 7 (or 6) whether or not `--wait` was given, the name (or the `--json` document, which carries `outcome` only with `--wait`) is printed and the cause is one line on stderr. Only a typed message that reached the pane is exit 0.
   **The message is never persisted and never sent again.** It is not in the row's `launch_args`; the
   launch line of the audit log carries `<initial message: N bytes>` where the message was, so the
   text exists only in the launch command line the agent runs with and in the agent's own transcript;
@@ -554,7 +555,10 @@ so that work and home, or two organisations, never share a session list. (It is 
   so a newline in it stays part of the one prompt; an agent without it (shell) gets the text as it
   is. A message read from stdin loses one trailing newline. Exactly one Enter follows, as its own
   `send-keys` call, and it is the only submit. A multi-line message (one holding a CR or LF) for an agent that reads no bracketed paste is exit 4
-  with `bracketed paste` in the cause, checked before anything is waited for or typed.
+  with `bracketed paste` in the cause, checked before anything is waited for or typed. So is a message
+  holding a control character other than tab, LF or CR (any other C0 control, DEL, or a C1 control), with
+  `control character` in the cause: an ESC could close the bracketed paste early and turn the rest of
+  the text into keystrokes.
 - **`-ctl resume`, `stop`, `rename` and `delete` are the TUI's `r`, `x`, rename dialog and `dd`, without the TUI.**
   Each opens the profile's store and calls the service function the key calls (`Service.Resume`,
   `Service.Kill`, `Service.RenameAndPush`, `Service.Delete`), so a row, an event and an audit line
@@ -2103,7 +2107,7 @@ unconfirmed name still times out as above.
 | **id discovery** | not needed | not needed | **§8.2** — `SessionStart` reports it; no filesystem search, no lease | not needed | n/a |
 | **status** | **hooks → `deck _hook`** (live) | **extension → `deck _hook`** (live), probe until its first event (§8.3) | **hooks → `deck _hook`** (live), probe until the first prompt (§8.2) | **hooks → `deck _hook`** (live, §8.4); the pane probe (§7) covers the window before the first prompt, aborted turns, error lines and degraded launches (no `--plugin-dir`) | **tmux liveness only**: never probed (its probe always declines); a live pane promotes `starting → running` (§7), no live/sampled badge |
 | **banned** | `--continue` | `--continue` | `resume --last` | `--continue`, `--resume`, `--connect`, `--remote`, `--acp` | — |
-| **initial message** (`Caps.InitialMessage`) | **argv**: the last element, after `--` (`claude … -- <message>`) | **argv**: the last element, positional (`pi … <message>`); a message that begins with `-` is the attached `--deck-initial-message=<message>`, a flag deck's extension registers (§8.3) | **argv**: the last element, after `--` (`codex … -- <message>`) | **argv**: the attached `--interactive=<message>` (the first turn runs on start) | **typed**: the launch argv carries none; deck types it once the pane is alive and promoted |
+| **initial message** (`Caps.InitialMessage`) | **argv**: the last element, after `--` (`claude … -- <message>`) | **argv**: the last element, positional (`pi … <message>`); a message that begins with `-` or `@` is the attached `--deck-initial-message=<message>`, a flag deck's extension registers (§8.3) | **argv**: the last element, after `--` (`codex … -- <message>`) | **argv**: the attached `--interactive=<message>` (the first turn runs on start) | **typed**: the launch argv carries none; deck types it once the pane is alive and promoted |
 | **bracketed paste** (`Caps.BracketedPaste`) | yes | yes | yes | yes | no: the line editor is the user's own shell, so typed multi-line text is refused |
 
 **Initial message on argv (R433).** The message is one argv element, never split, quoted or run
@@ -2113,7 +2117,8 @@ last element (claude, codex, pi), the arguments deck's own instrumentation adds,
 nothing deck adds is ever read as message text. The message is never part of the row: `launch_args`, the
 launch audit line (which records `<initial message: N bytes>` in its place, §3.4) and every resume argv hold
 none. A launch without a message adds no `--` and no flag. Pi's parser (pi 0.84.1) has no end-of-options marker and reads any
-positional argument that begins with `-` as an option, so a Pi message that begins with `-` goes
+positional argument that begins with `-` as an option and one that begins with `@` as a file to
+attach, so a Pi message that begins with `-` or `@` goes
 in the attached `--deck-initial-message=<message>` instead, whose value Pi never parses; deck's
 Pi extension registers that flag and submits the value as the first prompt (§8.3). That form
 needs the extension loaded, which every Pi launch does. The fake agents
@@ -3745,6 +3750,7 @@ and it is narrow on purpose. Its state rules, from the row's status (§7):
 - **Delivery is literal** (`send-keys -l`), wrapped in a bracketed paste for an agent that reads
   one and followed by a single explicit submit keystroke: a multi-line message stays one prompt,
   and for an agent that reads no bracketed paste it is refused, exit 4, with the reason on stderr.
+  A message holding a control character other than tab, LF or CR is refused the same way.
   A message that is empty is exit 2, one over 64 KiB is exit 2, and a state that refuses a send changes nothing.
 - On success stdout holds `<name>: sent`, or with `--json` one object with the keys `session`,
   `id`, `status` (the row's status when the message was typed) and `bytes` (the message length).
