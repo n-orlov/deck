@@ -557,21 +557,7 @@ func runCommand(stdout, stderr io.Writer, commands map[string]string, fixtureDir
 	case "fixture":
 		return false, renderFixture(stdout, fixtureDirectory, request.Name)
 	case "hook":
-		if request.Payload == nil {
-			request.Payload = make(map[string]any)
-		}
-		if request.Event == "UserPromptSubmit" {
-			if err := sessionNames.flush(); err != nil {
-				return false, err
-			}
-		}
-		if request.Event == "Stop" {
-			if err := sessionNames.releaseReply(); err != nil {
-				return false, err
-			}
-		}
-		sessionNames.annotate(request.Event, request.Payload)
-		return false, fireHook(stdout, stderr, commands, request.Event, request.Payload)
+		return false, runHookCommand(stdout, stderr, commands, request, sessionNames)
 	case "resume":
 		return false, fireResumePair(stdout, stderr, commands, request)
 	case "exit":
@@ -587,6 +573,28 @@ func runCommand(stdout, stderr io.Writer, commands map[string]string, fixtureDir
 	default:
 		return false, fmt.Errorf("unknown command %q", request.Command)
 	}
+}
+
+// runHookCommand executes the "hook" pane command: a UserPromptSubmit first
+// flushes any pending session name, a Stop first releases a reply held for
+// it (FAKE_CLAUDE_REPLY_ON_STOP), and the hook then fires with the payload
+// annotated by the session's name state.
+func runHookCommand(stdout, stderr io.Writer, commands map[string]string, request fixtureCommand, sessionNames *names) error {
+	if request.Payload == nil {
+		request.Payload = make(map[string]any)
+	}
+	switch request.Event {
+	case "UserPromptSubmit":
+		if err := sessionNames.flush(); err != nil {
+			return err
+		}
+	case "Stop":
+		if err := sessionNames.releaseReply(); err != nil {
+			return err
+		}
+	}
+	sessionNames.annotate(request.Event, request.Payload)
+	return fireHook(stdout, stderr, commands, request.Event, request.Payload)
 }
 
 // fireResumePair implements the pane-side command that exercises requirement
