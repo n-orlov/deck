@@ -29,7 +29,7 @@ Feature: `deck -ctl list` and `deck -ctl show` (SPEC §3.4)
     When I run deck with the arguments "-ctl list --json" and a pipe on stdin
     Then deck exits with code 0
     And deck stdout is one JSON array of 3 objects
-    And every JSON object in deck stdout has exactly the keys "id,name,name_source,agent,status,status_source,cwd,permission,conversation_id,created_at"
+    And every JSON object in deck stdout has exactly the keys "id,name,name_source,agent,status,status_source,cwd,permission,group,conversation_id,created_at"
     And the JSON object for session "alpha" has "id" equal to "id-a1"
     And the JSON object for session "alpha" has "name_source" equal to "user"
     And the JSON object for session "alpha" has "agent" equal to "claude"
@@ -59,15 +59,16 @@ Feature: `deck -ctl list` and `deck -ctl show` (SPEC §3.4)
     And a deck stdout line has the fields "status_source:,sampled"
     And a deck stdout line has the fields "cwd:,/work/bravo"
     And a deck stdout line has the fields "permission:,safe"
+    And a deck stdout line has the fields "group:"
     And a deck stdout line has the fields "conversation_id:,-"
     And a deck stdout line has the fields "created_at:,1970-01-01T00:33:20.000Z"
-    And deck stdout has 10 lines
+    And deck stdout has 11 lines
 
   Scenario: show --json is one object with the same keys, addressed by name or by #id
     When I run deck with the arguments "-ctl show alpha --json" and a pipe on stdin
     Then deck exits with code 0
     And deck stdout is one JSON object
-    And every JSON object in deck stdout has exactly the keys "id,name,name_source,agent,status,status_source,cwd,permission,conversation_id,created_at"
+    And every JSON object in deck stdout has exactly the keys "id,name,name_source,agent,status,status_source,cwd,permission,group,conversation_id,created_at"
     And the JSON object for session "alpha" has "status_source" equal to "live"
     And the JSON object for session "alpha" has "conversation_id" equal to "conv-alpha"
     When I run deck with the arguments "-ctl show #id-c3 --json" and a pipe on stdin

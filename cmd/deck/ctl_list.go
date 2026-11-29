@@ -27,9 +27,10 @@ func init() {
 		summary: "list the profile's sessions (--json for one JSON array)",
 		usage: `usage: deck [<profile>] -ctl list [--json]
 Prints one line per session that is not deleted: name, agent, status, status
-source (live or sampled) and cwd. --json prints one JSON array of objects with
-the keys id, name, name_source, agent, status, status_source, cwd, permission,
-conversation_id (null when the row has none) and created_at.`,
+source (live or sampled), cwd and group (the manual group's name; nothing for
+the default group). --json prints one JSON array of objects with the keys id,
+name, name_source, agent, status, status_source, cwd, permission, group ("" for
+the default group), conversation_id (null when the row has none) and created_at.`,
 		run: runCtlList,
 	})
 	registerCtlVerb(ctlVerb{
@@ -37,8 +38,8 @@ conversation_id (null when the row has none) and created_at.`,
 		summary: "show one session by name or #<id> (--json for one JSON object)",
 		usage: `usage: deck [<profile>] -ctl show <session> [--json]
 <session> is the session's exact name, or #<id> with the id exactly as
-"list --json" reports it. Prints the same fields as list; --json prints one
-JSON object. A session that matches nothing is exit 3.`,
+"list --json" reports it. Prints the same fields as list, group included (an
+empty value for the default group); --json prints one JSON object. A session that matches nothing is exit 3.`,
 		run: runCtlShow,
 	})
 }
@@ -55,6 +56,7 @@ type ctlSessionView struct {
 	StatusSource   string  `json:"status_source"`
 	CWD            string  `json:"cwd"`
 	Permission     string  `json:"permission"`
+	Group          string  `json:"group"`
 	ConversationID *string `json:"conversation_id"`
 	CreatedAt      string  `json:"created_at"`
 }
@@ -80,7 +82,7 @@ func newCtlSessionView(s store.Session) ctlSessionView {
 	view := ctlSessionView{
 		ID: s.ID, Name: s.Name, NameSource: s.NameSource, Agent: s.Agent,
 		Status: s.Status, StatusSource: ctlStatusSource(s.StatusSource), CWD: s.CWD,
-		Permission: s.PermissionProfile, CreatedAt: ctlTime(s.CreatedAt),
+		Permission: s.PermissionProfile, Group: s.GroupName, CreatedAt: ctlTime(s.CreatedAt),
 	}
 	if s.ConversationID != "" {
 		id := s.ConversationID
@@ -193,7 +195,7 @@ func printCtlList(inv ctlInvocation, views []ctlSessionView, asJSON bool) int {
 	}
 	table := tabwriter.NewWriter(inv.stdout, 0, 4, 2, ' ', 0)
 	for _, v := range views {
-		sayf(table, "%s\t%s\t%s\t%s\t%s\n", v.Name, v.Agent, v.Status, v.StatusSource, v.CWD)
+		sayf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, v.Agent, v.Status, v.StatusSource, v.CWD, v.Group)
 	}
 	if err := table.Flush(); err != nil {
 		return ctlFail(inv, ctlExitFailure, "%v", err)
@@ -240,7 +242,7 @@ func printCtlShow(inv ctlInvocation, v ctlSessionView, asJSON bool) int {
 	for _, f := range [][2]string{
 		{"id", v.ID}, {"name", v.Name}, {"name_source", v.NameSource}, {"agent", v.Agent},
 		{"status", v.Status}, {"status_source", v.StatusSource}, {"cwd", v.CWD},
-		{"permission", v.Permission}, {"conversation_id", conversation}, {"created_at", v.CreatedAt},
+		{"permission", v.Permission}, {"group", v.Group}, {"conversation_id", conversation}, {"created_at", v.CreatedAt},
 	} {
 		sayf(inv.stdout, "%-16s %s\n", f[0]+":", f[1])
 	}

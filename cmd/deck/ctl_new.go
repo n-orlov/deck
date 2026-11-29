@@ -24,15 +24,19 @@ const ctlExitRefused = 4
 func init() {
 	registerCtlVerb(ctlVerb{
 		name:         "new",
-		valueOptions: []string{"--agent", "--name", "--cwd", "--permission", "-m", "--timeout"},
+		valueOptions: []string{"--agent", "--name", "--cwd", "--permission", "--group", "-m", "--timeout"},
 		summary:      "create and launch a session, optionally with a first prompt",
 		usage: `usage: deck [<profile>] -ctl new [--agent KIND] [--name N] [--cwd DIR] [--permission P]
-                                 [--wait [--timeout <duration>] [--print]] [--attach] [--json]
+                                 [--group NAME] [--wait [--timeout <duration>] [--print]] [--attach] [--json]
                                  [-m MSG | -] [--] [<message>]
 Creates and launches one session in the profile through the service the TUI's
 create dialog uses, prints its name and exits 0. The options are deck new's:
 --agent defaults to config.toml's agent key, --cwd to the working directory and
---permission to safe. A message is delivered as the session's first prompt:
+--permission to safe. --group NAME creates the session in the existing manual
+group NAME (matched without regard to ASCII case, as the TUI's group names are);
+--group default, or an empty NAME, is the default group, which is also what no
+--group means. A group that does not exist is exit 2 and nothing is created: new
+never creates a group. A message is delivered as the session's first prompt:
 an agent that takes a prompt on its command line (claude, codex, copilot, pi)
 gets it there, for this launch only; a shell has it typed once its pane is
 alive. The message is one source: the <message> argument, -m MSG, or stdin
@@ -71,6 +75,7 @@ const ctlMessageLimit = 64 << 10
 // ctlNewArgs is the parsed command line of `-ctl new`.
 type ctlNewArgs struct {
 	create   newCreateArgs
+	group    string // --group's value: a manual group's name; "" or "default": none
 	message  string // the <message> argument or -m's value
 	sources  int    // how many message sources were given: argument, -m, "-"
 	stdin    bool   // the "-" source was given
@@ -89,7 +94,7 @@ func parseCtlNewArgs(args []string) (ctlNewArgs, error) {
 	var out ctlNewArgs
 	targets := map[string]*string{
 		"--agent": &out.create.agent, "--name": &out.create.name, "--cwd": &out.create.cwd,
-		"--permission": &out.create.permission, "-m": &out.message,
+		"--permission": &out.create.permission, "--group": &out.group, "-m": &out.message,
 	}
 	switches := map[string]*bool{"--wait": &out.wait, "--print": &out.print, "--attach": &out.attach, "--json": &out.asJSON}
 	options := true
@@ -326,6 +331,9 @@ func ctlNewInput(inv ctlInvocation, args ctlNewArgs) (config.Settings, *agent.Re
 		return settings, registry, input, ctlFail(inv, ctlExitUsage, "%v", err)
 	}
 	input.InitialMessage = args.message
+	if input.GroupID, err = resolveCtlGroup(settings, args.group); err != nil {
+		return settings, registry, input, ctlFail(inv, ctlExitUsage, "%v", err)
+	}
 	return settings, registry, input, 0
 }
 

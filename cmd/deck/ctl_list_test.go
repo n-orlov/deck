@@ -27,13 +27,13 @@ func TestCtlSessionViewJSONKeysAndNullConversation(t *testing.T) {
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"id", "name", "name_source", "agent", "status", "status_source", "cwd", "permission", "conversation_id", "created_at"} {
+	for _, key := range []string{"id", "name", "name_source", "agent", "status", "status_source", "cwd", "permission", "group", "conversation_id", "created_at"} {
 		if _, ok := got[key]; !ok {
 			t.Errorf("JSON lacks key %q: %s", key, raw)
 		}
 	}
-	if len(got) != 10 {
-		t.Errorf("JSON has %d keys, want exactly 10: %s", len(got), raw)
+	if len(got) != 11 {
+		t.Errorf("JSON has %d keys, want exactly 11: %s", len(got), raw)
 	}
 	if got["conversation_id"] != nil {
 		t.Errorf("conversation_id = %v, want null", got["conversation_id"])

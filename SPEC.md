@@ -329,15 +329,15 @@ so that work and home, or two organisations, never share a session list. (It is 
 - **`-ctl list` and `-ctl show` read the profile's sessions and change nothing.**
   `deck [<profile>] -ctl list [--json]` prints one line per session that is not deleted (a
   tombstoned row is never listed; an archived one is): the name, the agent, the status, the
-  status source and the cwd, in that order, in aligned columns. The status source is `live` when
+  status source, the cwd and the group (nothing for the default group), in that order, in aligned columns. The status source is `live` when
   the verdict came from the agent's own hook (§7 `hook`) and `sampled` for every other verdict
   (a pane probe, a movement sample, tmux or launch bookkeeping). `list --json` prints one JSON
   array (`[]` when there are no sessions), oldest session first, whose objects carry exactly the
   keys `id` (the row id), `name`, `name_source` (`user`, `derived` or `harness`, §4), `agent`,
   `status`, `status_source` (`live` or `sampled`), `cwd`, `permission` (the permission profile),
-  `conversation_id` (JSON `null` when the row has none) and `created_at` (UTC, RFC 3339 with
+  `group` (the manual group's name, §11; `""` for the default group), `conversation_id` (JSON `null` when the row has none) and `created_at` (UTC, RFC 3339 with
   milliseconds). `deck -ctl show <session> [--json]` prints the same fields for one session as
-  `field: value` lines (an absent conversation id is `-`), or with `--json` one JSON object with
+  `field: value` lines (an absent conversation id is `-`, the default group an empty value), or with `--json` one JSON object with
   those keys. `<session>` is the session's exact name, or `#<id>` with the id exactly as
   `list --json` reports it; one that matches no session that is not deleted is exit 3
   (`deck -ctl show: no session "<ref>"` on stderr), a missing or extra `<session>` or an unknown
@@ -398,7 +398,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   and no event-hook spawn, so a TUI opened later finds the row already settled and records
   nothing for it either.
 - **`-ctl new` creates a session and can deliver its first prompt.** `deck [<profile>] -ctl new
-  [--agent <kind>] [--name <n>] [--cwd <dir>] [--permission <p>] [--wait [--timeout <duration>] [--print]] [--attach] [--json]
+  [--agent <kind>] [--name <n>] [--cwd <dir>] [--permission <p>] [--group <name>] [--wait [--timeout <duration>] [--print]] [--attach] [--json]
   [-m <message> | -] [--] [<message>]` takes `deck new`'s
   options (each also as `--option=value`; `--agent` defaults to config.toml's `agent` key, `--cwd`
   to the working directory, a blank `--name` to the derived default, `--permission` to `safe`) and
@@ -406,6 +406,12 @@ so that work and home, or two organisations, never share a session list. (It is 
   TUI. It prints the session's name on stdout and exits 0. A missing or unregistered kind, an unknown
   option, and more than one message source are exit 2; an unknown profile or a failed create (an agent
   executable that is not on `PATH` included) is exit 1 and leaves no session behind.
+  **`--group <name>`** (also `--group=<name>`) creates the session in the existing manual group of
+  that name (§11), through the create service's `GroupID`, matched as the `groups` table matches
+  names (case-insensitively for ASCII letters). `--group default` (in any case), `--group ''` and
+  no `--group` all create into the implicit default group (`group_id` NULL). A name that matches no
+  group is exit 2 (`deck -ctl new: no group "<name>"…` on stderr) and creates neither a session nor a
+  group: `new` never creates a group.
   **Message sources.** The message is exactly one of: the positional `<message>` argument (one that
   begins with `-` follows a `--` argument, and everything after `--` is message text); `-m <message>`
   (or `-m=<message>`); or stdin, read when the argument is `-`, or, when no other source is given,
@@ -486,7 +492,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   stdin therefore cannot be combined with it), and it cannot be combined with `--json` (exit 2). The name is
   printed before the attach. **`--json`** replaces the name with exactly one JSON object followed by a
   newline: the created session's fields as `show --json` prints them (`id`, `name`, `name_source`,
-  `agent`, `status`, `status_source`, `cwd`, `permission`, `conversation_id`, `created_at`, the row as
+  `agent`, `status`, `status_source`, `cwd`, `permission`, `group`, `conversation_id`, `created_at`, the row as
   read after any wait), plus `outcome` (`idle`, `waiting`, `stopped`, `error` or `timeout`) when `--wait` was given.
   An agent that takes
   its first prompt on the launch command line (**argv**: claude, codex, copilot, pi; the position is
