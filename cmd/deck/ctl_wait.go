@@ -172,7 +172,10 @@ type ctlWaiter struct {
 	settings config.Settings
 	db       *store.Store
 	deadline time.Time // zero: none
-	watch    *service.SessionWatch
+	// ownTurn makes an agent's idle end the wait only once the turn of the
+	// message delivered at launch has begun and ended (turnOutcome).
+	ownTurn bool
+	watch   *service.SessionWatch
 }
 
 // pass runs one scoped reconcile and probe pass and returns the row after it.

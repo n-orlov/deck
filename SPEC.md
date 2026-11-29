@@ -418,7 +418,14 @@ so that work and home, or two organisations, never share a session list. (It is 
   created, so a script that holds stdin open with no message to give runs `new` with `-m ""`.
   **`--wait`** blocks, after the message is delivered, until the session's first turn has ended, exactly
   as `wait` does (the same scoped reconcile and pane probe): exit 0 when the session reaches
-  `idle` (a shell: when its pane is alive), 6 when it is `waiting`, 7 when it stopped or errored. **`--timeout <duration>`** (only with `--wait`; Go duration syntax, positive,
+  `idle` (a shell: when its pane is alive), 6 when it is `waiting`, 7 when it stopped or errored.
+  An agent's `idle` ends it only once the turn of the message just delivered has ended, because a
+  row can read `idle` before that turn has run (Claude and Codex's SessionStart; Copilot's
+  sessionStart, which follows its prompt): the session's own events must hold a
+  `user_prompt_submitted` and a `stop` or `stop_failure` after it, or the row must be `idle` by a
+  probe that saw the pane settle after that prompt. Until then the wait goes on, so a reply read
+  after it is that turn's reply. A create with no message has no turn, and `wait` itself takes the
+  row's `idle` as it finds it. **`--timeout <duration>`** (only with `--wait`; Go duration syntax, positive,
   default none) bounds that wait as `wait`'s does: if no turn outcome has come when the duration has passed, the exit is 5 with `timed out waiting for session` on stderr and the outcome is `timeout`. The duration covers the whole wait, a scoped reconcile, pane probe, store open, store read or store write still in flight included: such an operation is cancelled when the duration passes (a store write waiting behind another client's write lock stops waiting then, rather than at `busy_timeout`, §2; the scoped pass's own store open, its migration and its `writer_binary` record included, so an expired open writes nothing), and neither a later row nor a later failure of it replaces the `timeout` (`wait --timeout` is bounded the same way). A zero, negative or unparseable duration, a `--timeout` given twice, or one without `--wait` is exit 2 and nothing is created. The
   name (or the `--json` document) is printed on every exit that ends the wait, and for 5, 6 and 7 the
   cause is also one line on stderr. **`--print`** (only with `--wait`; without it exit 2 and nothing

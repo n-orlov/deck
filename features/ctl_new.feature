@@ -101,6 +101,19 @@ Feature: `deck -ctl new` creates a session and delivers its first prompt (SPEC Â
     And deck stdout is exactly "turn-waited\n"
     And the state database session "turn-waited" has status "idle"
 
+  Scenario: --wait does not end on an idle row its first turn has not earned
+    Given the long-running fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "turn-idle-early" with the arguments "--wait 'summarise the repo'" and the agent fires "SessionStart" which leaves the session idle, then "Stop"
+    Then deck exits with code 0
+    And deck stdout is exactly "turn-idle-early\n"
+    And the state database session "turn-idle-early" has status "idle"
+
+  Scenario: --wait --print waits out an idle row before printing the reply
+    Given the long-running fake "claude" agent is on PATH for deck runs
+    When I run deck -ctl new for a "claude" session named "print-idle-early" with the arguments "--wait --print 'one more task'" and the agent fires "SessionStart" which leaves the session idle, then "Stop"
+    Then deck exits with code 0
+    And deck stdout is exactly "print-idle-early\nfake-claude reply to: one more task\n"
+
   Scenario: --wait --json reports the turn's outcome in the document
     Given the long-running fake "claude" agent is on PATH for deck runs
     When I run deck -ctl new for a "claude" session named "turn-json" with the arguments "--wait --json -m 'one more task'" and the agent fires "Stop" once the session is running

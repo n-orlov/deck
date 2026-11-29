@@ -44,7 +44,8 @@ argument. The message is never stored on the session, never written to the audit
 log and never sent again when the session is resumed.
 --wait blocks, as wait does, until the first turn has ended: exit 0 when the
 session is idle, 6 when it is waiting for an answer, 7 when it stopped or
-errored. --timeout <duration> (with --wait only; Go duration syntax, positive,
+errored. With a message, an agent's idle counts only once that message's turn
+has begun and ended (an idle left by the agent's start does not end the wait). --timeout <duration> (with --wait only; Go duration syntax, positive,
 default none) ends that wait with exit 5 if no turn outcome has come by then;
 the name (or document, outcome timeout) is printed first. --print (with --wait only) then prints the session's reply after its
 name, as read does (a shell's reply is its pane) (--json adds it as the key reply). --attach then attaches this terminal to the session (it needs a
@@ -339,7 +340,10 @@ func driveCtlNew(inv ctlInvocation, settings config.Settings, session store.Sess
 	if !typed && !args.wait {
 		return session, "", 0
 	}
-	row, outcome, err := waitCtlTurn(settings, session, args.timeout)
+	// A message delivered on the launch command line starts a turn the wait
+	// must see begin and end; a typed session (a shell) has no turns, and a
+	// create with no message has none either.
+	row, outcome, err := waitCtlTurn(settings, session, args.timeout, args.wait && args.message != "" && !typed)
 	if err == nil && typed {
 		err = typeWhenIdle(settings, row, outcome, args.message)
 	}
@@ -354,8 +358,10 @@ func driveCtlNew(inv ctlInvocation, settings config.Settings, session store.Sess
 
 // waitCtlTurn runs the scoped wait for session until its turn has ended.
 // A positive timeout bounds it: the outcome is then "timeout" once it passes.
-func waitCtlTurn(settings config.Settings, session store.Session, timeout time.Duration) (store.Session, string, error) {
-	w := &ctlWaiter{settings: settings}
+// ownTurn makes the wait accept an agent's idle only once the turn of the
+// message delivered at launch has begun and ended (ctlWaiter.ownTurn).
+func waitCtlTurn(settings config.Settings, session store.Session, timeout time.Duration, ownTurn bool) (store.Session, string, error) {
+	w := &ctlWaiter{settings: settings, ownTurn: ownTurn}
 	defer w.close()
 	if timeout > 0 {
 		w.deadline = time.Now().Add(timeout)
@@ -411,7 +417,14 @@ func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string,
 			return row, "", err
 		}
 		session = row
-		if outcome, done := ctlWaitOutcome(row); done {
+		outcome, done, err := w.turnOutcome(ctx, row)
+		if w.expired(ctx) {
+			return row, "timeout", nil
+		}
+		if err != nil {
+			return row, "", err
+		}
+		if done {
 			return row, outcome, nil
 		}
 		pause, expired := w.pause()
@@ -420,6 +433,30 @@ func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string,
 		}
 		time.Sleep(pause)
 	}
+}
+
+// turnOutcome is ctlWaitOutcome with the own-turn rule: an agent's `idle` row
+// ends the wait only when the first turn has ended. SessionStart (Claude,
+// Codex) and Copilot's sessionStart after its prompt both leave the row `idle`
+// before the launch prompt's turn has run, so the row alone cannot say it. The
+// turn has ended when the session's events hold a user_prompt_submitted and a
+// stop after it, or when the row is idle by a probe that saw the pane settle
+// after the prompt began. Waiting, stopped and error end the wait at once, as
+// they do for `wait`.
+func (w *ctlWaiter) turnOutcome(ctx context.Context, row store.Session) (outcome string, done bool, err error) {
+	outcome, done = ctlWaitOutcome(row)
+	if !done || !w.ownTurn || outcome != "idle" || row.Agent == "shell" {
+		return outcome, done, nil
+	}
+	progress, err := w.watch.Service.Store.FirstTurnProgress(ctx, row.ID)
+	if err != nil {
+		return "", false, err
+	}
+	probed := row.StatusSource == "probe" && row.StatusAt >= progress.BeganAt
+	if progress.Began && (progress.Ended || probed) {
+		return outcome, true, nil
+	}
+	return "", false, nil
 }
 
 // ctlNewView is the document `new --json` prints: the session as `show`

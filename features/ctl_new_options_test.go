@@ -29,6 +29,7 @@ func registerCtlNewOptionSteps(sc *godog.ScenarioContext) {
 		return ctlRunNewWithArguments(ctx, kind, name, args, strings.Repeat("x", size))
 	})
 	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent fires "([A-Za-z]+)" once the session is running$`, ctlRunNewWaitingForTurn)
+	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent fires "([A-Za-z]+)" which leaves the session idle, then "([A-Za-z]+)"$`, ctlRunNewIdleBeforeTurnEnds)
 	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" on a terminal and detach once the session is attached$`, ctlRunNewAttached)
 	sc.Step(`^the deck stdout JSON object has "([^"]+)" equal to the new-session directory$`, ctlStdoutFieldIsNewCWD)
 	sc.Step(`^the state database session "([^"]+)" has the id the deck stdout JSON object names$`, ctlSessionHasStdoutID)
@@ -114,6 +115,49 @@ func ctlRunNewWaitingForTurn(ctx context.Context, kind, name, args, event string
 	case <-time.After(500 * time.Millisecond):
 	}
 	if err := ctlFireHookInPane(ctx, h, name, event); err != nil {
+		return fail(err)
+	}
+	return <-done
+}
+
+// ctlRunNewIdleBeforeTurnEnds runs `-ctl new ... --wait` while the session is
+// running its first prompt, fires idleEvent (a hook that leaves the row `idle`
+// although the prompt's turn has not ended: Claude's SessionStart, Copilot's
+// sessionStart after its prompt), waits for the row to read idle, and requires
+// deck to still be waiting some poll intervals later; only endEvent may end it.
+func ctlRunNewIdleBeforeTurnEnds(ctx context.Context, kind, name, args, idleEvent, endEvent string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	argv, err := ctlNewArgv(h, kind, name, args)
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- ctlRunDeckInput(ctx, argv, false, "") }()
+	fail := func(err error) error {
+		select {
+		case <-done:
+		case <-time.After(ctlRunDeadline + 5*time.Second):
+		}
+		return err
+	}
+	if err := ctlWaitForStatus(ctx, h, name, "running", done); err != nil {
+		return fail(err)
+	}
+	if err := ctlFireHookInPane(ctx, h, name, idleEvent); err != nil {
+		return fail(err)
+	}
+	if err := ctlWaitForStatus(ctx, h, name, "idle", done); err != nil {
+		return fail(err)
+	}
+	select {
+	case err := <-done:
+		return errors.Join(fmt.Errorf("deck exited on %q's idle row before the first turn's own end: %+v", name, h.ctlLast), err)
+	case <-time.After(2 * time.Second):
+	}
+	if err := ctlFireHookInPane(ctx, h, name, endEvent); err != nil {
 		return fail(err)
 	}
 	return <-done

@@ -137,3 +137,19 @@ func TestSpecNeverHasCtlWaitDispatchTheEventHook(t *testing.T) {
 		t.Errorf("-ctl wait paragraph no longer says it spawns no event hook:\n%s", wait)
 	}
 }
+
+// R434: `new --wait` with a delivered message does not take an idle row left by
+// the agent's start for the end of that message's turn.
+func TestSpecNewWaitNamesTheOwnTurnRule(t *testing.T) {
+	p := specParagraph(t, readCtlSpec(t), "**`--wait`** blocks, after the message is delivered")
+	for _, want := range []string{
+		"only once the turn of the message just delivered has ended",
+		"`user_prompt_submitted` and a `stop` or `stop_failure` after it",
+		"probe that saw the pane settle after that prompt",
+		"`wait` itself takes the\n  row's `idle` as it finds it",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("new --wait paragraph lacks %q", want)
+		}
+	}
+}
