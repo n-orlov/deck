@@ -190,7 +190,9 @@ func TestSpecDatesAProbeVerdictByItsCapture(t *testing.T) {
 
 // SPEC §3.4: the first-turn wait's --timeout covers the transcript inspection
 // (TestNewWaitDeadlineCoversATranscriptReadInFlight; the lookup's own stop is
-// TestPiLookupStopsScanningEntriesOnceDone and TestCodexLookupStopsWalkingOnceDone).
+// TestPiLookupStopsScanningEntriesOnceDone and TestCodexLookupStopsWalkingOnceDone;
+// its never blocking on a non-directory is TestCodexDirectoryWalkSkipsYearLevelFIFO
+// and the other cases in internal/agent/transcript_lookup_nonblocking_test.go).
 func TestSpecNewWaitDeadlineCoversTranscriptInspection(t *testing.T) {
 	spec := readCtlSpec(t)
 	for _, want := range []string{
@@ -198,6 +200,7 @@ func TestSpecNewWaitDeadlineCoversTranscriptInspection(t *testing.T) {
 		"a transcript inspection is told to stop and its caller released at that moment",
 		"the lookup lists and scans no further directory entry, and the read reads and parses no further chunk or line",
 		"a reply it would have found a moment later is never accepted as the turn's end",
+		"the lookup descends only into directories and opens each without blocking, so a FIFO, device or file where a directory would be is passed over, never waited on",
 	} {
 		if !strings.Contains(spec, want) {
 			t.Errorf("SPEC §3.4 lacks %q", want)

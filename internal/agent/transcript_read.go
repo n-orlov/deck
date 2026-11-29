@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // ErrNoTranscript reports that an adapter could not locate, or could not read,
@@ -111,12 +112,14 @@ const readDirBatch = 256
 
 // readDirUntil reads dir's entries sorted by name, as os.ReadDir does, but in
 // batches of readDirBatch, and gives up with ErrTranscriptReadStopped as soon
-// as done is closed.
+// as done is closed. It opens dir O_NONBLOCK|O_DIRECTORY, so anything at that
+// path that is not a directory (a FIFO with no writer, a device) is refused at
+// once instead of holding the open past the caller's deadline.
 func readDirUntil(dir string, done <-chan struct{}) ([]fs.DirEntry, error) {
 	if readStopped(done) {
 		return nil, ErrTranscriptReadStopped
 	}
-	f, err := os.Open(dir) //nolint:gosec // G304: a directory listed read-only under the transcript root; nothing in it is executed
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_DIRECTORY, 0) //nolint:gosec // G304: a directory listed read-only under the transcript root, opened without blocking; nothing in it is executed
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +177,10 @@ func firstMatchUntil(readDir func(string, <-chan struct{}) ([]fs.DirEntry, error
 // matchEntryUntil is firstMatchUntil's step for one entry of dir: the entry's
 // path when its name matches pattern and no level is left, the first match
 // below it for the rest, ErrTranscriptReadStopped once done is closed, and
-// errNoMatch otherwise.
+// errNoMatch otherwise. Like filepath.Glob it descends only into an entry that
+// is a directory, or a link to one; any other entry (a FIFO, a socket, a
+// regular file) whose name matches an inner level matches nothing and is never
+// opened.
 func matchEntryUntil(readDir func(string, <-chan struct{}) ([]fs.DirEntry, error), dir string, entry fs.DirEntry, pattern string, rest []string, done <-chan struct{}) (string, error) {
 	if readStopped(done) {
 		return "", ErrTranscriptReadStopped
@@ -186,5 +192,22 @@ func matchEntryUntil(readDir func(string, <-chan struct{}) ([]fs.DirEntry, error
 	if len(rest) == 0 {
 		return path, nil
 	}
+	if !entryIsDir(path, entry) {
+		return "", errNoMatch
+	}
 	return firstMatchUntil(readDir, path, rest, done)
+}
+
+// entryIsDir reports whether entry, found at path, is a directory, following
+// a symbolic link as filepath.Glob does (os.Stat never blocks on what it
+// names).
+func entryIsDir(path string, entry fs.DirEntry) bool {
+	if entry.IsDir() {
+		return true
+	}
+	if entry.Type()&fs.ModeSymlink == 0 {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
