@@ -340,20 +340,31 @@ func driveCtlNew(inv ctlInvocation, settings config.Settings, session store.Sess
 	if !typed && !args.wait {
 		return session, "", 0
 	}
-	// A message delivered on the launch command line starts a turn the wait
-	// must see begin and end; a typed session (a shell) has no turns, and a
-	// create with no message has none either.
-	row, outcome, err := waitCtlTurn(settings, session, args.timeout, args.wait && args.message != "" && !typed)
+	row, outcome, err := waitCtlTurn(settings, session, args.timeout, ctlNewOwnsTurn(args, typed))
 	if err == nil && typed {
 		err = typeWhenIdle(settings, row, outcome, args.message)
 	}
 	if err != nil {
 		return row, outcome, ctlFail(inv, ctlExitFailure, "%v", err)
 	}
+	return row, ctlNewReportedOutcome(args, outcome), 0
+}
+
+// ctlNewOwnsTurn reports whether the wait must see the delivered message's
+// turn begin and end: a message delivered on the launch command line starts a
+// turn; a typed session (a shell) has no turns, and a create with no message
+// has none either.
+func ctlNewOwnsTurn(args ctlNewArgs, typed bool) bool {
+	return args.wait && args.message != "" && !typed
+}
+
+// ctlNewReportedOutcome is the outcome `new` reports: a readiness wait that
+// ended idle without --wait reports none.
+func ctlNewReportedOutcome(args ctlNewArgs, outcome string) string {
 	if !args.wait && outcome == "idle" {
-		outcome = ""
+		return ""
 	}
-	return row, outcome, 0
+	return outcome
 }
 
 // waitCtlTurn runs the scoped wait for session until its turn has ended.
@@ -447,22 +458,42 @@ func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string,
 // probe saw. Waiting, stopped and error end the wait at once, as they do for
 // `wait`.
 func (w *ctlWaiter) turnOutcome(ctx context.Context, row store.Session) (outcome string, done bool, err error) {
+	w.noteTurnSign(row)
+	outcome, done = ctlWaitOutcome(row)
+	if !done || !w.ownsTurnOf(row, outcome) {
+		return outcome, done, nil
+	}
+	ended, err := w.firstTurnEnded(ctx, row)
+	if err != nil || !ended {
+		return "", false, err
+	}
+	return outcome, true, nil
+}
+
+// noteTurnSign remembers the first row a pass found running by a probe: the
+// pane showed the agent working, a sign the turn began that no event records.
+func (w *ctlWaiter) noteTurnSign(row store.Session) {
 	if w.turnSeenAt == 0 && row.Status == "running" && row.StatusSource == "probe" {
 		w.turnSeenAt = row.StatusAt
 	}
-	outcome, done = ctlWaitOutcome(row)
-	if !done || !w.ownTurn || outcome != "idle" || row.Agent == "shell" {
-		return outcome, done, nil
-	}
+}
+
+// ownsTurnOf reports whether the own-turn rule decides this outcome: an
+// agent's idle, in a wait that owns the delivered message's turn.
+func (w *ctlWaiter) ownsTurnOf(row store.Session, outcome string) bool {
+	return w.ownTurn && outcome == "idle" && row.Agent != "shell"
+}
+
+// firstTurnEnded reports whether the first turn has ended: a stop event says
+// so, or the row is idle by a probe that saw the pane settle after the turn's
+// first sign.
+func (w *ctlWaiter) firstTurnEnded(ctx context.Context, row store.Session) (bool, error) {
 	progress, err := w.watch.Service.Store.FirstTurnProgress(ctx, row.ID, w.turnSeenAt)
 	if err != nil {
-		return "", false, err
+		return false, err
 	}
 	probed := row.StatusSource == "probe" && row.StatusAt >= progress.BeganAt
-	if progress.Ended || (progress.Began && probed) {
-		return outcome, true, nil
-	}
-	return "", false, nil
+	return progress.Ended || (progress.Began && probed), nil
 }
 
 // ctlNewView is the document `new --json` prints: the session as `show`
