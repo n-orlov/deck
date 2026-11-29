@@ -38,6 +38,11 @@ type SessionWatch struct {
 	// the pane's own view, whether or not it won the row (a fresh hook verdict
 	// keeps the row's status while the probe still reads another).
 	Verdict string
+	// VerdictAt is the millisecond (Service.Clock) at which that pass's pane
+	// probe took the sample Verdict reads; 0 when it took none. A verdict that
+	// repeats the row's status leaves the row's status_at where it was, so
+	// only this says when the pane was last seen saying it.
+	VerdictAt int64
 	// Now is the wall clock the capture spacing is measured on; nil is
 	// time.Now. It is separate from Service.Clock, which a scenario may freeze.
 	Now func() time.Time
@@ -72,8 +77,8 @@ func (w *SessionWatch) Pass(ctx context.Context) (store.Session, error) {
 	if w.captureAllowed() {
 		staleAfter = w.StaleAfter
 	}
-	w.Verdict = ""
-	s.OnProbe = func(status string) { w.Verdict = status }
+	w.Verdict, w.VerdictAt = "", 0
+	s.OnProbe = func(status string) { w.Verdict, w.VerdictAt = status, s.Clock.Now().UnixMilli() }
 	// No adoption: a wait reads and probes, and renames nothing.
 	if _, err := s.reconcileRowVerdict(ctx, row, liveByName, staleAfter); err != nil {
 		return store.Session{}, err

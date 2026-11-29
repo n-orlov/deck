@@ -152,6 +152,8 @@ func TestSpecNewWaitNamesTheOwnTurnRule(t *testing.T) {
 		"it is the boundary of that turn",
 		"does not hide a working sample of the turn itself",
 		"with no `stop` hook and no transcript reply needed",
+		"A working\n  sample of this wait is dated by the moment its probe sampled the pane, not by the row's `status_at`",
+		"or is `idle` while a later pass of this wait reads the pane `idle`",
 		"`stop_failure` event follows that sign",
 		"`idle` by a probe taken after a probe saw the agent working in that turn",
 		"when the agent's transcript holds an assistant message and a pane\n  probe taken after that message was read reads `idle`, whether or not a `user_prompt_submitted` event exists",

@@ -470,19 +470,37 @@ func (w *ctlWaiter) turnOutcome(ctx context.Context, row store.Session) (outcome
 	return outcome, true, nil
 }
 
-// noteTurnSign remembers the first and the latest row a pass found running by
-// a probe: the pane showed the agent working, a sign the turn began that no
-// event records. The latest is kept beside the first because the first may be
-// a startup sample from before the delivered prompt, which the prompt hook
-// then discards; the latest is what a working sample of the turn itself leaves.
+// noteTurnSign remembers the earliest and the latest working sample this
+// wait has seen: this pass's pane probe reading the agent working, dated by
+// the moment it sampled, and a row running by a probe, dated by its
+// status_at. Either is a sign the turn began that no event records. The latest
+// is kept beside the earliest because the earliest may be a startup sample
+// from before the delivered prompt, which the prompt hook then discards; the
+// latest is what a working sample of the turn itself leaves. The pass's own
+// sample time matters because a running verdict that repeats the row's status
+// leaves its status_at at the startup sample. It also remembers when this
+// pass's probe read the agent idle.
 func (w *ctlWaiter) noteTurnSign(row store.Session) {
-	if row.Status != "running" || row.StatusSource != "probe" {
-		return
+	w.idleAt = 0
+	if w.watch != nil && w.watch.VerdictAt > 0 {
+		switch w.watch.Verdict {
+		case "running":
+			w.noteWorking(w.watch.VerdictAt)
+		case "idle":
+			w.idleAt = w.watch.VerdictAt
+		}
 	}
-	if w.turnSeenAt == 0 {
-		w.turnSeenAt = row.StatusAt
+	if row.Status == "running" && row.StatusSource == "probe" {
+		w.noteWorking(row.StatusAt)
 	}
-	w.turnRanAt = row.StatusAt
+}
+
+// noteWorking records a working sample taken at the millisecond at.
+func (w *ctlWaiter) noteWorking(at int64) {
+	if w.turnSeenAt == 0 || at < w.turnSeenAt {
+		w.turnSeenAt = at
+	}
+	w.turnRanAt = max(w.turnRanAt, at)
 }
 
 // ownsTurnOf reports whether the own-turn rule decides this outcome: an
@@ -503,16 +521,20 @@ func (w *ctlWaiter) ownsTurnOf(row store.Session, outcome string) bool {
 // the turn ran.
 func (w *ctlWaiter) firstTurnEnded(ctx context.Context, row store.Session) (bool, error) {
 	progress, err := w.watch.Service.Store.FirstTurnProgress(ctx, row.ID, w.turnSeenAt, w.turnRanAt)
-	if err != nil || progress.Ended || probeSawTurnSettle(row, progress) {
+	if err != nil || progress.Ended || w.probeSawTurnSettle(row, progress) {
 		return err == nil, err
 	}
 	return w.replySettled(ctx, row), nil
 }
 
-// probeSawTurnSettle reports whether the row is idle by a probe taken at or
-// after the moment a probe first saw the turn at work (progress.RanAt).
-func probeSawTurnSettle(row store.Session, progress store.TurnProgress) bool {
-	return progress.RanAt > 0 && row.StatusSource == "probe" && row.StatusAt >= progress.RanAt
+// probeSawTurnSettle reports whether a probe read the agent idle after a probe
+// saw the turn at work (progress.RanAt): the row is idle by a probe taken at or
+// after that moment, or this pass's own probe read the idle row later than it.
+func (w *ctlWaiter) probeSawTurnSettle(row store.Session, progress store.TurnProgress) bool {
+	if progress.RanAt == 0 {
+		return false
+	}
+	return (row.StatusSource == "probe" && row.StatusAt >= progress.RanAt) || w.idleAt > progress.RanAt
 }
 
 // replySettled reports whether a pass after the turn's reply was read probed

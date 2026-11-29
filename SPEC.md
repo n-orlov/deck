@@ -423,15 +423,17 @@ so that work and home, or two organisations, never share a session list. (It is 
   row can read `idle` before that turn has run (Claude and Codex's SessionStart; Copilot's
   sessionStart, which follows its prompt). The turn has begun at its first sign: the session's
   `user_prompt_submitted` event, its `probe.running` event, or a pass of this wait whose pane probe
-  finds the agent working (the row `running` by a probe). Once the session's
+  finds the agent working (the probe reads it working, or the row is `running` by a probe). A working
+  sample of this wait is dated by the moment its probe sampled the pane, not by the row's `status_at`:
+  a `running` verdict that repeats the row's status leaves `status_at` at the earlier sample (§7). Once the session's
   `user_prompt_submitted` event exists it is the boundary of that turn: a working sample, `probe.running`
   event or `stop` before it is a start-up observation of no turn of the delivered message, so it neither
   begins nor ends the turn, earns no later `idle`, and does not hide a working sample of the turn itself
   that a later pass finds. The turn has ended when a `stop` or
   `stop_failure` event follows that sign (or comes with no sign before it: its prompt hook was
   missed); when the row is `idle` by a probe taken after a probe saw the agent working in that turn
-  (a `probe.running` event after the session's `user_prompt_submitted` event, or a pass of this wait
-  finding the row `running` by a probe, after that event when it exists), with no `stop` hook and no transcript reply needed; or when the agent's transcript holds an assistant message and a pane
+  (a `probe.running` event after the session's `user_prompt_submitted` event, or a working sample of a pass of this wait,
+  taken after that event when it exists), or is `idle` while a later pass of this wait reads the pane `idle`, with no `stop` hook and no transcript reply needed; or when the agent's transcript holds an assistant message and a pane
   probe taken after that message was read reads `idle`, whether or not a `user_prompt_submitted` event exists: a turn that ran
   between two probe samples, whose end hook was missed, shows neither a `stop` event nor a working probe, and its written reply is
   what says it ran. From the moment it has read that message, each

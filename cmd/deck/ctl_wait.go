@@ -175,13 +175,19 @@ type ctlWaiter struct {
 	// ownTurn makes an agent's idle end the wait only once the turn of the
 	// message delivered at launch has begun and ended (turnOutcome).
 	ownTurn bool
-	// turnSeenAt is the status_at of the first row a pass of this wait found
-	// running by a probe (the pane showed the agent working); 0 until then.
-	// The scoped pass records no event, so only the waiter can remember it.
+	// turnSeenAt is the millisecond of the earliest working sample this wait
+	// has seen: a pass's pane probe reading the agent working (at the moment
+	// it sampled), or a row running by a probe (at its status_at); 0 until
+	// then. The scoped pass records no event, so only the waiter can remember it.
 	turnSeenAt int64
-	// turnRanAt is the status_at of the latest such row: when the first was a
-	// startup sample from before the prompt hook, the turn's own working sample.
+	// turnRanAt is the millisecond of the latest such sample: when the first
+	// was a startup sample from before the prompt hook, the turn's own working
+	// sample. A repeated running verdict leaves the row's status_at at the
+	// startup sample, so the pass's own sample time is what dates it.
 	turnRanAt int64
+	// idleAt is the millisecond at which this pass's pane probe read the agent
+	// idle; 0 when this pass took no sample or read anything else.
+	idleAt int64
 	// replyRead is set once the agent's transcript was found holding the
 	// turn's reply (firstTurnEnded); from then on every pass that may sample
 	// probes the idle row (SessionWatch.ProbeIdle).

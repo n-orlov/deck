@@ -92,12 +92,17 @@ exit 0
 			if got.Status != tc.wantStatus || watch.Verdict != tc.wantVerdict {
 				t.Errorf("after the pass: status %q, Verdict %q; want %q, %q", got.Status, watch.Verdict, tc.wantStatus, tc.wantVerdict)
 			}
+			// The verdict is dated by the moment the probe sampled, on the
+			// service clock, whether or not it changed the row's status_at.
+			if wantAt := map[bool]int64{true: now, false: 0}[tc.wantVerdict != ""]; watch.VerdictAt != wantAt {
+				t.Errorf("VerdictAt = %d, want %d", watch.VerdictAt, wantAt)
+			}
 			// A second pass inside the capture spacing samples nothing.
 			if _, err := watch.Pass(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if watch.Verdict != "" {
-				t.Errorf("a pass inside the capture spacing reports the verdict %q", watch.Verdict)
+			if watch.Verdict != "" || watch.VerdictAt != 0 {
+				t.Errorf("a pass inside the capture spacing reports the verdict %q at %d", watch.Verdict, watch.VerdictAt)
 			}
 			captures := 0
 			for _, line := range readLines(t, log) {

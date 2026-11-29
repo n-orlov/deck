@@ -151,6 +151,8 @@ func TestNewWaitAttributesRunningToIdleToTheDeliveredPrompt(t *testing.T) {
 		at             int64
 		prompt         int64 // a user_prompt_submitted event (at this ms) recorded before this pass; 0 none
 		done           bool
+		verdict        string // this pass's own probe verdict (SessionWatch.Verdict); "" none
+		verdictAt      int64  // the ms that probe sampled at (SessionWatch.VerdictAt)
 	}
 	cases := []struct {
 		name   string
@@ -158,21 +160,46 @@ func TestNewWaitAttributesRunningToIdleToTheDeliveredPrompt(t *testing.T) {
 		passes []pass
 	}{
 		{"startup running, prompt, the turn's running, then idle", "claude", []pass{
-			{"running", "probe", 10, 20, false},
-			{"idle", "probe", 15, 0, false},
-			{"idle", "hook", 22, 0, false},
-			{"running", "probe", 30, 0, false},
-			{"idle", "probe", 45, 0, true},
+			{"running", "probe", 10, 20, false, "", 0},
+			{"idle", "probe", 15, 0, false, "", 0},
+			{"idle", "hook", 22, 0, false, "", 0},
+			{"running", "probe", 30, 0, false, "", 0},
+			{"idle", "probe", 45, 0, true, "", 0},
 		}},
 		{"startup running, prompt, then only idle: the startup sample earns nothing", "codex", []pass{
-			{"running", "probe", 10, 20, false},
-			{"idle", "probe", 25, 0, false},
-			{"idle", "probe", 45, 0, false},
+			{"running", "probe", 10, 20, false, "", 0},
+			{"idle", "probe", 25, 0, false, "", 0},
+			{"idle", "probe", 45, 0, false, "", 0},
 		}},
 		{"running only after the prompt, then idle", "pi", []pass{
-			{"idle", "hook", 22, 20, false},
-			{"running", "probe", 30, 0, false},
-			{"idle", "probe", 45, 0, true},
+			{"idle", "hook", 22, 20, false, "", 0},
+			{"running", "probe", 30, 0, false, "", 0},
+			{"idle", "probe", 45, 0, true, "", 0},
+		}},
+		// A running verdict that repeats the row's status leaves its status_at at
+		// the startup sample: the pass's own sample time dates the turn's sample.
+		{"a repeated running verdict after the prompt, dated by its sample, then idle", "codex", []pass{
+			{"running", "probe", 10, 0, false, "running", 10},
+			{"running", "probe", 10, 20, false, "running", 30},
+			{"idle", "probe", 45, 0, true, "idle", 45},
+		}},
+		{"repeated running verdicts only before the prompt, then idle", "codex", []pass{
+			{"running", "probe", 10, 0, false, "running", 10},
+			{"running", "probe", 10, 0, false, "running", 15},
+			{"idle", "probe", 45, 20, false, "idle", 45},
+		}},
+		// The pane's own view counts whether or not it won the row: a fresh hook
+		// idle keeps the row while the probe reads the turn working, then idle.
+		{"a hook-idle row: the probe reads the turn working, then idle", "claude", []pass{
+			{"idle", "hook", 22, 20, false, "idle", 25},
+			{"idle", "hook", 22, 0, false, "running", 30},
+			{"idle", "hook", 22, 0, false, "", 0},
+			{"idle", "hook", 22, 0, true, "idle", 45},
+		}},
+		{"a hook-idle row: an idle sample before the turn's working sample is not its end", "claude", []pass{
+			{"idle", "hook", 22, 20, false, "idle", 25},
+			{"idle", "hook", 22, 0, false, "running", 30},
+			{"idle", "hook", 22, 0, false, "", 0},
 		}},
 	}
 	for _, tc := range cases {
@@ -199,12 +226,13 @@ func TestNewWaitAttributesRunningToIdleToTheDeliveredPrompt(t *testing.T) {
 					}
 				}
 				row.Status, row.StatusSource, row.StatusAt = p.status, p.source, p.at
+				w.watch.Verdict, w.watch.VerdictAt = p.verdict, p.verdictAt
 				_, done, err := w.turnOutcome(ctx, row)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if done != p.done {
-					t.Fatalf("pass %d (%s by %s at %d): done = %v, want %v", i, p.status, p.source, p.at, done, p.done)
+					t.Fatalf("pass %d (%s by %s at %d, probe %q at %d): done = %v, want %v", i, p.status, p.source, p.at, p.verdict, p.verdictAt, done, p.done)
 				}
 			}
 		})
