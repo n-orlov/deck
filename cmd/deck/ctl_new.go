@@ -454,49 +454,70 @@ func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string,
 // or a pass of this wait finding the row running by a probe), and it has ended
 // as firstTurnEnded says: a stop event, a probe's idle after a probe saw the
 // turn at work, or the transcript's reply with a probe of the pane after it
-// reading idle. So a turn whose hooks were missed
-// still ends the wait on what the pane probe saw. Waiting and error end the
-// wait at once, as they do for `wait`, unless the row's status is dated before
-// the delivered prompt (startupVerdict); stopped always does.
+// reading idle. So a turn whose hooks were missed still ends the wait on what
+// the pane probe saw. Once the prompt event exists, evidence is ordered by its
+// moment rather than by its commit (promptedOutcome): a hook or probe applies
+// to the row when its write commits, so the row can carry a status dated
+// before the turn's own evidence. Stopped always ends the wait.
 func (w *ctlWaiter) turnOutcome(ctx context.Context, row store.Session) (outcome string, done bool, err error) {
 	w.noteTurnSign(row)
 	outcome, done = ctlWaitOutcome(row)
-	if !done || !w.ownTurn || row.Agent == "shell" {
+	if !w.ownTurn || row.Agent == "shell" || outcome == "stopped" {
 		return outcome, done, nil
 	}
-	switch outcome {
-	case "idle":
-		ended, err := w.firstTurnEnded(ctx, row)
-		if err != nil || !ended {
-			return "", false, err
-		}
-	case "waiting", "error":
-		return w.startupVerdict(ctx, row, outcome)
-	}
-	return outcome, true, nil
-}
-
-// startupVerdict judges a waiting or error row in a wait that owns the
-// delivered message's turn. A status dated before the session's prompt event
-// (a start-up Stop failure or question whose hook committed after the prompt's,
-// however late) is no outcome of that turn: the turn's own events decide it
-// instead (store.FirstTurnVerdict: the newest stop, stop failure or question
-// after the prompt), and the wait goes on while they give none. A status dated
-// at or after the prompt, or a row with no prompt event, ends the wait as it
-// reads. A stopped row takes no later hook (§7), so it is never held this way.
-func (w *ctlWaiter) startupVerdict(ctx context.Context, row store.Session, outcome string) (string, bool, error) {
 	progress, err := w.watch.Service.Store.FirstTurnProgress(ctx, row.ID, w.turnSeenAt, w.turnRanAt)
 	if err != nil {
 		return "", false, err
 	}
-	if !progress.Prompted || row.StatusAt >= progress.BeganAt {
-		return outcome, true, nil
+	if progress.Prompted {
+		return w.promptedOutcome(ctx, row, progress, outcome)
 	}
+	return w.rowOutcome(ctx, row, progress, outcome)
+}
+
+// promptedOutcome judges the row of a session whose prompt event exists. The
+// turn's own outcome event (store.FirstTurnVerdict: the newest stop, stop
+// failure or question after the prompt in moment order) decides unless the
+// row's status is dated after it: a status dated no later than that event (a
+// start-up StopFailure or a start-up probe committed after the turn's own
+// Stop) does not replace it. A status dated before the prompt is a start-up
+// observation that says nothing of the turn, whatever it reads: with no
+// outcome event the turn has ended only on what this wait's probes saw (a
+// working sample then an idle one) or the transcript's reply, and it ends
+// idle. Any other status is judged as it reads (rowOutcome).
+func (w *ctlWaiter) promptedOutcome(ctx context.Context, row store.Session, progress store.TurnProgress, outcome string) (string, bool, error) {
 	verdict, err := w.watch.Service.Store.FirstTurnVerdict(ctx, row.ID)
-	if err != nil || verdict == "" {
+	if err != nil {
 		return "", false, err
 	}
-	return verdict, true, nil
+	switch {
+	case verdict.Outcome != "" && row.StatusAt <= verdict.At:
+		return verdict.Outcome, true, nil
+	case row.StatusAt < progress.BeganAt:
+		return idleIf(w.probeSawTurnSettle(progress) || w.replySettled(ctx, row))
+	}
+	return w.rowOutcome(ctx, row, progress, outcome)
+}
+
+// rowOutcome judges the row as it reads: idle once the first turn has ended
+// (firstTurnEnded), waiting and error at once, anything else not yet.
+func (w *ctlWaiter) rowOutcome(ctx context.Context, row store.Session, progress store.TurnProgress, outcome string) (string, bool, error) {
+	switch outcome {
+	case "idle":
+		return idleIf(w.firstTurnEnded(ctx, row, progress))
+	case "waiting", "error":
+		return outcome, true, nil
+	}
+	return "", false, nil
+}
+
+// idleIf is the idle outcome when the turn has ended, and no outcome yet
+// when it has not.
+func idleIf(ended bool) (string, bool, error) {
+	if ended {
+		return "idle", true, nil
+	}
+	return "", false, nil
 }
 
 // noteTurnSign remembers the earliest and the latest working sample this
@@ -507,20 +528,27 @@ func (w *ctlWaiter) startupVerdict(ctx context.Context, row store.Session, outco
 // from before the delivered prompt, which the prompt hook then discards; the
 // latest is what a working sample of the turn itself leaves. The pass's own
 // sample time matters because a running verdict that repeats the row's status
-// leaves its status_at at the startup sample. It also remembers when this
-// pass's probe read the agent idle.
+// leaves its status_at at the startup sample. It also remembers the latest
+// idle sample: this pass's probe reading the agent idle, or a row idle by a
+// probe. A sample is evidence of its own moment, so a later write that
+// replaces the row (a start-up hook or probe committing late) does not
+// unmake it.
 func (w *ctlWaiter) noteTurnSign(row store.Session) {
-	w.idleAt = 0
 	if w.watch != nil && w.watch.VerdictAt > 0 {
 		switch w.watch.Verdict {
 		case "running":
 			w.noteWorking(w.watch.VerdictAt)
 		case "idle":
-			w.idleAt = w.watch.VerdictAt
+			w.idleAt = max(w.idleAt, w.watch.VerdictAt)
 		}
 	}
-	if row.Status == "running" && row.StatusSource == "probe" {
-		w.noteWorking(row.StatusAt)
+	if row.StatusSource == "probe" {
+		switch row.Status {
+		case "running":
+			w.noteWorking(row.StatusAt)
+		case "idle":
+			w.idleAt = max(w.idleAt, row.StatusAt)
+		}
 	}
 }
 
@@ -533,7 +561,7 @@ func (w *ctlWaiter) noteWorking(at int64) {
 }
 
 // firstTurnEnded reports whether the first turn has ended: a stop event says
-// so; or the row is idle by a probe taken after the moment a probe saw the
+// so; or a probe read the agent idle after the moment a probe saw the
 // agent working in that turn (each dated by when its capture was issued); or the agent's transcript holds its reply
 // and a probe of the pane taken after that reply was read finds the agent idle,
 // whether or not its prompt hook reached deck (a turn that ran between two
@@ -542,24 +570,17 @@ func (w *ctlWaiter) noteWorking(at int64) {
 // before its turn is under way (a startup footer still in view after the
 // prompt) reads idle too, and before the reply is written nothing else says
 // the turn ran.
-func (w *ctlWaiter) firstTurnEnded(ctx context.Context, row store.Session) (bool, error) {
-	progress, err := w.watch.Service.Store.FirstTurnProgress(ctx, row.ID, w.turnSeenAt, w.turnRanAt)
-	if err != nil || progress.Ended || w.probeSawTurnSettle(row, progress) {
-		return err == nil, err
-	}
-	return w.replySettled(ctx, row), nil
+func (w *ctlWaiter) firstTurnEnded(ctx context.Context, row store.Session, progress store.TurnProgress) bool {
+	return progress.Ended || w.probeSawTurnSettle(progress) || w.replySettled(ctx, row)
 }
 
 // probeSawTurnSettle reports whether a probe read the agent idle after a probe
-// saw the turn at work (progress.RanAt): the row is idle by a probe taken after
-// that moment, or this pass's own probe read the idle row later than it. Every
-// probe is dated by the moment its capture was issued; an idle sample in the
-// working sample's own millisecond cannot be ordered after it.
-func (w *ctlWaiter) probeSawTurnSettle(row store.Session, progress store.TurnProgress) bool {
-	if progress.RanAt == 0 {
-		return false
-	}
-	return (row.StatusSource == "probe" && row.StatusAt > progress.RanAt) || w.idleAt > progress.RanAt
+// saw the turn at work (progress.RanAt): the latest idle sample this wait has
+// seen (its own probe's, or a row idle by a probe) is dated after that moment.
+// Every probe is dated by the moment its capture was issued; an idle sample
+// in the working sample's own millisecond cannot be ordered after it.
+func (w *ctlWaiter) probeSawTurnSettle(progress store.TurnProgress) bool {
+	return progress.RanAt > 0 && w.idleAt > progress.RanAt
 }
 
 // replySettled reports whether a pass after the turn's reply was read probed

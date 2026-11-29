@@ -116,9 +116,9 @@ func TestLatePrePromptStopFailureWritesTheRowButNotTheOutcome(t *testing.T) {
 	if row.Status != "error" || row.StatusSource != "hook" || row.StatusAt != r.ms(1700) {
 		t.Fatalf("row %s by %s at %d, want error by hook at 1700", row.Status, row.StatusSource, row.StatusAt-r.ms(0))
 	}
-	outcome, done, err := r.waiter.startupVerdict(r.ctx, row, "error")
-	if err != nil || done || outcome != "" {
-		t.Fatalf("startupVerdict = (%q, %v, %v), want the wait to go on", outcome, done, err)
+	outcome, done, err := r.waiter.turnOutcome(r.ctx, row)
+	if err != nil || done {
+		t.Fatalf("turnOutcome = (%q, %v, %v), want the wait to go on", outcome, done, err)
 	}
 }
 

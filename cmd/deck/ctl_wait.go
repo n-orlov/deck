@@ -185,8 +185,9 @@ type ctlWaiter struct {
 	// sample. A repeated running verdict leaves the row's status_at at the
 	// startup sample, so the pass's own sample time is what dates it.
 	turnRanAt int64
-	// idleAt is the millisecond at which this pass's pane probe read the agent
-	// idle; 0 when this pass took no sample or read anything else.
+	// idleAt is the millisecond of the latest idle sample this wait has seen:
+	// a pass's pane probe reading the agent idle, or a row idle by a probe; 0
+	// until then.
 	idleAt int64
 	// replyRead is set once the agent's transcript was found holding the
 	// turn's reply (firstTurnEnded); from then on every pass that may sample

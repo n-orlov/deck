@@ -432,19 +432,29 @@ so that work and home, or two organisations, never share a session list. (It is 
   `user_prompt_submitted` event exists it is the boundary of that turn: a working sample or `probe.running`
   event dated at or before that event's moment (a capture begun before the prompt hook, however late it returned
   or was recorded, or one in the hook's own millisecond, which cannot be ordered after it), or a `stop` or
-  `stop_failure` event before it in either order (inserted before it, or dated before it however late it
-  committed: a stop is dated by the moment its hook arrived; one dated in the prompt's own millisecond
-  and inserted after it ends the turn), is a start-up observation of no turn of the delivered message, so it neither
+  `stop_failure` event before it in moment order (dated before it however late it committed: a stop is dated
+  by the moment its hook arrived; one dated in the prompt's own millisecond is ordered by insertion, so one
+  inserted after it ends the turn), is a start-up observation of no turn of the delivered message, so it neither
   begins nor ends the turn, earns no later `idle`, and does not hide a working sample of the turn itself
-  that a later pass finds. The same boundary holds for `waiting` and `error`: a hook's status applies to the
+  that a later pass finds. A `stop` or `stop_failure` dated after the prompt event is the turn's however early
+  its write committed, before the prompt hook's write included. The same boundary holds for `waiting` and `error`: a hook's status applies to the
   row when its write commits (§7), so a start-up `stop_failure`, question or `stop` dated before the prompt
   event and committed after it can leave the row `error`, `waiting` or `idle` while the turn runs. A
   `waiting` or `error` status whose `status_at` is before the prompt event's moment is no outcome of the
-  delivered turn: the wait goes on until the turn's own evidence decides it, the newest `stop` (`idle`),
+  delivered turn, nor is a status of any other kind dated then (a start-up probe's `running` or `idle`):
+  once the prompt event exists the wait orders the turn's evidence by the moment each piece was taken,
+  never by the moment its write committed. The turn's own outcome event, the newest `stop` (`idle`),
   `stop_failure` (`error`) or question (a `permission_request`, a `notification` of type `permission_prompt`
-  or `elicitation_dialog`, or a `probe.waiting`) inserted after the prompt event and dated at or after its
-  moment. A `waiting` or `error` status dated at or after that moment, or on a session with no prompt
-  event, ends the wait as it reads; `stopped` ends it whatever its date, since a stopped row takes no later
+  or `elicitation_dialog`, or a `probe.waiting`) after the prompt event in moment order (dated after its
+  moment, or in its millisecond and inserted after it; newest by its own moment), decides the wait unless
+  the row's status is dated after that event: a status dated no later than it, a start-up hook or probe
+  committed after it included, does not replace it, while a probe dated after a `stop` that reads the agent
+  working keeps the wait going. With no outcome event, a status dated before the prompt's moment holds the
+  wait until the turn ends on what the pane probe saw or the transcript holds (below), and the wait then ends
+  `idle`; a working or `idle` sample this wait took is evidence of its own moment, so a later write that
+  replaces the row (a start-up hook or probe committing late) does not unmake it. Any other status dated at or
+  after the prompt's moment, or any status on a session with no prompt event, ends the wait as it reads
+  (`idle` once the turn has ended); `stopped` ends it whatever its date, since a stopped row takes no later
   hook. The turn has ended when a `stop` or
   `stop_failure` event follows that sign (or comes with no sign before it: its prompt hook was
   missed); when the row is `idle` by a probe taken after a probe saw the agent working in that turn

@@ -28,7 +28,7 @@ func TestFirstTurnProgressReadsOnlyTheSessionsOwnPromptAndStop(t *testing.T) {
 		{"copilot order: prompt then session start", []event{{"s", "user_prompt_submitted", 0}, {"s", "session_start", 0}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
 		{"a stop after the prompt ended it", []event{{"s", "session_start", 0}, {"s", "user_prompt_submitted", 0}, {"s", "stop", 0}}, TurnProgress{Began: true, BeganAt: 10, Ended: true, Prompted: true}},
 		{"a stop_failure after the prompt ended it", []event{{"s", "user_prompt_submitted", 0}, {"s", "stop_failure", 0}}, TurnProgress{Began: true, BeganAt: 10, Ended: true, Prompted: true}},
-		{"a stop before the prompt ended nothing", []event{{"s", "stop", 0}, {"s", "user_prompt_submitted", 0}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
+		{"a stop before the prompt ended nothing", []event{{"s", "stop", 5}, {"s", "user_prompt_submitted", 0}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
 		// A stop is dated when its hook arrived, so one dated before the prompt
 		// belongs to an earlier moment however late it committed.
 		{"a stop dated before the prompt but committed after it ended nothing", []event{{"s", "user_prompt_submitted", 0}, {"s", "stop", 5}}, TurnProgress{Began: true, BeganAt: 10, Prompted: true}},
@@ -128,6 +128,11 @@ func TestFirstTurnProgressTakesTheCallersProbeSeenStart(t *testing.T) {
 		{"a seen sample a millisecond after the prompt is the turn's", []event{{"user_prompt_submitted", 35}}, 30, 36, TurnProgress{Began: true, BeganAt: 35, Prompted: true, RanAt: 36}},
 		{"a recorded probe.running after the prompt is earlier than the latest seen", []event{{"user_prompt_submitted", 35}, {"probe.running", 40}}, 30, 50, TurnProgress{Began: true, BeganAt: 35, Prompted: true, RanAt: 40}},
 		{"a session start does not move the seen start", []event{{"session_start", 5}}, 30, 0, TurnProgress{Began: true, BeganAt: 30, RanAt: 30}},
+		// Moment order: a stop dated after the prompt ends the turn even when its
+		// hook committed before the prompt's.
+		{"a stop dated after the prompt inserted before it ends the turn", []event{{"stop", 40}, {"user_prompt_submitted", 35}}, 0, 0, TurnProgress{Began: true, BeganAt: 35, Ended: true, Prompted: true}},
+		{"a stop in the prompt's millisecond inserted before it ends nothing", []event{{"stop", 35}, {"user_prompt_submitted", 35}}, 0, 0, TurnProgress{Began: true, BeganAt: 35, Prompted: true}},
+		{"a stop dated after a probe.running start inserted before it ends the turn", []event{{"stop", 40}, {"probe.running", 30}}, 0, 0, TurnProgress{Began: true, BeganAt: 30, Ended: true, RanAt: 30}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -160,10 +165,12 @@ func TestFirstTurnProgressTakesTheCallersProbeSeenStart(t *testing.T) {
 	}
 }
 
-// R434, SPEC §3.4: the turn's outcome is read from evidence inserted after the
-// session's prompt event and dated at or after it, the newest deciding; a stop,
-// failure or question dated before the prompt gives none however late it
-// committed, and a notification that asks nothing is no question.
+// R434, SPEC §3.4: the turn's outcome is read from evidence after the session's
+// prompt event in moment order (dated after it, or in its millisecond and
+// inserted after it), the newest by its moment deciding; a stop, failure or
+// question dated before the prompt gives none however late it committed, one
+// dated after it is the turn's however early it committed, and a notification
+// that asks nothing is no question.
 func TestFirstTurnVerdictReadsOnlyEvidenceOfTheTurn(t *testing.T) {
 	type ev struct {
 		kind, reason string
@@ -173,17 +180,21 @@ func TestFirstTurnVerdictReadsOnlyEvidenceOfTheTurn(t *testing.T) {
 		name   string
 		events []ev
 		want   string
+		wantAt int64
 	}{
-		{"no prompt event gives no verdict", []ev{{"stop_failure", "", 1000}}, ""},
-		{"a stop failure dated before the prompt committed after it gives none", []ev{{"user_prompt_submitted", "", 3000}, {"stop_failure", "", 1700}}, ""},
-		{"a question dated before the prompt committed after it gives none", []ev{{"user_prompt_submitted", "", 3000}, {"notification", "permission_prompt", 2000}}, ""},
-		{"an idle_prompt notification after the prompt asks nothing", []ev{{"user_prompt_submitted", "", 3000}, {"notification", "idle_prompt", 4000}}, ""},
-		{"a stop failure in the prompt's millisecond after it is the turn's", []ev{{"user_prompt_submitted", "", 3000}, {"stop_failure", "", 3000}}, "error"},
-		{"a stop failure inserted before the prompt gives none", []ev{{"stop_failure", "", 3000}, {"user_prompt_submitted", "", 3000}}, ""},
-		{"a stop after the prompt is idle", []ev{{"user_prompt_submitted", "", 3000}, {"stop", "", 4000}}, "idle"},
-		{"a permission request after the prompt is waiting", []ev{{"user_prompt_submitted", "", 3000}, {"permission_request", "Bash", 3100}}, "waiting"},
-		{"a probe's question after the prompt is waiting", []ev{{"user_prompt_submitted", "", 3000}, {"probe.waiting", "", 3100}}, "waiting"},
-		{"the newest evidence decides", []ev{{"user_prompt_submitted", "", 3000}, {"notification", "elicitation_dialog", 3500}, {"stop", "", 4000}}, "idle"},
+		{"no prompt event gives no verdict", []ev{{"stop_failure", "", 1000}}, "", 0},
+		{"a stop failure dated before the prompt committed after it gives none", []ev{{"user_prompt_submitted", "", 3000}, {"stop_failure", "", 1700}}, "", 0},
+		{"a question dated before the prompt committed after it gives none", []ev{{"user_prompt_submitted", "", 3000}, {"notification", "permission_prompt", 2000}}, "", 0},
+		{"an idle_prompt notification after the prompt asks nothing", []ev{{"user_prompt_submitted", "", 3000}, {"notification", "idle_prompt", 4000}}, "", 0},
+		{"a stop failure in the prompt's millisecond after it is the turn's", []ev{{"user_prompt_submitted", "", 3000}, {"stop_failure", "", 3000}}, "error", 3000},
+		{"a stop failure inserted before the prompt gives none", []ev{{"stop_failure", "", 3000}, {"user_prompt_submitted", "", 3000}}, "", 0},
+		{"a stop after the prompt is idle", []ev{{"user_prompt_submitted", "", 3000}, {"stop", "", 4000}}, "idle", 4000},
+		{"a permission request after the prompt is waiting", []ev{{"user_prompt_submitted", "", 3000}, {"permission_request", "Bash", 3100}}, "waiting", 3100},
+		{"a probe's question after the prompt is waiting", []ev{{"user_prompt_submitted", "", 3000}, {"probe.waiting", "", 3100}}, "waiting", 3100},
+		{"the newest evidence decides", []ev{{"user_prompt_submitted", "", 3000}, {"notification", "elicitation_dialog", 3500}, {"stop", "", 4000}}, "idle", 4000},
+		{"a stop dated after the prompt committed before it is the turn's", []ev{{"stop", "", 4000}, {"user_prompt_submitted", "", 3000}}, "idle", 4000},
+		{"a question committed after the stop but dated before it does not replace it", []ev{{"user_prompt_submitted", "", 3000}, {"stop", "", 4000}, {"probe.waiting", "", 3500}}, "idle", 4000},
+		{"a pre-prompt stop committed after the turn's stop failure leaves it error", []ev{{"user_prompt_submitted", "", 3000}, {"stop_failure", "", 3600}, {"stop", "", 2000}}, "error", 3600},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -206,8 +217,8 @@ func TestFirstTurnVerdictReadsOnlyEvidenceOfTheTurn(t *testing.T) {
 				}
 			}
 			got, err := db.FirstTurnVerdict(ctx, "s")
-			if err != nil || got != tc.want {
-				t.Fatalf("FirstTurnVerdict = %q, %v; want %q", got, err, tc.want)
+			if err != nil || got.Outcome != tc.want || got.At != tc.wantAt {
+				t.Fatalf("FirstTurnVerdict = %+v, %v; want %q at %d", got, err, tc.want, tc.wantAt)
 			}
 		})
 	}

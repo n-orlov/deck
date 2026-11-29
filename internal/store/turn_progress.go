@@ -99,16 +99,25 @@ func (s *Store) firstTurnBounds(ctx context.Context, sessionID string, seenBegan
 	return s.turnEndedUnseen(ctx, sessionID)
 }
 
-// The two stop queries: a stop inserted after the start event's seq AND dated
-// at or after that event (a stop dated before the start belongs to an earlier
-// moment however late it committed), and a stop at or after the millisecond a
-// caller's probe saw the row running.
+// The two stop queries: a stop after the start event in moment order (dated
+// after it, or in its own millisecond and inserted after it: a stop dated
+// before the start belongs to an earlier moment however late it committed,
+// and one dated after it ended the turn however early it committed), and a
+// stop at or after the millisecond a caller's probe saw the row running.
 const (
 	stopAfterSeq = `SELECT EXISTS(SELECT 1 FROM events
-		WHERE session_id = ? AND seq > ? AND at >= (SELECT at FROM events WHERE seq = ?) AND kind IN ` + turnEndedKinds + `)`
+		WHERE session_id = ? AND ` + afterInMomentOrder + ` AND kind IN ` + turnEndedKinds + `)`
 	stopSinceAt = `SELECT EXISTS(SELECT 1 FROM events
 		WHERE session_id = ? AND at >= ? AND kind IN ` + turnEndedKinds + `)`
 )
+
+// afterInMomentOrder selects an event after the event whose seq is the bound
+// parameter, ordered by the moment each was dated with insertion order only
+// breaking a tie: a hook applies when its write commits (§7), so commit order
+// alone cannot say which moment came first.
+// Its three parameters are that seq, three times.
+const afterInMomentOrder = `(at > (SELECT at FROM events WHERE seq = ?)
+		OR (at = (SELECT at FROM events WHERE seq = ?) AND seq > ?))`
 
 // turnEndedAfter sets progress.Ended when query (stopAfterSeq or stopSinceAt)
 // finds a stop event past bound.
@@ -116,7 +125,7 @@ func (s *Store) turnEndedAfter(ctx context.Context, sessionID string, progress T
 	var ended int
 	args := []any{sessionID, bound}
 	if query == stopAfterSeq {
-		args = append(args, bound)
+		args = append(args, bound, bound)
 	}
 	err := s.db.QueryRowContext(ctx, query, args...).Scan(&ended)
 	if err != nil {
@@ -159,47 +168,62 @@ func earliestSign(a, b int64) int64 {
 	return a
 }
 
-// firstTurnVerdictQuery finds the newest event, inserted after the session's
-// prompt event and dated at or after it, that gives the turn an outcome: a
+// firstTurnVerdictQuery finds the newest event after the session's prompt
+// event in moment order (afterInMomentOrder) that gives the turn an outcome: a
 // stop (idle), a stop_failure (error), or a question asked of the operator (a
 // permission_request, a notification of an asking type, a probe that read a
-// question on the pane).
-const firstTurnVerdictQuery = `SELECT kind FROM events
-	WHERE session_id = ? AND seq > ? AND at >= ?
+// question on the pane). Newest is by the moment each is dated, insertion
+// order breaking a tie.
+const firstTurnVerdictQuery = `SELECT kind, at FROM events
+	WHERE session_id = ? AND ` + afterInMomentOrder + `
 	AND (kind IN ('stop', 'stop_failure', 'permission_request', 'probe.waiting')
 		OR (kind = 'notification' AND reason IN ('permission_prompt', 'elicitation_dialog')))
-	ORDER BY seq DESC LIMIT 1`
+	ORDER BY at DESC, seq DESC LIMIT 1`
+
+// TurnVerdict is the outcome sessionID's own events give the delivered
+// message's turn, and the moment of the event that gives it.
+type TurnVerdict struct {
+	// Outcome is "idle" for a stop, "error" for a stop_failure, "waiting" for
+	// a question; "" when nothing gives one.
+	Outcome string
+	// At is the millisecond the deciding event is dated with.
+	At int64
+}
 
 // FirstTurnVerdict is the outcome sessionID's events give the delivered
-// message's turn: "idle" for a stop, "error" for a stop_failure, "waiting" for
-// a question, each inserted after the session's first user_prompt_submitted
-// event and dated at or after it, the newest of them deciding; "" when no
-// prompt event exists or nothing after it gives an outcome. Evidence dated
-// before the prompt is a start-up observation however late it committed, so
-// it gives the turn no outcome.
-func (s *Store) FirstTurnVerdict(ctx context.Context, sessionID string) (string, error) {
-	var promptSeq, promptAt int64
-	err := s.db.QueryRowContext(ctx, `SELECT seq, at FROM events
-		WHERE session_id = ? AND kind = 'user_prompt_submitted' ORDER BY seq ASC LIMIT 1`, sessionID).Scan(&promptSeq, &promptAt)
+// message's turn: the newest stop, stop_failure or question after the
+// session's first user_prompt_submitted event in moment order (dated after
+// it, or in its own millisecond and inserted after it); no outcome when no
+// prompt event exists or nothing after it gives one. Evidence dated before
+// the prompt is a start-up observation however late it committed, so it gives
+// the turn no outcome; evidence dated after it is the turn's however early it
+// committed.
+func (s *Store) FirstTurnVerdict(ctx context.Context, sessionID string) (TurnVerdict, error) {
+	var promptSeq int64
+	err := s.db.QueryRowContext(ctx, `SELECT seq FROM events
+		WHERE session_id = ? AND kind = 'user_prompt_submitted' ORDER BY seq ASC LIMIT 1`, sessionID).Scan(&promptSeq)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return TurnVerdict{}, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read the first turn's prompt event of session %q: %w", sessionID, err)
+		return TurnVerdict{}, fmt.Errorf("read the first turn's prompt event of session %q: %w", sessionID, err)
 	}
 	var kind string
-	err = s.db.QueryRowContext(ctx, firstTurnVerdictQuery, sessionID, promptSeq, promptAt).Scan(&kind)
+	var verdict TurnVerdict
+	err = s.db.QueryRowContext(ctx, firstTurnVerdictQuery, sessionID, promptSeq, promptSeq, promptSeq).Scan(&kind, &verdict.At)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return TurnVerdict{}, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read the first turn's outcome event of session %q: %w", sessionID, err)
+		return TurnVerdict{}, fmt.Errorf("read the first turn's outcome event of session %q: %w", sessionID, err)
 	}
 	switch kind {
 	case "stop":
-		return "idle", nil
+		verdict.Outcome = "idle"
 	case "stop_failure":
-		return "error", nil
+		verdict.Outcome = "error"
+	default:
+		verdict.Outcome = "waiting"
 	}
-	return "waiting", nil
+	return verdict, nil
 }

@@ -210,15 +210,17 @@ func TestSpecNewWaitDeadlineCoversTranscriptInspection(t *testing.T) {
 	}
 }
 
-// SPEC §3.4: a stop is ordered against the delivered prompt by its own moment as
-// well as by insertion order (TestNewWaitOrdersEvidenceByItsMomentNotItsCommit,
+// SPEC §3.4: a stop is ordered against the delivered prompt by its own moment,
+// insertion order breaking a tie (TestNewWaitOrdersEvidenceByItsMomentNotItsCommit,
+// TestFirstTurnVerdictReadsOnlyEvidenceOfTheTurn,
 // TestFirstTurnProgressReadsOnlyTheSessionsOwnPromptAndStop,
 // TestProbeOlderThanTheRowLosesToIt).
 func TestSpecOrdersAStopAgainstThePromptByItsMoment(t *testing.T) {
 	spec := readCtlSpec(t)
 	for _, want := range []string{
-		"dated before it however late it\n  committed",
-		"one dated in the prompt's own millisecond\n  and inserted after it ends the turn",
+		"dated before it however late it committed",
+		"one dated in the prompt's own millisecond is ordered by insertion, so one\n  inserted after it ends the turn",
+		"A `stop` or `stop_failure` dated after the prompt event is the turn's however early\n  its write committed",
 	} {
 		if !strings.Contains(spec, want) {
 			t.Errorf("§3.4 lacks %q", want)
@@ -226,9 +228,12 @@ func TestSpecOrdersAStopAgainstThePromptByItsMoment(t *testing.T) {
 	}
 }
 
-// R434, R444: SPEC §3.4 says a waiting or error status dated before the
-// prompt event is no outcome of the delivered turn, and what decides it
-// instead (TestNewWaitHoldsAStatusDatedBeforeThePrompt pins the runtime).
+// R434, R444: SPEC §3.4 says a status dated before the prompt event is no
+// outcome of the delivered turn, and what decides it instead
+// (TestNewWaitHoldsAStatusDatedBeforeThePrompt,
+// TestNewWaitJudgesTheTurnByMomentWhateverCommitsLate,
+// TestNewWaitTurnOutcomeTakesTheTurnsOwnEventOverAnOlderRow and
+// TestNewWaitTurnsOwnStopOutranksALatePrePromptProbeRow pin the runtime).
 func TestSpecHoldsAStatusDatedBeforeThePrompt(t *testing.T) {
 	spec := readCtlSpec(t)
 	for _, want := range []string{
@@ -236,6 +241,9 @@ func TestSpecHoldsAStatusDatedBeforeThePrompt(t *testing.T) {
 		"`waiting` or `error` status whose `status_at` is before the prompt event's moment is no outcome of the\n  delivered turn",
 		"the newest `stop` (`idle`),\n  `stop_failure` (`error`) or question",
 		"`stopped` ends it whatever its date",
+		"orders the turn's evidence by the moment each piece was taken,\n  never by the moment its write committed",
+		"a status dated no later than it, a start-up hook or probe\n  committed after it included, does not replace it",
+		"a working or `idle` sample this wait took is evidence of its own moment",
 	} {
 		if !strings.Contains(spec, want) {
 			t.Errorf("§3.4 lacks %q", want)
