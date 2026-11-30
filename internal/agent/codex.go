@@ -241,13 +241,19 @@ func (Codex) TranscriptPaths(in TranscriptInput) (string, bool) {
 		}
 		codexHome = filepath.Join(in.Home, ".codex")
 	}
-	patterns := []string{"*", "*", "*", "rollout-*-" + in.ConversationID + ".jsonl"}
-	path, err := firstMatchUntil(codexReadDir, filepath.Join(codexHome, "sessions"), patterns, in.Done)
+	suffix := "-" + in.ConversationID + ".jsonl"
+	matchers := []func(string) bool{anyName, anyName, anyName, func(name string) bool {
+		return strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, suffix)
+	}}
+	path, err := firstMatchUntil(codexReadDir, filepath.Join(codexHome, "sessions"), matchers, in.Done)
 	if err != nil {
 		return "", false
 	}
 	return path, true
 }
+
+// anyName matches every directory entry name, as the "*" glob level did.
+func anyName(string) bool { return true }
 
 // codexReadDir is the directory read Codex's TranscriptPaths walks the date
 // directories with; a package variable so a test can stop the walk mid-way.

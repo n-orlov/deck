@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
 )
 
@@ -506,9 +507,10 @@ func resolveHookTarget(ctx context.Context, db Store, p payload, mapping Mapping
 }
 
 // followConversation moves the row onto the live conversation of a
-// SessionStart hook.
+// SessionStart hook. An id that is not one plain path component (it holds a
+// separator or a glob character, R460) is never stored.
 func followConversation(ctx context.Context, db Store, p payload, session store.Session, at int64) error {
-	if p.EventName != "SessionStart" || p.ConversationID == "" || p.ConversationID == session.ConversationID {
+	if p.EventName != "SessionStart" || p.ConversationID == "" || p.ConversationID == session.ConversationID || !agent.SafeConversationID(p.ConversationID) {
 		return nil
 	}
 	// Requirement 44: the row deck already owns follows the live

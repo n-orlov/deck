@@ -17,6 +17,9 @@ var unsafeConversationIDs = []struct{ name, id string }{
 	{"dot", "."},
 	{"backslash", `a\b`},
 	{"escape", "../../outside"},
+	{"asterisk", "*"},
+	{"question-mark", "?"},
+	{"open-bracket", "["},
 }
 
 func writeDecoy(t *testing.T, path string) {
@@ -26,6 +29,46 @@ func writeDecoy(t *testing.T, path string) {
 	}
 	if err := os.WriteFile(path, []byte(`{"m":"x"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSafeConversationIDRefusesGlobCharacters is R460's table: one row per
+// glob metacharacter, each refused alone and inside an otherwise plain id.
+func TestSafeConversationIDRefusesGlobCharacters(t *testing.T) {
+	for _, tc := range []struct{ name, char string }{
+		{"asterisk", "*"},
+		{"question-mark", string(rune(0x3F))},
+		{"open-bracket", "["},
+		{"backslash", `\`},
+	} {
+		for _, id := range []string{tc.char, "ab" + tc.char + "cd"} {
+			if safeConversationID(id) {
+				t.Errorf("safeConversationID(%q) [%s] = true, want false", id, tc.name)
+			}
+		}
+	}
+}
+
+// TestCodexTranscriptPathNeverReturnsAnotherRollout keeps two rollouts in one
+// fixture ~/.codex: each id finds its own file, and an id a glob would read
+// as a pattern finds neither.
+func TestCodexTranscriptPathNeverReturnsAnotherRollout(t *testing.T) {
+	home := t.TempDir()
+	day := filepath.Join(home, ".codex", "sessions", "2026", "01", "01")
+	a := filepath.Join(day, "rollout-2026-01-01T00-00-00-aaaa-1111.jsonl")
+	b := filepath.Join(day, "rollout-2026-01-01T00-00-01-bbbb-2222.jsonl")
+	writeDecoy(t, a)
+	writeDecoy(t, b)
+	for id, want := range map[string]string{"aaaa-1111": a, "bbbb-2222": b} {
+		got, ok := NewCodex().TranscriptPaths(TranscriptInput{Home: home, CWD: "/tmp/work", ConversationID: id})
+		if !ok || got != want {
+			t.Errorf("Codex.TranscriptPaths(%q) = (%q, %v), want (%q, true)", id, got, ok, want)
+		}
+	}
+	for _, id := range []string{"*", "aaaa-*", "bbbb-?222", "[ab]aaa-1111"} {
+		if got, ok := NewCodex().TranscriptPaths(TranscriptInput{Home: home, CWD: "/tmp/work", ConversationID: id}); ok || got != "" {
+			t.Errorf("Codex.TranscriptPaths(%q) = (%q, %v), want (\"\", false)", id, got, ok)
+		}
 	}
 }
 

@@ -146,27 +146,27 @@ func readDirUntil(dir string, done <-chan struct{}) ([]fs.DirEntry, error) {
 var errNoMatch = errors.New("no entry matches")
 
 // firstMatchUntil returns the first path, in filepath.Glob's order, under dir
-// whose successive components match patterns (one filepath.Match pattern per
-// level; dir itself is literal), listing each directory with readDir
+// whose successive components satisfy matchers (one name predicate per level;
+// dir itself is literal; a predicate never interprets the name as a pattern), listing each directory with readDir
 // (readDirUntil, or a test's stand-in). It looks at done before every directory read
 // and every entry, and returns ErrTranscriptReadStopped once done is closed,
 // so a lookup over a large tree stops when its caller does; errNoMatch when
 // nothing matches. An unreadable directory, like a bad pattern, matches
 // nothing, as in filepath.Glob.
-func firstMatchUntil(readDir func(string, <-chan struct{}) ([]fs.DirEntry, error), dir string, patterns []string, done <-chan struct{}) (string, error) {
+func firstMatchUntil(readDir func(string, <-chan struct{}) ([]fs.DirEntry, error), dir string, matchers []func(string) bool, done <-chan struct{}) (string, error) {
 	if readStopped(done) {
 		return "", ErrTranscriptReadStopped
 	}
-	if len(patterns) == 0 {
+	if len(matchers) == 0 {
 		return "", errNoMatch
 	}
-	pattern, rest := patterns[0], patterns[1:]
+	match, rest := matchers[0], matchers[1:]
 	entries, err := readDir(dir, done)
 	if errors.Is(err, ErrTranscriptReadStopped) {
 		return "", err
 	}
 	for _, entry := range entries {
-		found, err := matchEntryUntil(readDir, dir, entry, pattern, rest, done)
+		found, err := matchEntryUntil(readDir, dir, entry, match, rest, done)
 		if !errors.Is(err, errNoMatch) {
 			return found, err
 		}
@@ -175,17 +175,17 @@ func firstMatchUntil(readDir func(string, <-chan struct{}) ([]fs.DirEntry, error
 }
 
 // matchEntryUntil is firstMatchUntil's step for one entry of dir: the entry's
-// path when its name matches pattern and no level is left, the first match
+// path when its name satisfies match and no level is left, the first match
 // below it for the rest, ErrTranscriptReadStopped once done is closed, and
 // errNoMatch otherwise. Like filepath.Glob it descends only into an entry that
 // is a directory, or a link to one; any other entry (a FIFO, a socket, a
 // regular file) whose name matches an inner level matches nothing and is never
 // opened.
-func matchEntryUntil(readDir func(string, <-chan struct{}) ([]fs.DirEntry, error), dir string, entry fs.DirEntry, pattern string, rest []string, done <-chan struct{}) (string, error) {
+func matchEntryUntil(readDir func(string, <-chan struct{}) ([]fs.DirEntry, error), dir string, entry fs.DirEntry, match func(string) bool, rest []func(string) bool, done <-chan struct{}) (string, error) {
 	if readStopped(done) {
 		return "", ErrTranscriptReadStopped
 	}
-	if ok, _ := filepath.Match(pattern, entry.Name()); !ok {
+	if !match(entry.Name()) {
 		return "", errNoMatch
 	}
 	path := filepath.Join(dir, entry.Name())

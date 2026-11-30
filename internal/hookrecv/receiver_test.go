@@ -382,6 +382,27 @@ func TestReceiveSessionStartFollowsLiveConversation(t *testing.T) {
 	}
 }
 
+// TestReceiveSessionStartStoresNoGlobConversationID is R460: a SessionStart
+// whose session_id is a glob character resolves through the injected row id
+// and applies its status, but the row keeps its own conversation id.
+func TestReceiveSessionStartStoresNoGlobConversationID(t *testing.T) {
+	for _, id := range []string{"*", "?", "["} {
+		db := newHookStore(t)
+		createHookSession(t, db, "row", "codex", "")
+		raw := []byte(`{"hook_event_name":"SessionStart","session_id":"` + id + `","source":"startup"}`)
+		if _, err := Receive(context.Background(), db, raw, "row", "", 30); err != nil {
+			t.Fatalf("session_id %q: %v", id, err)
+		}
+		row, err := db.GetSession(context.Background(), "row")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.ConversationID != "" {
+			t.Errorf("session_id %q stored conversation id %q, want none", id, row.ConversationID)
+		}
+	}
+}
+
 func TestReceivePreservesUnresolvedPayloadAsOrphan(t *testing.T) {
 	db := newHookStore(t)
 	raw := []byte("{\n  \"hook_event_name\": \"Notification\", \"notification_type\": \"question\", \"session_id\": \"gone\"\n}")

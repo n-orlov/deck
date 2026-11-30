@@ -2324,8 +2324,10 @@ for claude and pi, `SessionStart` then `UserPromptSubmit` for codex, `userPrompt
 
 **A conversation id is one path component.** A conversation id reaches deck in a hook payload, so
 it is untrusted. Claude's, Codex's, Copilot's and Pi's `TranscriptPaths` decline (`ok = false`, no file
-opened) for an id that is empty, is `.` or `..`, or contains a path separator (`/` or `\`); only
-an id that is a single plain path component is joined into a transcript path, and a valid id
+opened) for an id that is empty, is `.` or `..`, contains a path separator (`/` or `\`), or contains a glob character (`*`,
+`?` or `[`, R460); the hook receiver likewise stores no such `session_id` as a row's conversation id
+(the row keeps the id it had). Codex's rollout lookup matches the file name by a plain
+`rollout-…-<id>.jsonl` prefix and suffix, never as a glob pattern. Only an id that is a single plain path component is joined into a transcript path, and a valid id
 resolves to the same path as ever. Claude's relaunch decision (§9.1) treats such an id as
 unknowable and resumes, never starting it again.
 
