@@ -614,8 +614,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   `-ctl delete`'s own path (stop, tombstone, the same restore window, one `ctl.delete` event each), then the
   row; it needs `--yes` when stdin is not a terminal (exit 2, nothing deleted), and on a terminal without
   `--yes` it lists the members and asks `delete group "<name>" and its N sessions? [y/N]` on stderr (the
-  question mark, one space, then `[y/N]`); only an answer that is exactly `y` deletes, any other is exit 1 and
-  nothing is deleted. Text on success is `deleted group "<name>"` and what became of the members; `--json` is
+  question mark, one space, then `[y/N]`), an empty group too (`its 0 sessions`, the flag always asks, as it
+  always needs `--yes` on a pipe); only an answer that is exactly `y` deletes, any other is exit 1 and nothing
+  is deleted. Text on success is `deleted group "<name>"` and what became of the members; `--json` is
   `{"id","name","members","sessions"}` with `sessions` one of `none`, `moved`, `deleted`. `<name>` that matches
   no group is exit 3; both flags together, `default` as `<name>`, and a wrong number of arguments are exit 2.
 - **Each changing `-ctl` verb writes one `ctl.<verb>` event and one audit line; a message is recorded as a

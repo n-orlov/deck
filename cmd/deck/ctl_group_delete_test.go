@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
+
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
 )
@@ -223,6 +225,45 @@ func TestCtlGroupDeleteSessionsYesDeletesThroughTheDeletePath(t *testing.T) {
 	}
 	if s := ctlGroupSession(t, settings, "bystander"); s.DeletedAt != 0 || s.GroupID == nil {
 		t.Errorf("a session of another group was touched: %+v", s)
+	}
+}
+
+// ctlGroupDeleteOnTerminal runs `-ctl group delete args...` with a terminal on
+// stdin where answer has been typed.
+func ctlGroupDeleteOnTerminal(t *testing.T, answer string, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Fatalf("open a pseudo-terminal: %v", err)
+	}
+	defer ptmx.Close()
+	defer tty.Close()
+	if _, err := ptmx.Write([]byte(answer + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	code = run(append([]string{"deck", "-ctl", "group", "delete"}, args...), tty, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+// R448: on a terminal, --delete-sessions without --yes asks even for an empty
+// group: an answer other than y keeps it (exit 1), y deletes it.
+func TestCtlGroupDeleteSessionsOnATerminalAsksForAnEmptyGroup(t *testing.T) {
+	settings, _ := ctlGroupProfile(t, "empty")
+	const prompt = `delete group "empty" and its 0 sessions? [y/N] `
+	code, stdout, stderr := ctlGroupDeleteOnTerminal(t, "yes", "empty", "--delete-sessions")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, prompt) {
+		t.Fatalf("answer yes: exit=%d stdout=%q stderr=%q, want 1 after the prompt", code, stdout, stderr)
+	}
+	if got := strings.Join(ctlGroupNames(t, settings), ","); got != "empty" {
+		t.Fatalf("groups = %q after a refused answer, want empty kept", got)
+	}
+	code, stdout, stderr = ctlGroupDeleteOnTerminal(t, "y", "empty", "--delete-sessions")
+	if code != 0 || !strings.Contains(stdout, `deleted group "empty"`) || !strings.Contains(stderr, prompt) {
+		t.Fatalf("answer y: exit=%d stdout=%q stderr=%q, want 0 after the prompt", code, stdout, stderr)
+	}
+	if got := ctlGroupNames(t, settings); len(got) != 0 {
+		t.Fatalf("groups = %v after y, want none", got)
 	}
 }
 

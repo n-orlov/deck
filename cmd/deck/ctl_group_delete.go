@@ -24,7 +24,8 @@ changes and stderr lists the members (exit 4).
                      terminal without --yes it lists the members and asks
                      delete group "<name>" and its N sessions? [y/N]
                      and only a line that is exactly y agrees (any other answer
-                     is exit 1, nothing deleted)
+                     is exit 1, nothing deleted); it asks for an empty group
+                     too (its 0 sessions)
 Giving both flags, default as <name>, or a wrong number of arguments is exit 2.
 On success stdout holds deleted group "<name>" and what became of its members;
 --json prints {"id","name","members","sessions"}, sessions being "none", "moved"
@@ -129,7 +130,7 @@ func deleteCtlGroup(l ctlLifecycle, args ctlGroupDeleteArgs) int {
 	if view.Sessions == "" {
 		return ctlGroupDeleteRefused(l.inv, group, members)
 	}
-	if view.Sessions == "deleted" {
+	if args.drop {
 		if code := confirmCtlGroupDelete(l.inv, args, group, members); code != 0 {
 			return code
 		}
@@ -187,11 +188,15 @@ func ctlGroupDeleteRefused(inv ctlInvocation, group store.Group, members []store
 // confirmCtlGroupDelete settles whether --delete-sessions may go ahead: --yes
 // says so; else the terminal on stdin is shown the members and asked, and only a
 // line of exactly "y" agrees (parse already refused a stdin that is no terminal).
+// The flag always asks, an empty group too ("its 0 sessions"), as the pipe case
+// always needs --yes.
 func confirmCtlGroupDelete(inv ctlInvocation, args ctlGroupDeleteArgs, group store.Group, members []store.Session) int {
 	if args.yes {
 		return 0
 	}
-	sayf(inv.stderr, "group %q members:\n", group.Name)
+	if len(members) > 0 {
+		sayf(inv.stderr, "group %q members:\n", group.Name)
+	}
 	for _, m := range members {
 		sayf(inv.stderr, "  %s\n", m.Name)
 	}
