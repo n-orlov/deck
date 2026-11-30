@@ -15,9 +15,10 @@ Manages the profile's manual groups (SPEC §11). The subcommands:
   list    list every group, empty ones included, then default, with member counts
   new     create a group (an existing name is not an error unless --strict)
   rename  rename a group, keeping its members and its collapsed state
+  delete  delete a group, moving its members to default or deleting them
 ` + "`deck [<profile>] -ctl group <subcommand> --help` prints a subcommand's own usage." + `
 "default" is not a group row: it is the sessions that belong to no group, and
-it cannot be created or renamed. A missing or unknown subcommand is exit 2.`
+it cannot be created, renamed or deleted. A missing or unknown subcommand is exit 2.`
 
 const ctlGroupListUsage = `usage: deck [<profile>] -ctl group list [--json]
 Prints one line per group, name then member count, in the sidebar's order (case-
@@ -48,7 +49,7 @@ invalid <new>, or a wrong number of arguments is exit 2.
 func init() {
 	registerCtlVerb(ctlVerb{
 		name:     "group",
-		summary:  "manage groups: list, new, rename",
+		summary:  "manage groups: list, new, rename, delete",
 		usage:    ctlGroupUsage,
 		subUsage: ctlGroupSubUsage,
 		run:      runCtlGroup,
@@ -60,13 +61,13 @@ func ctlGroupSubUsage(args []string) (string, bool) {
 	if len(args) == 0 {
 		return "", false
 	}
-	usage, ok := map[string]string{"list": ctlGroupListUsage, "new": ctlGroupNewUsage, "rename": ctlGroupRenameUsage}[args[0]]
+	usage, ok := map[string]string{"list": ctlGroupListUsage, "new": ctlGroupNewUsage, "rename": ctlGroupRenameUsage, "delete": ctlGroupDeleteUsage}[args[0]]
 	return usage, ok
 }
 
 func runCtlGroup(inv ctlInvocation) int {
 	if len(inv.args) == 0 {
-		sayln(inv.stderr, "deck -ctl group: a subcommand is required (list, new or rename)")
+		sayln(inv.stderr, "deck -ctl group: a subcommand is required (list, new, rename or delete)")
 		sayln(inv.stderr, ctlGroupUsage)
 		return ctlExitUsage
 	}
@@ -79,8 +80,10 @@ func runCtlGroup(inv ctlInvocation) int {
 		return runCtlGroupNew(sub)
 	case "rename":
 		return runCtlGroupRename(sub)
+	case "delete":
+		return runCtlGroupDelete(sub)
 	}
-	ctlFail(inv, ctlExitUsage, "unknown subcommand %q (list, new or rename)", inv.args[0])
+	ctlFail(inv, ctlExitUsage, "unknown subcommand %q (list, new, rename or delete)", inv.args[0])
 	return ctlExitUsage
 }
 
@@ -209,18 +212,22 @@ func runCtlGroupNew(inv ctlInvocation) int {
 	if !created && strict {
 		return ctlFail(inv, ctlExitRefused, "group %q exists", name)
 	}
-	view := ctlGroupNewView{ID: group.ID, Name: group.Name, Created: created}
-	line := `group "` + name + `" exists`
-	if created {
-		line = `created group "` + name + `"`
-	}
+	return printCtlGroupNew(inv, asJSON, ctlGroupNewView{ID: group.ID, Name: group.Name, Created: created}, name)
+}
+
+// printCtlGroupNew prints `group new`'s result: the --json document or one line.
+func printCtlGroupNew(inv ctlInvocation, asJSON bool, view ctlGroupNewView, name string) int {
 	if asJSON {
 		if err := writeCtlJSON(inv.stdout, view); err != nil {
 			return ctlFail(inv, ctlExitFailure, "%v", err)
 		}
 		return 0
 	}
-	sayln(inv.stdout, line)
+	if view.Created {
+		sayln(inv.stdout, `created group "`+name+`"`)
+	} else {
+		sayln(inv.stdout, `group "`+name+`" exists`)
+	}
 	return 0
 }
 
@@ -271,16 +278,9 @@ func runCtlGroupRename(inv ctlInvocation) int {
 	if !ok {
 		return ctlExitUsage
 	}
-	if len(operands) != 2 {
-		return ctlFail(inv, ctlExitUsage, "group rename takes the old and the new name, got %d arguments", len(operands))
-	}
-	oldName := strings.TrimSpace(operands[0])
-	if strings.EqualFold(oldName, ctlDefaultGroup) {
-		return ctlFail(inv, ctlExitUsage, `group "default" is not a group row and cannot be renamed`)
-	}
-	newName, err := store.ValidateGroupName(operands[1])
-	if err != nil {
-		return ctlFail(inv, ctlExitUsage, "%v", err)
+	oldName, newName, code := ctlRenameOperands(inv, operands)
+	if code != 0 {
+		return code
 	}
 	db, code := openCtlStore(inv)
 	if code != 0 {
@@ -288,17 +288,9 @@ func runCtlGroupRename(inv ctlInvocation) int {
 	}
 	defer func() { _ = db.Close() }()
 	ctx := context.Background()
-	group, found, err := ctlFindGroup(ctx, db, oldName)
-	if err != nil {
-		return ctlFail(inv, ctlExitFailure, "%v", err)
-	}
-	if !found {
-		return ctlFail(inv, ctlExitNotFound, "no group %q", oldName)
-	}
-	if holder, held, err := ctlFindGroup(ctx, db, newName); err != nil {
-		return ctlFail(inv, ctlExitFailure, "%v", err)
-	} else if held && holder.ID != group.ID {
-		return ctlFail(inv, ctlExitRefused, "group name %q is held by another group", newName)
+	group, code := ctlRenameTarget(ctx, inv, db, oldName, newName)
+	if code != 0 {
+		return code
 	}
 	if err := db.RenameGroup(ctx, group.ID, newName); err != nil {
 		if errors.Is(err, store.ErrGroupNameExists) {
@@ -314,4 +306,41 @@ func runCtlGroupRename(inv ctlInvocation) int {
 	}
 	sayf(inv.stdout, "renamed group %q to %q\n", group.Name, newName)
 	return 0
+}
+
+// ctlRenameOperands is rename's old and (validated) new name; a code other than
+// 0 says the usage error was already reported.
+func ctlRenameOperands(inv ctlInvocation, operands []string) (oldName, newName string, code int) {
+	if len(operands) != 2 {
+		return "", "", ctlFail(inv, ctlExitUsage, "group rename takes the old and the new name, got %d arguments", len(operands))
+	}
+	oldName = strings.TrimSpace(operands[0])
+	if strings.EqualFold(oldName, ctlDefaultGroup) {
+		return "", "", ctlFail(inv, ctlExitUsage, `group "default" is not a group row and cannot be renamed`)
+	}
+	newName, err := store.ValidateGroupName(operands[1])
+	if err != nil {
+		return "", "", ctlFail(inv, ctlExitUsage, "%v", err)
+	}
+	return oldName, newName, 0
+}
+
+// ctlRenameTarget is the group called oldName, once nobody else holds newName
+// (exit 3 for a missing group, 4 for a held name).
+func ctlRenameTarget(ctx context.Context, inv ctlInvocation, db *store.Store, oldName, newName string) (store.Group, int) {
+	group, found, err := ctlFindGroup(ctx, db, oldName)
+	if err != nil {
+		return group, ctlFail(inv, ctlExitFailure, "%v", err)
+	}
+	if !found {
+		return group, ctlFail(inv, ctlExitNotFound, "no group %q", oldName)
+	}
+	holder, held, err := ctlFindGroup(ctx, db, newName)
+	if err != nil {
+		return group, ctlFail(inv, ctlExitFailure, "%v", err)
+	}
+	if held && holder.ID != group.ID {
+		return group, ctlFail(inv, ctlExitRefused, "group name %q is held by another group", newName)
+	}
+	return group, 0
 }

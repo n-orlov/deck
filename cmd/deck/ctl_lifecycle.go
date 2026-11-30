@@ -281,15 +281,23 @@ func runCtlDelete(inv ctlInvocation) int {
 		if code := l.confirmDelete(); code != 0 {
 			return code
 		}
-		note, err := l.svc.Delete(context.Background(), l.session)
-		if err != nil {
-			return ctlFail(l.inv, ctlExitFailure, "delete session %q: %v", l.session.Name, err)
-		}
-		if code := l.record("delete"); code != 0 {
+		note, code := l.destroy()
+		if code != 0 {
 			return code
 		}
 		return l.finish(l.deleteView(note), l.session.Name+": deleted")
 	})
+}
+
+// destroy is delete's own path, shared with `group delete --delete-sessions`:
+// the service's Delete (pane killed, row tombstoned, post_destroy hook run),
+// then the ctl.delete event and audit line. note is the hook's failure message.
+func (l ctlLifecycle) destroy() (note string, code int) {
+	note, err := l.svc.Delete(context.Background(), l.session)
+	if err != nil {
+		return "", ctlFail(l.inv, ctlExitFailure, "delete session %q: %v", l.session.Name, err)
+	}
+	return note, l.record("delete")
 }
 
 // deleteView is delete's document: the session's name as it was, and the

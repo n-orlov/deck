@@ -588,7 +588,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   terminal is asked `delete "<name>". [y/N]` on stderr and only an answer that is exactly `y` deletes (any
   other answer is exit 1 and nothing is deleted); a stdin that is not a terminal is exit 2 and nothing is
   deleted.
-- **`-ctl group` lists, creates and renames the profile's manual groups (§11).** `deck [<profile>] -ctl group
+- **`-ctl group` lists, creates, renames and deletes the profile's manual groups (§11).** `deck [<profile>] -ctl group
   <sub>`; `-ctl help` lists `group`, and `-ctl group --help` and `-ctl group <sub> --help` print usage on
   stdout and exit 0. A missing or unknown subcommand, an unknown option and a wrong number of arguments are
   exit 2. **`group list [--json]`** prints every group row, empty ones included, in the sidebar's order
@@ -606,7 +606,18 @@ so that work and home, or two organisations, never share a session list. (It is 
   `{"id","name","previous"}`. `<new>` held by another group is exit 4 and `<old>` that matches no group is
   exit 3. `default` is not a row: `group new default`, `group rename default <x>` and `group rename <x> default`
   are exit 2, and so is a name the §11 validator refuses (empty, a control character, over 32 characters, or
-  starting with `-` or `#`), with nothing created or changed.
+  starting with `-` or `#`), with nothing created or changed. **`group delete <name> [--move-to-default |
+  --delete-sessions] [--yes] [--json]`** deletes the group row (`<name>` matched as `rename` matches). An empty
+  group needs no flag. A group with members and neither flag is **refused with exit 4, nothing changed**, and
+  stderr lists the members. `--move-to-default` sets each member's group to none (a running member keeps
+  running: same pane and process) and then deletes the row. `--delete-sessions` deletes each member through
+  `-ctl delete`'s own path (stop, tombstone, the same restore window, one `ctl.delete` event each), then the
+  row; it needs `--yes` when stdin is not a terminal (exit 2, nothing deleted), and on a terminal without
+  `--yes` it lists the members and asks `delete group "<name>" and its N sessions? [y/N]` on stderr (the
+  question mark, one space, then `[y/N]`); only an answer that is exactly `y` deletes, any other is exit 1 and
+  nothing is deleted. Text on success is `deleted group "<name>"` and what became of the members; `--json` is
+  `{"id","name","members","sessions"}` with `sessions` one of `none`, `moved`, `deleted`. `<name>` that matches
+  no group is exit 3; both flags together, `default` as `<name>`, and a wrong number of arguments are exit 2.
 - **Each changing `-ctl` verb writes one `ctl.<verb>` event and one audit line; a message is recorded as a
   length and a hash, never as text.** `new`, `send`, `resume`, `stop`, `rename` and `delete` each, once the
   action has happened, append exactly one `events` row of kind `ctl.new`, `ctl.send`, `ctl.resume`, `ctl.stop`,
