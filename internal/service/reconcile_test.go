@@ -3,6 +3,7 @@ package service
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/tmux"
+	_ "modernc.org/sqlite"
 )
 
 func TestReconcilerStopsDisappearedSessionAndDoesNotRelaunchServer(t *testing.T) {
@@ -879,4 +881,87 @@ func TestReconcileWithinReportsOnlyItsOwnBoundAsBoundExceeded(t *testing.T) {
 	} else if ranOut := (*BoundExceededError)(nil); errors.As(err, &ranOut) {
 		t.Fatalf("a configuration error was reported as running out of the bound: %v", err)
 	}
+}
+
+// R466 (#136): at the pass's deadline only a timeout-shaped error is running
+// out of the bound; one test case per shape, and a failure that is none of them.
+func TestTimeoutShapedErrorsAreTheOnesAtTheDeadlineThatRanOutOfTheBound(t *testing.T) {
+	killed := func() error {
+		cmd := exec.Command("/bin/sleep", "10")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		_ = cmd.Process.Kill()
+		err := cmd.Wait()
+		return fmt.Errorf("tmux -L s list-panes: %w: ", err)
+	}()
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"context deadline exceeded", fmt.Errorf("list sessions: %w", context.DeadlineExceeded), true},
+		{"bounded begin busy", fmt.Errorf("begin: %w", busyError(t)), true},
+		{"tmux child killed", killed, true},
+		{"database closed", errors.New("sql: database is closed"), false},
+		{"tmux exit status 1", fmt.Errorf("tmux: %w", exitStatusOne(t)), false},
+		{"no tmux binary", &exec.Error{Name: "tmux", Err: exec.ErrNotFound}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := timeoutShaped(tc.err); got != tc.want {
+				t.Fatalf("timeoutShaped(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+			spent, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+			defer cancel()
+			<-spent.Done()
+			if got := ranOutOfBound(context.Background(), spent, tc.err); got != tc.want {
+				t.Fatalf("ranOutOfBound at the deadline = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func exitStatusOne(t *testing.T) error {
+	t.Helper()
+	err := exec.Command("/bin/sh", "-c", "exit 1").Run()
+	if err == nil {
+		t.Fatal("exit 1 succeeded")
+	}
+	return err
+}
+
+// busyError is the error SQLite gives a write whose lock wait ran out.
+func busyError(t *testing.T) error {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "busy.db")
+	open := func() *sql.Conn {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		conn, err := db.Conn(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+	holder, other := open(), open()
+	ctx := context.Background()
+	if _, err := holder.ExecContext(ctx, "CREATE TABLE t(x)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ExecContext(ctx, "PRAGMA busy_timeout=1"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := other.ExecContext(ctx, "BEGIN IMMEDIATE")
+	if err == nil || !store.IsBusy(err) {
+		t.Fatalf("second writer err = %v, want SQLite busy", err)
+	}
+	return err
 }

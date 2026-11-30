@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -732,7 +734,9 @@ func (s Service) ReconcileWithin(ctx context.Context, budget time.Duration) erro
 	// caller's cancellation is not one. The error a killed tmux child
 	// returns is `signal: killed`, never context.DeadlineExceeded, so the
 	// pass context, not the error, is what says the bound ran out.
-	ranOut := err != nil && ctx.Err() == nil && passBudgetSpent(passCtx)
+	// Only a timeout-shaped error at that deadline is the bound running out:
+	// any other failure that happens to land after it is still a failure.
+	ranOut := ranOutOfBound(ctx, passCtx, err)
 	cancel()
 	s.dispatchDeferred(ctx, hooks)
 	if ranOut {
@@ -751,6 +755,30 @@ func passBudgetSpent(passCtx context.Context) bool {
 	}
 	deadline, bounded := passCtx.Deadline()
 	return bounded && !time.Now().Before(deadline)
+}
+
+// ranOutOfBound is the verdict above: a failed pass, the caller still
+// live, the pass's own deadline spent and the error shaped by a timeout.
+func ranOutOfBound(ctx, passCtx context.Context, err error) bool {
+	return err != nil && ctx.Err() == nil && passBudgetSpent(passCtx) && timeoutShaped(err)
+}
+
+// timeoutShaped reports whether err is what a call cut off by the pass's own
+// deadline returns: context.DeadlineExceeded, the busy answer of a store write
+// whose lock wait was bounded to that deadline (store.beginWithin), or the
+// `signal: killed` of a tmux child the deadline killed. Any other error,
+// such as a missing tmux binary or a failed write, is not running out of the
+// bound, whenever it arrives.
+func timeoutShaped(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || store.IsBusy(err) {
+		return true
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ProcessState == nil {
+		return false
+	}
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	return ok && status.Signaled() && status.Signal() == syscall.SIGKILL
 }
 
 // BoundExceededError is what ReconcileWithin returns when its pass ran out of

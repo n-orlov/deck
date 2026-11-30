@@ -139,6 +139,10 @@ func isBusy(err error) bool {
 	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3Busy
 }
 
+// IsBusy is isBusy for callers outside the store: a write bounded to a
+// deadline (beginWithin) answers busy when the lock outlasts that deadline.
+func IsBusy(err error) bool { return isBusy(err) }
+
 // sqlite3Busy is SQLITE_BUSY, the primary result code of a lock wait that ran
 // out busy_timeout.
 const sqlite3Busy = 5

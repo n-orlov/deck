@@ -99,7 +99,11 @@ func runDetachedVerb(args []string, stdin io.Reader, stdout, stderr io.Writer) (
 // success, 1 with the failure on stderr, or a re-exec'd writer's own non-zero
 // exit code (whose stderr already said why).
 func runHookCommand(settings config.Settings, stdin io.Reader, stderr io.Writer) int {
-	err := runHook(context.Background(), settings, stdin, stderr)
+	return hookExitCode(runHook(context.Background(), settings, stdin, stderr), stderr)
+}
+
+// hookExitCode is the exit status `_hook` gives the error its run ended with.
+func hookExitCode(err error, stderr io.Writer) int {
 	var reexit *hookReexecExit
 	switch {
 	case err == nil:
@@ -758,7 +762,10 @@ func runLivenessPass(ctx context.Context, db *store.Store, logger *audit.Logger,
 	}
 	// R416: a pass that runs out of its bound has only skipped work the
 	// next reconcile or hook repairs, so it leaves the hook the status
-	// its own event handling earned. Any other failure still fails it.
+	// its own event handling earned. Only a timeout-shaped error at the
+	// pass's deadline (context.DeadlineExceeded, the bounded store begin's
+	// busy answer, a tmux child's `signal: killed`) is running out of it;
+	// any other failure, whenever it lands, still fails the hook.
 	var ranOut *service.BoundExceededError
 	if errors.As(err, &ranOut) {
 		sayln(stderr, "deck hook: post-hook liveness pass skipped, ran out of its", ranOut.Budget.String(), "bound:", ranOut.CallThatRanOut())
