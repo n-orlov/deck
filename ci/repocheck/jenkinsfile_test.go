@@ -8,6 +8,7 @@
 package repocheck
 
 import (
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -374,5 +375,43 @@ func TestJenkinsfileReleaseCacheAndToken(t *testing.T) {
 	}
 	if strings.Contains(check, "ls-remote") {
 		t.Error("the Version check stage still runs git ls-remote: an authenticated ls-remote needs the token in a URL or a header the shell builds")
+	}
+}
+
+// TestJenkinsReportEscapesQuotesInLinks: ci/jenkins-report.sh's markdown_html
+// puts bare URLs into href="…"; a double quote in the URL must not end the
+// attribute (R467). Runs the script's real markdown_html under sh and awk.
+func TestJenkinsReportEscapesQuotesInLinks(t *testing.T) {
+	script := readRepoFile(t, "ci/jenkins-report.sh")
+	_, rest, ok := strings.Cut(script, "\nmarkdown_html() {")
+	if !ok {
+		t.Fatal("ci/jenkins-report.sh has no markdown_html function")
+	}
+	body, _, ok := strings.Cut(rest, "\n}\n")
+	if !ok {
+		t.Fatal("markdown_html has no closing brace")
+	}
+	if n := strings.Count(script, `gsub(/"/, "\\&quot;", s)`); n != 2 {
+		t.Errorf("both esc() definitions must escape the double quote; %d do", n)
+	}
+	if n := strings.Count(script, `gsub("\047", "\\&#39;", s)`); n != 2 {
+		t.Errorf("both esc() definitions must escape the single quote; %d do", n)
+	}
+	cmd := exec.Command("sh", "-c", "markdown_html() {"+body+"\n}\nmarkdown_html")
+	cmd.Stdin = strings.NewReader("see https://a\"onfocus=alert(1) and 'x' here\n")
+	raw, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("markdown_html: %v", err)
+	}
+	out := string(raw)
+	hrefs := regexp.MustCompile(`href="([^"]*)"`).FindAllStringSubmatch(out, -1)
+	if len(hrefs) != 1 {
+		t.Fatalf("want one well-formed href, got %d in %q", len(hrefs), out)
+	}
+	if got := hrefs[0][1]; got != "https://a&quot;onfocus=alert(1)" {
+		t.Errorf("href = %q, want the quote escaped inside it", got)
+	}
+	if strings.Contains(out, `"onfocus`) || strings.Contains(out, "'x'") {
+		t.Errorf("an unescaped quote reached the HTML: %q", out)
 	}
 }

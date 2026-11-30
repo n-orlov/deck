@@ -73,7 +73,7 @@ fi
 # A fail or flaky row with a non-zero count is marked.
 markdown_html() {
     awk '
-    function esc(s) { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); return s }
+    function esc(s) { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); gsub(/"/, "\\&quot;", s); gsub("\047", "\\&#39;", s); return s }
     function inline(s) { s = esc(s); gsub(/https?:\/\/[^ <]+/, "<a href=\"&\">&</a>", s); return s }
     function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
     function close_blocks() {
@@ -124,7 +124,7 @@ markdown_html() {
 # "what to do:" line says "nothing" (each gate's own pass wording).
 gates_html() {
     awk '
-    function esc(s) { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); return s }
+    function esc(s) { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); gsub(/"/, "\\&quot;", s); gsub("\047", "\\&#39;", s); return s }
     function flush(   ok) {
         if (name == "" && body == "") return
         if (name == "") { printf "<pre>%s</pre>\n", body; body = ""; return }
