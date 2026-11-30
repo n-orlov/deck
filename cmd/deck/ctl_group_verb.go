@@ -253,14 +253,22 @@ func ctlEnsureGroup(ctx context.Context, db *store.Store, name string) (group st
 	if err == nil {
 		return group, true, nil
 	}
-	if !errors.Is(err, store.ErrGroupNameExists) {
-		return store.Group{}, false, err
+	group, err = ctlGroupAfterLostInsert(ctx, db, name, err)
+	return group, false, err
+}
+
+// ctlGroupAfterLostInsert is the outcome of a CreateGroup that failed with
+// insertErr: when another creator won the UNIQUE name, the winner's row; any
+// other failure, or a winner's row that cannot be found, is insertErr itself.
+func ctlGroupAfterLostInsert(ctx context.Context, db *store.Store, name string, insertErr error) (store.Group, error) {
+	if !errors.Is(insertErr, store.ErrGroupNameExists) {
+		return store.Group{}, insertErr
 	}
-	group, found, ferr := ctlFindGroup(ctx, db, name)
-	if ferr != nil || !found {
-		return store.Group{}, false, err
+	group, found, err := ctlFindGroup(ctx, db, name)
+	if err != nil || !found {
+		return store.Group{}, insertErr
 	}
-	return group, false, nil
+	return group, nil
 }
 
 // ctlFindGroup is the group called name, matched as the groups table matches.
@@ -303,12 +311,28 @@ func runCtlGroupRename(inv ctlInvocation) int {
 	if code != 0 {
 		return code
 	}
-	if err := db.RenameGroup(ctx, group.ID, newName); err != nil {
-		if errors.Is(err, store.ErrGroupNameExists) {
-			return ctlFail(inv, ctlExitRefused, "group name %q is held by another group", newName)
-		}
+	if code := ctlRenameApply(ctx, inv, db, group.ID, newName); code != 0 {
+		return code
+	}
+	return printCtlGroupRename(inv, asJSON, group, newName)
+}
+
+// ctlRenameApply renames group id to newName; a name another group holds is
+// refused (ctlExitRefused), any other failure exit 1.
+func ctlRenameApply(ctx context.Context, inv ctlInvocation, db *store.Store, id int64, newName string) int {
+	err := db.RenameGroup(ctx, id, newName)
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, store.ErrGroupNameExists):
+		return ctlFail(inv, ctlExitRefused, "group name %q is held by another group", newName)
+	default:
 		return ctlFail(inv, ctlExitFailure, "%v", err)
 	}
+}
+
+// printCtlGroupRename reports a done rename: the JSON document, or one line.
+func printCtlGroupRename(inv ctlInvocation, asJSON bool, group store.Group, newName string) int {
 	if asJSON {
 		if err := writeCtlJSON(inv.stdout, ctlGroupRenameView{ID: group.ID, Name: newName, Previous: group.Name}); err != nil {
 			return ctlFail(inv, ctlExitFailure, "%v", err)
