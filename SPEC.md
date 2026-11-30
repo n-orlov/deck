@@ -493,7 +493,10 @@ so that work and home, or two organisations, never share a session list. (It is 
   working keeps the wait going. With no outcome event, a status dated before the prompt's moment holds the
   wait until the turn ends on what the pane probe saw or the transcript holds (below), and the wait then ends
   `idle`; a working or `idle` sample this wait took is evidence of its own moment, so a later write that
-  replaces the row (a start-up hook or probe committing late) does not unmake it. Any other status dated at or
+  replaces the row (a start-up hook or probe committing late) does not unmake it. A tie in the prompt's own
+  millisecond goes to the turn's own scoped pair: a row status that a probe dated in that millisecond (its capture
+  issued before the prompt was recorded, or too close to say) left behind is a start-up observation like one dated
+  before it, so it does not hold the wait against a working sample and a later idle sample of the turn. Any other status dated at or
   after the prompt's moment, or any status on a session with no prompt event, ends the wait as it reads
   (`idle` once the turn has ended); `stopped` ends it whatever its date, since a stopped row takes no later
   hook. The turn has ended when a `stop` or

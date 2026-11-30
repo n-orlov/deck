@@ -523,10 +523,22 @@ func (w *ctlWaiter) promptedOutcome(ctx context.Context, row store.Session, prog
 	switch {
 	case verdict.Outcome != "" && row.StatusAt <= verdict.At:
 		return verdict.Outcome, true, nil
-	case row.StatusAt < progress.BeganAt:
+	case startupObservation(row, progress):
 		return idleIf(w.probeSawTurnSettle(progress) || w.replySettled(ctx, row))
 	}
 	return w.rowOutcome(ctx, row, progress, outcome)
+}
+
+// startupObservation reports whether the row's status says nothing of the
+// delivered turn: it is dated before the prompt event's moment, or it is a
+// probe sample dated in the prompt's own millisecond. A capture is dated by
+// the moment it was issued, so one issued inside the prompt's millisecond
+// cannot be ordered after it: the tie goes to the turn's own scoped pair (a
+// working then an idle sample after the prompt), never to the row a late
+// start-up capture left behind. A hook dated in that millisecond is ordered by
+// insertion instead (the turn's outcome events, FirstTurnVerdict).
+func startupObservation(row store.Session, progress store.TurnProgress) bool {
+	return row.StatusAt < progress.BeganAt || (row.StatusAt == progress.BeganAt && row.StatusSource == "probe")
 }
 
 // rowOutcome judges the row as it reads: idle once the first turn has ended
