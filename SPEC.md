@@ -715,6 +715,21 @@ so that work and home, or two organisations, never share a session list. (It is 
   that fails (exit 1: a named agent without a home, a file that cannot be read or written) makes the exit 1, else
   any stale or modified copy makes it 8, else 0. Exit 8 belongs to `install-skill` only (the exit-code table of §3.4).
   Tests: `cmd/deck/ctl_install_skill_update_test.go`, `internal/skill/stamp_test.go`.
+- **Auto-update on TUI start (R457).** When the TUI starts it rewrites a stale copy of the skill, once, off the
+  render path: for each user-global target (the same four agent homes as `install-skill`) and each project target
+  under the git root of the cwd (none outside a repository) that holds an **unmodified** copy (as defined above: body
+  hash equals its own `deck_hash`) whose `deck_hash` differs from the bundled body, deck replaces the file with the
+  bundled skill stamped with this binary's version, through a temporary file and a rename. Only existing files
+  are touched: it never creates a copy where none exists, never touches a modified copy (or an unstamped one),
+  and leaves a copy whose body is current alone (a different `deck_version` over the same body is not stale
+  here). A path both a global and a project target names is handled once. The result is **one** footer note in the
+  transient slot (the `[ui]` `note_timeout` ends it): `updated the deck skill (N copies)` when files were
+  rewritten, `could not update the deck skill at <path>: <cause>` (plus `(+K more)`) when a rewrite failed, both
+  joined by `; ` when both happened, and no note when nothing needed doing. A failure to read or write is only the
+  note: the TUI starts regardless. `[skill] auto_update = false` in `config.toml` turns the whole thing off (default
+  true; a table of its own, not the top-level `auto_update` of the release updater; no environment variable and no
+  settings row; a save from the settings view keeps the table). Tests: `internal/skill/autoupdate_test.go`,
+  `internal/tui/skill_autoupdate_test.go`, `internal/config/skill_setting_test.go`, `cmd/deck/skill_autoupdate_test.go`.
 - **Each changing `-ctl` verb writes one `ctl.<verb>` event and one audit line; a message is recorded as a
   length and a hash, never as text.** `new`, `send`, `resume`, `stop`, `rename` and `delete` each, once the
   action has happened, append exactly one `events` row of kind `ctl.new`, `ctl.send`, `ctl.resume`, `ctl.stop`,
@@ -1292,6 +1307,7 @@ schema:
 |---|---|
 | top level | `allow_yolo` (default false, §5), `yolo_default` (default false, §5 — inert unless `allow_yolo`), `stale_after` (default 45 s, §7), `capture_min_interval` (§9.4), `tmux_mouse` (default true, §3.2 — `false` restores tmux's own default and with it the arrow-key behaviour), `event_retention_days` (default 30, §12), `pre_launch` (empty by default, §6.4 — the global launch hook), `agent` (empty by default, §3.4 — the kind `deck new` creates when `--agent` is absent; it is a string stored verbatim and checked against the registered kinds only when `deck new` uses it, so a kind deck does not know fails there with `unknown agent kind`; the create dialog ignores it), `post_destroy` (empty by default, §9.2 — the global teardown hook), `event_hook` (empty by default, §10.1 — the one event script; empty makes §10 inert), `event_hook_default` (default false, §10.2), `adopt_harness_names` (default true, §11.4), `bookmarks` (default false, `DECK_BOOKMARKS`, §11.5 — the numbered session bookmarks), `update_check` (default true, `DECK_UPDATE_CHECK` — the daily check for a newer release, below), `auto_update` (default false, `DECK_AUTO_UPDATE` — true implies the check), `event_hook_events` (default `["waiting","error","ended"]`, §10.2), `event_hook_timeout` (default 3 s, §10.3) |
 | `[env]` | the middle PATH/env layer (§6.1) |
+| `[skill]` | `auto_update` (default true, no `DECK_*` override — rewrite a stale, unmodified copy of the bundled agent skill when the TUI starts, §3.4; unrelated to the top-level `auto_update`) |
 | `[ui]` | `theme` (§11.6), `ascii` (§11), `mouse` (default true, §11.8), `preview_fit` (default true, §11), `preview_paint` (default `"fit"`, one of `fit`/`nofit`/`bg`/`off`, §11.3), `sort_order` (default `"attention"`, one of `attention`/`created`/`activity`/`name`, §11), `default_group_first` (default false, §11), `attach_on_new` (default true, §11), `attach_on_click` (default true, §11.8), `select_on_drag` (default true, §11.8), `attach_on_resume` (default false, §9.1), `recent_cwd_limit` (default 5, §11.7). **Not** `layout_mode`, `sidebar_width` or the recent-directory list itself — those are machine-local UI state/history and live in `state.db` (§11.2, §11.7), so a keypress never rewrites this file, `note_timeout` (whole seconds or a quoted duration, at least 1; default 10, `DECK_NOTE_TIMEOUT` in whole seconds overrides it, §11.3 — how long a transient footer note stays up), `output_bucket` (whole seconds or a quoted duration, at least 1 second, kept exactly to the nanosecond — `"1500ms"` is 1.5 s and `"2.000000001s"` is not 2 s, never truncated or rounded; the output clock, the `activity` sort and the saved file all bucket and round-trip on that same width, a bucket being floor(instant ÷ width) in exact nanoseconds; default 10, `DECK_OUTPUT_BUCKET` in whole seconds overrides it, §7, §11 — the width of one `last_output_at` bucket, which the output clock writes at and the `activity` sort orders by) |
 
 The settings view (§11.5) edits this file: `,` opens it and `,` or `esc` closes it (§11.5

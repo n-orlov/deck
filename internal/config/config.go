@@ -193,6 +193,11 @@ type Settings struct {
 	// False by default; true implies the check. DECK_AUTO_UPDATE overrides
 	// the file when set.
 	AutoUpdate bool
+	// SkillAutoUpdate mirrors config.toml's [skill] auto_update key (R457,
+	// SPEC §6.5): whether the TUI rewrites a stale, unmodified copy of the
+	// deck skill when it starts. True by default; there is no environment
+	// override.
+	SkillAutoUpdate bool
 	// NoteTimeout mirrors config.toml's [ui] note_timeout key (R283, SPEC
 	// \u00a711): how long a transient footer note stays up before it clears
 	// on its own. DECK_NOTE_TIMEOUT (whole seconds) overrides the file.
@@ -473,6 +478,7 @@ func applyFileConfig(settings *Settings, fileCfg FileConfig) {
 	settings.Bookmarks = fileCfg.Bookmarks
 	settings.UpdateCheck = fileCfg.UpdateCheck
 	settings.AutoUpdate = fileCfg.AutoUpdate
+	settings.SkillAutoUpdate = fileCfg.SkillAutoUpdate
 	settings.NoteTimeout = fileCfg.NoteTimeout
 	settings.OutputBucket = fileCfg.OutputBucket
 	settings.EventHookEvents = slices.Clone(fileCfg.EventHookEvents)

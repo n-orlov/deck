@@ -50,6 +50,7 @@ type FileConfig struct {
 	Bookmarks            bool
 	UpdateCheck          bool
 	AutoUpdate           bool
+	SkillAutoUpdate      bool // [skill] auto_update (R457), true by default
 	EventHookEvents      []string
 	EventHookTimeout     time.Duration
 	NoteTimeout          time.Duration
@@ -148,6 +149,15 @@ func applyConfigKey(cfg *FileConfig, section, key, value, path string, line int)
 			cfg.Env = make(map[string]string)
 		}
 		cfg.Env[key] = unquoted
+	case "skill":
+		if key != "auto_update" {
+			return nil
+		}
+		on, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("%s:%d: skill.auto_update must be true or false, got %q", path, line, value)
+		}
+		cfg.SkillAutoUpdate = on
 	default:
 		// A recognised-but-out-of-scope section (e.g. [notify]): its
 		// body is intentionally not interpreted.
@@ -164,6 +174,7 @@ func defaultFileConfig() FileConfig {
 	for _, field := range Schema {
 		seedDefault(&cfg, field)
 	}
+	cfg.SkillAutoUpdate = true
 	return cfg
 }
 

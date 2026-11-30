@@ -32,6 +32,8 @@ const (
 	noteTeardownHook
 	notePush
 	noteBookmarkAttached
+	// noteSkillUpdate is the start-up auto-update of the deck skill (R457).
+	noteSkillUpdate
 	// noteUpdate is the update indicator (R298). It is the slot's resting
 	// text: any other note shows over it, and it returns when they clear.
 	noteUpdate
@@ -108,7 +110,8 @@ var footerNoteReaders = [footerNoteSourceCount]func(Model) string{
 		}
 		return m.bookmarkNote
 	},
-	noteUpdate: Model.updateIndicatorText,
+	noteSkillUpdate: func(m Model) string { return m.skillUpdateNote },
+	noteUpdate:      Model.updateIndicatorText,
 }
 
 // footerNoteRenewal reads each source's renewal token, indexed by
@@ -132,6 +135,7 @@ var footerNoteRenewal = [footerNoteSourceCount]func(Model) int{
 	noteTeardownHook:         func(m Model) int { return m.teardownHookNoteGeneration },
 	notePush:                 func(m Model) int { return m.footerNoteSets[notePush] },
 	noteBookmarkAttached:     func(m Model) int { return m.footerNoteSets[noteBookmarkAttached] },
+	noteSkillUpdate:          func(m Model) int { return m.footerNoteSets[noteSkillUpdate] },
 	noteUpdate:               func(m Model) int { return m.footerNoteSets[noteUpdate] },
 }
 
@@ -241,6 +245,7 @@ var footerNoteExpires = [footerNoteSourceCount]bool{
 	noteSelectionCopy:        true,
 	noteFieldCopy:            true,
 	noteArchiveUndoneRebuild: true,
+	noteSkillUpdate:          true,
 }
 
 // footerNoteExpired fires [ui] note_timeout after a note was set or renewed.
@@ -283,6 +288,8 @@ func (m Model) onFooterNoteExpired(msg footerNoteExpired) (tea.Model, tea.Cmd) {
 		m.setFieldCopyNote("")
 	case noteArchiveUndoneRebuild:
 		m.archiveUndoneRebuildNote = false
+	case noteSkillUpdate:
+		m.setSkillUpdateNote("")
 	}
 	return m, nil
 }

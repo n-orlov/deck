@@ -20,6 +20,7 @@ import (
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/interactive"
 	"github.com/n-orlov/deck/internal/service"
+	"github.com/n-orlov/deck/internal/skill"
 	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/theme"
 	"github.com/n-orlov/deck/internal/tmux"
@@ -46,6 +47,10 @@ type Model struct {
 	reloadApplied int
 	sessions      []store.Session
 	startupNote   string
+	// skillAutoUpdater is the start-up auto-update of the deck skill (R457);
+	// skillUpdateNote is the footer note its outcome leaves.
+	skillAutoUpdater func() skill.AutoUpdateResult
+	skillUpdateNote  string
 	// sessionsReloadNote (R140/GH #36) is the RUNTIME counterpart to
 	// startupNote: startupNote is set once at construction from tmuxNote
 	// (the start-up tmux-missing/too-old note) and never touched again by a
@@ -2384,6 +2389,9 @@ func (m Model) Init() tea.Cmd {
 	if cmd := m.updateRecheckCmd(); cmd != nil {
 		commands = append(commands, cmd)
 	}
+	if cmd := m.skillAutoUpdateCmd(); cmd != nil {
+		commands = append(commands, cmd)
+	}
 	if m.configReloader != nil {
 		commands = append(commands, m.configPollTickCmd())
 	}
@@ -2969,6 +2977,7 @@ func init() {
 		reflect.TypeFor[sessionArchived]():                handlerFor(Model.onSessionArchived),
 		reflect.TypeFor[archiveUndoExpired]():             handlerFor(Model.onArchiveUndoExpired),
 		reflect.TypeFor[footerNoteExpired]():              handlerFor(Model.onFooterNoteExpired),
+		reflect.TypeFor[skillAutoUpdated]():               handlerFor(Model.onSkillAutoUpdated),
 		reflect.TypeFor[updateChecked]():                  handlerFor(Model.onUpdateChecked),
 		reflect.TypeFor[updateRecheckTick]():              handlerFor(Model.onUpdateRecheckTick),
 		reflect.TypeFor[updateInstalledMsg]():             handlerFor(Model.onUpdateInstalled),

@@ -347,34 +347,10 @@ func (t skillTarget) install(args ctlInstallSkillArgs) (action string, code int,
 	if state == skillUnreadable {
 		return "", out.code, "cannot read " + t.path
 	}
-	if out.write && writeSkillFile(t.path, want) != nil {
+	if out.write && skill.WriteFile(t.path, want) != nil {
 		return "", ctlExitFailure, "cannot write " + t.path
 	}
 	return out.action, out.code, ""
-}
-
-// writeSkillFile writes content at path through a temporary file and a rename,
-// creating its directories.
-func writeSkillFile(path, content string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".SKILL.md.*")
-	if err != nil {
-		return err
-	}
-	_, werr := tmp.WriteString(content)
-	cerr := tmp.Close()
-	if err := errors.Join(werr, cerr); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	return nil
 }
 
 // reportSkillResults prints the results as one JSON array, or one line each.
