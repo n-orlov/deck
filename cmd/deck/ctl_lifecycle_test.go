@@ -93,11 +93,25 @@ func TestCtlRefusesALeadingHashNameAndRoundTripDeletesOnlyTheNamedSession(t *tes
 	t.Cleanup(func() { _ = os.RemoveAll(tmuxTmp) })
 	socket := "ctlhash" + strings.NewReplacer("/", "", "_", "").Replace(strings.ToLower(t.Name()))[:12]
 	env = append(env, "DECK_TMUX_SOCKET="+socket, "TMUX_TMPDIR="+tmuxTmp)
-	for _, args := range [][]string{{"rename", "x", "#7"}, {"rename", "x", " ##7"}, {"new", "--name", "#7"}, {"new", "--name=#7"}, {"new", "--name", " #7"}} {
+	// Every new case names a valid agent, so the only thing wrong with it is
+	// the leading `#`: the exit 2 must come from the name rule, not from a
+	// missing agent or any other usage error.
+	for _, args := range [][]string{{"rename", "x", "#7"}, {"rename", "x", " ##7"}, {"new", "--agent", "shell", "--name", "#7"}, {"new", "--agent=shell", "--name=#7"}, {"new", "--agent", "shell", "--name", " #7"}} {
 		code, stdout, stderr := runWithEnv(t, env, append([]string{"-ctl"}, args...)...)
-		if code != 2 || stdout != "" || !strings.HasPrefix(stderr, "deck -ctl "+args[0]+": ") {
-			t.Errorf("deck -ctl %q: exit=%d stdout=%q stderr=%q, want 2 and `deck -ctl %s: <cause>`", args, code, stdout, stderr, args[0])
+		want := "deck -ctl " + args[0] + ": " + errNameStartsWithHash.Error()
+		if code != 2 || stdout != "" || strings.TrimSpace(stderr) != want {
+			t.Errorf("deck -ctl %q: exit=%d stdout=%q stderr=%q, want 2 and %q", args, code, stdout, stderr, want)
 		}
+	}
+	// newCreateInput, where the guard lives, refuses every leading-`#` form
+	// and keeps a `#` that is not leading.
+	for _, name := range []string{"#7", " #7", "##"} {
+		if _, err := newCreateInput(newCreateArgs{agent: "shell", name: name, cwd: "/w"}, "shell", os.Getwd); !errors.Is(err, errNameStartsWithHash) {
+			t.Errorf("newCreateInput(name=%q): err=%v, want errNameStartsWithHash", name, err)
+		}
+	}
+	if in, err := newCreateInput(newCreateArgs{agent: "shell", name: "a#7", cwd: "/w"}, "shell", os.Getwd); err != nil || in.Name != "a#7" || in.NameSource != "user" {
+		t.Errorf("newCreateInput(name=a#7): %+v %v, want the name kept as given", in, err)
 	}
 	code, stdout, _ := runWithEnv(t, env, "-ctl", "list", "--json")
 	var rows []struct{ Name, ID string }
