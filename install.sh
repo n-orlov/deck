@@ -47,6 +47,14 @@ apiget() { # apiget <path under releases/>: print the JSON answer
   curl --proto =https --tlsv1.2 -fsSL -H 'Accept: application/vnd.github+json' "$api/$1"
 }
 
+# member NAME VALUE-BRE: print the first "NAME": value in $body, captured by
+# VALUE-BRE's \(...\) group. POSIX BRE only (no \| alternation), so BSD sed on
+# macOS reads it the same as GNU sed. Splitting on commas puts each member of
+# a one-line (minified) answer on its own line, as a pretty-printed one already is.
+member() {
+  printf '%s\n' "$body" | tr ',' '\n' | sed -n "s/^.*\"$1\"[[:space:]]*:[[:space:]]*$2.*\$/\\1/p" | head -n 1
+}
+
 # Pin latest to a tag, so the release checked is the release downloaded.
 check_immutable() {
   if [ "${DECK_REQUIRE_IMMUTABLE:-}" = 0 ]; then
@@ -55,7 +63,7 @@ check_immutable() {
   fi
   if [ "$version" = latest ]; then
     body=$(apiget latest) || body=
-    version=$(printf '%s\n' "$body" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+    version=$(member tag_name '"\([^"]*\)"')
     if [ -z "$version" ]; then
       echo "deck: could not resolve the latest release from the GitHub API (offline or rate-limited?); nothing was installed (DECK_VERSION=vX.Y.Z pins one)" >&2
       exit 1
@@ -65,7 +73,7 @@ check_immutable() {
     '' | *[!A-Za-z0-9._-]*) echo "deck: '$version' is not a release tag; nothing was installed" >&2; exit 1 ;;
   esac
   body=$(apiget "tags/$version") || body=
-  state=$(printf '%s\n' "$body" | sed -n 's/.*"immutable"[[:space:]]*:[[:space:]]*\(true\|false\)[[:space:]]*[,}].*/\1/p' | head -n 1)
+  state=$(member immutable '\([a-z]*\)')
   if [ "$state" != true ]; then
     echo "deck: release $version was not confirmed to be an immutable release by the GitHub API (it reported '${state:-no usable answer}'); nothing was installed" >&2
     echo "deck: set DECK_REQUIRE_IMMUTABLE=0 to install it anyway, on its checksum alone" >&2

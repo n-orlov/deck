@@ -5455,7 +5455,10 @@ in the help view.
   non-boolean field, a failed request, a tag with characters outside `A-Za-z0-9._-`). The tag it
   resolved is the one it downloads. `DECK_REQUIRE_IMMUTABLE=0` (the exact value only) skips the
   request and installs on the checksum alone, with a warning on stderr. The repository test
-  `TestInstallScriptRequiresAnImmutableRelease` runs the real script against a stub of the API. The maintainer's `v*` tag ruleset is an
+  `TestInstallScriptRequiresAnImmutableRelease` runs the real script against a stub of the API. The answer is
+  read with POSIX tools only (no GNU `sed` extension, so BSD `sed` on macOS reads it alike), in GitHub's
+  pretty-printed and minified forms, the first top-level `"immutable"` member winning; the test runs the
+  script under `sed --posix` and serves both forms. The maintainer's `v*` tag ruleset is an
   operator step documented in `docs/ci.md`, never applied by the build. Both `FROM` lines of
   `ci/Dockerfile` are pinned by `@sha256` digest, with the tag kept in the reference, so a
   re-pushed tag cannot change the CI image.

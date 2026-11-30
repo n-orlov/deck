@@ -104,6 +104,22 @@ func immutableAPI(tag, immutable string) map[string]string {
 	return map[string]string{"latest": release, "tags/" + tag: release}
 }
 
+// posixSed is the sed install.sh runs under in these tests: the host's sed
+// held to POSIX, so a GNU-only extension (such as \| alternation in a basic
+// regex) fails here the way it fails under BSD sed on macOS. GNU sed takes
+// --posix; a sed that does not (BSD) is already POSIX and runs as it is.
+func posixSed(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("sed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exec.Command(p, "--posix", "-n", "p", os.DevNull).Run() == nil {
+		return fmt.Sprintf("#!/bin/sh\nexec %q --posix \"$@\"\n", p)
+	}
+	return fmt.Sprintf("#!/bin/sh\nexec %q \"$@\"\n", p)
+}
+
 // runInstallAPI is runInstall with the stub GitHub API serving api: a map from
 // the path under releases/ to the JSON answer. A path not in it fails the request.
 func runInstallAPI(t *testing.T, withGH, badSum bool, api map[string]string, env ...string) installRun {
@@ -139,14 +155,14 @@ func runInstallAPI(t *testing.T, withGH, badSum bool, api map[string]string, env
 			t.Fatal(err)
 		}
 	}
-	for _, tool := range []string{"sh", "uname", "tr", "mktemp", "rm", "grep", "sha256sum", "shasum", "tar", "mkdir", "cp", "chmod", "mv", "cat", "gzip", "sed", "head"} {
+	for _, tool := range []string{"sh", "uname", "tr", "mktemp", "rm", "grep", "sha256sum", "shasum", "tar", "mkdir", "cp", "chmod", "mv", "cat", "gzip", "head"} {
 		if p, err := exec.LookPath(tool); err == nil {
 			if err := os.Symlink(p, filepath.Join(bin, tool)); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	fakes := map[string]string{"curl": fakeCurl}
+	fakes := map[string]string{"curl": fakeCurl, "sed": posixSed(t)}
 	if withGH {
 		fakes["gh"] = fakeGH
 	}
@@ -294,6 +310,27 @@ func TestInstallScriptRequiresAnImmutableRelease(t *testing.T) {
 			}
 		})
 	}
+	t.Run("GitHub's answer shapes are read: pretty-printed, minified, immutable last", func(t *testing.T) {
+		// GitHub pretty-prints for curl (one member per line) and minifies for
+		// other clients; "immutable" may close the object. A comma or quoted
+		// "immutable" inside a string value (escaped there) is not the member.
+		pretty := "{\n  \"id\": 1,\n  \"tag_name\": \"v1.2.3\",\n  \"name\": \"a, \\\"immutable\\\": false\",\n  \"draft\": false,\n  \"immutable\": true,\n  \"assets\": [{\"id\": 2, \"name\": \"x\"}]\n}\n"
+		minified := `{"id":1,"tag_name":"v1.2.3","name":"a, \"immutable\": false","draft":false,"immutable":true,"assets":[{"id":2}]}`
+		last := "{\n  \"tag_name\": \"v1.2.3\",\n  \"immutable\": true\n}\n"
+		lastMin := `{"tag_name":"v1.2.3","immutable":true}`
+		for name, release := range map[string]string{"pretty": pretty, "minified": minified, "immutable last": last, "immutable last, minified": lastMin} {
+			r := runInstallAPI(t, false, false, map[string]string{"latest": release, "tags/v1.2.3": release})
+			if r.err != nil || !r.binary {
+				t.Errorf("%s: want a successful install, err=%v binary=%v\n%s", name, r.err, r.binary, r.out)
+			}
+			refused := strings.Replace(release, `"immutable": true`, `"immutable": false`, 1)
+			refused = strings.Replace(refused, `"immutable":true`, `"immutable":false`, 1)
+			r = runInstallAPI(t, false, false, map[string]string{"latest": refused, "tags/v1.2.3": refused})
+			if r.err == nil || r.binary {
+				t.Errorf("%s with immutable false: want a refusal, err=%v binary=%v\n%s", name, r.err, r.binary, r.out)
+			}
+		}
+	})
 	t.Run("a pinned version queries only releases/tags/<tag>", func(t *testing.T) {
 		r := runInstallAPI(t, false, false, immutableAPI("v1.2.3", "true"), "DECK_VERSION=v1.2.3")
 		if r.err != nil || !r.binary {
