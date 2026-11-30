@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
@@ -155,6 +156,7 @@ func ctlGroupEntries(ctx context.Context, db *store.Store) ([]ctlGroupListEntry,
 	if err != nil {
 		return nil, err
 	}
+	sort.SliceStable(groups, func(i, j int) bool { return store.GroupNameLess(groups[i].Name, groups[j].Name) })
 	sessions, err := db.ListSessionsIncludingArchived(ctx)
 	if err != nil {
 		return nil, err

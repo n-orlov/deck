@@ -162,10 +162,21 @@ func (s *Store) DeleteGroup(ctx context.Context, id int64) error {
 	return nil
 }
 
+// GroupNameLess is SPEC §11's sidebar group order between two real group
+// names: alphabetical, case-insensitive by Unicode lower-casing
+// (strings.ToLower), so "équipe" sorts before "Öps" exactly as the sidebar
+// draws them. The TUI's header order and `-ctl group list` both sort with
+// this one function, so the two can never disagree; SQLite's NOCASE
+// collation folds ASCII letters only and is not a substitute for it.
+func GroupNameLess(a, b string) bool {
+	return strings.ToLower(a) < strings.ToLower(b)
+}
+
 // ListGroups returns every real group row (never a synthetic "default"
-// entry -- see Group's own doc comment), ordered alphabetically,
-// case-insensitively, matching SPEC §11's sidebar group order (`default`
-// itself sorts last there only because it is not one of these rows at all).
+// entry -- see Group's own doc comment), ordered by SQLite's NOCASE
+// collation, which folds ASCII letters only. A caller that shows groups in
+// the sidebar's order re-sorts with GroupNameLess (stable, so names that
+// lower-case alike keep this order).
 func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, name FROM groups ORDER BY name COLLATE NOCASE ASC`)
 	if err != nil {

@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"sort"
-	"strings"
 
 	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/theme"
@@ -258,7 +257,7 @@ func groupSortsBefore(a, b string, defaultFirst bool) bool {
 	if b == "" {
 		return !defaultFirst
 	}
-	return strings.ToLower(a) < strings.ToLower(b)
+	return store.GroupNameLess(a, b)
 }
 
 // isGroupCollapsed reports whether m has collapsed the group named by

@@ -592,8 +592,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   <sub>`; `-ctl help` lists `group`, and `-ctl group --help` and `-ctl group <sub> --help` print usage on
   stdout and exit 0. A missing or unknown subcommand, an unknown option and a wrong number of arguments are
   exit 2. **`group list [--json]`** prints every group row, empty ones included, in the sidebar's order
-  (alphabetical, case-insensitive), then `default`, each with its member count: the sessions deck still keeps,
-  so a tombstoned (deleted) session is not counted and a session whose group row is gone counts under
+  (alphabetical, case-insensitive with Unicode lower-casing, so `équipe` sorts before `Öps` — the same
+  comparison §11's headers use), then `default` (last, whatever `[ui] default_group_first` says), each with
+  its member count: the sessions deck still keeps, so a tombstoned (deleted) session is not counted and a session whose group row is gone counts under
   `default`. Text is one `<name>  <members>` line each; `--json` is an array of `{"id","name","members"}`
   with `default` as `{"id":null,"name":"default","members":N}`. **`group new <name> [--strict] [--json]`**
   creates the group and prints `created group "<name>"` (exit 0). A name another group already holds,

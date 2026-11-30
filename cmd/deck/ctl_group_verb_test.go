@@ -76,6 +76,42 @@ func TestCtlGroupListOrderCountsAndEmptyGroup(t *testing.T) {
 	}
 }
 
+// R447: the sidebar's order folds case past ASCII ("Öps" sorts as "öps",
+// after "équipe"), and `group list` follows it rather than SQLite's
+// ASCII-only NOCASE order, which would put Öps first. internal/tui's
+// TestSidebarGroupOrderFoldsNonASCIICase renders this same order.
+func TestCtlGroupListFollowsSidebarOrderBeyondASCII(t *testing.T) {
+	ctlGroupProfile(t)
+	for _, name := range []string{"Öps", "équipe", "beta", "Zed"} {
+		if code, _, stderr := runWithEnv(t, nil, "-ctl", "group", "new", name); code != 0 {
+			t.Fatalf("new %q: exit=%d stderr=%q", name, code, stderr)
+		}
+	}
+	want := []string{"beta", "Zed", "équipe", "Öps", "default"}
+	code, stdout, stderr := runWithEnv(t, nil, "-ctl", "group", "list")
+	var names []string
+	for _, l := range strings.Split(strings.TrimRight(stdout, "\n"), "\n") {
+		if f := strings.Fields(l); len(f) > 0 {
+			names = append(names, f[0])
+		}
+	}
+	if code != 0 || stderr != "" || !reflect.DeepEqual(names, want) {
+		t.Errorf("group list: exit=%d stderr=%q names=%q, want %q", code, stderr, names, want)
+	}
+	code, stdout, stderr = runWithEnv(t, nil, "-ctl", "group", "list", "--json")
+	var entries []struct {
+		Name string `json:"name"`
+	}
+	ctlOneJSON(t, stdout, &entries)
+	names = names[:0]
+	for _, e := range entries {
+		names = append(names, e.Name)
+	}
+	if code != 0 || stderr != "" || !reflect.DeepEqual(names, want) {
+		t.Errorf("group list --json: exit=%d stderr=%q names=%q, want %q", code, stderr, names, want)
+	}
+}
+
 // R447: with no groups and no sessions, list still shows default with 0.
 func TestCtlGroupListWithNoGroupsShowsDefault(t *testing.T) {
 	ctlGroupProfile(t)

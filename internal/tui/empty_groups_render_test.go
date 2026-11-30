@@ -289,3 +289,32 @@ func TestGroupCreatedByAnotherClientAppearsAfterReload(t *testing.T) {
 		t.Errorf("structural default header missing after the reload; sidebar=%q", after)
 	}
 }
+
+// TestSidebarGroupOrderFoldsNonASCIICase pins SPEC §11's group order past
+// ASCII: "Öps" lower-cases to "öps", which sorts after "équipe", so the
+// sidebar draws équipe before Öps even though SQLite's ASCII-only NOCASE
+// (ListGroups' own order) puts Öps first. cmd/deck's
+// TestCtlGroupListFollowsSidebarOrderBeyondASCII expects this same order
+// from `-ctl group list` (R447).
+func TestSidebarGroupOrderFoldsNonASCIICase(t *testing.T) {
+	db := emptyGroupsTestStore(t)
+	for _, name := range []string{"Öps", "équipe", "beta", "Zed"} {
+		if _, err := db.CreateGroup(context.Background(), name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := New(db, config.Settings{}, "")
+	m.width, m.height = 100, 40
+	m = reviewReloadForEmptyGroups(t, m)
+
+	body := strings.Join(m.sidebarBodyLines(), "\n")
+	want := []string{"beta  (0)", "Zed  (0)", "équipe  (0)", "Öps  (0)", "default  (0)"}
+	last := -1
+	for _, header := range want {
+		i := strings.Index(body, header)
+		if i < 0 || i < last {
+			t.Fatalf("header %q missing or out of order (want %q); sidebar=%q", header, want, body)
+		}
+		last = i
+	}
+}
