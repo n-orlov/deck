@@ -252,6 +252,34 @@ func TestSettingsGroupsCreateShowsValidateGroupNameErrorInline(t *testing.T) {
 	}
 }
 
+// TestSettingsGroupsCreateRefusesLeadingHashWithValidatorError is R446: the
+// settings editor refuses "#x" with the store validator's own error, keeps the
+// editor open and writes no group row.
+func TestSettingsGroupsCreateRefusesLeadingHashWithValidatorError(t *testing.T) {
+	db := openStoreForLastCreateGroup(t)
+	m := settingsOpenOnGroupsFields(t, db)
+
+	updated, _ := m.Update(key("n"))
+	m = updated.(Model)
+	m = typeIntoGroupEditor(t, m, "#x")
+	updated, _ = m.Update(key("enter"))
+	m = updated.(Model)
+
+	if !m.settingsGroupCreating {
+		t.Fatal("a refused create closed the editor; it must stay open")
+	}
+	if !strings.Contains(m.settingsGroupNote, "must not start with - or #") {
+		t.Errorf("settingsGroupNote = %q, want the validator's leading -/# error", m.settingsGroupNote)
+	}
+	groups, err := db.ListGroups(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 0 {
+		t.Fatalf("ListGroups() = %+v after a refused create; want none written", groups)
+	}
+}
+
 // TestSettingsGroupsRenameLeavesMemberGroupIDsUntouched is R128/R131's own
 // "one row update, carries every member for free" story made concrete
 // through the settings takeover's own "r" path (rather than calling

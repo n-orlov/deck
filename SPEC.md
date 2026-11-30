@@ -3261,6 +3261,12 @@ hold them side by side.
     the user says otherwise, and a `group_id` that no longer resolves — another client deleted
     it between this client's load and its render — renders under `default` rather than
     vanishing.
+  - **A group name is validated once, in the store (R446).** Settings, both TUI dialogs and
+    `-ctl` all create and rename through the store's one validator. A name is refused when it
+    holds a control character anywhere, is empty after surrounding spaces are trimmed, is `default`
+    in any case, is longer than 32 runes, or **starts with `-` or `#`** once trimmed (so `  #x` is
+    refused too; `a-b` and `x#` are accepted). A leading `-` would read as a flag and a leading
+    `#` as a session id reference on the `-ctl` command line.
   - **Order is alphabetical, case-insensitive, with `default` last by default** regardless of
     where its name would sort — or **first**, when `[ui] default_group_first` is set (§6.5).
     Rows *within* a group follow the sort order below. Group order

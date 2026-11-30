@@ -42,6 +42,9 @@ const defaultGroupName = "default"
 // could corrupt either frame, so a name carrying one is refused outright
 // rather than silently repaired into a different name than the operator
 // typed. It then trims surrounding spaces, rejects the result when empty,
+// rejects a result starting with "-" or "#" (R446: the one rule every caller
+// -- settings, the TUI dialogs and `-ctl` -- reaches through CreateGroup and
+// RenameGroup, so a name can never be mistaken for a flag or a `#id` reference),
 // rejects "default" in any case (SPEC §11: reserved for the structural
 // group_id IS NULL row), and enforces GroupNameMaxLength. It returns the
 // trimmed name callers should persist. Case-insensitive uniqueness against
@@ -57,6 +60,9 @@ func validateGroupName(name string) (string, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return "", errors.New("group name is required")
+	}
+	if trimmed[0] == '-' || trimmed[0] == '#' {
+		return "", fmt.Errorf("group name %q must not start with - or #", trimmed)
 	}
 	if strings.EqualFold(trimmed, defaultGroupName) {
 		return "", errors.New(`group name "default" is reserved`)
