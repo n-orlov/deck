@@ -686,13 +686,11 @@ so that work and home, or two organisations, never share a session list. (It is 
   `--project` from a nested directory writes under the root and nothing under the nested directory). Not in a
   repository with no DIR, or a DIR that is not a directory, is exit 2 and nothing is written. The project files,
   for the selected agents (all four with no `--agent`), are `.claude/skills/deck/SKILL.md`,
-  `.agents/skills/deck/SKILL.md` (Codex), `.pi/skills/deck/SKILL.md` and `.github/skills/deck/SKILL.md`.
-  **Codex's repository location differs from the product requirement's `.codex/skills`:** Codex's own
-  documentation has it scan a repository's `.agents/skills` (from the working directory up to the repository
-  root), and a `.codex/skills` inside a repository is not read, so deck follows the CLI; Codex's user-global
-  location `$CODEX_HOME/skills` (default `~/.codex/skills`) is the one its own skill installer writes and is as
-  required. Copilot's `.github/skills` and `~/.copilot/skills`, Pi's `.pi/skills` and `~/.pi/agent/skills`, and
-  Claude's `.claude/skills` are as required. A file is written whole through a temporary file and a rename, with
+  `.codex/skills/deck/SKILL.md`, `.pi/skills/deck/SKILL.md` and `.github/skills/deck/SKILL.md`. Each is a
+  location its CLI reads skills from: Codex lists a skill in the repository's `.codex/skills` with repository
+  scope from the root and from a nested directory, as well as `$CODEX_HOME/skills`. Copilot's `.github/skills`
+  and `~/.copilot/skills`, Pi's `.pi/skills` and `~/.pi/agent/skills`, and Claude's `.claude/skills` are as
+  required. A file is written whole through a temporary file and a rename, with
   its directories created. An existing copy identical to the bundled one is `unchanged`; any other existing copy
   is left untouched and reported `refused-modified` with exit 8 (the stamp-aware update and `--force` come with
   the rest of R456). The report is one line per target, `<action>\t<agent>\t<path>`, and with `--json` one array

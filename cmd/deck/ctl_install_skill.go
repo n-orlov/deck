@@ -28,7 +28,7 @@ installed and the others are reported skipped-no-home. A named --agent whose hom
 is missing is exit 1. KIND is claude, codex, pi or copilot; shell is not a target.
 --project [DIR] writes into a repository instead (DIR, default the git root of the
 current directory), for the selected agents, all four with no --agent:
-  .claude/skills/deck/SKILL.md   .agents/skills/deck/SKILL.md (codex's repo dir)
+  .claude/skills/deck/SKILL.md   .codex/skills/deck/SKILL.md
   .pi/skills/deck/SKILL.md       .github/skills/deck/SKILL.md
 and nothing into the user-global homes. Outside a repository with no DIR, exit 2.
 --print writes the stamped SKILL.md to stdout and installs nothing. It starts with

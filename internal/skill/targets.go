@@ -51,11 +51,10 @@ func envOr(value, fallback string) string {
 func GlobalPath(home string) string { return filepath.Join(home, file) }
 
 // projectDirs is the directory, under a repository root, each agent CLI reads
-// project skills from. Codex reads a repository's `.agents/skills` (its own
-// documentation), not `.codex/skills`, so that is where deck writes for it.
+// project skills from: `<dir>/skills/deck/SKILL.md`.
 var projectDirs = map[string]string{
 	"claude":  ".claude",
-	"codex":   ".agents",
+	"codex":   ".codex",
 	"pi":      ".pi",
 	"copilot": ".github",
 }

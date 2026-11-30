@@ -41,7 +41,7 @@ func TestIsAgentRefusesShell(t *testing.T) {
 
 func TestProjectPathPerAgent(t *testing.T) {
 	for agent, want := range map[string]string{
-		"claude": ".claude/skills/deck/SKILL.md", "codex": ".agents/skills/deck/SKILL.md",
+		"claude": ".claude/skills/deck/SKILL.md", "codex": ".codex/skills/deck/SKILL.md",
 		"pi": ".pi/skills/deck/SKILL.md", "copilot": ".github/skills/deck/SKILL.md",
 	} {
 		if got := ProjectPath("/r", agent); got != filepath.Join("/r", want) {

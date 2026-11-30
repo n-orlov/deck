@@ -191,7 +191,7 @@ func TestInstallSkillProjectDirWritesFourFilesAndNothingIntoHomes(t *testing.T) 
 	}
 	got := parseSkillResults(t, stdout)
 	for agent, rel := range map[string]string{
-		"claude": ".claude/skills/deck/SKILL.md", "codex": ".agents/skills/deck/SKILL.md",
+		"claude": ".claude/skills/deck/SKILL.md", "codex": ".codex/skills/deck/SKILL.md",
 		"pi": ".pi/skills/deck/SKILL.md", "copilot": ".github/skills/deck/SKILL.md",
 	} {
 		path := filepath.Join(dir, filepath.FromSlash(rel))
@@ -200,6 +200,7 @@ func TestInstallSkillProjectDirWritesFourFilesAndNothingIntoHomes(t *testing.T) 
 		}
 		assertSkillFile(t, path)
 	}
+	assertNoFile(t, filepath.Join(dir, ".agents"))
 	for _, h := range []string{".claude", ".codex", ".copilot", ".pi/agent"} {
 		if entries, _ := os.ReadDir(filepath.Join(e.home, filepath.FromSlash(h))); len(entries) != 0 {
 			t.Errorf("home %s holds %d entries, want it untouched", h, len(entries))
@@ -255,7 +256,7 @@ func TestInstallSkillBareProjectUsesTheGitRootFromANestedDirectory(t *testing.T)
 		t.Fatal(err)
 	}
 	for agent, rel := range map[string]string{
-		"claude": ".claude/skills/deck/SKILL.md", "codex": ".agents/skills/deck/SKILL.md",
+		"claude": ".claude/skills/deck/SKILL.md", "codex": ".codex/skills/deck/SKILL.md",
 		"pi": ".pi/skills/deck/SKILL.md", "copilot": ".github/skills/deck/SKILL.md",
 	} {
 		r := parseSkillResults(t, stdout)[agent]
@@ -268,6 +269,7 @@ func TestInstallSkillBareProjectUsesTheGitRootFromANestedDirectory(t *testing.T)
 		}
 		assertSkillFile(t, filepath.Join(root, filepath.FromSlash(rel)))
 	}
+	assertNoFile(t, filepath.Join(root, ".agents"))
 	entries, _ := os.ReadDir(nested)
 	if len(entries) != 0 {
 		t.Errorf("the nested directory holds %d entries, want none", len(entries))
