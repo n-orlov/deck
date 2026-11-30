@@ -412,7 +412,10 @@ so that work and home, or two organisations, never share a session list. (It is 
   no `--group` all create into the implicit default group (`group_id` NULL). A name that matches no
   group is **created lazily** (R450) once it passes §11's name validator, with `created group "<name>"` on
   stderr, and the session is made in it; an invalid name (over-long, a control character, starting with `-`
-  or `#`) is exit 2 with nothing created. `--json` carries `"group_created"`: true when this call created the
+  or `#`) is exit 2 with nothing created. A control character is refused wherever it sits in the argument,
+  before any trimming, so `--group $'Ops\t'` is exit 2 even when `Ops` exists (never trimmed into a new
+  name, an existing group, `default` or the default group); `group move`'s target name follows the same rule.
+  `--json` carries `"group_created"`: true when this call created the
   group, false for an existing group and for the default group. **`--group-strict`** (with `--group`) turns
   an unknown group into exit 2 (`deck -ctl new: no group "<name>" (--group-strict: nothing was created)`),
   creating neither a group nor a session. Two lazy creators racing for one absent name end with exactly one

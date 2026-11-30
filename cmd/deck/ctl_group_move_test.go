@@ -213,7 +213,7 @@ func TestCtlGroupMoveJSONShape(t *testing.T) {
 func TestCtlGroupMoveUsageErrorsAndHelp(t *testing.T) {
 	settings, _ := ctlGroupProfile(t)
 	ctlGroupSeed(t, settings, "one", nil)
-	for _, args := range [][]string{{"one"}, {}, {"one", "-bad"}, {"one", "#hash"}, {"one", "--bogus", "x"}, {"one", "default", "--strict-no"}} {
+	for _, args := range [][]string{{"one"}, {}, {"one", "-bad"}, {"one", "#hash"}, {"one", "--bogus", "x"}, {"one", "default", "--strict-no"}, {"one", "x\t"}, {"one", "default\t"}} {
 		code, stdout, stderr := runWithEnv(t, nil, append([]string{"-ctl", "group", "move"}, args...)...)
 		if code != 2 || stdout != "" || stderr == "" {
 			t.Errorf("move %q: exit=%d stdout=%q stderr=%q, want 2", args, code, stdout, stderr)

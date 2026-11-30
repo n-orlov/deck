@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
@@ -35,9 +36,9 @@ type ctlGroupResolution struct {
 // created (R450), once the name passes the §11 validator, unless strict, which
 // is errCtlGroupUnknown with nothing created.
 func resolveCtlGroup(settings config.Settings, name string, strict bool) (ctlGroupResolution, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || strings.EqualFold(name, ctlDefaultGroup) {
-		return ctlGroupResolution{}, nil
+	name, err := ctlGroupArgName(name)
+	if err != nil || name == "" {
+		return ctlGroupResolution{}, err
 	}
 	db, err := store.Open(settings.Paths)
 	if err != nil {
@@ -64,6 +65,36 @@ func resolveCtlGroup(settings config.Settings, name string, strict bool) (ctlGro
 		return ctlGroupResolution{}, err
 	}
 	return ctlGroupResolution{ID: &group.ID, Name: group.Name, Created: created}, nil
+}
+
+// ctlGroupArgName is the trimmed `--group` value, "" for the default group (an
+// empty value or "default" in any case); a control character anywhere is a
+// usage error (ctlGroupRawCheck).
+func ctlGroupArgName(name string) (string, error) {
+	if err := ctlGroupRawCheck(name); err != nil {
+		return "", err
+	}
+	name = strings.TrimSpace(name)
+	if strings.EqualFold(name, ctlDefaultGroup) {
+		return "", nil
+	}
+	return name, nil
+}
+
+// ctlGroupRawCheck refuses a group argument holding a control character
+// anywhere, before any trimming (§11: "a control character anywhere"), so a
+// trailing tab or newline can neither be trimmed into a valid name nor into
+// "default" or the empty name. The refusal is the store validator's own, as a
+// usage error (exit 2).
+func ctlGroupRawCheck(name string) error {
+	if strings.IndexFunc(name, unicode.IsControl) < 0 {
+		return nil
+	}
+	_, err := store.ValidateGroupName(name)
+	if err == nil {
+		err = fmt.Errorf("group name %q contains a control character", name)
+	}
+	return ctlGroupUsageError{err}
 }
 
 // findCtlGroup is the id of the group called name, matched as the groups table

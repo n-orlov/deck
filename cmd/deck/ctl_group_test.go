@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,7 +32,20 @@ func ctlGroupProfile(t *testing.T, groups ...string) (config.Settings, []int64) 
 	if len(socket) > 40 {
 		socket = socket[len(socket)-40:]
 	}
-	env = append(env, "DECK_TMUX_SOCKET="+socket, "SHELL=/bin/sh")
+	// A private tmux socket directory, made 0700 up front: tmux creates
+	// $TMUX_TMPDIR/tmux-<uid> itself otherwise, and a run racing another run in
+	// this process can do so while store.Open has narrowed the shared umask to
+	// 0o177, leaving it 0600 (no search bit, so tmux reports permission
+	// denied). os.MkdirTemp keeps the socket path short of the sun_path limit.
+	tmuxTmp, err := os.MkdirTemp("", "dkg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmuxTmp) })
+	if err := os.Mkdir(filepath.Join(tmuxTmp, fmt.Sprintf("tmux-%d", os.Getuid())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env = append(env, "DECK_TMUX_SOCKET="+socket, "SHELL=/bin/sh", "TMUX_TMPDIR="+tmuxTmp)
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
@@ -177,15 +191,18 @@ func TestCtlNewGroupStrictUnknownIsUsageAndCreatesNothing(t *testing.T) {
 }
 
 // R450: a --group name the §11 validator refuses is exit 2 with nothing created.
+// A control character anywhere is refused before any trimming, so a trailing
+// tab or newline is never trimmed into a new name, an existing group's name,
+// "default" or the empty name.
 func TestCtlNewGroupInvalidNameIsUsageAndCreatesNothing(t *testing.T) {
-	settings, _ := ctlGroupProfile(t)
-	for _, name := range []string{"-dash", "#hash", "bad\x01name"} {
+	settings, _ := ctlGroupProfile(t, "Ops")
+	for _, name := range []string{"-dash", "#hash", "bad\x01name", "R450TAB\t", "\tR450TAB", "R450NL\n", "Ops\t", "default\t", "\t"} {
 		if code, stdout, stderr := ctlNewShellIn("--name", "orphan", "--group", name); code != 2 || stdout != "" || stderr == "" {
 			t.Errorf("--group %q: exit=%d stdout=%q stderr=%q, want 2", name, code, stdout, stderr)
 		}
 	}
-	if sessions, groups := ctlGroupState(t, settings); len(sessions) != 0 || len(groups) != 0 {
-		t.Errorf("%d sessions and %d groups, want none", len(sessions), len(groups))
+	if sessions, groups := ctlGroupState(t, settings); len(sessions) != 0 || len(groups) != 1 {
+		t.Errorf("%d sessions and %d groups, want none and only Ops", len(sessions), len(groups))
 	}
 }
 

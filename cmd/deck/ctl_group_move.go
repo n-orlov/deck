@@ -78,6 +78,9 @@ func runCtlGroupMove(inv ctlInvocation) int {
 // ctlGroupMoveName is the validated target name: "" for default (or an empty
 // name), else what the §11 validator accepts. A refusal is exit 2.
 func ctlGroupMoveName(inv ctlInvocation, arg string) (string, int) {
+	if err := ctlGroupRawCheck(arg); err != nil {
+		return "", ctlFail(inv, ctlExitUsage, "%v", err)
+	}
 	trimmed := strings.TrimSpace(arg)
 	if trimmed == "" || strings.EqualFold(trimmed, ctlDefaultGroup) {
 		return "", 0
