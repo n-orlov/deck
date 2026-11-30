@@ -658,8 +658,10 @@ so that work and home, or two organisations, never share a session list. (It is 
   hosts, operator names or references to anyone's instruction files (a test fails on `wisent-owl`, `Village Hall`,
   `vh `, `AGENTS.md`, `CLAUDE.md`, `bao` or `ralph` in its body). It teaches an agent running inside deck, in six
   scenarios: read its own context from `DECK_SESSION_*` and `-ctl show "#$DECK_SESSION_ID" --json`; inherit the
-  profile (always passed explicitly), agent, group, permission and cwd; name a child in its siblings' style; pick
-  one of three modes (chat only, a task with a first message, a task plus its result) and write a self-contained
+  profile (always passed explicitly), and the agent, group, permission and cwd copied from that live `show --json`
+  record, never from the launch-time `DECK_SESSION_*` values a later move or rename leaves stale (a test follows the
+  skill's recipe after `group move` and finds the child in the parent's current group); name a child in its
+  siblings' style; pick one of three modes (chat only, a task with a first message, a task plus its result) and write a self-contained
   first message; wait in the background with `-ctl wait --json` and act on each outcome (`idle`: `read` and relay,
   flagging a reply that ends in a question; `waiting`: `read --pane` and tell the user to attach; `stopped` or
   `error`: report); and never `stop` or `delete` a child unasked. It uses `group list` and the lazy `--group`.

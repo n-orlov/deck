@@ -19,24 +19,30 @@ Inside a deck session the environment tells you who you are:
   for the default group), `DECK_SESSION_PROFILE` (the permission profile, not the deck profile) and
   `DECK_PROFILE` (the deck profile every `-ctl` call acts on).
 
-Read the full record, including the permission, with:
+These were set when your session started and are not updated afterwards. Your session can be renamed or moved to
+another group while it runs, so use `DECK_SESSION_ID` and `DECK_PROFILE` only to find yourself. Read your current
+record, including the permission, with:
 
 ```
 deck "$DECK_PROFILE" -ctl show "#$DECK_SESSION_ID" --json
 ```
+
+Its `name`, `agent`, `group` (empty for the default group), `permission` and `cwd` fields are the live values.
+When they differ from the environment, the record is right.
 
 Outside deck none of these is set. Then ask the user which profile to use rather than guessing; `deck -ctl help`
 says which profile a bare call acts on.
 
 ## 2. Inherit, unless told otherwise
 
-A new session should look like yours. Always pass the profile explicitly as the first word after `deck`, and copy
-from your own record:
+A new session should look like yours. Always pass the profile explicitly as the first word after `deck`. Read
+`show --json` (section 1) right before you create the child, and copy each value from that record, not from the
+environment:
 
-- agent: `--agent "$DECK_SESSION_AGENT"`
-- group: `--group "$DECK_SESSION_GROUP"` (leave it out when yours is empty)
-- permission: `--permission` with your own `permission` value from `show --json`
-- working directory: `--cwd "$DECK_SESSION_CWD"`
+- agent: `--agent` with your record's `agent`
+- group: `--group` with your record's `group` (leave it out when it is empty, which is the default group)
+- permission: `--permission` with your record's `permission`
+- working directory: `--cwd` with your record's `cwd`
 
 Override one of them only when the user names a different value or the task clearly belongs to another repository
 (then use that repository for `--cwd`). Never raise the permission above your own unasked.
