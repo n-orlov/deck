@@ -26,9 +26,11 @@ Both live in the Jenkins folder `deck/`:
   of this repository may be built.
 - **`deck/release`**: a parameterized pipeline job running
   `Jenkinsfile.release` from `main`, started by hand. See "Release" below.
-- **Agent:** label `linux && amd64 && docker`, a host where the agent user can
-  run Docker. That makes the agent root-equivalent on its host, which is fine
-  only because every job on it is trusted code.
+- **Agent:** `deck/ci` runs on label `pmos && docker`, the arm64 postmarketOS
+  phones `echo` and `kilo`; `deck/release` stays on `linux && amd64 && docker`.
+  Either way the agent user can run Docker. That makes the agent
+  root-equivalent on its host, which is fine only because every job on it is
+  trusted code.
 - Every build starts from a clean checkout (`git clean -ffdx`); builds of one
   branch never overlap (`disableConcurrentBuilds`).
 
