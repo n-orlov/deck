@@ -128,40 +128,57 @@ func parseConfigStream(r io.Reader, path string, cfg *FileConfig) error {
 func applyConfigKey(cfg *FileConfig, section, key, value, path string, line int) error {
 	switch section {
 	case "", "ui":
-		fullKey := key
-		if section != "" {
-			fullKey = section + "." + key
-		}
-		field, ok := FieldByFullKey(fullKey)
-		if !ok {
-			// A key with no matching schema entry is ignored so future
-			// phases can add keys without breaking this parser, and so
-			// a typo does not silently masquerade as a known key.
-			return nil
-		}
-		return setField(cfg, field, value, path, line)
+		return applySchemaKey(cfg, section, key, value, path, line)
 	case "env":
-		unquoted, err := unquoteString(value)
-		if err != nil {
-			return fmt.Errorf("%s:%d: [env] value for %q must be a quoted string: %w", path, line, key, err)
-		}
-		if cfg.Env == nil {
-			cfg.Env = make(map[string]string)
-		}
-		cfg.Env[key] = unquoted
+		return applyEnvKey(cfg, key, value, path, line)
 	case "skill":
-		if key != "auto_update" {
-			return nil
-		}
-		on, err := strconv.ParseBool(value)
-		if err != nil {
-			return fmt.Errorf("%s:%d: skill.auto_update must be true or false, got %q", path, line, value)
-		}
-		cfg.SkillAutoUpdate = on
+		return applySkillKey(cfg, key, value, path, line)
 	default:
 		// A recognised-but-out-of-scope section (e.g. [notify]): its
 		// body is intentionally not interpreted.
+		return nil
 	}
+}
+
+// applySchemaKey applies a top-level or [ui] key through Schema.
+func applySchemaKey(cfg *FileConfig, section, key, value, path string, line int) error {
+	fullKey := key
+	if section != "" {
+		fullKey = section + "." + key
+	}
+	field, ok := FieldByFullKey(fullKey)
+	if !ok {
+		// A key with no matching schema entry is ignored so future
+		// phases can add keys without breaking this parser, and so
+		// a typo does not silently masquerade as a known key.
+		return nil
+	}
+	return setField(cfg, field, value, path, line)
+}
+
+// applyEnvKey stores an [env] key, whose value must be a quoted string.
+func applyEnvKey(cfg *FileConfig, key, value, path string, line int) error {
+	unquoted, err := unquoteString(value)
+	if err != nil {
+		return fmt.Errorf("%s:%d: [env] value for %q must be a quoted string: %w", path, line, key, err)
+	}
+	if cfg.Env == nil {
+		cfg.Env = make(map[string]string)
+	}
+	cfg.Env[key] = unquoted
+	return nil
+}
+
+// applySkillKey applies a [skill] key; only auto_update is interpreted.
+func applySkillKey(cfg *FileConfig, key, value, path string, line int) error {
+	if key != "auto_update" {
+		return nil
+	}
+	on, err := strconv.ParseBool(value)
+	if err != nil {
+		return fmt.Errorf("%s:%d: skill.auto_update must be true or false, got %q", path, line, value)
+	}
+	cfg.SkillAutoUpdate = on
 	return nil
 }
 
