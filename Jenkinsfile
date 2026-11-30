@@ -17,7 +17,7 @@
 @Library('homelab') _
 
 pipeline {
-  agent { label 'linux && amd64 && docker' }
+  agent { label 'pmos && docker' }   // postmarketOS phones (arm64) that admit deck/ jobs
 
   options {
     ansiColor('xterm')
