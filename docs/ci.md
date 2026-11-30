@@ -577,11 +577,13 @@ Stages (`Jenkinsfile.release`):
 2. **Checkout** -- checks out `main`, makes sure the candidate commit is in its
    history, and detaches at that commit. Everything after this runs that
    commit's own scripts and `ci/Dockerfile`.
-3. **Version check** -- `git ls-remote --exit-code --tags` on GitHub (with the
-   `github-n-orlov` token, passed as an `http.extraHeader` through `GIT_CONFIG_*`
-   environment variables: never echoed, never in a URL or any command's
-   arguments): the tag must not exist, and a lookup
-   that fails stops the release rather than passing it. The repository's
+3. **Version check** -- `gh api repos/n-orlov/deck/git/matching-refs/tags/$VERSION`
+   lists the tags with that prefix and picks out the exact one: the tag must
+   not exist, and a lookup that fails stops the release rather than passing
+   it. `gh` reads the `github-n-orlov` token from `GH_TOKEN` in its own
+   environment; no step expands it, so it is never in a URL or any command's
+   arguments, and never in the `sh -x` trace Jenkins writes to the agent's
+   raw build log (which is not masked). The repository's
    immutable-releases setting must be on (`gh api
    repos/n-orlov/deck/immutable-releases` answers `"enabled": true`); off, or
    no answer, stops the release, because `deck update` refuses a release that

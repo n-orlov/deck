@@ -188,8 +188,9 @@ func TestJenkinsfileReleasePublishesTheCandidate(t *testing.T) {
 		},
 		"Checkout": {"checkout scm", `git checkout --quiet --detach "$RELEASE_SHA"`},
 		"Version check": {
-			"export GIT_TERMINAL_PROMPT=0",
-			"git ls-remote --exit-code --tags",
+			"export GH_PROMPT_DISABLED=1",
+			`gh api --paginate "repos/n-orlov/deck/git/matching-refs/tags/$VERSION"`,
+			"could not list the tags on GitHub; not releasing",
 			"already exists on GitHub",
 			"gh api repos/n-orlov/deck/immutable-releases --jq .enabled",
 			`if [ "$enabled" != true ]`,
@@ -328,7 +329,10 @@ func TestJenkinsfilesNotifyTelegram(t *testing.T) {
 // on its own per-build Go cache volume, removed when the build ends, never on
 // the shared deck-go-cache-jenkins volume; and its tag check hands GitHub the
 // token through the environment, never in a URL (a URL is a command's argv,
-// which any process on the agent can read).
+// which any process on the agent can read). No step may expand the token or
+// the user at all: Jenkins runs a shebang-less sh step with -x, so any shell
+// line that expands them (or a credential computed from them) is traced, in
+// full, into the agent's raw jenkins-log.txt before console masking applies.
 func TestJenkinsfileReleaseCacheAndToken(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile.release")
 	lines := jenkinsfileLines(jf)
@@ -339,6 +343,11 @@ func TestJenkinsfileReleaseCacheAndToken(t *testing.T) {
 		for _, bad := range []string{"${GH_TOKEN}@", "$GH_TOKEN@", "${GH_USER}:", "$GH_USER:"} {
 			if strings.Contains(l, bad) {
 				t.Errorf("Jenkinsfile.release line %q puts credentials in a URL (%q): pass the token through the environment", l, bad)
+			}
+		}
+		for _, bad := range []string{"$GH_TOKEN", "${GH_TOKEN", "$GH_USER", "${GH_USER"} {
+			if strings.Contains(l, bad) {
+				t.Errorf("Jenkinsfile.release line %q expands a credential (%q): sh -x traces it into the raw build log; let gh read GH_TOKEN from its environment", l, bad)
 			}
 		}
 	}
@@ -357,9 +366,13 @@ func TestJenkinsfileReleaseCacheAndToken(t *testing.T) {
 	if !ok {
 		t.Fatal("Jenkinsfile.release has no Version check stage")
 	}
-	for _, w := range []string{"GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0="} {
+	for _, w := range []string{`gh api --paginate "repos/n-orlov/deck/git/matching-refs/tags/$VERSION"`,
+		`select(.ref == "refs/tags/" + env.VERSION)`} {
 		if !strings.Contains(check, w) {
-			t.Errorf("the Version check stage lacks %q: the token must travel as an http.extraHeader from the environment", w)
+			t.Errorf("the Version check stage lacks %q: the tag lookup is gh api, which reads the token from GH_TOKEN in its environment", w)
 		}
+	}
+	if strings.Contains(check, "ls-remote") {
+		t.Error("the Version check stage still runs git ls-remote: an authenticated ls-remote needs the token in a URL or a header the shell builds")
 	}
 }

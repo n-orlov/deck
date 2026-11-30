@@ -94,33 +94,27 @@ pipeline {
       }
     }
 
-    // The tag must not exist yet: ls-remote exits 2 when nothing matches, 0
-    // when the tag exists, anything else when GitHub cannot be asked. The
-    // repository's immutable-releases setting must be on: deck update refuses
-    // a release GitHub does not report immutable, so publishing without it
-    // would ship a release nobody can update to.
+    // The tag must not exist yet: gh api lists the refs under tags/$VERSION
+    // (a prefix match, so the exact one is picked out); a lookup that fails
+    // stops the release rather than passing it. gh reads the token from GH_TOKEN
+    // in its environment: no step expands it, so it is in no command's argv, no
+    // URL, and nothing Jenkins's `sh -x` trace writes to the agent's raw log.
+    // The repository's immutable-releases setting must be on: deck update
+    // refuses a release GitHub does not report immutable, so publishing without
+    // it would ship a release nobody can update to.
     stage('Version check') {
       steps {
         withCredentials([usernamePassword(credentialsId: 'github-n-orlov',
                                           usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
           sh '''
-            export GIT_TERMINAL_PROMPT=0
-            # The token travels in the environment (http.extraHeader through
-            # GIT_CONFIG_*), never in a URL or any command's argv; printf and
-            # export are shell builtins, so neither shows it in a process list.
-            auth=$(printf '%s:%s' "$GH_USER" "$GH_TOKEN" | base64 -w0)
-            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
-            export GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
-            rc=0
-            git ls-remote --exit-code --tags https://github.com/n-orlov/deck.git \
-              "refs/tags/$VERSION" >/dev/null || rc=$?
-            unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 auth
-            case $rc in
-              2) echo "$VERSION is a new tag" ;;
-              0) echo "tag $VERSION already exists on GitHub; not releasing" >&2; exit 1 ;;
-              *) echo "could not list the tags on GitHub (exit $rc); not releasing" >&2; exit 1 ;;
-            esac
             export GH_PROMPT_DISABLED=1
+            tags=$(gh api --paginate "repos/n-orlov/deck/git/matching-refs/tags/$VERSION" \
+              --jq '.[] | select(.ref == "refs/tags/" + env.VERSION) | .ref') || {
+              echo "could not list the tags on GitHub; not releasing" >&2; exit 1; }
+            if [ -n "$tags" ]; then
+              echo "tag $VERSION already exists on GitHub; not releasing" >&2; exit 1
+            fi
+            echo "$VERSION is a new tag"
             enabled=$(gh api repos/n-orlov/deck/immutable-releases --jq .enabled 2>/dev/null) || enabled=unknown
             if [ "$enabled" != true ]; then
               echo "immutable releases are not enabled on n-orlov/deck (answer: $enabled); deck update would refuse this release. Enable them in the repository settings; not releasing" >&2
