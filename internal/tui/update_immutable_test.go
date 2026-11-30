@@ -75,6 +75,7 @@ func TestCtrlUImmutablePlanInjected(t *testing.T) {
 	}
 	m, _ = ctrlUPress(t, m, key("esc"))
 	plan = upd.ImmutableReported
+	t.Setenv(upd.EnvBaseURL, "") // the GitHub source; a mirror's wording is TestCtrlUMirrorOptOutNamesOwnChecksumsOnly
 	m, _ = ctrlUPress(t, m, ctrlUKey)
 	if body := m.updateConfirmBody(); m.updateImmPlan != upd.ImmutableReported || !strings.Contains(body, "DECK_REQUIRE_IMMUTABLE=0 is set") || !strings.Contains(body, "still installs, and the\nresult says so") {
 		t.Fatalf("second plan = %q, want a fresh answer:\n%s", m.updateImmPlan, body)
@@ -194,5 +195,44 @@ func TestAutoUpdateRefusedNotImmutableIsNotRetried(t *testing.T) {
 	m = next.(Model)
 	if cmd == nil || m.updateInd.state != updateInstalling || m.updateInd.tag != "v1.2.4" {
 		t.Fatalf("a newer release was not taken up: %+v", m.updateInd)
+	}
+}
+
+// TestCtrlUMirrorOptOutNamesOwnChecksumsOnly (R463, #129): the confirmation
+// for a DECK_UPDATE_URL mirror under DECK_REQUIRE_IMMUTABLE=0 names the
+// mirror's own checksums.txt as the only check and says nothing about GitHub
+// being asked, since a mirror has no release API.
+func TestCtrlUMirrorOptOutNamesOwnChecksumsOnly(t *testing.T) {
+	setRequireImmutable(t, "0")
+	m, _, _, _ := ctrlUInstallModel(t, false) // DECK_UPDATE_URL = the fake mirror
+	m, _ = ctrlUPress(t, m, ctrlUKey)
+	body := m.updateConfirmBody()
+	if m.updateImmPlan != upd.ImmutableReported {
+		t.Fatalf("updateImmPlan = %q, want %q", m.updateImmPlan, upd.ImmutableReported)
+	}
+	if strings.Contains(body, "GitHub is asked") {
+		t.Errorf("a mirror's confirmation says GitHub is asked:\n%s", body)
+	}
+	flat := strings.Join(strings.Fields(body), " ")
+	for _, want := range []string{"mirror", "mirror's own checksums.txt only", "not verified immutable"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("mirror confirmation lacks %q:\n%s", want, body)
+		}
+	}
+	if view := strings.Join(strings.Fields(stripANSI(m.View())), " "); strings.Contains(view, "GitHub is asked") || !strings.Contains(view, "checksums.txt only") {
+		t.Errorf("rendered mirror dialog wrong:\n%s", view)
+	}
+}
+
+// TestCtrlUGitHubOptOutWordingUnchanged (R463, #129): the opt-out text for
+// the default GitHub release source is exactly the pre-existing wording.
+func TestCtrlUGitHubOptOutWordingUnchanged(t *testing.T) {
+	setRequireImmutable(t, "0")
+	m, _, _, _ := ctrlUInstallModel(t, false)
+	t.Setenv(upd.EnvBaseURL, "") // the default source: GitHub
+	m, _ = ctrlUPress(t, m, ctrlUKey)
+	const want = "DECK_REQUIRE_IMMUTABLE=0 is set: GitHub is asked whether the release is\nimmutable; one that is not verified immutable still installs, and the\nresult says so."
+	if body := m.updateConfirmBody(); !strings.Contains(body, "\n"+want+"\n") || strings.Contains(body, "checksums.txt") {
+		t.Errorf("GitHub opt-out wording changed:\n%s", body)
 	}
 }

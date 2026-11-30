@@ -80,6 +80,7 @@ func (m Model) keyUpdate(_ tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	m.updateConfirming = true
 	m.updateImmPlan = m.immutablePlan()
+	m.updateMirror = !upd.HasReleaseAPI(upd.Options{})
 	return m, nil
 }
 
@@ -165,7 +166,7 @@ new version.
 
 %s
 `, current, upd.StripControl(m.updateInd.tag),
-		m.updateImmPlan, immutableSentence(m.updateImmPlan), updateConfirmHint(m.updateImmPlan))
+		m.updateImmPlan, immutableSentenceFor(m.updateImmPlan, m.updateMirror), updateConfirmHint(m.updateImmPlan))
 }
 
 // updateConfirmHint is the dialog's key line: a refused update cannot be
@@ -175,6 +176,16 @@ func updateConfirmHint(immPlan string) string {
 		return "Enter tries anyway and is refused · Esc cancels"
 	}
 	return "Enter installs · Esc cancels"
+}
+
+// immutableSentenceFor is immutableSentence for a release source that may be
+// a mirror: under the opt-out a mirror has no release API, so nothing asks
+// GitHub and the mirror's own checksums.txt is the only check (#129).
+func immutableSentenceFor(plan string, mirror bool) string {
+	if plan == upd.ImmutableReported && mirror {
+		return upd.EnvRequireImmutable + "=0 is set: the release source is a mirror, so the\ndownload is checked against the mirror's own checksums.txt only, and\nthe result says the release is not verified immutable."
+	}
+	return immutableSentence(plan)
 }
 
 // immutableSentence is what the confirmation says about the release's

@@ -366,6 +366,9 @@ type Model struct {
 	// the release's immutability (upd.ImmutableReported / Required /
 	// Refused), set when the dialog opened (#104).
 	updateImmPlan string
+	// updateMirror: the release source the dialog opened for is a
+	// DECK_UPDATE_URL mirror (no release API), set with updateImmPlan.
+	updateMirror bool
 	// pendingDelete is true for exactly one keypress after a lone `d`
 	// (SPEC's dd chord): a second `d` opens deleteConfirming; ANY other
 	// key (including Esc) clears pendingDelete without performing any

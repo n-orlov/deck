@@ -4261,7 +4261,7 @@ contract so learning any one of them teaches the rest:
   the default one (only a release the API reports immutable installs); `refused` by default when
   `DECK_UPDATE_URL` names a mirror, which has no release API, so the update will be refused;
   `reported` only when `DECK_REQUIRE_IMMUTABLE=0` opts out (the release API is asked and a
-  release not verified immutable still installs, with the Installed caveat). The `required` and
+  release not verified immutable still installs, with the Installed caveat; for a `DECK_UPDATE_URL` mirror, which has no release API, the sentence instead says the download is checked against the mirror's own `checksums.txt` only and says nothing about GitHub being asked). The `required` and
   `refused` sentences name the `DECK_REQUIRE_IMMUTABLE=0` opt-out. It is asked each time
   the dialog opens (`update.PlanImmutable`) and is the model's `updateImmPlan`. When the plan
   is `refused` the key line reads `Enter tries anyway and is refused · Esc cancels`.

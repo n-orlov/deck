@@ -75,6 +75,12 @@ func (o Options) releaseAPIBase(base string) string {
 	return ""
 }
 
+// HasReleaseAPI reports whether the release source o names has a GitHub
+// release API to ask: false for a DECK_UPDATE_URL mirror.
+func HasReleaseAPI(o Options) bool {
+	return o.releaseAPIBase(baseURL(o.BaseURL)) != ""
+}
+
 // PlanImmutable says, before anything is downloaded and without a request,
 // what Run will do about the release's immutability: ImmutableReported,
 // ImmutableRequired, or ImmutableRefused when it is required and the base has
