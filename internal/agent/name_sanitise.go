@@ -213,6 +213,13 @@ func nameFlagSpelled(arg string) string {
 // stored before names were sanitised cannot reach a terminal (SPEC §3.4, R458).
 func CleanName(s string) string { return stripControl(stripEscapes(s)) }
 
+// StripEscapes removes terminal escape sequences (CSI, OSC, DCS and the other
+// string forms, two-byte escapes) whole, parameter text included, and leaves
+// every other byte as it was. A name field's paste runs through it before the
+// line editor drops control characters, so a pasted `ESC[31m` cannot leave its
+// `[31m` behind in the name (SPEC §3.2, R458).
+func StripEscapes(s string) string { return stripEscapes(s) }
+
 // StoredName is the form a user-supplied session name is stored in (SPEC §3.2,
 // §8, R458, R459): CleanName, then TrimLeadingHash. "" when nothing is left, so
 // the caller's blank-name rule applies.

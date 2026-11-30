@@ -115,12 +115,15 @@ func newCreateInput(opts newCreateArgs, kind string, getwd func() (string, error
 	}
 	// A blank name stays blank here: createDetachedSession derives it
 	// (`<cwd-basename>-<MMDD-HHMM>`, first free suffix) once the store is open.
+	// The name is checked and stored in its sanitised form (SPEC §3.2, R458):
+	// escapes and control characters never reach the row, and a name that is
+	// `#`-leading once they are gone is refused like a typed `#` name.
 	name, nameSource := opts.name, "user"
-	if strings.HasPrefix(strings.TrimSpace(name), "#") {
+	if strings.HasPrefix(strings.TrimSpace(agent.CleanName(name)), "#") {
 		return service.AgentCreateInput{}, errNameStartsWithHash
 	}
-	if strings.TrimSpace(name) == "" {
-		name, nameSource = "", "derived"
+	if name = agent.StoredName(name); name == "" {
+		nameSource = "derived"
 	}
 	profile := opts.permission
 	if profile == "" {

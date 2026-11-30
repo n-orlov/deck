@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/service"
 	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/theme"
@@ -321,7 +322,7 @@ func (m Model) updateRenameDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if isFieldCopyKey(msg) {
 		return m.copyFieldText(m.renameEdit.Value(), false), nil
 	}
-	if edited, ok := m.renameEdit.Update(msg); ok {
+	if edited, ok := m.renameEdit.Update(nameFieldKey(msg)); ok {
 		m.renameEdit = edited.Fit(m.renameFieldWidth(), m.renameEditStyle())
 	}
 	return m, nil
@@ -667,4 +668,16 @@ func (m Model) styledMoveGroupBody() string {
 		c.whole(theme.Error, m.moveGroupNote)
 	}
 	return strings.Join(c.out, "\n")
+}
+
+// nameFieldKey is a key for a session-name field (rename, create's Name): a
+// bracketed paste has its terminal escape sequences removed whole before the
+// line editor sees it, because the editor drops only the ESC byte and would
+// keep a sequence's parameter text (`[31m`) as part of the name (SPEC §3.2,
+// R458). Every other key is returned as it is.
+func nameFieldKey(msg tea.KeyMsg) tea.KeyMsg {
+	if msg.Paste {
+		msg.Runes = []rune(agent.StripEscapes(string(msg.Runes)))
+	}
+	return msg
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -125,5 +126,45 @@ func TestCtlListAndShowPrintStoredNamesClean(t *testing.T) {
 		if !strings.Contains(stdout, `"name":"ev\u001b]52;c;ZXZpbA==\u0007il\u001b[2J`) {
 			t.Errorf("%v changed the stored name: %q", args, stdout)
 		}
+	}
+}
+
+// R458 (#140): `new --name` with a name carrying escapes and control bytes
+// creates the session under the sanitised name: the row holds no escape byte
+// and none of the sequences' parameter text.
+func TestCtlNewNameIsStoredSanitised(t *testing.T) {
+	code, stdout, stderr := ctlNewTypedShellNamed(t, "/bin/sh", "", "--agent", "shell", "--cwd", t.TempDir(),
+		"--name", "\x1b]0;pwned\x07\x1b[31mred\x1b[0m\t name\x1b[2J\x00")
+	if code != 0 {
+		t.Fatalf("new: exit %d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if stdout != "red  name\n" {
+		t.Errorf("new printed %q, want the stored name", stdout)
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{"deck", "-ctl", "list", "--json"}, strings.NewReader(""), &out, &errb); code != 0 {
+		t.Fatalf("list --json: exit %d %q", code, errb.String())
+	}
+	var rows []struct{ Name string }
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0].Name != "red  name" {
+		t.Fatalf("stored rows = %+v (%v) from %q, want one named %q", rows, err, out.String(), "red  name")
+	}
+}
+
+// R458, R459: newCreateInput checks and keeps the sanitised name: escapes are
+// gone, a name `#`-leading once they are gone is refused, and a name of
+// nothing but escapes is blank, so it is derived.
+func TestNewCreateInputSanitisesTheName(t *testing.T) {
+	wd := func() (string, error) { return "/w", nil }
+	in, err := newCreateInput(newCreateArgs{name: "\x1b[31mred\x1b[0m name\x07"}, "shell", wd)
+	if err != nil || in.Name != "red name" || in.NameSource != "user" {
+		t.Errorf("escaped name: %+v %v, want \"red name\" from user", in, err)
+	}
+	if _, err := newCreateInput(newCreateArgs{name: "\x1b[31m#7"}, "shell", wd); !errors.Is(err, errNameStartsWithHash) {
+		t.Errorf("escape then #7: err=%v, want errNameStartsWithHash", err)
+	}
+	in, err = newCreateInput(newCreateArgs{name: "\x1b[2J\x07 "}, "shell", wd)
+	if err != nil || in.Name != "" || in.NameSource != "derived" {
+		t.Errorf("escape-only name: %+v %v, want blank and derived", in, err)
 	}
 }

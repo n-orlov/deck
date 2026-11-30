@@ -255,8 +255,13 @@ profile's socket is `deck-<name>` (§3.4); everything below applies to it unchan
   the other string forms, two-byte escapes), C0, DEL and C1 control characters, invalid UTF-8 and the
   invisible format characters of §8 are removed and tab, newline and CR become a space; the leading
   `#` rule above then applies. That covers a rename in the TUI (§11.4) and by `-ctl rename`, a name typed
-  in the create modal or given to `new --name`, and the cwd basename of the derived default name, so a
-  directory called `a<ESC>[2Jb` gives `ab-<MMDD-HHMM>`. A name that is nothing but escapes is blank (a
+  in the create modal or given to `new --name` (and `deck new --name`), and the cwd basename of the
+  derived default name, so a directory called `a<ESC>[2Jb` gives `ab-<MMDD-HHMM>`; the session create
+  itself applies `agent.StoredName` again, whichever caller built its input. In the TUI's name fields a
+  bracketed paste loses its escape sequences whole before the line editor drops the ESC byte (§11.11),
+  so a pasted `<ESC>[31mred<ESC>[0m` is stored `red`, never `[31mred[0m`. `new --name`'s leading-`#`
+  refusal is checked on the cleaned name, and a `--name` of nothing but escapes is blank, so the name is
+  derived. A name that is nothing but escapes is blank (a
   rename of it is refused, exit 2 from `-ctl rename`). Adopted harness titles are cleaned by
   `SanitiseHarnessName` (§8) as before. A row stored before this rule is not rewritten: its name is
   cleaned when `-ctl` prints it (§3.4).
@@ -5270,7 +5275,10 @@ know:
   `ctrl+w` alone deletes to whitespace, bash's `unix-word-rubout`. Both are bash's own split.
 - **A paste is one insertion of text, not a stream of keys.** It lands at the caret in one
   step, and control characters in it — newlines and tabs included — are dropped, because every
-  field is one line and a pasted trailing newline is never meant as text.
+  field is one line and a pasted trailing newline is never meant as text. In a session-name field
+  (the rename dialog and the create modal's Name) a paste first loses its terminal escape
+  sequences whole, parameter text included, so a pasted `ESC[31m` leaves no `[31m` behind
+  (§3.2, R458).
 - **The caret is drawn as a reverse-video cell** on the focused field only, the device §11.9
   uses for a pane's cursor, so it survives `NO_COLOR`; at the end of the text it is a reversed
   blank. No field draws an `_` or any other stand-in.

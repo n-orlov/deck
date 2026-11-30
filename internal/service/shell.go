@@ -245,6 +245,9 @@ type shellCreatePlan struct {
 // tmux session. A failed tmux launch is represented as an error row plus a
 // transition event, rather than leaving a misleading "starting" row behind.
 func (s Service) CreateShell(ctx context.Context, input ShellCreateInput) (store.Session, error) {
+	// Every create stores the sanitised name (SPEC §3.2, R458), whichever
+	// caller built the input.
+	input.Name = agent.StoredName(input.Name)
 	plan, err := s.planShellCreate(input)
 	if err != nil {
 		return store.Session{}, err

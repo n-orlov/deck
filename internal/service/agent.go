@@ -74,6 +74,9 @@ type AgentCreateInput struct {
 // a launch failure after the row exists is represented as a durable error
 // row plus a transition event, never a misleading "starting" row.
 func (s Service) CreateAgent(ctx context.Context, input AgentCreateInput) (store.Session, error) {
+	// Every create stores the sanitised name (SPEC §3.2, R458), whichever
+	// caller built the input.
+	input.Name = agent.StoredName(input.Name)
 	plan, err := s.planAgentCreate(input)
 	if err != nil {
 		return store.Session{}, err

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/service"
@@ -64,5 +66,78 @@ func TestRenameToANameWithEscapesStoresItSanitised(t *testing.T) {
 	}
 	if want := "red name"; row.Name != want {
 		t.Fatalf("stored name = %q, want %q", row.Name, want)
+	}
+}
+
+// pasteKey is the KeyMsg bubbletea delivers for one bracketed paste.
+func pasteKey(text string) tea.KeyMsg {
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text), Paste: true}
+}
+
+// TestRenameByBracketedPasteStoresTheNameWithoutEscapeText is R458 (#140) on
+// the paste path: i -> r, a bracketed paste of a name wrapped in CSI and OSC
+// sequences (over the offered name, then appended), enter, through the
+// production service.RenameAndPush with nothing in between. The line editor
+// alone would drop only the ESC bytes and keep "[31m"; the row read back must
+// hold the clean name, with no sequence's parameter text.
+func TestRenameByBracketedPasteStoresTheNameWithoutEscapeText(t *testing.T) {
+	home := t.TempDir()
+	db, err := store.OpenPath(home, filepath.Join(home, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	clock, err := config.NewClock("2025-01-02T03:04:05Z", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateSession(context.Background(), store.CreateSessionInput{
+		ID: "s1", Name: "alpha", CWD: t.TempDir(), Agent: "shell", CapturedPath: "/bin/sh",
+		Status: "running", StatusAt: 1, CreatedAt: 1, PermissionProfile: "safe", NameSource: "user",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.Service{Store: db, Agents: agent.NewRegistry(), Clock: clock}
+	model := New(db, config.Settings{}, "").WithRenamePusher(svc.RenameAndPush)
+	model.sessions = []store.Session{{ID: "s1", Name: "alpha", Agent: "shell", Status: "running", Slug: "alpha"}}
+	model.selected = rowCursor(0)
+	model.detail = true
+
+	for _, msg := range []tea.KeyMsg{key("r"), pasteKey("\x1b[31mred name\x1b[0m"), pasteKey(" \x1b]0;pwned\x07two\x1b[2J")} {
+		got, _ := model.Update(msg)
+		model = got.(Model)
+	}
+	if got, want := model.renameEdit.Value(), "red name two"; got != want {
+		t.Fatalf("rename field after the pastes = %q, want %q", got, want)
+	}
+	got, cmd := model.Update(key("enter"))
+	model = got.(Model)
+	if cmd == nil {
+		t.Fatalf("enter did not dispatch the rename: %q", model.renameNote)
+	}
+	got, _ = model.Update(cmd())
+	model = got.(Model)
+	if model.renaming {
+		t.Fatalf("the dialog stayed open: %q", model.renameNote)
+	}
+	row, err := db.GetSession(context.Background(), "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "red name two"; row.Name != want {
+		t.Fatalf("stored name = %q, want %q", row.Name, want)
+	}
+}
+
+// R458 (#140): a bracketed paste into the create dialog's Name field loses its
+// escape sequences whole, parameter text included, so the name the create
+// stores is the clean one.
+func TestCreateNamePasteDropsEscapeSequencesWhole(t *testing.T) {
+	m := createEditOpen(t, t.TempDir())
+	m.createField = createFieldName
+	got, _ := m.Update(pasteKey("\x1b[31mred\x1b[0m \x1b]8;;http://x\x1b\\name\x1b]8;;\x1b\\"))
+	m = got.(Model)
+	if got, want := m.createText(createFieldName), "red name"; got != want {
+		t.Fatalf("create Name after the paste = %q, want %q", got, want)
 	}
 }

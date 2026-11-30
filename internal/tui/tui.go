@@ -9187,6 +9187,9 @@ func (m Model) editCreateField(msg tea.KeyMsg) Model {
 		if isFieldCopyKey(msg) {
 			return m.copyFieldText(before.Value(), field == createFieldEnv && m.createEnvMasked())
 		}
+		if field == createFieldName {
+			msg = nameFieldKey(msg)
+		}
 		if edited, ok := before.Update(msg); ok {
 			m.createEdits[field] = edited.Fit(m.createFieldWidth(field), m.createEditStyle(field))
 			if field == 1 {

@@ -105,4 +105,12 @@ func TestRenameAndTypedNamesAreStoredSanitised(t *testing.T) {
 	if err != nil || name != "typed" || source != "user" {
 		t.Fatalf("ResolveBlankName typed = %q %q %v, want typed/user", name, source, err)
 	}
+	// CreateShell stores the sanitised form whichever caller built its input.
+	created, err := svc.CreateShell(context.Background(), ShellCreateInput{Name: "\x1b[31mmade\x1b[0m\x07 here", CWD: t.TempDir()})
+	if err != nil || created.Name != "made here" {
+		t.Fatalf("created %q (%v), want \"made here\"", created.Name, err)
+	}
+	if stored, err := svc.Store.GetSession(context.Background(), created.ID); err != nil || stored.Name != "made here" {
+		t.Fatalf("stored created name %q (%v), want \"made here\"", stored.Name, err)
+	}
 }
