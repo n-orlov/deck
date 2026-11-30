@@ -34,12 +34,23 @@ esac
 exit 2
 `
 
+// fakeCurl is the download path and a local stub of the GitHub API: a URL
+// under https://api.github.com/repos/n-orlov/deck/releases/ is answered from
+// $FAKE_API/<path under releases/>.json (a missing file is a failed request),
+// anything else is a release asset copied from $FAKE_RELEASE.
 const fakeCurl = `#!/bin/sh
 echo "curl $*" >> "$FAKE_LOG"
+out=
 while [ $# -gt 0 ]; do
   case "$1" in -o) out=$2; shift ;; https://*) url=$1 ;; esac
   shift
 done
+case "$url" in
+  https://api.github.com/repos/n-orlov/deck/releases/*)
+    f="$FAKE_API/${url#https://api.github.com/repos/n-orlov/deck/releases/}.json"
+    [ -f "$f" ] || exit 22
+    cat "$f"; exit 0 ;;
+esac
 cp "$FAKE_RELEASE/${url##*/}" "$out"
 `
 
@@ -78,6 +89,25 @@ func tarball(t *testing.T) []byte {
 // variables.
 func runInstall(t *testing.T, withGH, badSum bool, env ...string) installRun {
 	t.Helper()
+	return runInstallAPI(t, withGH, badSum, immutableAPI("vtest", "true"), env...)
+}
+
+// immutableAPI is the stub API's answers for a release tag whose "immutable"
+// member is the given JSON literal (an empty literal leaves the member out):
+// releases/latest names tag, releases/tags/<tag> is the release.
+func immutableAPI(tag, immutable string) map[string]string {
+	member := ""
+	if immutable != "" {
+		member = fmt.Sprintf("  \"immutable\": %s,\n", immutable)
+	}
+	release := fmt.Sprintf("{\n  \"id\": 1,\n  \"tag_name\": %q,\n%s  \"draft\": false\n}\n", tag, member)
+	return map[string]string{"latest": release, "tags/" + tag: release}
+}
+
+// runInstallAPI is runInstall with the stub GitHub API serving api: a map from
+// the path under releases/ to the JSON answer. A path not in it fails the request.
+func runInstallAPI(t *testing.T, withGH, badSum bool, api map[string]string, env ...string) installRun {
+	t.Helper()
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		t.Skipf("install.sh does not support %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
@@ -87,7 +117,8 @@ func runInstall(t *testing.T, withGH, badSum bool, env ...string) installRun {
 	}
 	tmp := t.TempDir()
 	release, bin, home := filepath.Join(tmp, "release"), filepath.Join(tmp, "bin"), filepath.Join(tmp, "home")
-	for _, d := range []string{release, bin, home} {
+	apiDir := filepath.Join(tmp, "api")
+	for _, d := range []string{release, bin, home, filepath.Join(apiDir, "tags")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +134,12 @@ func runInstall(t *testing.T, withGH, badSum bool, env ...string) installRun {
 			t.Fatal(err)
 		}
 	}
-	for _, tool := range []string{"sh", "uname", "tr", "mktemp", "rm", "grep", "sha256sum", "shasum", "tar", "mkdir", "cp", "chmod", "mv", "cat", "gzip"} {
+	for path, answer := range api {
+		if err := os.WriteFile(filepath.Join(apiDir, path+".json"), []byte(answer), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tool := range []string{"sh", "uname", "tr", "mktemp", "rm", "grep", "sha256sum", "shasum", "tar", "mkdir", "cp", "chmod", "mv", "cat", "gzip", "sed", "head"} {
 		if p, err := exec.LookPath(tool); err == nil {
 			if err := os.Symlink(p, filepath.Join(bin, tool)); err != nil {
 				t.Fatal(err)
@@ -126,7 +162,7 @@ func runInstall(t *testing.T, withGH, badSum bool, env ...string) installRun {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(sh, filepath.Join(root, "install.sh"))
-	cmd.Env = append([]string{"PATH=" + bin, "HOME=" + home, "DECK_INSTALL_DIR=" + dir, "FAKE_RELEASE=" + release, "FAKE_LOG=" + logPath}, env...)
+	cmd.Env = append([]string{"PATH=" + bin, "HOME=" + home, "DECK_INSTALL_DIR=" + dir, "FAKE_RELEASE=" + release, "FAKE_API=" + apiDir, "FAKE_LOG=" + logPath}, env...)
 	out, runErr := cmd.CombinedOutput()
 	logged, _ := os.ReadFile(logPath)
 	res := installRun{out: string(out), err: runErr, dir: dir, log: string(logged)}
@@ -146,8 +182,13 @@ func TestInstallScriptChecksumOnly(t *testing.T) {
 		if r.err != nil || !r.binary {
 			t.Fatalf("want a successful install, err=%v binary=%v\n%s", r.err, r.binary, r.out)
 		}
-		if !strings.Contains(r.log, "gh release download") || strings.Contains(r.log, "curl ") {
+		if !strings.Contains(r.log, "gh release download") {
 			t.Errorf("with an authenticated gh the downloads go through gh:\n%s", r.log)
+		}
+		for _, line := range strings.Split(r.log, "\n") {
+			if strings.HasPrefix(line, "curl ") && !strings.Contains(line, "https://api.github.com/repos/n-orlov/deck/releases/") {
+				t.Errorf("with an authenticated gh curl only reads the release API, got %q", line)
+			}
 		}
 		if len(r.gh) != 0 {
 			t.Errorf("want no gh call beyond auth status and release download, got %q", r.gh)
@@ -190,6 +231,121 @@ func TestInstallScriptChecksumOnly(t *testing.T) {
 		}
 		if strings.Contains(strings.ToLower(string(body)), "attest") {
 			t.Error("install.sh mentions attestation; releases carry none and the checksum is the only check")
+		}
+	})
+}
+
+// curlURLs are the URLs install.sh's curl calls asked for, in order.
+func curlURLs(log string) []string {
+	var urls []string
+	for _, line := range strings.Split(log, "\n") {
+		if !strings.HasPrefix(line, "curl ") {
+			continue
+		}
+		for _, f := range strings.Fields(line) {
+			if strings.HasPrefix(f, "https://") {
+				urls = append(urls, f)
+			}
+		}
+	}
+	return urls
+}
+
+const apiBase = "https://api.github.com/repos/n-orlov/deck/releases/"
+
+func TestInstallScriptRequiresAnImmutableRelease(t *testing.T) {
+	for _, withGH := range []bool{true, false} {
+		mode := map[bool]string{true: "gh", false: "curl"}[withGH]
+		t.Run(mode+": a release reporting immutable false is refused with nothing installed", func(t *testing.T) {
+			for _, version := range []string{"latest", "v1.2.3"} {
+				var env []string
+				if version != "latest" {
+					env = []string{"DECK_VERSION=" + version}
+				}
+				r := runInstallAPI(t, withGH, false, immutableAPI("v1.2.3", "false"), env...)
+				if r.err == nil || r.binary {
+					t.Fatalf("%s: want a non-zero exit and no deck installed, err=%v binary=%v\n%s", version, r.err, r.binary, r.out)
+				}
+				if _, err := os.Stat(r.dir); err == nil {
+					t.Errorf("%s: install dir %s was created", version, r.dir)
+				}
+				if !strings.Contains(r.out, "immutable") || !strings.Contains(r.out, "DECK_REQUIRE_IMMUTABLE=0") {
+					t.Errorf("%s: the refusal should say the release is not immutable and name the opt-out:\n%s", version, r.out)
+				}
+				if strings.Contains(r.log, "release download") || strings.Contains(r.log, "releases/download/") {
+					t.Errorf("%s: nothing is downloaded from a refused release:\n%s", version, r.log)
+				}
+			}
+		})
+		t.Run(mode+": a release reporting immutable true is installed, latest resolved to its tag", func(t *testing.T) {
+			r := runInstallAPI(t, withGH, false, immutableAPI("v1.2.3", "true"))
+			if r.err != nil || !r.binary {
+				t.Fatalf("want a successful install, err=%v binary=%v\n%s", r.err, r.binary, r.out)
+			}
+			urls := curlURLs(r.log)
+			if len(urls) < 2 || urls[0] != apiBase+"latest" || urls[1] != apiBase+"tags/v1.2.3" {
+				t.Errorf("want releases/latest then releases/tags/v1.2.3 queried first, got %q", urls)
+			}
+			if withGH && !strings.Contains(r.log, "gh release download v1.2.3 ") {
+				t.Errorf("the download should name the resolved tag:\n%s", r.log)
+			}
+			if !withGH && !strings.Contains(r.log, "/releases/download/v1.2.3/") {
+				t.Errorf("the download should name the resolved tag:\n%s", r.log)
+			}
+		})
+	}
+	t.Run("a pinned version queries only releases/tags/<tag>", func(t *testing.T) {
+		r := runInstallAPI(t, false, false, immutableAPI("v1.2.3", "true"), "DECK_VERSION=v1.2.3")
+		if r.err != nil || !r.binary {
+			t.Fatalf("want a successful install, err=%v binary=%v\n%s", r.err, r.binary, r.out)
+		}
+		if urls := curlURLs(r.log); len(urls) == 0 || urls[0] != apiBase+"tags/v1.2.3" || strings.Contains(r.log, apiBase+"latest") {
+			t.Errorf("want releases/tags/v1.2.3 queried and not releases/latest, got %q", urls)
+		}
+	})
+	t.Run("an unusable answer refuses: field missing, not a boolean, request failing", func(t *testing.T) {
+		cases := map[string]map[string]string{
+			"field missing":         immutableAPI("v1.2.3", ""),
+			"a string, not true":    immutableAPI("v1.2.3", `"true"`),
+			"null":                  immutableAPI("v1.2.3", "null"),
+			"no answer for the tag": {"latest": immutableAPI("v1.2.3", "true")["latest"]},
+			"no answer for latest":  {},
+		}
+		for name, api := range cases {
+			r := runInstallAPI(t, false, false, api)
+			if r.err == nil || r.binary {
+				t.Errorf("%s: want a non-zero exit and no deck installed, err=%v binary=%v\n%s", name, r.err, r.binary, r.out)
+			}
+		}
+	})
+	t.Run("an answer naming a tag that is not a tag is refused", func(t *testing.T) {
+		api := immutableAPI("v1.2.3", "true")
+		api["latest"] = strings.Replace(api["latest"], "v1.2.3", "../x", 1)
+		r := runInstallAPI(t, false, false, api)
+		if r.err == nil || r.binary {
+			t.Fatalf("want a refusal, err=%v binary=%v\n%s", r.err, r.binary, r.out)
+		}
+	})
+	t.Run("DECK_REQUIRE_IMMUTABLE=0 skips the check with a warning", func(t *testing.T) {
+		for _, withGH := range []bool{true, false} {
+			r := runInstallAPI(t, withGH, false, immutableAPI("v1.2.3", "false"), "DECK_REQUIRE_IMMUTABLE=0")
+			if r.err != nil || !r.binary {
+				t.Fatalf("gh=%v: want a successful install, err=%v binary=%v\n%s", withGH, r.err, r.binary, r.out)
+			}
+			if !strings.Contains(r.out, "warning") || !strings.Contains(r.out, "DECK_REQUIRE_IMMUTABLE=0") {
+				t.Errorf("gh=%v: want a warning naming the opt-out:\n%s", withGH, r.out)
+			}
+			if strings.Contains(r.log, "api.github.com") {
+				t.Errorf("gh=%v: the opt-out asks the API nothing:\n%s", withGH, r.log)
+			}
+		}
+	})
+	t.Run("only the exact value 0 opts out", func(t *testing.T) {
+		for _, v := range []string{"", "1", "false", "00", " 0"} {
+			r := runInstallAPI(t, false, false, immutableAPI("v1.2.3", "false"), "DECK_REQUIRE_IMMUTABLE="+v)
+			if r.err == nil || r.binary {
+				t.Errorf("DECK_REQUIRE_IMMUTABLE=%q: want a refusal, err=%v binary=%v", v, r.err, r.binary)
+			}
 		}
 	})
 }

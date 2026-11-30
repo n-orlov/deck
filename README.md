@@ -20,9 +20,12 @@ Or ask your coding agent: *install deck following https://github.com/n-orlov/dec
 The [agent guide](INSTALL-AGENT.md) runs the same steps one command at a time, and also checks the release is
 immutable.
 
-- Installs to `~/.local/bin/deck`. Override: `DECK_INSTALL_DIR`, `DECK_VERSION=vX.Y.Z`.
+- Installs to `~/.local/bin/deck`. Override: `DECK_INSTALL_DIR`, `DECK_VERSION=vX.Y.Z`, `DECK_REQUIRE_IMMUTABLE=0` (see below).
 - Verifies the download against the release's `checksums.txt` (SHA-256); a mismatch aborts with
   nothing installed.
+- Refuses a release GitHub does not report as immutable (`"immutable": true` from the release API, read before
+  anything is downloaded; `latest` is resolved to a tag first), with nothing installed. `DECK_REQUIRE_IMMUTABLE=0`
+  skips the check with a warning, leaving the checksum as the only check.
 - Requires **tmux >= 3.2**. Agents (`claude`, `pi`, `codex`, `copilot`) only appear if they are on `PATH`.
 - Linux and macOS, amd64 and arm64. **No Windows** (needs tmux) -- use WSL.
 - Check: `deck --version`. Update: `deck update` (or rerun the same line). `deck update --check` only reports whether a newer release exists, and `deck update --version vX.Y.Z` pins a release (a downgrade is allowed). It verifies the archive's SHA-256 checksum against the release's `checksums.txt` (releases carry no build attestation, so the checksum is the integrity check). Before downloading, it also asks the GitHub release API whether the release is an immutable release, and by default refuses one that is not confirmed immutable, with nothing installed: every release up to v0.2.18 (so `deck update --version v0.2.18` is refused), any release from a `DECK_UPDATE_URL` mirror (it has no release API), and any release the API could not confirm (offline, rate-limited). `DECK_REQUIRE_IMMUTABLE=0` opts out: such a release then installs with a note, on the checksum alone. Only the exact value `0` opts out; anything else keeps it required. The `ctrl+u` confirmation in deck says which will happen before it runs. It refuses a dev build, a package-managed install (Homebrew, apt, Nix, snap) and an unwritable directory, and a staged binary whose embedded version is not the release tag. Restart a running deck afterwards. A profile named `update` is opened with `DECK_PROFILE=update deck`.

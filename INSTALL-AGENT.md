@@ -76,8 +76,8 @@ too: `gh release view -R n-orlov/deck --json tagName -q .tagName`.
 ## 4. Check the release is immutable
 
 An [immutable release](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases)
-cannot have its assets replaced after publication. `deck update` refuses a release that GitHub
-does not report immutable, and this guide applies the same rule:
+cannot have its assets replaced after publication. `deck update` and `install.sh` refuse a release
+that GitHub does not report immutable, and this guide applies the same rule:
 
 ```sh
 curl --proto =https --tlsv1.2 -fsSL \
@@ -88,7 +88,7 @@ curl --proto =https --tlsv1.2 -fsSL \
 - `"immutable": false`, the field missing, or the request failing: **stop**. Tell the user the
   release could not be confirmed immutable (every release up to v0.2.18 is not), and install it
   only if they explicitly accept that. This is the same opt-out as `DECK_REQUIRE_IMMUTABLE=0` for
-  `deck update`: the checksum in step 6 is then the only integrity check.
+  `install.sh` and `deck update`: the checksum in step 6 is then the only integrity check.
 
 ## 5. Download the archive and its checksums
 
