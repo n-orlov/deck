@@ -48,11 +48,11 @@ func TestCtlInstallSkillPrintStartsWithStampedFrontmatter(t *testing.T) {
 	}
 }
 
-func TestCtlInstallSkillRejectsUnknownOptionAndMissingPrint(t *testing.T) {
+func TestCtlInstallSkillRejectsUnknownOptionAndOperand(t *testing.T) {
 	clearDeckProfile(t)
 	env := tempDeckEnv(t)
 	makeProfile(t, env, "default")
-	for _, args := range [][]string{{"--print", "--no-such-flag"}, {"--print", "extra"}, {}} {
+	for _, args := range [][]string{{"--print", "--no-such-flag"}, {"--print", "extra"}} {
 		code, stdout, _ := runWithEnv(t, env, append([]string{"-ctl", "install-skill"}, args...)...)
 		if code != 2 || stdout != "" {
 			t.Errorf("install-skill %v: exit=%d stdout=%q, want 2 and nothing on stdout", args, code, stdout)

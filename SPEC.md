@@ -372,9 +372,10 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 5 | timeout |
   | 6 | a wait (or a `--wait`) ended because the session is `waiting` |
   | 7 | the session stopped or errored while being waited on |
+  | 8 | `install-skill` only: a skill file exists that differs from the bundled one and was left untouched |
 
   `list`, `show` and `read` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
-  5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume` and `stop` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); code 4 belongs to the verbs that change a session.
+  5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume` and `stop` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); `install-skill` returns 0, 1, 2 and 8; code 4 belongs to the verbs that change a session.
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
   state database first, and a status that already ends the wait ends it with no tmux call at all.
@@ -672,7 +673,32 @@ so that work and home, or two organisations, never share a session list. (It is 
   **`deck [<profile>] -ctl install-skill --print`** writes the stamped SKILL.md to stdout and installs nothing.
   It starts with frontmatter naming `deck` whose `metadata:` block holds `deck_version: <binary version>` and
   `deck_hash: sha256:<hex of the bundled body>`, the body being everything after the frontmatter. An unknown
-  option, or no `--print`, is exit 2. Tests: `internal/skill/skill_test.go`, `cmd/deck/ctl_install_skill_test.go`.
+  option is exit 2. Tests: `internal/skill/skill_test.go`, `cmd/deck/ctl_install_skill_test.go`.
+- **`deck [<profile>] -ctl install-skill [--agent KIND]... [--project [DIR]] [--json]` installs the skill into the
+  agents' skill directories (R455).** `KIND` is `claude`, `codex`, `pi` or `copilot`; `shell` (and any other kind)
+  is not a target and is exit 2, as is an `--agent` with no value. **User-global targets** (the default) are
+  `skills/deck/SKILL.md` under the agent's home: Claude `$CLAUDE_CONFIG_DIR` else `~/.claude`; Codex `$CODEX_HOME`
+  else `~/.codex`; Pi `~/.pi/agent`; Copilot `$COPILOT_HOME` else `~/.copilot`. With no `--agent`, every agent
+  whose home directory exists is installed and each other one is reported `skipped-no-home` (exit 0); a named
+  `--agent` whose home is missing is reported `skipped-no-home` and the command exits 1 (the other named agents are
+  still installed). **`--project [DIR]`** writes into a repository instead and nothing into the homes: DIR, else
+  the git root of the current directory (the nearest ancestor holding a `.git` entry, directory or file, so a bare
+  `--project` from a nested directory writes under the root and nothing under the nested directory). Not in a
+  repository with no DIR, or a DIR that is not a directory, is exit 2 and nothing is written. The project files,
+  for the selected agents (all four with no `--agent`), are `.claude/skills/deck/SKILL.md`,
+  `.agents/skills/deck/SKILL.md` (Codex), `.pi/skills/deck/SKILL.md` and `.github/skills/deck/SKILL.md`.
+  **Codex's repository location differs from the product requirement's `.codex/skills`:** Codex's own
+  documentation has it scan a repository's `.agents/skills` (from the working directory up to the repository
+  root), and a `.codex/skills` inside a repository is not read, so deck follows the CLI; Codex's user-global
+  location `$CODEX_HOME/skills` (default `~/.codex/skills`) is the one its own skill installer writes and is as
+  required. Copilot's `.github/skills` and `~/.copilot/skills`, Pi's `.pi/skills` and `~/.pi/agent/skills`, and
+  Claude's `.claude/skills` are as required. A file is written whole through a temporary file and a rename, with
+  its directories created. An existing copy identical to the bundled one is `unchanged`; any other existing copy
+  is left untouched and reported `refused-modified` with exit 8 (the stamp-aware update and `--force` come with
+  the rest of R456). The report is one line per target, `<action>\t<agent>\t<path>`, and with `--json` one array
+  of `{"agent","path","action"}` where `action` is `installed`, `unchanged`, `refused-modified` or
+  `skipped-no-home`. `--print` still installs nothing, beside any other option. Tests:
+  `cmd/deck/ctl_install_skill_targets_test.go`.
 - **Each changing `-ctl` verb writes one `ctl.<verb>` event and one audit line; a message is recorded as a
   length and a hash, never as text.** `new`, `send`, `resume`, `stop`, `rename` and `delete` each, once the
   action has happened, append exactly one `events` row of kind `ctl.new`, `ctl.send`, `ctl.resume`, `ctl.stop`,
