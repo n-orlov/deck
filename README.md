@@ -23,7 +23,7 @@ immutable.
 - Installs to `~/.local/bin/deck`. Override: `DECK_INSTALL_DIR`, `DECK_VERSION=vX.Y.Z`, `DECK_REQUIRE_IMMUTABLE=0` (see below).
 - Verifies the download against the release's `checksums.txt` (SHA-256); a mismatch aborts with
   nothing installed.
-- Refuses a release GitHub does not report as immutable (`"immutable": true` from the release API, read before
+- Refuses a release GitHub does not report as immutable (the top-level `"immutable": true` from the release API, read before
   anything is downloaded; `latest` is resolved to a tag first), with nothing installed. `DECK_REQUIRE_IMMUTABLE=0`
   skips the check with a warning, leaving the checksum as the only check.
 - Requires **tmux >= 3.2**. Agents (`claude`, `pi`, `codex`, `copilot`) only appear if they are on `PATH`.

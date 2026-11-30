@@ -81,8 +81,12 @@ that GitHub does not report immutable, and this guide applies the same rule:
 
 ```sh
 curl --proto =https --tlsv1.2 -fsSL \
-  "https://api.github.com/repos/n-orlov/deck/releases/tags/$tag" | grep '"immutable":'
+  "https://api.github.com/repos/n-orlov/deck/releases/tags/$tag" | grep '^  "immutable":'
 ```
+
+Only the release's own, top-level `immutable` counts (indented two spaces in the API's answer); a
+member of that name nested deeper, inside an asset or any other object, says nothing about the
+release.
 
 - `"immutable": true`: carry on.
 - `"immutable": false`, the field missing, or the request failing: **stop**. Tell the user the

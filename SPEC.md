@@ -5456,9 +5456,13 @@ in the help view.
   resolved is the one it downloads. `DECK_REQUIRE_IMMUTABLE=0` (the exact value only) skips the
   request and installs on the checksum alone, with a warning on stderr. The repository test
   `TestInstallScriptRequiresAnImmutableRelease` runs the real script against a stub of the API. The answer is
-  read with POSIX tools only (no GNU `sed` extension, so BSD `sed` on macOS reads it alike), in GitHub's
-  pretty-printed and minified forms, the first top-level `"immutable"` member winning; the test runs the
-  script under `sed --posix` and serves both forms. The maintainer's `v*` tag ruleset is an
+  read by a small POSIX `awk` scanner (no GNU extension, so the BSD `awk` on macOS reads it alike) that
+  skips string contents and counts nesting: only a member of the top-level object counts (`tag_name` a
+  string, `immutable` the bare literal `true`), the first such member winning, so an `immutable` or
+  `tag_name` inside a nested object or array (an asset's, the author's, any metadata) or inside a string is
+  never read as the release's, before or after the top-level one; GitHub's pretty-printed and minified
+  forms read alike. The test serves both forms and nested members either way, and runs the script under
+  every distinct `awk` on the host (`awk`, `nawk`/`original-awk`, `mawk`, `gawk`, busybox). The maintainer's `v*` tag ruleset is an
   operator step documented in `docs/ci.md`, never applied by the build. Both `FROM` lines of
   `ci/Dockerfile` are pinned by `@sha256` digest, with the tag kept in the reference, so a
   re-pushed tag cannot change the CI image.

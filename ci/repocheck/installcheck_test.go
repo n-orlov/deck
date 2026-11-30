@@ -104,25 +104,48 @@ func immutableAPI(tag, immutable string) map[string]string {
 	return map[string]string{"latest": release, "tags/" + tag: release}
 }
 
-// posixSed is the sed install.sh runs under in these tests: the host's sed
-// held to POSIX, so a GNU-only extension (such as \| alternation in a basic
-// regex) fails here the way it fails under BSD sed on macOS. GNU sed takes
-// --posix; a sed that does not (BSD) is already POSIX and runs as it is.
-func posixSed(t *testing.T) string {
+// hostAwks lists every distinct awk on the host (the one-true-awk that macOS
+// ships as nawk/original-awk, mawk, gawk, busybox's), so install.sh's JSON
+// reading is exercised under each one found, not only the default awk.
+func hostAwks(t *testing.T) []string {
 	t.Helper()
-	p, err := exec.LookPath("sed")
-	if err != nil {
-		t.Fatal(err)
+	var found []string
+	seen := map[string]bool{}
+	for _, name := range []string{"awk", "nawk", "original-awk", "mawk", "gawk", "busybox"} {
+		p, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		resolved, err := filepath.EvalSymlinks(p)
+		if err != nil || seen[resolved] {
+			continue
+		}
+		seen[resolved] = true
+		if name == "busybox" {
+			if exec.Command(p, "awk", "BEGIN{}").Run() != nil {
+				continue
+			}
+			found = append(found, "#!/bin/sh\nexec "+fmt.Sprintf("%q", p)+" awk \"$@\"\n")
+			continue
+		}
+		found = append(found, "#!/bin/sh\nexec "+fmt.Sprintf("%q", p)+" \"$@\"\n")
 	}
-	if exec.Command(p, "--posix", "-n", "p", os.DevNull).Run() == nil {
-		return fmt.Sprintf("#!/bin/sh\nexec %q --posix \"$@\"\n", p)
+	if len(found) == 0 {
+		t.Fatal("no awk on PATH")
 	}
-	return fmt.Sprintf("#!/bin/sh\nexec %q \"$@\"\n", p)
+	return found
 }
 
 // runInstallAPI is runInstall with the stub GitHub API serving api: a map from
 // the path under releases/ to the JSON answer. A path not in it fails the request.
 func runInstallAPI(t *testing.T, withGH, badSum bool, api map[string]string, env ...string) installRun {
+	t.Helper()
+	return runInstallAwk(t, hostAwks(t)[0], withGH, badSum, api, env...)
+}
+
+// runInstallAwk is runInstallAPI with awk being the script awkScript (a
+// wrapper that runs one particular awk implementation).
+func runInstallAwk(t *testing.T, awkScript string, withGH, badSum bool, api map[string]string, env ...string) installRun {
 	t.Helper()
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		t.Skipf("install.sh does not support %s/%s", runtime.GOOS, runtime.GOARCH)
@@ -155,14 +178,14 @@ func runInstallAPI(t *testing.T, withGH, badSum bool, api map[string]string, env
 			t.Fatal(err)
 		}
 	}
-	for _, tool := range []string{"sh", "uname", "tr", "mktemp", "rm", "grep", "sha256sum", "shasum", "tar", "mkdir", "cp", "chmod", "mv", "cat", "gzip", "head"} {
+	for _, tool := range []string{"sh", "uname", "tr", "mktemp", "rm", "grep", "sha256sum", "shasum", "tar", "mkdir", "cp", "chmod", "mv", "cat", "gzip"} {
 		if p, err := exec.LookPath(tool); err == nil {
 			if err := os.Symlink(p, filepath.Join(bin, tool)); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	fakes := map[string]string{"curl": fakeCurl, "sed": posixSed(t)}
+	fakes := map[string]string{"curl": fakeCurl, "awk": awkScript}
 	if withGH {
 		fakes["gh"] = fakeGH
 	}
@@ -318,16 +341,44 @@ func TestInstallScriptRequiresAnImmutableRelease(t *testing.T) {
 		minified := `{"id":1,"tag_name":"v1.2.3","name":"a, \"immutable\": false","draft":false,"immutable":true,"assets":[{"id":2}]}`
 		last := "{\n  \"tag_name\": \"v1.2.3\",\n  \"immutable\": true\n}\n"
 		lastMin := `{"tag_name":"v1.2.3","immutable":true}`
-		for name, release := range map[string]string{"pretty": pretty, "minified": minified, "immutable last": last, "immutable last, minified": lastMin} {
-			r := runInstallAPI(t, false, false, map[string]string{"latest": release, "tags/v1.2.3": release})
-			if r.err != nil || !r.binary {
-				t.Errorf("%s: want a successful install, err=%v binary=%v\n%s", name, r.err, r.binary, r.out)
+		for _, awk := range hostAwks(t) {
+			for name, release := range map[string]string{"pretty": pretty, "minified": minified, "immutable last": last, "immutable last, minified": lastMin} {
+				r := runInstallAwk(t, awk, false, false, map[string]string{"latest": release, "tags/v1.2.3": release})
+				if r.err != nil || !r.binary {
+					t.Errorf("%s (%s): want a successful install, err=%v binary=%v\n%s", name, awk, r.err, r.binary, r.out)
+				}
+				refused := strings.Replace(release, `"immutable": true`, `"immutable": false`, 1)
+				refused = strings.Replace(refused, `"immutable":true`, `"immutable":false`, 1)
+				r = runInstallAwk(t, awk, false, false, map[string]string{"latest": refused, "tags/v1.2.3": refused})
+				if r.err == nil || r.binary {
+					t.Errorf("%s (%s) with immutable false: want a refusal, err=%v binary=%v\n%s", name, awk, r.err, r.binary, r.out)
+				}
 			}
-			refused := strings.Replace(release, `"immutable": true`, `"immutable": false`, 1)
-			refused = strings.Replace(refused, `"immutable":true`, `"immutable":false`, 1)
-			r = runInstallAPI(t, false, false, map[string]string{"latest": refused, "tags/v1.2.3": refused})
-			if r.err == nil || r.binary {
-				t.Errorf("%s with immutable false: want a refusal, err=%v binary=%v\n%s", name, r.err, r.binary, r.out)
+		}
+	})
+	t.Run("only the top-level members count: a nested immutable or tag_name is not the release's", func(t *testing.T) {
+		// A member of the same name inside a nested object or array (an
+		// asset's, the author's, any metadata) says nothing about the release,
+		// whether it comes before or after the top-level one.
+		nestedFalseFirst := "{\n  \"metadata\": {\"immutable\": false, \"tag_name\": \"v9.9.9\"},\n  \"tag_name\": \"v1.2.3\",\n  \"immutable\": true\n}\n"
+		nestedFalseFirstMin := `{"metadata":{"immutable":false,"tag_name":"v9.9.9"},"assets":[{"immutable":false}],"tag_name":"v1.2.3","immutable":true}`
+		nestedTrueOnly := `{"author":{"immutable":true},"assets":[{"immutable":true,"tag_name":"v1.2.3"}],"tag_name":"v1.2.3"}`
+		nestedTrueTopFalse := `{"author":{"login":"x","immutable":true},"tag_name":"v1.2.3","immutable":false,"assets":[{"immutable":true}]}`
+		for _, awk := range hostAwks(t) {
+			for name, release := range map[string]string{"nested false first": nestedFalseFirst, "nested false first, minified": nestedFalseFirstMin} {
+				r := runInstallAwk(t, awk, false, false, map[string]string{"latest": release, "tags/v1.2.3": release})
+				if r.err != nil || !r.binary {
+					t.Errorf("%s (%s): want a successful install, err=%v binary=%v\n%s", name, awk, r.err, r.binary, r.out)
+				}
+				if urls := curlURLs(r.log); len(urls) < 2 || urls[1] != apiBase+"tags/v1.2.3" {
+					t.Errorf("%s (%s): latest should resolve to the top-level tag v1.2.3, got %q", name, awk, urls)
+				}
+			}
+			for name, release := range map[string]string{"nested true only": nestedTrueOnly, "nested true, top-level false": nestedTrueTopFalse} {
+				r := runInstallAwk(t, awk, false, false, map[string]string{"latest": release, "tags/v1.2.3": release})
+				if r.err == nil || r.binary {
+					t.Errorf("%s (%s): want a refusal, err=%v binary=%v\n%s", name, awk, r.err, r.binary, r.out)
+				}
 			}
 		}
 	})
