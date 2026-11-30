@@ -4275,7 +4275,8 @@ line says what the typed name would do:
   `shells`;
 - a name the group-name validator refuses (a leading `-` or `#`, `default`, an empty or
   over-long name, a control character) shows the validator's own error in that help line and
-  `↵` is refused, the input kept open;
+  `↵` is refused, the input kept open. The input opens empty, so it opens on the validator's
+  `group name is required` until a name is typed;
 - any other name is accepted and the row then reads `<name> (new)`.
 
 **The group row is created on confirm.** An accepted new name is only held by the dialog; the

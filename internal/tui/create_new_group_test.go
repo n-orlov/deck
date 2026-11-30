@@ -106,6 +106,38 @@ func TestCreateGroupNameValidatorErrorBlocksAccept(t *testing.T) {
 	}
 }
 
+func TestCreateGroupNameEmptyShowsValidatorErrorAndBlocksAccept(t *testing.T) {
+	_, verr := store.ValidateGroupName("")
+	if verr == nil {
+		t.Fatal("the validator accepted an empty group name")
+	}
+	for _, typed := range [][]string{nil, {" ", " "}} {
+		m, groups := openCreateOnGroupField(t, "shells")
+		m = pressKeys(m, "left") // shells
+		m = pressKeys(m, "left") // + new group…
+		if !m.createGroupNaming {
+			t.Fatal("cycling onto + new group… did not open the name input")
+		}
+		m = pressKeys(m, typed...)
+		if help := m.createGroupNameHelp(); !strings.Contains(help, verr.Error()) {
+			t.Fatalf("typed %q: help = %q, want the validator's error %q", typed, help, verr.Error())
+		}
+		m = pressKeys(m, "enter")
+		if !m.createGroupNaming || m.createGroupNew != "" {
+			t.Fatalf("typed %q, enter: naming=%v pending=%q, want the input kept open and nothing pending", typed, m.createGroupNaming, m.createGroupNew)
+		}
+		if help := m.createGroupNameHelp(); !strings.Contains(help, verr.Error()) {
+			t.Fatalf("typed %q, after enter: help = %q, want the validator's error %q", typed, help, verr.Error())
+		}
+		if got := m.createGroupName(m.createGroupID); got != "shells" {
+			t.Fatalf("typed %q: selected %q, want shells still selected", typed, got)
+		}
+		if len(groups()) != 1 {
+			t.Fatalf("typed %q: groups = %v, want only shells", typed, groups())
+		}
+	}
+}
+
 func TestCreateGroupNameMatchesExistingCaseInsensitively(t *testing.T) {
 	m, groups := openCreateOnGroupField(t, "shells")
 	m = pressKeys(m, "right", "S", "h", "e", "l", "l", "s")

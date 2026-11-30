@@ -111,12 +111,11 @@ func asciiOnlyFold(s string) string {
 }
 
 // createGroupNameHelp is the name input's one-line help: what the typed name
-// would do, or the validator's own error.
+// would do, or the validator's own error. An empty (or blank) name is one the
+// validator refuses too, so its error is shown from the moment the input
+// opens; the footer already says how to leave (§11.4).
 func (m Model) createGroupNameHelp() string {
 	typed := m.createGroupEdit.Value()
-	if strings.TrimSpace(typed) == "" {
-		return "type a group name; Enter accepts, Esc keeps " + m.createGroupName(m.createGroupID)
-	}
 	if g, ok := m.matchCreateGroup(typed); ok {
 		return "existing group: Enter selects " + g.Name
 	}

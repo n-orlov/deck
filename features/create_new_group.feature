@@ -98,3 +98,21 @@ Feature: The create dialog's "+ new group…" option (R452)
     When deck client "A" presses esc in the create modal
     And deck client "A" closes the create modal
     And deck client "A" exits cleanly
+
+  @requirement-452-empty-name
+  Scenario: an empty group name shows the validator's error inline and cannot be confirmed
+    Given deck client "A" is started
+    And the state database has a group named "shells"
+    When deck client "A" opens the create modal and its Group field shows "default"
+    And deck client "A" fills the create modal with name "ng-empty" and the working directory labelled "ng-empty" and moves to its Group field
+    And deck client "A" cycles the create modal's Group field left to "shells"
+    And deck client "A" cycles the create modal's Group field left to "+ new group…"
+    Then deck client "A" screen contains "group name is required"
+    When deck client "A" presses enter in the create modal
+    Then deck client "A" screen contains "Group: + new group…:"
+    And deck client "A" screen contains "group name is required"
+    And deck client "A" screen contains "Create shell session"
+    When deck client "A" presses esc in the create modal
+    Then deck client "A" screen contains "Group: shells (left/right cycles"
+    And deck client "A" closes the create modal
+    And deck client "A" exits cleanly
