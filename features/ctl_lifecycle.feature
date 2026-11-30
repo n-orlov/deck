@@ -4,7 +4,7 @@ Feature: `deck -ctl resume`, `stop`, `rename` and `delete` act through the TUI's
   name is pushed into a running agent that takes one) and `delete` its `dd`: a
   tombstone that the next open of the profile reaps once the delete grace window has
   passed. `delete` asks before it deletes: `--yes` answers for a script, a terminal on
-  stdin is asked `delete "<name>". [y/N]` and only `y` agrees, and a pipe without
+  stdin is asked `delete "<name>"? [y/N]` and only `y` agrees, and a pipe without
   `--yes` is a usage error that deletes nothing. A state refusal is exit 4. Every
   session here is created by `-ctl new` around the long-running fake claude agent.
 
@@ -87,7 +87,7 @@ Feature: `deck -ctl resume`, `stop`, `rename` and `delete` act through the TUI's
     Given a claude session "ask" is created and set to the status "idle"
     When I run deck with the arguments "-ctl delete ask" and a terminal on stdin where the answer "y" is typed
     Then deck exits with code 0
-    And deck stderr contains "delete \"ask\". [y/N]"
+    And deck stderr contains "delete \"ask\"? [y/N]"
     And deck stdout contains "ask: deleted"
     And the state database session "ask" is tombstoned
 
@@ -96,7 +96,7 @@ Feature: `deck -ctl resume`, `stop`, `rename` and `delete` act through the TUI's
     When I run deck with the arguments "-ctl delete ask" and a terminal on stdin where the answer "yes" is typed
     Then deck exits with code 1
     And deck stdout is empty
-    And deck stderr contains "delete \"ask\". [y/N]"
+    And deck stderr contains "delete \"ask\"? [y/N]"
     And the state database session "ask" is not tombstoned
     And the state database session "ask" has status "idle"
 

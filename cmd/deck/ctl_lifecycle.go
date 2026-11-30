@@ -61,7 +61,7 @@ Kills the session's pane if it has one and tombstones the row through the servic
 the TUI's dd uses: the row leaves every list at once and is reaped, with its
 events and per-session files, by the next open of the profile once the delete
 grace window has passed. The cwd and the agent's transcript are never touched.
-Without --yes a terminal on stdin is asked: delete "<name>". [y/N]
+Without --yes a terminal on stdin is asked: delete "<name>"? [y/N]
 and only a line that is exactly y deletes (any other answer is exit 1, nothing
 deleted); a stdin that is not a terminal is exit 2 and nothing is deleted. On
 success stdout holds "<name>: deleted"; with --json one object
@@ -328,7 +328,7 @@ func (l ctlLifecycle) confirmDelete() int {
 	if !ctlIsTerminal(l.inv.stdin) {
 		return ctlFail(l.inv, ctlExitUsage, "delete %q needs --yes when stdin is not a terminal: nothing was deleted", l.session.Name)
 	}
-	sayf(l.inv.stderr, "delete %q. [y/N] ", l.session.Name)
+	sayf(l.inv.stderr, "delete %q? [y/N] ", l.session.Name)
 	answer, _ := bufio.NewReader(l.inv.stdin).ReadString('\n')
 	if strings.TrimRight(answer, "\r\n") != "y" {
 		sayln(l.inv.stderr, "")

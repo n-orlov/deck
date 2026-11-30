@@ -633,7 +633,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   there is one and tombstones the row (§9.2): it leaves every list and every `<session>` lookup at once, and
   the next open of the profile reaps it once the delete grace window has passed, with its events and
   per-session files; the cwd and the agent's transcript are never touched. Without `--yes`, a stdin that is a
-  terminal is asked `delete "<name>". [y/N]` on stderr and only an answer that is exactly `y` deletes (any
+  terminal is asked `delete "<name>"? [y/N]` on stderr and only an answer that is exactly `y` deletes (any
   other answer is exit 1 and nothing is deleted); a stdin that is not a terminal is exit 2 and nothing is
   deleted.
 - **`-ctl group` lists, creates, renames and deletes the profile's manual groups and moves sessions between them (§11).** `deck [<profile>] -ctl group
