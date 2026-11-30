@@ -372,7 +372,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 5 | timeout |
   | 6 | a wait (or a `--wait`) ended because the session is `waiting` |
   | 7 | the session stopped or errored while being waited on |
-  | 8 | `install-skill` only: a skill file exists that differs from the bundled one and was left untouched |
+  | 8 | `install-skill` only: a skill file was edited by hand (or never stamped by deck) and was left untouched, or `--check` found a stale or edited copy; no other verb returns 8 |
 
   `list`, `show` and `read` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
   5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume` and `stop` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); `install-skill` returns 0, 1, 2 and 8; code 4 belongs to the verbs that change a session.
@@ -692,11 +692,23 @@ so that work and home, or two organisations, never share a session list. (It is 
   and `~/.copilot/skills`, Pi's `.pi/skills` and `~/.pi/agent/skills`, and Claude's `.claude/skills` are as
   required. A file is written whole through a temporary file and a rename, with
   its directories created. An existing copy identical to the bundled one is `unchanged`; any other existing copy
-  is left untouched and reported `refused-modified` with exit 8 (the stamp-aware update and `--force` come with
-  the rest of R456). The report is one line per target, `<action>\t<agent>\t<path>`, and with `--json` one array
-  of `{"agent","path","action"}` where `action` is `installed`, `unchanged`, `refused-modified` or
-  `skipped-no-home`. `--print` still installs nothing, beside any other option. Tests:
-  `cmd/deck/ctl_install_skill_targets_test.go`.
+  is replaced or refused by the stamp rule below. The report is one line per target, `<action>\t<agent>\t<path>`,
+  and with `--json` one array of `{"agent","path","action"}` where `action` is `installed`, `unchanged`, `updated`,
+  `refused-modified` or `skipped-no-home` (and, with `--check`, `stale` or `absent`). `--print` still installs
+  nothing, beside any other option. Tests: `cmd/deck/ctl_install_skill_targets_test.go`.
+- **An installed copy is stamped, and deck replaces it only while it is unmodified (R456).** The stamp is the
+  `metadata:` block `install-skill` writes into the frontmatter: `deck_version` (the binary that wrote it) and
+  `deck_hash: sha256:<hex of the body>` (the body is everything after the frontmatter). **The unmodified rule:**
+  a copy is unmodified when the sha256 of its own body equals its own `deck_hash`, whichever deck wrote it; it
+  is *modified* when its body was edited, its stamp is missing or its hash differs, or it has no frontmatter.
+  `install-skill` then does, per existing copy: byte-identical to the bundled one → `unchanged` and the file is not
+  rewritten; unmodified but different (an older body, or the same body stamped by another `deck_version`) →
+  replaced, `updated`, exit 0; modified → `refused-modified`, exit 8, file untouched, and the rest of the targets
+  are still handled. **`--force`** replaces a modified copy too (`updated`). **`--check`** writes and creates
+  nothing, not even beside `--force`: each target is `unchanged` (current), `stale` (unmodified, older), `refused-modified`
+  (edited) or `absent` (no file; nothing to update), and the exit is 8 when any target is stale or modified, else 0
+  (a named agent without a home is still 1). Exit 8 belongs to `install-skill` only (the exit-code table of §3.4).
+  Tests: `cmd/deck/ctl_install_skill_update_test.go`, `internal/skill/stamp_test.go`.
 - **Each changing `-ctl` verb writes one `ctl.<verb>` event and one audit line; a message is recorded as a
   length and a hash, never as text.** `new`, `send`, `resume`, `stop`, `rename` and `delete` each, once the
   action has happened, append exactly one `events` row of kind `ctl.new`, `ctl.send`, `ctl.resume`, `ctl.stop`,

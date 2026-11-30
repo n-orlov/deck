@@ -18,7 +18,7 @@ func init() {
 	registerCtlVerb(ctlVerb{
 		name:    "install-skill",
 		summary: "install the generic deck agent skill bundled in this binary into agent skill directories",
-		usage: `usage: deck [<profile>] -ctl install-skill [--agent KIND]... [--project [DIR]] [--print] [--json]
+		usage: `usage: deck [<profile>] -ctl install-skill [--agent KIND]... [--project [DIR]] [--force] [--check] [--print] [--json]
 Installs the agent skill bundled in this binary, SKILL.md, which teaches an agent
 running inside deck to start, drive and watch sibling sessions with -ctl.
 User-global targets, skills/deck/SKILL.md under: claude $CLAUDE_CONFIG_DIR else
@@ -35,11 +35,20 @@ and nothing into the user-global homes. Outside a repository with no DIR, exit 2
 the skill's frontmatter (name: deck) whose metadata: block holds deck_version,
 this binary's version, and deck_hash, sha256: and the hex digest of the body, which
 is everything after the frontmatter.
+An existing copy is replaced only while unmodified: its body still hashes to the
+deck_hash of its own stamp. Such a copy that differs from this binary's is replaced
+and reported updated; one that is identical is unchanged and not rewritten; one
+edited by hand, or without a stamp, is refused-modified (exit 8) and left untouched.
+--force replaces a modified copy too (reported updated).
+--check writes nothing: it reports each target as unchanged (current), stale (an
+unmodified older copy), refused-modified (edited) or absent (no file), and exits 8
+when any target is stale or modified, else 0.
 --json prints an array of {"agent","path","action"}; action is installed,
-unchanged, refused-modified or skipped-no-home.
+unchanged, updated, refused-modified, skipped-no-home, and with --check also
+stale or absent.
   exit 1  a named agent's home directory is missing, or a file could not be written
   exit 2  a usage error: an unknown option or agent, shell, no repository for --project
-  exit 8  an existing SKILL.md differs from the bundled one and was left untouched`,
+  exit 8  an existing SKILL.md was edited and left untouched, or with --check is stale or edited`,
 		run: runCtlInstallSkill,
 	})
 }
@@ -48,6 +57,8 @@ unchanged, refused-modified or skipped-no-home.
 type ctlInstallSkillArgs struct {
 	print      bool
 	json       bool
+	force      bool
+	check      bool
 	agents     []string
 	project    bool
 	projectDir string
@@ -68,11 +79,10 @@ func parseCtlInstallSkillArgs(args []string) (ctlInstallSkillArgs, error) {
 
 // take reads the option at args[i] and returns the index of its last word.
 func (a *ctlInstallSkillArgs) take(args []string, i int) (int, error) {
+	if a.setSwitch(args[i]) {
+		return i, nil
+	}
 	switch arg := args[i]; arg {
-	case "--print":
-		a.print = true
-	case "--json":
-		a.json = true
 	case "--agent":
 		value, next, err := optionValue(args, i)
 		if err != nil {
@@ -92,6 +102,15 @@ func (a *ctlInstallSkillArgs) take(args []string, i int) (int, error) {
 		return i, errors.New("install-skill takes no arguments, got " + arg)
 	}
 	return i, nil
+}
+
+// setSwitch sets the boolean option named by arg and reports whether it is one.
+func (a *ctlInstallSkillArgs) setSwitch(arg string) bool {
+	flag := map[string]*bool{"--print": &a.print, "--json": &a.json, "--force": &a.force, "--check": &a.check}[arg]
+	if flag != nil {
+		*flag = true
+	}
+	return flag != nil
 }
 
 // optionValue is the value of the option at args[i] and the index it ends at.
@@ -166,7 +185,7 @@ func installSkillTargets(args ctlInstallSkillArgs) (results []ctlSkillResult, co
 	}
 	results = make([]ctlSkillResult, 0, len(targets))
 	for _, t := range targets {
-		action, c, cause := t.install()
+		action, c, cause := t.install(args)
 		if action != "" {
 			results = append(results, ctlSkillResult{Agent: t.agent, Path: t.path, Action: action})
 		}
@@ -245,11 +264,70 @@ func projectRoot(dir string) (string, error) {
 	return root, nil
 }
 
-// install writes the target and returns the action taken, the exit code it
-// earns and, for a failure, its one-line cause (the action is then empty). An
-// existing copy is left alone: identical is unchanged, anything else is
-// refused-modified.
-func (t skillTarget) install() (action string, code int, cause string) {
+// skillState is what a target's SKILL.md is, measured against the bundled copy.
+type skillState int
+
+const (
+	skillAbsent     skillState = iota // no file
+	skillCurrent                      // byte-identical to the bundled, stamped copy
+	skillStale                        // unmodified since deck wrote it, but by another version or body
+	skillModified                     // edited by hand, or never stamped by deck
+	skillUnreadable                   // the file exists and cannot be read
+)
+
+// state classifies the target's file against want.
+func (t skillTarget) state(want string) skillState {
+	have, err := os.ReadFile(t.path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return skillAbsent
+	case err != nil:
+		return skillUnreadable
+	case string(have) == want:
+		return skillCurrent
+	case skill.Unmodified(string(have)):
+		return skillStale
+	}
+	return skillModified
+}
+
+// skillOutcome is what install does for a state: the action it reports, the
+// exit code, and whether it writes.
+type skillOutcome struct {
+	action string
+	code   int
+	write  bool
+}
+
+// outcomeFor is the outcome of a state. --check never writes: an absent copy is
+// `absent` (nothing to update), a stale one `stale`; a stale and a modified copy
+// are both exit 8. Without it a stale copy is replaced as `updated`, and a
+// modified one only with --force.
+func (a ctlInstallSkillArgs) outcomeFor(state skillState) skillOutcome {
+	switch {
+	case state == skillCurrent:
+		return skillOutcome{action: "unchanged"}
+	case state == skillUnreadable:
+		return skillOutcome{code: ctlExitFailure}
+	case a.check:
+		return map[skillState]skillOutcome{
+			skillAbsent:   {action: "absent"},
+			skillStale:    {action: "stale", code: ctlExitModified},
+			skillModified: {action: "refused-modified", code: ctlExitModified},
+		}[state]
+	case state == skillAbsent:
+		return skillOutcome{action: "installed", write: true}
+	case state == skillStale || a.force:
+		return skillOutcome{action: "updated", write: true}
+	}
+	return skillOutcome{action: "refused-modified", code: ctlExitModified}
+}
+
+// install brings the target up to date and returns the action taken, the exit
+// code it earns and, for a failure, its one-line cause (the action is then
+// empty). A copy deck wrote and nobody edited is replaced by a newer one; a
+// copy that was edited is refused unless --force.
+func (t skillTarget) install(args ctlInstallSkillArgs) (action string, code int, cause string) {
 	if t.missingHome {
 		if t.named {
 			return "skipped-no-home", ctlExitFailure, t.agent + " has no home directory for " + t.path
@@ -257,19 +335,15 @@ func (t skillTarget) install() (action string, code int, cause string) {
 		return "skipped-no-home", 0, ""
 	}
 	want := skill.Stamped(buildVersion())
-	have, err := os.ReadFile(t.path)
-	switch {
-	case err == nil && string(have) == want:
-		return "unchanged", 0, ""
-	case err == nil:
-		return "refused-modified", ctlExitModified, ""
-	case !errors.Is(err, os.ErrNotExist):
-		return "", ctlExitFailure, "cannot read " + t.path
+	state := t.state(want)
+	out := args.outcomeFor(state)
+	if state == skillUnreadable {
+		return "", out.code, "cannot read " + t.path
 	}
-	if err := writeSkillFile(t.path, want); err != nil {
+	if out.write && writeSkillFile(t.path, want) != nil {
 		return "", ctlExitFailure, "cannot write " + t.path
 	}
-	return "installed", 0, ""
+	return out.action, out.code, ""
 }
 
 // writeSkillFile writes content at path through a temporary file and a rename,
