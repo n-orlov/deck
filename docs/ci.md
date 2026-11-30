@@ -27,7 +27,8 @@ Both live in the Jenkins folder `deck/`:
 - **`deck/release`**: a parameterized pipeline job running
   `Jenkinsfile.release` from `main`, started by hand. See "Release" below.
 - **Agent:** `deck/ci` runs on label `pmos && docker`, the arm64 postmarketOS
-  phones `echo` and `kilo`; `deck/release` stays on `linux && amd64 && docker`.
+  phones that admit `deck/` jobs (the five OnePlus 8s: `echo`, `kilo`, `hotel`,
+  `foxtrot`, `golf`, two executors each); `deck/release` stays on `linux && amd64 && docker`.
   Either way the agent user can run Docker. That makes the agent
   root-equivalent on its host, which is fine only because every job on it is
   trusted code.
@@ -43,7 +44,7 @@ Both live in the Jenkins folder `deck/`:
 | Suite | `ci/run.sh ci/suite.sh` -- the whole `go test -p=1 -count=1 ./...` matrix plus `features/`, retry-once (below), JUnit, Allure results and coverage into `ci-results/`. 45 minutes, 180 on an extended build. A failure marks the build red but the later stages still run. |
 | Allure smoke | Runs the Godog Allure formatter fixture in the CI image and `ci/allure-smoke.sh` over it (R196): the pinned Allure CLI must still render its steps and `@gh-61` link. |
 | Quality | Extended only: drops the cached trivy and govulncheck databases first (R190). Then `ci/run.sh ci/quality.sh ci-results` (R187; every gate in `ci/quality.json` is on). |
-| Stability | Extended only: `ci/stability.sh 3`, three clean-state repetitions (R145), on the agent itself because the script starts its own `ci/run.sh` siblings. |
+| Stability | Extended only: three clean-state repetitions (R145) in parallel, each `ci/stability.sh 1` numbered by `DECK_STABILITY_FIRST_RUN`: run 1 on the build's own node, runs 2 and 3 each on any free `pmos && docker` executor (the five OnePlus 8 phones have two each, so two runs may share a phone), which check out, build the CI image and stash `ci-results/stability/` back. The stage prints `N/3 passed`. On the agent itself because the script starts its own `ci/run.sh` siblings. |
 
 **Extended lane (nightly):** `main` is built every day at 03:17 (`cron`, on
 `main` only) in the extended lane, and any build started with the `EXTENDED`

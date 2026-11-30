@@ -116,17 +116,43 @@ pipeline {
       }
     }
 
-    // Three clean-state runs (R145). On the agent, not in ci/run.sh:
-    // ci/stability.sh starts one ci/run.sh sibling per run itself.
+    // Three clean-state runs (R145), in parallel: run 1 on
+    // this build's own node, runs 2 and 3 each on whichever `pmos && docker`
+    // node has a free executor (phones have two, so two runs may share one). Each is
+    // `ci/stability.sh 1` on the agent itself (not in ci/run.sh: the script
+    // starts its own ci/run.sh sibling). The other nodes check out, build the
+    // CI image and stash their ci-results/stability/ back, so the CI summary
+    // lists all three runs and the stage prints one `N/3 passed` verdict.
     stage('Stability') {
       when { environment name: 'CI_NIGHTLY', value: 'true' }
       steps {
         timeout(time: 120, unit: 'MINUTES') {
           catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-            sh '''
-              mkdir -p "$DECK_CI_OUT/stability"
-              TMPDIR="$PWD/$DECK_CI_OUT/stability" ci/stability.sh 3
-            '''
+            script {
+              def runs = ['run 1': { stabilityRun(1) }]
+              [2, 3].each { n ->
+                runs["run ${n}".toString()] = {
+                  node('pmos && docker') {
+                    try {
+                      checkout scm
+                      sh 'git clean -ffdxq'
+                      sh 'ci/jenkins-image.sh'
+                      stabilityRun(n)
+                    } finally {
+                      stash name: "stability-${n}", includes: 'ci-results/stability/**', allowEmpty: true
+                    }
+                  }
+                }
+              }
+              try {
+                parallel runs
+              } finally {
+                [2, 3].each { n ->
+                  try { unstash "stability-${n}" } catch (e) { echo "stability run ${n}: no logs to unstash (${e.message})" }
+                }
+                sh 'echo "stability: $(cat "$DECK_CI_OUT"/stability/*/summary.log 2>/dev/null | grep -c "^=== RUN [0-9]*: PASS")/3 passed"'
+              }
+            }
           }
         }
       }
@@ -216,4 +242,14 @@ pipeline {
       }
     }
   }
+}
+
+// One clean-state ci/stability.sh run, numbered n in its log and summary
+// (DECK_STABILITY_FIRST_RUN), into $DECK_CI_OUT/stability/ on this node.
+def stabilityRun(int n) {
+  sh """
+    mkdir -p "\$DECK_CI_OUT/stability"
+    echo "stability run ${n} on \$NODE_NAME"
+    DECK_STABILITY_FIRST_RUN=${n} TMPDIR="\$PWD/\$DECK_CI_OUT/stability" ci/stability.sh 1
+  """
 }

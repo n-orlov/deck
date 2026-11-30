@@ -192,7 +192,7 @@ EOF
     grep -v '^### CI suite summary$' "$summary" | markdown_html
     for s in "$outdir"/stability/*/summary.log; do
         [ -f "$s" ] || continue
-        echo '<h2>Nightly stability (ci/stability.sh 3)</h2><table><thead><tr><th>run</th><th>result</th></tr></thead><tbody>'
+        echo '<h2>Nightly stability (three parallel ci/stability.sh runs)</h2><table><thead><tr><th>run</th><th>result</th></tr></thead><tbody>'
         grep -E '^=== RUN [0-9]+: (PASS|FAIL)' "$s" | sed -E \
             -e 's|^=== RUN ([0-9]+): PASS (.*) ===$|<tr><td class="num">\1</td><td><span class="badge ok">PASS</span> \2</td></tr>|' \
             -e 's|^=== RUN ([0-9]+): FAIL (.*) ===$|<tr><td class="num">\1</td><td><span class="badge bad">FAIL</span> \2</td></tr>|' || true

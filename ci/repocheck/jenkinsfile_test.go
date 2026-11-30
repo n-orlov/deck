@@ -93,7 +93,8 @@ func TestJenkinsfileStagesRunInOrder(t *testing.T) {
 
 // TestJenkinsfileNightlyLane: main is built nightly at 03:17, and a nightly
 // (or EXTENDED) build adds -race, drops the vulnerability databases and runs
-// three stability runs.
+// three stability runs: one on the build's own node and two on any free
+// phone executor, in parallel, their logs stashed back for the CI summary.
 func TestJenkinsfileNightlyLane(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	if !strings.Contains(jf, `cron(env.BRANCH_NAME == 'main' ? '17 3 * * *' : '')`) {
@@ -113,8 +114,24 @@ func TestJenkinsfileNightlyLane(t *testing.T) {
 		t.Error("the nightly lane no longer drops the cached vulnerability databases before the quality gates")
 	}
 	stability, _ := jenkinsStage(jf, "Stability")
-	if !strings.Contains(stability, "environment name: 'CI_NIGHTLY', value: 'true'") || !strings.Contains(stability, "ci/stability.sh 3") {
-		t.Error("the Stability stage does not run ci/stability.sh 3 on nightly builds only")
+	if !strings.Contains(stability, "environment name: 'CI_NIGHTLY', value: 'true'") {
+		t.Error("the Stability stage does not run on nightly builds only")
+	}
+	for _, want := range []string{
+		"'run 1': { stabilityRun(1) }", // run 1 on the build's own node
+		"[2, 3].each",                  // runs 2 and 3 ...
+		"node('pmos && docker')",       // ... each on any free phone executor
+		"parallel runs",
+		"stash name: \"stability-${n}\"",
+		"unstash \"stability-${n}\"",
+		"/3 passed",
+	} {
+		if !strings.Contains(stability, want) {
+			t.Errorf("the Stability stage lacks %q: three parallel runs with their logs brought back", want)
+		}
+	}
+	if !strings.Contains(jf, "DECK_STABILITY_FIRST_RUN=${n} TMPDIR=\"\\$PWD/\\$DECK_CI_OUT/stability\" ci/stability.sh 1") {
+		t.Error("stabilityRun does not run one numbered ci/stability.sh run into $DECK_CI_OUT/stability")
 	}
 }
 

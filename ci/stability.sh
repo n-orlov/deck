@@ -4,6 +4,8 @@
 #
 #   ci/stability.sh        # 10 runs (default)
 #   ci/stability.sh 5      # 5 runs
+#   DECK_STABILITY_FIRST_RUN=3 ci/stability.sh 1   # one run, labelled RUN 3
+#                          # (the Jenkinsfile spreads runs over nodes)
 #
 # Gotcha this script exists to avoid: piping `go test` into `tee` and then
 # checking `$?` observes tee's exit status, not go test's, so a real test
@@ -50,8 +52,16 @@ summary_log="$outdir/summary.log"
 pass=0
 fail=0
 
-i=1
-while [ "$i" -le "$runs" ]; do
+first=${DECK_STABILITY_FIRST_RUN:-1}
+case "$first" in
+    ''|*[!0-9]*|0)
+        echo "ci/stability.sh: DECK_STABILITY_FIRST_RUN must be a positive integer, got '$first'" >&2
+        exit 2
+        ;;
+esac
+i=$first
+last=$((first + runs - 1))
+while [ "$i" -le "$last" ]; do
     run_log="$outdir/run-$i.log"
 
     echo "=== RUN $i ===" | tee -a "$summary_log"
