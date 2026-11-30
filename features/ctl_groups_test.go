@@ -14,6 +14,7 @@ func registerCtlGroupSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the live pane of session "([^"]+)" still has the pane id and pid captured as "([^"]+)"$`, ctlGroupPaneStillMatches)
 	sc.Step(`^the state database session "([^"]+)" is in no group$`, ctlSessionInNoGroup)
 	sc.Step(`^the state database still has the group "([^"]+)"$`, ctlGroupRowStays)
+	sc.Step(`^the state database session "([^"]+)" is in the existing group "([^"]+)"$`, ctlSessionInExistingGroup)
 }
 
 // ctlGroupPaneFacts is the pane id and pid tmux reports for the session's pane.
@@ -105,6 +106,28 @@ func ctlGroupRowStays(ctx context.Context, name string) error {
 	}
 	if count == 0 {
 		return fmt.Errorf("group %q is gone from the state database, want it kept", name)
+	}
+	return nil
+}
+
+// ctlSessionInExistingGroup reads which group the session is in (unlike "is in
+// group", which writes it) and requires it to be the one called group.
+func ctlSessionInExistingGroup(ctx context.Context, name, group string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	db, err := openObservedDatabase(h)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var got sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT g.name FROM sessions s LEFT JOIN groups g ON g.id = s.group_id WHERE s.name = ?`, name).Scan(&got); err != nil {
+		return fmt.Errorf("observe session %q group: %w", name, err)
+	}
+	if !got.Valid || got.String != group {
+		return fmt.Errorf("session %q is in group %q (set %v), want %q", name, got.String, got.Valid, group)
 	}
 	return nil
 }

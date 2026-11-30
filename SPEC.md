@@ -588,7 +588,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   terminal is asked `delete "<name>". [y/N]` on stderr and only an answer that is exactly `y` deletes (any
   other answer is exit 1 and nothing is deleted); a stdin that is not a terminal is exit 2 and nothing is
   deleted.
-- **`-ctl group` lists, creates, renames and deletes the profile's manual groups (§11).** `deck [<profile>] -ctl group
+- **`-ctl group` lists, creates, renames and deletes the profile's manual groups and moves sessions between them (§11).** `deck [<profile>] -ctl group
   <sub>`; `-ctl help` lists `group`, and `-ctl group --help` and `-ctl group <sub> --help` print usage on
   stdout and exit 0. A missing or unknown subcommand, an unknown option and a wrong number of arguments are
   exit 2. **`group list [--json]`** prints every group row, empty ones included, in the sidebar's order
@@ -619,6 +619,21 @@ so that work and home, or two organisations, never share a session list. (It is 
   is deleted. Text on success is `deleted group "<name>"` and what became of the members; `--json` is
   `{"id","name","members","sessions"}` with `sessions` one of `none`, `moved`, `deleted`. `<name>` that matches
   no group is exit 3; both flags together, `default` as `<name>`, and a wrong number of arguments are exit 2.
+  **`group move <session|#id>... <name> [--strict] [--json]`** sets each named session's group to `<name>`
+  (matched as `rename` matches) through the store's `SetSessionGroup`, whatever the session's status: its
+  pane and process are never touched, so a running session keeps its pane id and pid. A `<name>` of
+  `default` (any case) or an empty string ungroups. A `<name>` that matches no group is created, once every
+  session is known to exist, with `created group "<name>"` on stderr; `--strict` makes that exit 2 with
+  nothing created or moved. A session already in the target is left alone (no write, no event) and the
+  call still succeeds. A `<session>` that matches no kept session is exit 3 and **nothing moves** and no
+  group is created; a session named twice moves once. Text is one line per session, `<session>: moved from
+  "<from>" to "<to>"` or `<session>: already in "<to>"`; `--json` is an array of
+  `{"id","name","from","to","group_created"}` where `from` and `to` are group names (`default` for no group,
+  and for a group row that is gone) and `group_created` is true on each element when this call created the
+  group. An invalid `<name>` (§11's validator), fewer than two operands and an unknown option are exit 2.
+  **`DECK_SESSION_GROUP` (§8.1) is a snapshot taken when the session was launched**, so a move does not
+  change it in a running pane; **`show --json`'s `group` is read live** from the store and reports the new
+  group straight after a move.
 - **Each changing `-ctl` verb writes one `ctl.<verb>` event and one audit line; a message is recorded as a
   length and a hash, never as text.** `new`, `send`, `resume`, `stop`, `rename` and `delete` each, once the
   action has happened, append exactly one `events` row of kind `ctl.new`, `ctl.send`, `ctl.resume`, `ctl.stop`,
@@ -1050,7 +1065,7 @@ session it is running for:
 | `DECK_SESSION_SLUG` | `slug`, which is tmux's `deck_<slug>` identity (§3.2) |
 | `DECK_SESSION_CWD` | the directory the pane was launched in |
 | `DECK_SESSION_AGENT` | the adapter kind: `claude`, `pi`, `codex`, `copilot` or `shell` |
-| `DECK_SESSION_GROUP` | the manual group's name (§11), empty for the implicit `default` group |
+| `DECK_SESSION_GROUP` | the manual group's name (§11) as of this launch (a snapshot: a later `-ctl group move` or `g` move does not change a running pane's value, `-ctl show --json`'s `group` is live), empty for the implicit `default` group |
 | `DECK_SESSION_PROFILE` | the **resolved** permission profile in force (§5), never the requested one |
 | `DECK_SESSION_CONVERSATION_ID` | the agent's own conversation id where the adapter assigns one before launch (§8), empty otherwise |
 | `DECK_SESSION_LAUNCH_KIND` | `create` on a first launch, `resume` on every relaunch — `r` and `R` are both `resume`, since first-launch-or-not is the distinction a hook can act on |

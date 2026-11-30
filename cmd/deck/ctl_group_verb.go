@@ -16,6 +16,7 @@ Manages the profile's manual groups (SPEC §11). The subcommands:
   new     create a group (an existing name is not an error unless --strict)
   rename  rename a group, keeping its members and its collapsed state
   delete  delete a group, moving its members to default or deleting them
+  move    move sessions into a group (or into default), whatever their status
 ` + "`deck [<profile>] -ctl group <subcommand> --help` prints a subcommand's own usage." + `
 "default" is not a group row: it is the sessions that belong to no group, and
 it cannot be created, renamed or deleted. A missing or unknown subcommand is exit 2.`
@@ -49,7 +50,7 @@ invalid <new>, or a wrong number of arguments is exit 2.
 func init() {
 	registerCtlVerb(ctlVerb{
 		name:     "group",
-		summary:  "manage groups: list, new, rename, delete",
+		summary:  "manage groups: list, new, rename, delete, move",
 		usage:    ctlGroupUsage,
 		subUsage: ctlGroupSubUsage,
 		run:      runCtlGroup,
@@ -61,13 +62,13 @@ func ctlGroupSubUsage(args []string) (string, bool) {
 	if len(args) == 0 {
 		return "", false
 	}
-	usage, ok := map[string]string{"list": ctlGroupListUsage, "new": ctlGroupNewUsage, "rename": ctlGroupRenameUsage, "delete": ctlGroupDeleteUsage}[args[0]]
+	usage, ok := map[string]string{"list": ctlGroupListUsage, "new": ctlGroupNewUsage, "rename": ctlGroupRenameUsage, "delete": ctlGroupDeleteUsage, "move": ctlGroupMoveUsage}[args[0]]
 	return usage, ok
 }
 
 func runCtlGroup(inv ctlInvocation) int {
 	if len(inv.args) == 0 {
-		sayln(inv.stderr, "deck -ctl group: a subcommand is required (list, new, rename or delete)")
+		sayln(inv.stderr, "deck -ctl group: a subcommand is required (list, new, rename, delete or move)")
 		sayln(inv.stderr, ctlGroupUsage)
 		return ctlExitUsage
 	}
@@ -82,8 +83,10 @@ func runCtlGroup(inv ctlInvocation) int {
 		return runCtlGroupRename(sub)
 	case "delete":
 		return runCtlGroupDelete(sub)
+	case "move":
+		return runCtlGroupMove(sub)
 	}
-	ctlFail(inv, ctlExitUsage, "unknown subcommand %q (list, new, rename or delete)", inv.args[0])
+	ctlFail(inv, ctlExitUsage, "unknown subcommand %q (list, new, rename, delete or move)", inv.args[0])
 	return ctlExitUsage
 }
 

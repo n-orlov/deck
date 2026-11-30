@@ -1,5 +1,5 @@
-@requirement-448-ctl-group-delete
-Feature: `deck -ctl group delete` moves a group's sessions to default or deletes them through `-ctl delete`'s path (SPEC §3.4)
+@requirement-448-ctl-group-delete @requirement-449-ctl-group-move
+Feature: `deck -ctl group delete` and `group move` change which group sessions are in without touching a running pane (SPEC §3.4)
   `--move-to-default` ungroups every member and deletes the group row, leaving a
   running member running (same pane, same process). `--delete-sessions` deletes each
   member as `-ctl delete` does (pane killed, row tombstoned), then the group row; it
@@ -58,3 +58,28 @@ Feature: `deck -ctl group delete` moves a group's sessions to default or deletes
     And the state database session "two" is not tombstoned
     And the state database session "one" has status "idle"
     And the state database still has the group "crew"
+
+  Scenario: group move puts a running and a stopped session into a new group without touching the pane
+    Given a claude session "busy" is created and set to the status "running"
+    And a claude session "parked" is created and set to the status "idle"
+    And the live pane of session "busy" is captured as "before"
+    When I run deck with the arguments "-ctl group move busy parked crew" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout contains "busy: moved from \"default\" to \"crew\""
+    And deck stdout contains "parked: moved from \"default\" to \"crew\""
+    And deck stderr contains "created group \"crew\""
+    And the state database session "busy" is in the existing group "crew"
+    And the state database session "parked" is in the existing group "crew"
+    And the state database session "busy" has status "running"
+    And the live pane of session "busy" still has the pane id and pid captured as "before"
+    When I run deck with the arguments "-ctl show busy --json" and a pipe on stdin
+    Then deck exits with code 0
+    And the JSON object for session "busy" has "group" equal to "crew"
+
+  Scenario: group move with a missing session moves nothing and exits 3
+    Given a claude session "busy" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl group move busy ghost crew" and a pipe on stdin
+    Then deck exits with code 3
+    And deck stdout is empty
+    And the state database session "busy" is in no group
+    And the state database has no group named "crew"
