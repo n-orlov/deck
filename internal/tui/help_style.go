@@ -31,6 +31,7 @@ import (
 var helpStyleHeaders = map[string]bool{
 	"Keys":                              true,
 	"Create dialog fields":              true,
+	"Group move dialog (i, then g)":     true,
 	"Settings takeover (opened with ,)": true,
 	"Theme picker (opened with t)":      true,
 	"Runtime controls":                  true,

@@ -67,6 +67,9 @@ func (m Model) onMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// and no dialog action is reachable by mouse alone, so every overlay
 	// that already makes the bare-letter keymap a no-op ignores the mouse
 	// exactly the same way.
+	if clicked, ok := m.clickNewGroupOption(msg); ok {
+		return clicked, nil
+	}
 	if m.mouseBlockedByOverlay() {
 		return m, nil
 	}

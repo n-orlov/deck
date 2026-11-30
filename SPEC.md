@@ -3407,7 +3407,8 @@ hold them side by side.
     cycles the available groups exactly as the `Agent` field cycles kinds (§11.4), defaulting
     to the last group created into, and ends with a `+ new group…` option that names a group
     in place (§11.4); the `i` detail dialog moves an existing session between
-    groups. The marked set is **not** extended to moves: `x` and `dd` remain the only batch
+    groups (`g`), and its picker ends with the same `+ new group…` option, which names the
+    group in place and moves the session into it when the dialog is confirmed (§11.4). The marked set is **not** extended to moves: `x` and `dd` remain the only batch
     verbs.
   - **The group list is edited in settings (§11.5)**, which is where deleting one lives too.
     Deleting a group asks which of two things to do with its members — move them all to
@@ -4288,6 +4289,27 @@ new group, so the next `n` opens on it. Outside the input the footer on the *Gro
 the option (`cycle to + new group… to name a new group`), and the `?` overlay's *Create dialog
 fields* lists it.
 
+**The move dialog's `+ new group…` option (R453).** The `i` → `g` move dialog's *New group* field
+cycles the groups alphabetically, then `default`, then the same last option, `+ new group…`. It opens
+the same inline name input in the *New group* row with the same rules as the create dialog's: `↵`
+accepts, `esc` closes only the input and returns to the group that was selected before (the dialog
+stays open, the session unmoved, no group row written), `←`/`→`, `space` and a **comma** are typed
+literally and never open settings, `existing group` selects the matching group (ASCII
+case-insensitively), and a name the validator refuses shows its error and is refused. An accepted
+name reads `<name> (new)`. **Confirming is where the group is written**, in the same step as the
+move, and it is resolved against the database as it is then: a group of that name created by another
+client (`-ctl group new`) since the name was typed is joined, leaving one row of that name, and a
+group the picker listed that another client deleted (`-ctl group delete`) before confirm is
+recreated under the same name with the session moved into it. Cancelling the dialog leaves no group
+behind.
+
+**`+ new group…` is clickable in both pickers (§11.8).** A left click on `+ new group…` in the Group
+row's list of options in the create dialog, or in the move dialog's *New group* row, does what cycling
+onto it does: it opens the name input (the create dialog's Group field takes focus). A click on any
+other cell, outside the dialog or on the same words elsewhere (the footer, the help line) does
+nothing, and the mouse still neither cancels nor confirms a dialog. The `?` overlay lists the option
+under *Create dialog fields* and *Group move dialog (i, then g)*.
+
 **The harness-name adoption setting and its per-session override (§8).** The global key
 `adopt_harness_names` (a boolean, **on** by default) decides whether deck adopts the name a
 harness chose for a session and pushes a name typed in deck into a running harness. Off means
@@ -4710,7 +4732,8 @@ than the obvious one:
   (§11.4). "Click outside to dismiss" puts cancel and confirm a few cells apart on a
   destructive confirmation, which is precisely where an accidental click is least
   affordable. Inside a dialog the wheel scrolls a scrollable body and a click focuses a
-  field — nothing more.
+  field — nothing more, except that a click on `+ new group…` in the create and move dialogs'
+  group pickers opens its name input (§11.4), which is also reachable by keys.
 - **Hit-testing asks the layout what it drew.** A click resolves to a row by consulting the
   same layout that rendered the frame, never by independently recomputing row heights or
   panel offsets. Two implementations of the geometry drift the moment grouping, elision or

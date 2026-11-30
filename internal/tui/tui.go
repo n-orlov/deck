@@ -724,6 +724,12 @@ type Model struct {
 	moveGroupOptions []store.Group
 	moveGroupValue   int64
 	moveGroupNote    string
+	// moveGroupNaming is true while the picker's "+ new group…" name input is
+	// open (R453), moveGroupEdit is that input and moveGroupNew the name
+	// accepted from it, held until the picker is confirmed.
+	moveGroupNaming bool
+	moveGroupEdit   lineedit.Editor
+	moveGroupNew    string
 	// envEditing is task 020's `e` env editor (SPEC §6.1/§6.3): a listing
 	// of the selected session's effective environment, one row per key,
 	// naming which layer (server env, captured_path, config [env], session
@@ -10240,6 +10246,12 @@ Create dialog fields
                       goes back) and the group is created when you confirm
   ↑/↓ changes field; ↵ advances or submits; Esc cancels
 
+Group move dialog (i, then g)
+  New group           ←/→ cycles the groups, default, then the last option,
+                      + new group…, which opens a name input (Enter accepts,
+                      Esc goes back to the group selected before); the
+                      group is created when you confirm with Enter
+
 Text fields (create, rename, launch inputs, env editor, settings, the / filter)
   One line editor with a real caret everywhere (SPEC §11.11):
   ←/→ or ctrl+b/ctrl+f  caret one character left/right
@@ -10400,7 +10412,9 @@ Mouse (every binding duplicates a key above; nothing here is mouse-only)
   wheel over an overlay     scroll ? help, E the event log or i the
                             detail view by one line (like ↑/↓ or j/k);
                             no other overlay scrolls, and a click or a
-                            drag over any overlay still does nothing
+                            drag over any overlay still does nothing,
+                            except a click on + new group… in the create
+                            and move dialogs' Group row (like cycling to it)
   drag the seam             adjust sidebar_width live (like </>)
   click the collapsed strip restore the previous layout mode (like |)
   click over the preview     enters interactive mode on the current

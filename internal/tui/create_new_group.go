@@ -68,22 +68,25 @@ func (m Model) updateCreateGroupName(msg tea.KeyMsg) Model {
 // group (selecting it) or one the validator accepts (held until confirm). A
 // refused name keeps the input open; its error is already on the row.
 func (m *Model) acceptCreateGroupName() {
-	typed := m.createGroupEdit.Value()
-	if g, ok := m.matchCreateGroup(typed); ok {
-		m.createGroupID, m.createGroupNew, m.createGroupNaming = g.ID, "", false
-		return
+	id, name, ok := acceptGroupName(m.createGroupEdit.Value(), m.createGroups)
+	if ok {
+		m.createGroupID, m.createGroupNew, m.createGroupNaming = id, name, false
+	}
+}
+
+// acceptGroupName is what Enter does with a typed name in either dialog's name
+// input: the id of the listed group it names (and no pending name), or the
+// pending-name id with the validated name; ok is false for a name the
+// validator refuses.
+func acceptGroupName(typed string, groups []store.Group) (id int64, pending string, ok bool) {
+	if g, found := findGroupByName(groups, typed); found {
+		return g.ID, "", true
 	}
 	name, err := store.ValidateGroupName(typed)
 	if err != nil {
-		return
+		return 0, "", false
 	}
-	m.createGroupID, m.createGroupNew, m.createGroupNaming = newGroupOptionID, name, false
-}
-
-// matchCreateGroup is the group the dialog listed whose name equals typed
-// (trimmed) case-insensitively, as the groups table compares names.
-func (m Model) matchCreateGroup(typed string) (store.Group, bool) {
-	return findGroupByName(m.createGroups, typed)
+	return newGroupOptionID, name, true
 }
 
 // findGroupByName is the group in groups called name, trimmed and compared
@@ -115,8 +118,12 @@ func asciiOnlyFold(s string) string {
 // validator refuses too, so its error is shown from the moment the input
 // opens; the footer already says how to leave (§11.4).
 func (m Model) createGroupNameHelp() string {
-	typed := m.createGroupEdit.Value()
-	if g, ok := m.matchCreateGroup(typed); ok {
+	return groupNameHelp(m.createGroupEdit.Value(), m.createGroups)
+}
+
+// groupNameHelp is that help for typed against the groups the dialog listed.
+func groupNameHelp(typed string, groups []store.Group) string {
+	if g, ok := findGroupByName(groups, typed); ok {
 		return "existing group: Enter selects " + g.Name
 	}
 	if _, err := store.ValidateGroupName(typed); err != nil {

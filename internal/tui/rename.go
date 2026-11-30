@@ -185,6 +185,7 @@ func (m *Model) detailOpenGroupMove() {
 	m.moveGroupOptions = m.computeAvailableGroups()
 	m.moveGroupValue = sessionGroupID(session)
 	m.moveGroupNote = ""
+	m.resetMoveGroupName()
 }
 
 // detailOpenProfileSwitch is detail's "P": it opens the permission-profile
@@ -524,6 +525,7 @@ func (m Model) moveGroupCycleOptions() []store.Group {
 	options := make([]store.Group, 0, len(m.moveGroupOptions)+1)
 	options = append(options, m.moveGroupOptions...)
 	options = append(options, store.Group{ID: 0, Name: "default"})
+	options = append(options, store.Group{ID: newGroupOptionID, Name: newGroupOptionLabel})
 	return options
 }
 
@@ -534,6 +536,9 @@ func (m Model) moveGroupCycleOptions() []store.Group {
 // rather than vanishing" applies here exactly as it does to a session row
 // (createGroupName's identical precedent).
 func (m Model) moveGroupName(id int64) string {
+	if id == newGroupOptionID {
+		return m.moveGroupPendingLabel()
+	}
 	for _, g := range m.moveGroupCycleOptions() {
 		if g.ID == id {
 			return g.Name
@@ -548,6 +553,9 @@ func (m Model) moveGroupName(id int64) string {
 // confirmation, persists it through m.groupMover; it never touches any
 // other column -- mirroring updateProfileSwitch's identical shape.
 func (m Model) updateMoveGroupDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.moveGroupNaming {
+		return m.updateMoveGroupName(msg), nil
+	}
 	options := m.moveGroupCycleOptions()
 	cycle := func(delta int) {
 		idx := 0
@@ -558,6 +566,10 @@ func (m Model) updateMoveGroupDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		idx = (idx + delta + len(options)) % len(options)
+		if options[idx].ID == newGroupOptionID {
+			m.openMoveGroupName()
+			return
+		}
 		m.moveGroupValue = options[idx].ID
 	}
 	if cmd, handled := applyDialogContract(msg, dialogContract{
@@ -587,9 +599,12 @@ func (m *Model) submitGroupMove() tea.Cmd {
 		return nil
 	}
 	session, _ := m.selectedSession()
-	sessionID, groupID := session.ID, m.moveGroupValue
-	mover := m.groupMover
+	sessionID, mover, resolve := session.ID, m.groupMover, m.moveGroupResolver()
 	return func() tea.Msg {
+		groupID, err := resolve(context.Background())
+		if err != nil {
+			return sessionGroupMoved{err: err}
+		}
 		updated, err := mover(context.Background(), sessionID, groupID)
 		return sessionGroupMoved{session: updated, err: err}
 	}
@@ -609,16 +624,15 @@ func (m Model) moveGroupView() string {
 // without a terminal-rendering concern in between.
 func (m Model) moveGroupBody() string {
 	session, _ := m.selectedSession()
-	options := m.moveGroupCycleOptions()
-	names := make([]string, 0, len(options))
-	for _, g := range options {
-		names = append(names, g.Name)
-	}
+	help, footer := m.moveGroupFooter()
 	var b strings.Builder
 	fmt.Fprintf(&b, "Move %s to a different group\n\n", session.Name)
 	fmt.Fprintf(&b, "%s\n", m.detailField("Current group: ", sessionGroupLabel(session)))
-	fmt.Fprintf(&b, "%s\n", m.detailField("New group:     ", fmt.Sprintf("%s (left/right cycles: %s)", m.moveGroupName(m.moveGroupValue), strings.Join(names, ", "))))
-	b.WriteString("\nLeft/Right cycles · Enter confirms · Esc cancels\n")
+	fmt.Fprintf(&b, "%s\n", m.detailField(moveGroupRowLabel, m.moveGroupRowValue(m.moveGroupNames())))
+	if help != "" {
+		fmt.Fprintf(&b, "%s\n", help)
+	}
+	fmt.Fprintf(&b, "\n%s\n", footer)
 	if m.moveGroupNote != "" {
 		fmt.Fprintf(&b, "\n%s\n", m.moveGroupNote)
 	}
@@ -640,18 +654,14 @@ func (m Model) moveGroupBody() string {
 // branch of the same helper.
 func (m Model) styledMoveGroupBody() string {
 	session, _ := m.selectedSession()
-	options := m.moveGroupCycleOptions()
-	names := make([]string, 0, len(options))
-	for _, g := range options {
-		names = append(names, g.Name)
-	}
 	c := &dialogBodyColorer{m: m}
 	c.whole(theme.Title, fmt.Sprintf("Move %s to a different group", session.Name))
 	c.out = append(c.out, "")
 	c.row("Current group: ", sessionGroupLabel(session), false)
-	c.row("New group:     ", fmt.Sprintf("%s (left/right cycles: %s)", m.moveGroupName(m.moveGroupValue), strings.Join(names, ", ")), true)
+	m.styledMoveGroupRows(c)
+	_, footer := m.moveGroupFooter()
 	c.out = append(c.out, "")
-	c.footerLine("Left/Right cycles · Enter confirms · Esc cancels", cycleConfirmFooterKeyTokens)
+	c.footerLine(footer, cycleConfirmFooterKeyTokens)
 	if m.moveGroupNote != "" {
 		c.out = append(c.out, "")
 		c.whole(theme.Error, m.moveGroupNote)

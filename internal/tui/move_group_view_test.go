@@ -32,7 +32,8 @@ func TestStyledMoveGroupBodyNamesSessionCurrentAndNewGroupAndOptions(t *testing.
 		"Move alpha-one to a different group",
 		"",
 		"Current group: alpha",
-		"New group: bravo (left/right cycles: alpha, bravo, default)",
+		"New group: bravo (left/right cycles: alpha, bravo, default,",
+		"+ new group…)",
 		"",
 		"Left/Right cycles · Enter confirms · Esc cancels",
 	}

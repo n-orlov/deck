@@ -30,6 +30,7 @@ func helpStyleTestModel(t *testing.T) Model {
 var wantHelpStyleHeaders = []string{
 	"Keys",
 	"Create dialog fields",
+	"Group move dialog (i, then g)",
 	"Settings takeover (opened with ,)",
 	"Theme picker (opened with t)",
 	"Runtime controls",
