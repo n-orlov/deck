@@ -205,3 +205,31 @@ func nameFlagSpelled(arg string) string {
 	}
 	return ""
 }
+
+// CleanName is a name with terminal escape sequences, C0/C1 control
+// characters and invisible format characters removed (tab, newline and CR
+// become a space), and nothing else changed: no collapsing, no cut, no `#`
+// rule. It is how ctl prints any name, cwd or group a row holds, so a value
+// stored before names were sanitised cannot reach a terminal (SPEC §3.4, R458).
+func CleanName(s string) string { return stripControl(stripEscapes(s)) }
+
+// StoredName is the form a user-supplied session name is stored in (SPEC §3.2,
+// §8, R458, R459): CleanName, then TrimLeadingHash. "" when nothing is left, so
+// the caller's blank-name rule applies.
+func StoredName(name string) string { return TrimLeadingHash(CleanName(name)) }
+
+// StripTerminalText is a block of agent text made safe to print to a terminal:
+// escape sequences (CSI, OSC, DCS and the other string forms, two-byte
+// escapes) and every control character except newline and tab are removed,
+// invalid UTF-8 included. Everything else, the text's own newlines and tabs
+// above all, is kept (SPEC §3.4, R458). A carriage return is dropped: it would
+// let a line overwrite the one before it.
+func StripTerminalText(s string) string {
+	var out strings.Builder
+	for _, r := range stripEscapes(s) {
+		if r == '\n' || r == '\t' || (r != utf8.RuneError && !unicode.IsControl(r)) {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}

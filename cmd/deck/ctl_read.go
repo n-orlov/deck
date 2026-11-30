@@ -153,7 +153,7 @@ func findCtlReadSession(inv ctlInvocation, ref string) (config.Settings, store.S
 // printCtlRead writes the message, or its JSON document.
 func printCtlRead(inv ctlInvocation, session store.Session, source, text string, asJSON bool) int {
 	if !asJSON {
-		sayln(inv.stdout, text)
+		sayln(inv.stdout, agent.StripTerminalText(text))
 		return 0
 	}
 	if err := writeCtlJSON(inv.stdout, ctlReadView{Session: session.Name, Source: source, Text: text}); err != nil {

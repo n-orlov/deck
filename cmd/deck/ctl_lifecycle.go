@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/service"
 	"github.com/n-orlov/deck/internal/store"
 )
@@ -170,7 +171,7 @@ func (l ctlLifecycle) finish(view ctlLifecycleView, line string) int {
 		}
 		return 0
 	}
-	sayln(l.inv.stdout, line)
+	sayln(l.inv.stdout, agent.StripTerminalText(line))
 	return 0
 }
 
@@ -258,10 +259,10 @@ func runCtlStop(inv ctlInvocation) int {
 
 func runCtlRename(inv ctlInvocation) int {
 	return runCtlLifecycle(inv, false, 1, func(l ctlLifecycle) int {
-		if strings.TrimSpace(l.extra[0]) == "" {
+		if strings.TrimSpace(agent.CleanName(l.extra[0])) == "" {
 			return ctlFail(l.inv, ctlExitUsage, "the new name is blank")
 		}
-		if strings.HasPrefix(strings.TrimSpace(l.extra[0]), "#") {
+		if strings.HasPrefix(strings.TrimSpace(agent.CleanName(l.extra[0])), "#") {
 			return ctlFail(l.inv, ctlExitUsage, "%v", errNameStartsWithHash)
 		}
 		row, push, err := l.svc.RenameAndPush(context.Background(), l.session.ID, l.extra[0])

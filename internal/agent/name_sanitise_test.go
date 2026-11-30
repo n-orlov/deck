@@ -119,3 +119,41 @@ func TestSanitiseHarnessNameDropsLeadingHash(t *testing.T) {
 		}
 	}
 }
+
+// R458 (#140): CleanName and StoredName are what a stored name goes through.
+func TestStoredNameAndCleanName(t *testing.T) {
+	for _, tc := range []struct{ name, in, clean, stored string }{
+		{"plain", "alpha", "alpha", "alpha"},
+		{"inner spaces kept", "a  b", "a  b", "a  b"},
+		{"osc and csi", "\x1b]0;pwned\x07\x1b[31mred\x1b[0m", "red", "red"},
+		{"control characters", "a\x00b\x07c\x7f", "abc", "abc"},
+		{"newline and tab become spaces", "a\nb\tc", "a b c", "a b c"},
+		{"hash behind an escape", "\x1b[0m#7", "#7", "7"},
+		{"only escapes", "\x1b[2J\x07", "", ""},
+		{"bidi override", "a\u202eb", "ab", "ab"},
+	} {
+		if got := CleanName(tc.in); got != tc.clean {
+			t.Errorf("%s: CleanName(%q) = %q, want %q", tc.name, tc.in, got, tc.clean)
+		}
+		if got := StoredName(tc.in); got != tc.stored {
+			t.Errorf("%s: StoredName(%q) = %q, want %q", tc.name, tc.in, got, tc.stored)
+		}
+	}
+}
+
+func TestStripTerminalTextKeepsNewlinesAndTabsOnly(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"plain multi-line", "a\n\tb\n", "a\n\tb\n"},
+		{"osc 52 with BEL", "x\x1b]52;c;ZXZpbA==\x07y", "xy"},
+		{"osc 8 with ST", "\x1b]8;;http://e\x1b\\l\x1b]8;;\x1b\\", "l"},
+		{"title change", "\x1b]0;t\x07z", "z"},
+		{"csi clear", "\x1b[2J\x1b[Hz", "z"},
+		{"carriage return dropped", "a\r\nb\rc", "a\nbc"},
+		{"c0, del, c1 and invalid utf-8", "a\x00\x07\x7f\u0085\xffb", "ab"},
+		{"unicode kept", "héllo ✓ 日本", "héllo ✓ 日本"},
+	} {
+		if got := StripTerminalText(tc.in); got != tc.want {
+			t.Errorf("%s: StripTerminalText(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/n-orlov/deck/internal/agent"
 	"strings"
 	"time"
 
@@ -203,9 +204,9 @@ func printCtlGroupMove(inv ctlInvocation, asJSON bool, entries []ctlGroupMoveEnt
 	}
 	for _, e := range entries {
 		if e.From == e.To {
-			sayf(inv.stdout, "%s: already in %q\n", e.Name, e.To)
+			sayf(inv.stdout, "%s: already in %q\n", agent.CleanName(e.Name), e.To)
 		} else {
-			sayf(inv.stdout, "%s: moved from %q to %q\n", e.Name, e.From, e.To)
+			sayf(inv.stdout, "%s: moved from %q to %q\n", agent.CleanName(e.Name), e.From, e.To)
 		}
 	}
 	return 0

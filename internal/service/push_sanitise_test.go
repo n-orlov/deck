@@ -28,15 +28,20 @@ func TestPushSanitisedNameReachesKeystrokePlan(t *testing.T) {
 }
 
 // TestPushSanitisedBlankNameIsNeverSent: a name that is only junk once cleaned
-// sends nothing and records a refusal; a blank name is never passed on.
+// is a blank name (R458: a stored name is sanitised first), so the rename is
+// refused before anything is stored or sent, and the row keeps its name.
 func TestPushSanitisedBlankNameIsNeverSent(t *testing.T) {
 	rig := newPushRig(t, false)
 	row := rig.row(t, "s1", "idle")
 	_, result, err := rig.svc.RenameAndPush(context.Background(), row.ID, "\x1b[0m\x07")
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "new name is required") {
+		t.Fatalf("err = %v, want the blank-name refusal", err)
 	}
-	if result.Sent || len(rig.rec.plans) != 0 || rig.eventCount(t, row.ID, EventHarnessRenameRefused) != 1 {
-		t.Fatalf("result=%+v plans=%q refused=%d, want one refusal and no keystrokes", result, rig.rec.plans, rig.eventCount(t, row.ID, EventHarnessRenameRefused))
+	if result.Sent || len(rig.rec.plans) != 0 {
+		t.Fatalf("result=%+v plans=%q, want no keystrokes", result, rig.rec.plans)
+	}
+	after, err := rig.svc.Store.GetSession(context.Background(), row.ID)
+	if err != nil || after.Name != row.Name {
+		t.Fatalf("row name after the refused rename = %q (%v), want %q", after.Name, err, row.Name)
 	}
 }

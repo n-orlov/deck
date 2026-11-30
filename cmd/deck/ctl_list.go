@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/n-orlov/deck/internal/agent"
 	"io"
 	"os"
 	"strings"
@@ -195,7 +196,7 @@ func printCtlList(inv ctlInvocation, views []ctlSessionView, asJSON bool) int {
 	}
 	table := tabwriter.NewWriter(inv.stdout, 0, 4, 2, ' ', 0)
 	for _, v := range views {
-		sayf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, v.Agent, v.Status, v.StatusSource, v.CWD, v.Group)
+		sayf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", agent.CleanName(v.Name), agent.CleanName(v.Agent), v.Status, v.StatusSource, agent.CleanName(v.CWD), agent.CleanName(v.Group))
 	}
 	if err := table.Flush(); err != nil {
 		return ctlFail(inv, ctlExitFailure, "%v", err)
@@ -244,7 +245,7 @@ func printCtlShow(inv ctlInvocation, v ctlSessionView, asJSON bool) int {
 		{"status", v.Status}, {"status_source", v.StatusSource}, {"cwd", v.CWD},
 		{"permission", v.Permission}, {"group", v.Group}, {"conversation_id", conversation}, {"created_at", v.CreatedAt},
 	} {
-		sayf(inv.stdout, "%-16s %s\n", f[0]+":", f[1])
+		sayf(inv.stdout, "%-16s %s\n", f[0]+":", agent.CleanName(f[1]))
 	}
 	return 0
 }

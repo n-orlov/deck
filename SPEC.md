@@ -250,6 +250,16 @@ profile's socket is `deck-<name>` (§3.4); everything below applies to it unchan
   adoption finds nothing to adopt. The CLI never edits what it is given instead: `-ctl rename <session>
   '#7'` and `new --name '#7'` (and `deck new`) are exit 2 with nothing changed. A `#` anywhere but the
   start of a name is kept.
+- **A stored session name carries no terminal escape or control character (R458, #140).** Every path
+  that stores a name first runs it through `agent.StoredName`: terminal escape sequences (CSI, OSC and
+  the other string forms, two-byte escapes), C0, DEL and C1 control characters, invalid UTF-8 and the
+  invisible format characters of §8 are removed and tab, newline and CR become a space; the leading
+  `#` rule above then applies. That covers a rename in the TUI (§11.4) and by `-ctl rename`, a name typed
+  in the create modal or given to `new --name`, and the cwd basename of the derived default name, so a
+  directory called `a<ESC>[2Jb` gives `ab-<MMDD-HHMM>`. A name that is nothing but escapes is blank (a
+  rename of it is refused, exit 2 from `-ctl rename`). Adopted harness titles are cleaned by
+  `SanitiseHarnessName` (§8) as before. A row stored before this rule is not rewritten: its name is
+  cleaned when `-ctl` prints it (§3.4).
 - **A blank name in the create modal is filled in, not rejected.** deck defaults it to
   `<basename of cwd>-<MMDD-HHMM>` from local wall-clock time (`deck-0820-1443`), because the
   common case is "start something here, now", and making the user invent a name first is a
@@ -562,6 +572,16 @@ so that work and home, or two organisations, never share a session list. (It is 
   with or without `--pane`. `--lines` takes a positive number and, on an agent session, needs
   `--pane` (exit 2 otherwise). A session with no live pane is exit 1 with the reason. The capture
   touches no row, event or log line.
+  **Human output is made safe for a terminal (R458, #140).** An agent's reply is untrusted text, so
+  `read` and `new --wait --print` print it through `agent.StripTerminalText`: every escape sequence
+  (CSI, OSC including OSC 52 and OSC 8, DCS and the other string forms, two-byte escapes) and every
+  control character except newline and tab (C0, DEL, C1, CR, invalid UTF-8) is removed, and nothing
+  else is changed. The same applies to the pane text `read --pane` prints, to the `list` and `show`
+  tables (name, cwd, group and every other field, through `agent.CleanName`, which also keeps a name stored
+  before names were sanitised, §3.2, from reaching the terminal), and to the one-line results of the
+  lifecycle and `group` verbs. `--json` is never altered: `read --json` and `new --wait --print --json`
+  carry the reply byte-exact (JSON escapes the control bytes) and `list --json` and `show --json` carry the
+  stored values.
 - **`-ctl send` types a message into an existing session, by the session's state.**
   `deck [<profile>] -ctl send <session> [--wait] [--resume] [--timeout <duration>] [--json]
   [-m <message> | -] [--] [<message>]` types the message into the session's pane without

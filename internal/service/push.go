@@ -85,7 +85,7 @@ func (s Service) RenameAndPush(ctx context.Context, sessionID, newName string) (
 // is never touched. Any other row keeps Rename's own refusal, and a blank or
 // unknown row is left for Rename to refuse.
 func (s Service) harnessRenameName(ctx context.Context, sessionID, newName string) string {
-	trimmed := agent.TrimLeadingHash(newName)
+	trimmed := agent.StoredName(newName)
 	if s.Store == nil || trimmed == "" || sessionID == "" {
 		return newName
 	}

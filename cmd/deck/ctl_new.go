@@ -683,9 +683,9 @@ func failCtlNewOutcome(inv ctlInvocation, turn ctlTurn) int {
 // or its JSON document.
 func printCtlNew(inv ctlInvocation, args ctlNewArgs, turn ctlTurn) int {
 	if !args.asJSON {
-		sayln(inv.stdout, turn.row.Name)
+		sayln(inv.stdout, agent.CleanName(turn.row.Name))
 		if turn.replied {
-			sayln(inv.stdout, turn.reply)
+			sayln(inv.stdout, agent.StripTerminalText(turn.reply))
 		}
 		return 0
 	}

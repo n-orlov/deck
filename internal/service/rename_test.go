@@ -81,3 +81,28 @@ func TestRenameRejectsBlankNameAndUnknownSession(t *testing.T) {
 		t.Fatalf("name = %q, want unchanged %q", unchanged.Name, "guarded")
 	}
 }
+
+// TestRenameAndTypedNamesAreStoredSanitised is R458 (#140): a rename to a name
+// carrying escapes stores the clean name, and so does a typed create name; a
+// name that is nothing but escapes is blank.
+func TestRenameAndTypedNamesAreStoredSanitised(t *testing.T) {
+	svc := newArchiveTestService(t)
+	session, err := svc.CreateShell(context.Background(), ShellCreateInput{Name: "plain", CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed, err := svc.Rename(context.Background(), session.ID, "\x1b]52;c;ZXZpbA==\x07\x1b[31mred\x1b[0m\x00 name\x1b[2J")
+	if err != nil || renamed.Name != "red name" {
+		t.Fatalf("renamed to %q (%v), want \"red name\"", renamed.Name, err)
+	}
+	if stored, err := svc.Store.GetSession(context.Background(), session.ID); err != nil || stored.Name != "red name" {
+		t.Fatalf("stored name %q (%v), want \"red name\"", stored.Name, err)
+	}
+	if _, err := svc.Rename(context.Background(), session.ID, "\x1b[2J\x07"); err == nil {
+		t.Fatal("a name of only escapes was accepted")
+	}
+	name, source, err := svc.ResolveBlankName(context.Background(), "\x1b]0;t\x07typed\x1b[2J", "/work/x")
+	if err != nil || name != "typed" || source != "user" {
+		t.Fatalf("ResolveBlankName typed = %q %q %v, want typed/user", name, source, err)
+	}
+}

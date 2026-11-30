@@ -26,7 +26,7 @@ func (s Service) Rename(ctx context.Context, sessionID, newName string) (store.S
 		return store.Session{}, errors.New("session id is required")
 	}
 	// A leading `#` is never stored (SPEC §8, R459); a name of only `#` is blank.
-	trimmed := agent.TrimLeadingHash(newName)
+	trimmed := agent.StoredName(newName)
 	if trimmed == "" {
 		return store.Session{}, errors.New("new name is required")
 	}

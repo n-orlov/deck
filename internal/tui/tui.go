@@ -9299,7 +9299,7 @@ func (m *Model) submitCreate() tea.Cmd {
 // group model (task 008, R128): group.go's group-key seam owns no
 // basename derivation.
 func (m *Model) resolveCreateName(resolvedCWD string) (name, nameSource string) {
-	if trimmed := agent.TrimLeadingHash(m.createText(createFieldName)); trimmed != "" {
+	if trimmed := agent.StoredName(m.createText(createFieldName)); trimmed != "" {
 		return trimmed, "user"
 	}
 	return m.deriveCreateName(resolvedCWD), "derived"
@@ -9550,7 +9550,7 @@ func (m Model) createCWDHelp() string {
 // used in a unit test with no backing store) is treated the same as
 // "nothing to warn about" rather than a panic.
 func (m Model) createNameReuseWarning() string {
-	name := agent.TrimLeadingHash(m.createText(createFieldName))
+	name := agent.StoredName(m.createText(createFieldName))
 	if name == "" || m.store == nil {
 		return ""
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/n-orlov/deck/internal/agent"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -146,7 +147,7 @@ func runCtlGroupList(inv ctlInvocation) int {
 	}
 	tw := tabwriter.NewWriter(inv.stdout, 0, 4, 2, ' ', 0)
 	for _, e := range entries {
-		sayf(tw, "%s\t%d\n", e.Name, e.Members)
+		sayf(tw, "%s\t%d\n", agent.CleanName(e.Name), e.Members)
 	}
 	if err := tw.Flush(); err != nil {
 		return ctlFail(inv, ctlExitFailure, "%v", err)

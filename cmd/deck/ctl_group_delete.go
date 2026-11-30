@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"github.com/n-orlov/deck/internal/agent"
 	"os"
 	"strconv"
 	"strings"
@@ -189,7 +190,7 @@ func ctlGroupMembers(ctx context.Context, db *store.Store, groupID int64) ([]sto
 func ctlGroupDeleteRefused(inv ctlInvocation, group store.Group, members []store.Session) int {
 	code := ctlFail(inv, ctlExitRefused, "group %q has %d sessions; give --move-to-default or --delete-sessions (nothing was changed). Members:", group.Name, len(members))
 	for _, m := range members {
-		sayf(inv.stderr, "  %s\n", m.Name)
+		sayf(inv.stderr, "  %s\n", agent.CleanName(m.Name))
 	}
 	return code
 }
@@ -207,7 +208,7 @@ func confirmCtlGroupDelete(inv ctlInvocation, args ctlGroupDeleteArgs, group sto
 		sayf(inv.stderr, "group %q members:\n", group.Name)
 	}
 	for _, m := range members {
-		sayf(inv.stderr, "  %s\n", m.Name)
+		sayf(inv.stderr, "  %s\n", agent.CleanName(m.Name))
 	}
 	sayf(inv.stderr, "delete group %q and its %d sessions? [y/N] ", group.Name, len(members))
 	answer, _ := bufio.NewReader(inv.stdin).ReadString('\n')
@@ -236,7 +237,7 @@ func ctlGroupDisposeMembers(l ctlLifecycle, args ctlGroupDeleteArgs, members []s
 				return code
 			}
 			if note != "" {
-				sayf(l.inv.stderr, "deck -ctl group: %s: %s\n", m.Name, note)
+				sayf(l.inv.stderr, "deck -ctl group: %s: %s\n", agent.CleanName(m.Name), note)
 			}
 		}
 	}
