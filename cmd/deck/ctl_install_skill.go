@@ -192,11 +192,18 @@ func installSkillTargets(args ctlInstallSkillArgs) (results []ctlSkillResult, co
 		if cause != "" {
 			causes = append(causes, cause)
 		}
-		if code == 0 {
-			code = c
-		}
+		code = worseSkillExit(code, c)
 	}
 	return results, code, causes, nil
+}
+
+// worseSkillExit is the exit of two targets' codes, independent of their order:
+// a failure (1) outranks a stale or edited copy (8), which outranks success.
+func worseSkillExit(a, b int) int {
+	if a == ctlExitFailure || b == ctlExitFailure {
+		return ctlExitFailure
+	}
+	return max(a, b)
 }
 
 // skillTarget is one SKILL.md to write. missingHome marks a user-global target

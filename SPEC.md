@@ -701,13 +701,19 @@ so that work and home, or two organisations, never share a session list. (It is 
   `deck_hash: sha256:<hex of the body>` (the body is everything after the frontmatter). **The unmodified rule:**
   a copy is unmodified when the sha256 of its own body equals its own `deck_hash`, whichever deck wrote it; it
   is *modified* when its body was edited, its stamp is missing or its hash differs, or it has no frontmatter.
+  The stamp counts only where deck writes it: a `deck_hash:` key that is a direct child of the frontmatter's one
+  top-level `metadata:` block. A `deck_hash` anywhere else (at the top level, nested deeper, under another key),
+  an empty one, a second `metadata:` key or a second `deck_hash` in the block is a missing stamp, so that copy is
+  modified even when the misplaced hash matches its body.
   `install-skill` then does, per existing copy: byte-identical to the bundled one → `unchanged` and the file is not
   rewritten; unmodified but different (an older body, or the same body stamped by another `deck_version`) →
   replaced, `updated`, exit 0; modified → `refused-modified`, exit 8, file untouched, and the rest of the targets
   are still handled. **`--force`** replaces a modified copy too (`updated`). **`--check`** writes and creates
   nothing, not even beside `--force`: each target is `unchanged` (current), `stale` (unmodified, older), `refused-modified`
   (edited) or `absent` (no file; nothing to update), and the exit is 8 when any target is stale or modified, else 0
-  (a named agent without a home is still 1). Exit 8 belongs to `install-skill` only (the exit-code table of §3.4).
+  (a named agent without a home is still 1). Across targets the exit never depends on their order: any target
+  that fails (exit 1: a named agent without a home, a file that cannot be read or written) makes the exit 1, else
+  any stale or modified copy makes it 8, else 0. Exit 8 belongs to `install-skill` only (the exit-code table of §3.4).
   Tests: `cmd/deck/ctl_install_skill_update_test.go`, `internal/skill/stamp_test.go`.
 - **Each changing `-ctl` verb writes one `ctl.<verb>` event and one audit line; a message is recorded as a
   length and a hash, never as text.** `new`, `send`, `resume`, `stop`, `rename` and `delete` each, once the

@@ -17,6 +17,15 @@ func oldStampedSkill() string {
 		skill.HashOf(body) + "\n---\n" + body
 }
 
+// topLevelStampedSkill is oldStampedSkill with its deck_hash moved out of the
+// metadata block to the top level of the frontmatter: the hash still matches the
+// body, but it is not where deck stamps, so the copy counts as modified.
+func topLevelStampedSkill() string {
+	body := "\n# deck (an older body)\n\nUse deck -ctl list.\n"
+	return "---\n" + skill.Frontmatter() + "deck_hash: " + skill.HashOf(body) +
+		"\nmetadata:\n  deck_version: v0.0.1\n---\n" + body
+}
+
 // skillAt installs the skill for claude and returns its path and the env.
 func installedClaudeSkill(t *testing.T) (skillEnv, string) {
 	t.Helper()
@@ -86,6 +95,7 @@ func TestInstallSkillModifiedCopyIsRefusedUntilForce(t *testing.T) {
 		"edited body":   strings.Replace(oldStampedSkill(), "older body", "my body", 1),
 		"no stamp":      "# my own deck skill\n",
 		"current+extra": skill.Stamped(buildVersion()) + "\nmy note\n",
+		"stamp moved":   topLevelStampedSkill(),
 	}
 	for name, content := range edits {
 		t.Run(name, func(t *testing.T) {
@@ -115,6 +125,7 @@ func TestInstallSkillCheckReportsWithoutWriting(t *testing.T) {
 		{"current", skill.Stamped(buildVersion()), "unchanged", 0},
 		{"stale", oldStampedSkill(), "stale", 8},
 		{"modified", "# mine\n", "refused-modified", 8},
+		{"stamp moved", topLevelStampedSkill(), "refused-modified", 8},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -179,5 +190,21 @@ func TestInstallSkillParsesForceAndCheck(t *testing.T) {
 	a, err := parseCtlInstallSkillArgs([]string{"--force", "--check"})
 	if err != nil || !a.force || !a.check {
 		t.Errorf("%+v %v", a, err)
+	}
+}
+
+// R456: the exit never depends on the order of the targets: a failure (a named
+// agent without a home, exit 1) outranks a stale copy (exit 8), whichever agent
+// is named first.
+func TestInstallSkillExitIsIndependentOfAgentOrder(t *testing.T) {
+	for _, order := range [][]string{{"claude", "copilot"}, {"copilot", "claude"}} {
+		for _, mode := range [][]string{{"--check"}, {}} {
+			e, path := installedClaudeSkill(t)
+			writeSkill(t, path, oldStampedSkill())
+			args := append([]string{"--agent", order[0], "--agent", order[1]}, mode...)
+			if code, stdout, _ := e.run(t, args...); code != 1 {
+				t.Errorf("%v: exit=%d stdout=%q, want 1", args, code, stdout)
+			}
+		}
 	}
 }
