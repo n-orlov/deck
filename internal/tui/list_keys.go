@@ -460,6 +460,7 @@ func (m Model) keyNewSession(_ tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.createEventHook = eventHookInherit
 		m.createGroups = m.computeAvailableGroups()
 		m.createGroupID, m.createGroupLastUsed = m.pickCreateGroup()
+		m.createGroupNaming, m.createGroupEdit, m.createGroupNew = false, lineedit.Editor{}, ""
 	}
 	return m, nil
 }

@@ -27,6 +27,12 @@ func (m Model) styledTextFieldEditKeys(wrap func(string) []string) []string {
 // has no row to spare: one more row scrolls the Name field out of view when a
 // validation error brings the submit line up.
 func (m Model) createFooterLine() string {
+	if m.createGroupNaming {
+		return m.createGroupFooterLine()
+	}
+	if m.createField == createFieldGroup {
+		return "\u2191/\u2193 field · Left/Right/Space cycles · cycle to " + newGroupOptionLabel + " to name a new group · Enter submits · Esc cancels"
+	}
 	if createFieldIsText(m.createField) {
 		return "\u2191/\u2193 field · Enter submits · Esc cancels · Editing: Left/Right Home/End alt+b/alt+f ctrl+w alt+backspace ctrl+u/ctrl+k · alt+w copies the field"
 	}

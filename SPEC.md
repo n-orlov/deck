@@ -3405,7 +3405,8 @@ hold them side by side.
       off it.
   - **Membership is set where the session is.** The create modal has a `Group` field that
     cycles the available groups exactly as the `Agent` field cycles kinds (§11.4), defaulting
-    to the last group created into; the `i` detail dialog moves an existing session between
+    to the last group created into, and ends with a `+ new group…` option that names a group
+    in place (§11.4); the `i` detail dialog moves an existing session between
     groups. The marked set is **not** extended to moves: `x` and `dd` remain the only batch
     verbs.
   - **The group list is edited in settings (§11.5)**, which is where deleting one lives too.
@@ -4258,6 +4259,33 @@ restart*: submitting writes them through their own mutator, which sets neither `
 `launch_dirty`, so no `env↻`/`launch↻` badge appears for an edit of only these two (an edit of
 a launch input beside them still sets `launch_dirty`, for the launch input). No top-level key
 is added; both dialogs are reached exactly as before.
+
+**The create dialog's `+ new group…` option (R452).** The *Group* field cycles the groups
+alphabetically, then `default`, then a last option, `+ new group…` (never before them). Cycling
+onto it opens an inline name input in the same dialog, in the Group row, and the dialog stays
+open. `↵` accepts the name and `esc` returns to the option that was selected before, with no
+group written. The input is a text field (§11.11): `←`/`→`, `space` and every other printable
+key, **a comma included**, are typed literally and never reach the global bindings, so `,` does
+not open settings (§11.5's literal-character rule). While it is open the footer reads
+`Enter accepts the group name · Esc keeps <option>` plus the editing keys, and the row's help
+line says what the typed name would do:
+
+- a name that matches an existing group case-insensitively (ASCII, as the `groups.name`
+  uniqueness compares) shows `existing group`, and `↵` selects that group, so `Shells` joins
+  `shells`;
+- a name the group-name validator refuses (a leading `-` or `#`, `default`, an empty or
+  over-long name, a control character) shows the validator's own error in that help line and
+  `↵` is refused, the input kept open;
+- any other name is accepted and the row then reads `<name> (new)`.
+
+**The group row is created on confirm.** An accepted new name is only held by the dialog; the
+`groups` row is written when the dialog itself is confirmed (the session create), just before the
+session is created into it. `esc` at the name input, or cancelling the dialog (`esc` outside the
+input), leaves no group behind. If another client created the same name in between, confirm
+joins that group. The create dialog's remembered group (the last group created into) is then the
+new group, so the next `n` opens on it. Outside the input the footer on the *Group* field names
+the option (`cycle to + new group… to name a new group`), and the `?` overlay's *Create dialog
+fields* lists it.
 
 **The harness-name adoption setting and its per-session override (§8).** The global key
 `adopt_harness_names` (a boolean, **on** by default) decides whether deck adopts the name a

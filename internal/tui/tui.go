@@ -188,6 +188,12 @@ type Model struct {
 	// is appended by createGroupCycleOptions instead, since it is not a real
 	// row (store.Group's own doc comment).
 	createGroups []store.Group
+	// createGroupNaming is true while the Group field's inline name input is
+	// open (R452), createGroupEdit is that input and createGroupNew the name
+	// accepted from it, held until the dialog is confirmed.
+	createGroupNaming bool
+	createGroupEdit   lineedit.Editor
+	createGroupNew    string
 	// createCWDRecents is the §11.7 recent_cwds snapshot the cwd field is
 	// currently cycling through (task 009), fetched once when Ctrl+P/Ctrl+N
 	// (task 025) first starts a cycle rather than re-queried on every
@@ -1572,6 +1578,7 @@ func (m Model) createGroupCycleOptions() []store.Group {
 	options := make([]store.Group, 0, len(m.createGroups)+1)
 	options = append(options, m.createGroups...)
 	options = append(options, store.Group{ID: 0, Name: "default"})
+	options = append(options, store.Group{ID: newGroupOptionID, Name: newGroupOptionLabel})
 	return options
 }
 
@@ -1582,6 +1589,12 @@ func (m Model) createGroupCycleOptions() []store.Group {
 // longer resolves renders under default rather than vanishing" applies
 // here exactly as it does to a session row.
 func (m Model) createGroupName(id int64) string {
+	if id == newGroupOptionID {
+		if m.createGroupNew == "" {
+			return "default"
+		}
+		return m.createGroupNew + " (new)"
+	}
 	for _, g := range m.createGroupCycleOptions() {
 		if g.ID == id {
 			return g.Name
@@ -1596,7 +1609,7 @@ func (m Model) createGroupName(id int64) string {
 // structs) actually use, so submitCreate never has to special-case 0
 // itself at either call site.
 func (m Model) createGroupIDPointer() *int64 {
-	if m.createGroupID == 0 {
+	if m.createGroupID <= 0 {
 		return nil
 	}
 	id := m.createGroupID
@@ -8987,6 +9000,9 @@ func parseCreateEnv(raw string) (map[string]string, error) {
 }
 
 func (m Model) updateCreate(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.createGroupNaming {
+		return m.updateCreateGroupName(msg), nil
+	}
 	// The candidate list (task 012) only ever exists while field 1 (cwd)
 	// is focused; leaving it any other way -- ↑/↓ away, cycling the
 	// Agent/profile fields, anything applyDialogContract's own field
@@ -9226,7 +9242,7 @@ func (m *Model) submitCreate() tea.Cmd {
 			PreLaunch: m.createText(createFieldPreLaunch), LoginShell: m.createLoginShell, PostDestroy: m.createText(createFieldPostDestroy),
 			GroupID: m.createGroupIDPointer(), EventHookEnabled: m.createEventHook.enabled(), EventHookEvents: events,
 		}
-		createAgentSession := m.createAgentSession
+		createAgentSession := m.groupedAgentCreate()
 		return func() tea.Msg {
 			session, err := createAgentSession(context.Background(), input)
 			return shellCreated{session: session, err: err}
@@ -9236,7 +9252,7 @@ func (m *Model) submitCreate() tea.Cmd {
 		m.createError = "shell creation is unavailable"
 		return nil
 	}
-	cwd, create, preLaunch, postDestroy, groupID := resolvedCWD, m.create, m.createText(createFieldPreLaunch), m.createText(createFieldPostDestroy), m.createGroupIDPointer()
+	cwd, create, preLaunch, postDestroy, groupID := resolvedCWD, m.groupedShellCreate(), m.createText(createFieldPreLaunch), m.createText(createFieldPostDestroy), m.createGroupIDPointer()
 	hookEnabled := m.createEventHook.enabled()
 	return func() tea.Msg {
 		// The modal's Pre-launch field is offered (and validated) for every
@@ -9352,6 +9368,10 @@ func (m *Model) cycleCreateGroup(delta int) {
 		}
 	}
 	idx = (idx + delta + len(options)) % len(options)
+	if options[idx].ID == newGroupOptionID {
+		m.openCreateGroupName()
+		return
+	}
 	m.createGroupID = options[idx].ID
 	// The value showing is now a deliberate cycle, not the remembered
 	// one -- clear the "(last used)" label regardless of which way the
@@ -9547,7 +9567,7 @@ func (m Model) createFieldRows() []struct{ label, value, help string } {
 	for _, g := range groupOptions {
 		groupNames = append(groupNames, g.Name)
 	}
-	groupHelp := "which group this session belongs to; cycles alphabetically, default last"
+	groupHelp := "which group this session belongs to; cycles alphabetically, default then " + newGroupOptionLabel + " last"
 	if m.createGroupLastUsed {
 		groupHelp = "(last used) " + groupHelp
 	}
@@ -9563,7 +9583,7 @@ func (m Model) createFieldRows() []struct{ label, value, help string } {
 		{"Login shell", loginShell + " (space toggles)", "makes captured_path advisory only (not applied): runs via $SHELL -lc instead of the agent argv, so the login shell sets PATH"},
 		{createFieldLabels[createFieldEventHook], eventHookModeName(m.createEventHook) + " (left/right cycles: inherit, on, off)", "whether the event hook (event_hook) runs for this session; inherit follows event_hook_default"},
 		{createFieldLabels[createFieldEventHookEvents], m.createFieldText(createFieldEventHookEvents), "kinds offered to the hook, e.g. waiting, error, ended; replaces the global list; empty inherits it, none offers nothing"},
-		{"Group", m.createGroupName(m.createGroupID) + " (left/right cycles: " + strings.Join(groupNames, ", ") + ")", groupHelp},
+		m.createGroupRow(groupNames, groupHelp),
 	}
 }
 
@@ -10215,6 +10235,9 @@ Create dialog fields
                       export a secret
   Login shell         run the pane via $SHELL -lc instead of execing the
                       agent argv directly
+  Group               the group the session joins; the last option,
+                      + new group…, opens a name input (Enter accepts, Esc
+                      goes back) and the group is created when you confirm
   ↑/↓ changes field; ↵ advances or submits; Esc cancels
 
 Text fields (create, rename, launch inputs, env editor, settings, the / filter)

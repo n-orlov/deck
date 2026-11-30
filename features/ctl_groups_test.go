@@ -38,7 +38,7 @@ func clientOpensCreateModalWithGroup(ctx context.Context, clientName, want strin
 	}
 	marker := "Group: " + want + " (left/right cycles"
 	if _, err := client.WaitForFrameFunc(ctx, false, func(frame string) bool {
-		return strings.Contains(dewrapCreateModalRowLabelled(frame, "Group: "), marker)
+		return strings.Contains(dewrapCreateModalGroupRow(frame), marker)
 	}); err != nil {
 		return fmt.Errorf("the create modal's Group field never read %q: %w", want, err)
 	}

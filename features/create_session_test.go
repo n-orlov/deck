@@ -459,7 +459,9 @@ func waitForCreatedSessionPastStarting(ctx context.Context, client *ScreenDriver
 }
 
 // cycleCreateModalGroupFieldTo assumes focus is already on the create
-// modal's Group field and presses right until its value reads want,
+// modal's Group field and presses left until its value reads want (left, not
+// right: the cycle ends with "+ new group…" after default, R452, so right from
+// default would open the name input rather than reach a group),
 // mirroring cycleCreateFieldToValue's identical Agent-field precedent
 // (features/agent_steps_test.go) but reading the frame rather than
 // counting presses against a known option order, since the Group cycle
@@ -467,13 +469,13 @@ func waitForCreatedSessionPastStarting(ctx context.Context, client *ScreenDriver
 func cycleCreateModalGroupFieldTo(ctx context.Context, client *ScreenDriver, want string) error {
 	marker := "Group: " + want + " (left/right cycles"
 	matchesMarker := func(frame string) bool {
-		return strings.Contains(dewrapCreateModalRowLabelled(frame, "Group: "), marker)
+		return strings.Contains(dewrapCreateModalGroupRow(frame), marker)
 	}
 	if matchesMarker(client.Frame(false)) {
 		return nil
 	}
 	for attempt := 0; attempt < 8; attempt++ {
-		if err := client.Send("\x1b[C"); err != nil { // right arrow
+		if err := client.Send("\x1b[D"); err != nil { // left arrow
 			return err
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -487,14 +489,15 @@ func cycleCreateModalGroupFieldTo(ctx context.Context, client *ScreenDriver, wan
 	return nil
 }
 
-// dewrapCreateModalRowLabelled is dewrapCreateModalAgentRow's generic
+// dewrapCreateModalGroupRow is dewrapCreateModalAgentRow's Group-row
 // counterpart (features/agent_steps_test.go): the create modal's dialog
 // box word-wraps a field's "value (left/right cycles: ...)" hint onto the
 // dialog's fixed content width, which can split "Group: " and its value
 // across two grid rows exactly like the Agent row -- see that function's
 // own doc comment for why a plain substring match across the joined frame
 // can never match there.
-func dewrapCreateModalRowLabelled(frame, label string) string {
+func dewrapCreateModalGroupRow(frame string) string {
+	const label = "Group: "
 	lines := strings.Split(frame, "\n")
 	for i, line := range lines {
 		if !strings.Contains(line, label) {

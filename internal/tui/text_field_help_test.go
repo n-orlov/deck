@@ -129,7 +129,10 @@ func TestHelpOverlayNamesTheEditorKeysAltWAndWheelForwarding(t *testing.T) {
 		}
 	}
 	m := New(nil, config.Settings{}, "")
-	m.width, m.height = 120, 200
+	// Tall enough to hold the whole overlay: its text grows with every key
+	// and dialog it documents, and this test asks what the rendered frame
+	// shows, not how far down the page a line sits.
+	m.width, m.height = 120, 400
 	m.help = true
 	rendered := squashFrame(m.View())
 	for _, want := range []string{"alt+w", "alt+b/alt+f", "Shift+wheel", "forwarded"} {

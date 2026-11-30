@@ -312,6 +312,9 @@ func TestParseEventKindsDistinguishesInheritFromNone(t *testing.T) {
 
 // The Group row stays the last create field (the event-hook rows sit before
 // it), and cycling it still moves through the groups and clears "(last used)".
+// The cycle ends with "+ new group…" (R452), which opens the name input rather
+// than selecting a group: left from default reaches the group, right comes
+// back, and right again opens the input.
 func TestCreateDialogGroupStaysLastAndCycles(t *testing.T) {
 	m := newCreatingModel(t)
 	m.createGroups = []store.Group{{ID: 7, Name: "sprint"}}
@@ -320,12 +323,16 @@ func TestCreateDialogGroupStaysLastAndCycles(t *testing.T) {
 		t.Fatalf("Group is field %d of %d, want the last", createFieldGroup, createFieldCount)
 	}
 	m.createField = createFieldGroup
-	m = pressAll(m, "right")
+	m = pressAll(m, "left")
 	if m.createGroupID != 7 || m.createGroupLastUsed {
-		t.Fatalf("after right: group %d lastUsed=%v, want 7 / false", m.createGroupID, m.createGroupLastUsed)
+		t.Fatalf("after left: group %d lastUsed=%v, want 7 / false", m.createGroupID, m.createGroupLastUsed)
 	}
 	m = pressAll(m, "right")
-	if m.createGroupID != 0 {
-		t.Fatalf("a second right did not wrap to default: %d", m.createGroupID)
+	if m.createGroupID != 0 || m.createGroupNaming {
+		t.Fatalf("right did not return to default: %d, naming=%v", m.createGroupID, m.createGroupNaming)
+	}
+	m = pressAll(m, "right")
+	if m.createGroupID != 0 || !m.createGroupNaming {
+		t.Fatalf("a second right: group %d naming=%v, want default kept and the name input open", m.createGroupID, m.createGroupNaming)
 	}
 }
