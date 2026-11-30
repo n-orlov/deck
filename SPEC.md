@@ -653,6 +653,24 @@ so that work and home, or two organisations, never share a session list. (It is 
   **`DECK_SESSION_GROUP` (§8.1) is a snapshot taken when the session was launched**, so a move does not
   change it in a running pane; **`show --json`'s `group` is read live** from the store and reports the new
   group straight after a move.
+- **A generic agent skill is bundled in the binary, and `-ctl install-skill --print` writes it (R454).** The skill
+  is `internal/skill/deck/SKILL.md`, embedded with `go:embed`, named `deck`. It is generic: no personal trackers,
+  hosts, operator names or references to anyone's instruction files (a test fails on `wisent-owl`, `Village Hall`,
+  `vh `, `AGENTS.md`, `CLAUDE.md`, `bao` or `ralph` in its body). It teaches an agent running inside deck, in six
+  scenarios: read its own context from `DECK_SESSION_*` and `-ctl show "#$DECK_SESSION_ID" --json`; inherit the
+  profile (always passed explicitly), agent, group, permission and cwd; name a child in its siblings' style; pick
+  one of three modes (chat only, a task with a first message, a task plus its result) and write a self-contained
+  first message; wait in the background with `-ctl wait --json` and act on each outcome (`idle`: `read` and relay,
+  flagging a reply that ends in a question; `waiting`: `read --pane` and tell the user to attach; `stopped` or
+  `error`: report); and never `stop` or `delete` a child unasked. It uses `group list` and the lazy `--group`.
+  It says plainly that `-ctl` does more and that `deck -ctl help` and `deck -ctl <verb> --help` are
+  authoritative, and its list of flags is marked a snapshot. **Truthful by test:** a test parses every
+  `deck -ctl …` invocation and every `--flag` in the skill and runs them through the real ctl parsers, failing on
+  an unknown verb, group subcommand or option (with a negative-control fixture naming `--no-such-flag`).
+  **`deck [<profile>] -ctl install-skill --print`** writes the stamped SKILL.md to stdout and installs nothing.
+  It starts with frontmatter naming `deck` whose `metadata:` block holds `deck_version: <binary version>` and
+  `deck_hash: sha256:<hex of the bundled body>`, the body being everything after the frontmatter. An unknown
+  option, or no `--print`, is exit 2. Tests: `internal/skill/skill_test.go`, `cmd/deck/ctl_install_skill_test.go`.
 - **Each changing `-ctl` verb writes one `ctl.<verb>` event and one audit line; a message is recorded as a
   length and a hash, never as text.** `new`, `send`, `resume`, `stop`, `rename` and `delete` each, once the
   action has happened, append exactly one `events` row of kind `ctl.new`, `ctl.send`, `ctl.resume`, `ctl.stop`,
