@@ -234,12 +234,20 @@ func printCtlGroupNew(inv ctlInvocation, asJSON bool, view ctlGroupNewView, name
 	return 0
 }
 
+// ctlGroupAfterLookup is a test seam: when set, ctlEnsureGroup calls it between
+// finding no group of that name and inserting one, which is the window another
+// creator can win the UNIQUE name in. It is nil outside tests.
+var ctlGroupAfterLookup func(name string)
+
 // ctlEnsureGroup is the group called name (a name ValidateGroupName accepted),
 // created when no group holds it. A creator that loses a race on the UNIQUE
 // name finds the winner's row and reports created false.
 func ctlEnsureGroup(ctx context.Context, db *store.Store, name string) (group store.Group, created bool, err error) {
 	if group, found, err := ctlFindGroup(ctx, db, name); err != nil || found {
 		return group, false, err
+	}
+	if ctlGroupAfterLookup != nil {
+		ctlGroupAfterLookup(name)
 	}
 	group, err = db.CreateGroup(ctx, name)
 	if err == nil {

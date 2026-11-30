@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,17 +121,187 @@ func TestCtlNewGroupDefaultAndEmptyAreTheDefaultGroup(t *testing.T) {
 	}
 }
 
-// R434, R431, steer 002: a group that does not exist is exit 2 (usage); no
-// session and no group is created.
-func TestCtlNewGroupUnknownNameIsUsageAndCreatesNothing(t *testing.T) {
+// R450 (the R434 unknown-group exit 2 became these tests): a group that does not
+// exist is created by `new --group`, the session is made in it, stderr says
+// created group "NOSUCH" and --json carries group_created true.
+func TestCtlNewGroupCreatesAMissingGroupLazily(t *testing.T) {
 	settings, _ := ctlGroupProfile(t, "Ops")
-	code, stdout, stderr := ctlNewShellIn("--name", "orphan", "--group", "nosuch")
+	code, stdout, stderr := ctlNewShellIn("--name", "lazy", "--group", "NOSUCH", "--json")
+	if code != 0 || stderr != "created group \"NOSUCH\"\n" {
+		t.Fatalf("exit=%d stdout=%q stderr=%q, want 0 and `created group \"NOSUCH\"` on stderr", code, stdout, stderr)
+	}
+	var view map[string]any
+	if err := json.Unmarshal([]byte(stdout), &view); err != nil || view["group_created"] != true || view["group"] != "NOSUCH" {
+		t.Errorf("--json = %q (%v), want group_created true and group NOSUCH", stdout, err)
+	}
+	sessions, groups := ctlGroupState(t, settings)
+	if len(groups) != 2 || len(sessions) != 1 || sessions[0].GroupID == nil || sessions[0].GroupName != "NOSUCH" {
+		t.Fatalf("sessions %+v groups %+v, want the new group NOSUCH holding the one session", sessions, groups)
+	}
+	if code, stdout, _ := ctlNewShellIn("--name", "plain"); code != 0 || stdout != "plain\n" {
+		t.Fatalf("plain new: exit=%d stdout=%q", code, stdout)
+	}
+}
+
+// R450: an existing group is reported group_created false and says nothing on
+// stderr; so does a new without --group.
+func TestCtlNewGroupExistingGroupIsNotCreated(t *testing.T) {
+	ctlGroupProfile(t, "Ops")
+	code, stdout, stderr := ctlNewShellIn("--name", "joined", "--group", "oPS", "--json")
+	var view map[string]any
+	if err := json.Unmarshal([]byte(stdout), &view); code != 0 || stderr != "" || err != nil || view["group_created"] != false || view["group"] != "Ops" {
+		t.Fatalf("exit=%d stdout=%q stderr=%q (%v), want group_created false, no stderr", code, stdout, stderr, err)
+	}
+	code, stdout, stderr = ctlNewShellIn("--name", "ungrouped", "--json")
+	view = nil
+	if err := json.Unmarshal([]byte(stdout), &view); code != 0 || stderr != "" || err != nil || view["group_created"] != false {
+		t.Fatalf("no --group: exit=%d stdout=%q stderr=%q (%v), want group_created false", code, stdout, stderr, err)
+	}
+}
+
+// R450, R431: --group-strict with a group that does not exist is exit 2, and no
+// group and no session is created; an existing group still works under it.
+func TestCtlNewGroupStrictUnknownIsUsageAndCreatesNothing(t *testing.T) {
+	settings, _ := ctlGroupProfile(t, "Ops")
+	code, stdout, stderr := ctlNewShellIn("--name", "orphan", "--group", "nosuch", "--group-strict")
 	if code != 2 || stdout != "" || !strings.HasPrefix(stderr, "deck -ctl new: ") || !strings.Contains(stderr, `"nosuch"`) {
 		t.Fatalf("exit=%d stdout=%q stderr=%q, want 2 and `deck -ctl new: no group \"nosuch\"...`", code, stdout, stderr)
 	}
 	sessions, groups := ctlGroupState(t, settings)
 	if len(sessions) != 0 || len(groups) != 1 {
 		t.Errorf("after the refusal: %d sessions and %d groups, want 0 and 1", len(sessions), len(groups))
+	}
+	if code, stdout, stderr := ctlNewShellIn("--name", "fine", "--group", "ops", "--group-strict"); code != 0 || stdout != "fine\n" || stderr != "" {
+		t.Errorf("strict with an existing group: exit=%d stdout=%q stderr=%q, want 0", code, stdout, stderr)
+	}
+}
+
+// R450: a --group name the §11 validator refuses is exit 2 with nothing created.
+func TestCtlNewGroupInvalidNameIsUsageAndCreatesNothing(t *testing.T) {
+	settings, _ := ctlGroupProfile(t)
+	for _, name := range []string{"-dash", "#hash", "bad\x01name"} {
+		if code, stdout, stderr := ctlNewShellIn("--name", "orphan", "--group", name); code != 2 || stdout != "" || stderr == "" {
+			t.Errorf("--group %q: exit=%d stdout=%q stderr=%q, want 2", name, code, stdout, stderr)
+		}
+	}
+	if sessions, groups := ctlGroupState(t, settings); len(sessions) != 0 || len(groups) != 0 {
+		t.Errorf("%d sessions and %d groups, want none", len(sessions), len(groups))
+	}
+}
+
+// ctlRaceAfterLookup installs a ctlGroupAfterLookup that holds each of n
+// creators between its lookup and its insert until all n have looked, so every
+// one saw the name absent before any inserted.
+func ctlRaceAfterLookup(t *testing.T, n int) {
+	t.Helper()
+	var mu sync.Mutex
+	arrived := 0
+	all := make(chan struct{})
+	ctlGroupAfterLookup = func(string) {
+		mu.Lock()
+		if arrived++; arrived == n {
+			close(all)
+		}
+		mu.Unlock()
+		select {
+		case <-all:
+		case <-time.After(30 * time.Second):
+			t.Error("the creators did not all reach the lookup-to-insert window")
+		}
+	}
+	t.Cleanup(func() { ctlGroupAfterLookup = nil })
+}
+
+// ctlRaceResult is what one racing run printed.
+type ctlRaceResult struct {
+	code           int
+	stdout, stderr string
+}
+
+// ctlRace runs each argument list as a concurrent `-ctl` invocation.
+func ctlRace(runs ...[]string) []ctlRaceResult {
+	results := make([]ctlRaceResult, len(runs))
+	var wg sync.WaitGroup
+	for i, args := range runs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var out, errb bytes.Buffer
+			code := run(append([]string{"deck", "-ctl"}, args...), strings.NewReader(""), &out, &errb)
+			results[i] = ctlRaceResult{code, out.String(), errb.String()}
+		}()
+	}
+	wg.Wait()
+	return results
+}
+
+// R450: two lazy `new --group RACE` creators contend for the absent name, the
+// competing insert landing between the lookup and the insert: one RACE row, both
+// exit 0, both sessions in it, exactly one reports group_created true.
+func TestCtlNewGroupLazyCreatorsRacingLeaveOneGroup(t *testing.T) {
+	settings, _ := ctlGroupProfile(t)
+	// Two runs in one process share its umask, which store.Open narrows to 0o177
+	// while it opens: make the audit directory and file first so neither run
+	// creates them in that window (separate processes never share it).
+	if err := os.MkdirAll(settings.Paths.LogDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(settings.Paths.LogDir, "deck.jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctlRaceAfterLookup(t, 2)
+	results := ctlRace(
+		[]string{"new", "--agent", "shell", "--name", "racer-a", "--group", "RACE", "--json"},
+		[]string{"new", "--agent", "shell", "--name", "racer-b", "--group", "RACE", "--json"},
+	)
+	created := 0
+	for _, r := range results {
+		var view map[string]any
+		if err := json.Unmarshal([]byte(r.stdout), &view); r.code != 0 || err != nil || view["group"] != "RACE" {
+			t.Fatalf("racer: exit=%d stdout=%q stderr=%q (%v), want 0 and a session in RACE", r.code, r.stdout, r.stderr, err)
+		}
+		if view["group_created"] == true {
+			created++
+			if r.stderr != "created group \"RACE\"\n" {
+				t.Errorf("the creating racer's stderr = %q", r.stderr)
+			}
+		} else if r.stderr != "" {
+			t.Errorf("the losing racer's stderr = %q, want none", r.stderr)
+		}
+	}
+	if created != 1 {
+		t.Errorf("%d racers report group_created true, want exactly 1 (%+v)", created, results)
+	}
+	sessions, groups := ctlGroupState(t, settings)
+	if len(groups) != 1 || groups[0].Name != "RACE" || len(sessions) != 2 {
+		t.Fatalf("groups %+v sessions %d, want one RACE row and two sessions", groups, len(sessions))
+	}
+	for _, s := range sessions {
+		if s.GroupID == nil || *s.GroupID != groups[0].ID {
+			t.Errorf("session %s is in group %v, want %d", s.Name, s.GroupID, groups[0].ID)
+		}
+	}
+}
+
+// R450: `group new RACE` that loses the insert to another creator is exit 0
+// printing group "RACE" exists; the winner reports it created; one row results.
+func TestCtlGroupNewLosingTheRaceReportsExists(t *testing.T) {
+	settings, _ := ctlGroupProfile(t)
+	ctlRaceAfterLookup(t, 2)
+	results := ctlRace([]string{"group", "new", "RACE"}, []string{"group", "new", "RACE"})
+	var out []string
+	for _, r := range results {
+		if r.code != 0 || r.stderr != "" {
+			t.Fatalf("exit=%d stdout=%q stderr=%q, want 0 from both creators", r.code, r.stdout, r.stderr)
+		}
+		out = append(out, r.stdout)
+	}
+	sort.Strings(out)
+	if out[0] != "created group \"RACE\"\n" || out[1] != "group \"RACE\" exists\n" {
+		t.Errorf("outputs %q, want one created and one exists", out)
+	}
+	if _, groups := ctlGroupState(t, settings); len(groups) != 1 || groups[0].Name != "RACE" {
+		t.Errorf("groups %+v, want exactly one RACE row", groups)
 	}
 }
 

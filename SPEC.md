@@ -398,7 +398,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   and no event-hook spawn, so a TUI opened later finds the row already settled and records
   nothing for it either.
 - **`-ctl new` creates a session and can deliver its first prompt.** `deck [<profile>] -ctl new
-  [--agent <kind>] [--name <n>] [--cwd <dir>] [--permission <p>] [--group <name>] [--wait [--timeout <duration>] [--print]] [--attach] [--json]
+  [--agent <kind>] [--name <n>] [--cwd <dir>] [--permission <p>] [--group <name> [--group-strict]] [--wait [--timeout <duration>] [--print]] [--attach] [--json]
   [-m <message> | -] [--] [<message>]` takes `deck new`'s
   options (each also as `--option=value`; `--agent` defaults to config.toml's `agent` key, `--cwd`
   to the working directory, a blank `--name` to the derived default, `--permission` to `safe`) and
@@ -406,12 +406,19 @@ so that work and home, or two organisations, never share a session list. (It is 
   TUI. It prints the session's name on stdout and exits 0. A missing or unregistered kind, an unknown
   option, and more than one message source are exit 2; an unknown profile or a failed create (an agent
   executable that is not on `PATH` included) is exit 1 and leaves no session behind.
-  **`--group <name>`** (also `--group=<name>`) creates the session in the existing manual group of
+  **`--group <name>`** (also `--group=<name>`) creates the session in the manual group of
   that name (§11), through the create service's `GroupID`, matched as the `groups` table matches
   names (case-insensitively for ASCII letters). `--group default` (in any case), `--group ''` and
   no `--group` all create into the implicit default group (`group_id` NULL). A name that matches no
-  group is exit 2 (`deck -ctl new: no group "<name>"…` on stderr) and creates neither a session nor a
-  group: `new` never creates a group.
+  group is **created lazily** (R450) once it passes §11's name validator, with `created group "<name>"` on
+  stderr, and the session is made in it; an invalid name (over-long, a control character, starting with `-`
+  or `#`) is exit 2 with nothing created. `--json` carries `"group_created"`: true when this call created the
+  group, false for an existing group and for the default group. **`--group-strict`** (with `--group`) turns
+  an unknown group into exit 2 (`deck -ctl new: no group "<name>" (--group-strict: nothing was created)`),
+  creating neither a group nor a session. Two lazy creators racing for one absent name end with exactly one
+  group row, both exit 0 and both sessions in that row: the one whose insert won reports `group_created`
+  true, the other finds the winner's row and reports false (the same rule `group new` follows: its loser
+  prints `group "<name>" exists`, exit 0). A group created before a failed session create stays.
   **Message sources.** The message is exactly one of: the positional `<message>` argument (one that
   begins with `-` follows a `--` argument, and everything after `--` is message text); `-m <message>`
   (or `-m=<message>`); or stdin, read when the argument is `-`, or, when no other source is given,
