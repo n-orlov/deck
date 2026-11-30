@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -115,6 +116,9 @@ func newCreateInput(opts newCreateArgs, kind string, getwd func() (string, error
 	// A blank name stays blank here: createDetachedSession derives it
 	// (`<cwd-basename>-<MMDD-HHMM>`, first free suffix) once the store is open.
 	name, nameSource := opts.name, "user"
+	if strings.HasPrefix(strings.TrimSpace(name), "#") {
+		return service.AgentCreateInput{}, errNameStartsWithHash
+	}
 	if strings.TrimSpace(name) == "" {
 		name, nameSource = "", "derived"
 	}
@@ -124,6 +128,10 @@ func newCreateInput(opts newCreateArgs, kind string, getwd func() (string, error
 	}
 	return service.AgentCreateInput{Name: name, NameSource: nameSource, CWD: cwd, Agent: kind, PermissionProfile: profile}, nil
 }
+
+// errNameStartsWithHash refuses a user-given name that starts with `#`: `#<n>`
+// addresses a session by id, so a name must never read as one (SPEC §8, R459).
+var errNameStartsWithHash = errors.New("a session name must not start with #")
 
 // runNewCommand is `deck new --agent KIND ...`, an alias of `deck -ctl new`: it
 // creates one detached agent session in the resolved deck profile and prints

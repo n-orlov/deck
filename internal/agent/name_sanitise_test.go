@@ -106,3 +106,16 @@ func TestSanitiseHarnessNameStripsInvisibleFormatRanges(t *testing.T) {
 		}
 	}
 }
+
+// R459 (#141): a title that starts with `#` is adopted without it, and a title
+// of only `#` leaves nothing, which is the "no adoption" blank-name rule.
+func TestSanitiseHarnessNameDropsLeadingHash(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"#7", "7"}, {"##7", "7"}, {"# 7", "7"}, {"  #7 ", "7"}, {"# ✳ fix it", "fix it"}, {"✳ #7", "7"},
+		{"a #7", "a #7"}, {"#", ""}, {"###", ""}, {"# # #", ""}, {"#\x1b[1m7", "7"},
+	} {
+		if got := SanitiseHarnessName(tc.raw); got != tc.want {
+			t.Errorf("SanitiseHarnessName(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}

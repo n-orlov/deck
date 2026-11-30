@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/n-orlov/deck/internal/agent"
 )
 
 // BlankNameLayout is the timestamp layout of the blank-name default
@@ -34,11 +36,15 @@ func DerivedSessionName(cwd string, now time.Time, taken map[string]bool) string
 }
 
 // cwdNameBasename is the last element of cwd; a cwd that reduces to nothing is
-// returned as it is.
+// returned as it is. A basename of only `#` falls back to "session".
 func cwdNameBasename(cwd string) string {
 	base := filepath.Base(strings.TrimRight(cwd, "/"))
 	if base == "" {
-		return cwd
+		base = cwd
+	}
+	// A stored name never starts with `#` (R459); a basename of only `#` is empty.
+	if base = agent.TrimLeadingHash(base); base == "" {
+		return "session"
 	}
 	return base
 }
@@ -47,7 +53,7 @@ func cwdNameBasename(cwd string) string {
 // its provenance: a non-blank name verbatim as "user", a blank one derived
 // (DerivedSessionName) against the store's current names as "derived".
 func (s Service) ResolveBlankName(ctx context.Context, typed, cwd string) (name, nameSource string, err error) {
-	if trimmed := strings.TrimSpace(typed); trimmed != "" {
+	if trimmed := agent.TrimLeadingHash(typed); trimmed != "" {
 		return trimmed, "user", nil
 	}
 	if s.Store == nil || s.Clock == nil {

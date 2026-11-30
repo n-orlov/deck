@@ -241,6 +241,15 @@ profile's socket is `deck-<name>` (§3.4); everything below applies to it unchan
   under a running agent.
   **`.` and `:` are excluded from slugs** —
   tmux rejects them in session names because they are target-syntax separators.
+- **A stored session name never starts with `#` (R459).** `#<id>` is how `-ctl` addresses a session by
+  id (§3.4), so a name that began with `#` would read as an id to a script that takes a name from
+  `list --json` and passes it back. Every path that stores a name removes the leading `#` characters
+  (and the space around them): an adopted harness title (§8 "Adopting a harness name"), a rename in
+  the TUI (§11.4) and a name typed in the create modal, so `#7` is stored as `7`; a name or a cwd
+  basename of only `#` is blank, so the create modal and `new` derive the default name above and an
+  adoption finds nothing to adopt. The CLI never edits what it is given instead: `-ctl rename <session>
+  '#7'` and `new --name '#7'` (and `deck new`) are exit 2 with nothing changed. A `#` anywhere but the
+  start of a name is kept.
 - **A blank name in the create modal is filled in, not rejected.** deck defaults it to
   `<basename of cwd>-<MMDD-HHMM>` from local wall-clock time (`deck-0820-1443`), because the
   common case is "start something here, now", and making the user invent a name first is a
@@ -590,7 +599,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   `stopped` and resumable, its conversation and cwd untouched; a row that is already `stopped` is exit 4.
   **`rename <session> <new-name>`** changes deck's name (the tmux identity never) and, for a running agent
   whose adapter takes a pushed name, sends it by the same push the rename dialog uses; the rename stands
-  whatever the push does, and a name that begins with `-` follows `--`. A blank name is exit 2; a name
+  whatever the push does, and a name that begins with `-` follows `--`. A blank name, or one starting with `#` (§3.2), is exit 2; a name
   another session holds, or any other failure, is exit 1. **`delete <session> [--yes]`** kills the pane if
   there is one and tombstones the row (§9.2): it leaves every list and every `<session>` lookup at once, and
   the next open of the profile reaps it once the delete grace window has passed, with its events and
@@ -2111,7 +2120,7 @@ U+202A-U+202E, U+2066-U+2069 and U+FEFF; the word joiner and invisible operators
 soft hyphen U+00AD; the Arabic letter mark U+061C; the Mongolian vowel separator U+180E; the tag
 characters U+E0000-U+E007F) are removed; tabs and newlines become a space and runs of
 whitespace collapse; a leading glyph prefix (the Claude `✳` and spinner frames, Pi's `π - `) is
-stripped; and the result is cut to 200 runes. A title that is empty after cleaning is no answer, so
+stripped, as are leading `#` characters (a stored name never starts with `#`, §3.2); and the result is cut to 200 runes. A title that is empty after cleaning is no answer, so
 nothing is adopted. The adopted name is stored as data only: it is never put in a shell command or
 in a launch or resume argv (a `derived` or `harness` row launches with no name, R250, and neither
 does a row frozen on an explicit harness name, R253), and adoption sends no

@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
 )
 
@@ -25,7 +25,8 @@ func (s Service) Rename(ctx context.Context, sessionID, newName string) (store.S
 	if sessionID == "" {
 		return store.Session{}, errors.New("session id is required")
 	}
-	trimmed := strings.TrimSpace(newName)
+	// A leading `#` is never stored (SPEC §8, R459); a name of only `#` is blank.
+	trimmed := agent.TrimLeadingHash(newName)
 	if trimmed == "" {
 		return store.Session{}, errors.New("new name is required")
 	}

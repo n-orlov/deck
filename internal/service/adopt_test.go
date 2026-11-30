@@ -71,6 +71,8 @@ func TestAdoptNameOutcomes(t *testing.T) {
 		{name: "a harness row follows a new title", rowSource: "harness", read: "Fix the lexer", wantName: "Fix the lexer", wantSource: "harness", wantRename: true},
 		{name: "collision gets a -2 suffix", rowSource: "derived", read: "Fix the parser", other: "Fix the parser", wantName: "Fix the parser-2", wantSource: "harness", wantRename: true},
 		{name: "explicit name is adopted as user", rowSource: "derived", read: "my own title", explicit: true, wantName: "my own title", wantSource: "user", wantRename: true},
+		{name: "a title #7 is adopted as 7 (R459)", rowSource: "derived", read: "#7", wantName: "7", wantSource: "harness", wantRename: true},
+		{name: "a title of only # is no adoption (R459)", rowSource: "derived", read: "###", wantName: "swift-otter", wantSource: "derived"},
 		{name: "a user row is never changed", rowSource: "user", read: "Fix the parser", wantName: "swift-otter", wantSource: "user"},
 		{name: "a user row is never changed by an explicit name", rowSource: "user", read: "my own title", explicit: true, wantName: "swift-otter", wantSource: "user"},
 	} {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -75,5 +76,46 @@ func TestCtlLifecycleFinishAndDeleteNote(t *testing.T) {
 	l.asJSON = true
 	if code := l.finish(l.deleteView("hook failed"), "unused"); code != 0 || !strings.HasPrefix(stdout.String(), `{"session":"one"`) || !strings.Contains(stdout.String(), `"note":"hook failed"`) {
 		t.Errorf("json output: code=%d stdout=%q", code, stdout.String())
+	}
+}
+
+// R459 (#141): a user-given name starting with `#` is exit 2 for rename and for
+// new --name, and nothing changes; a script-style round trip (list --json, take
+// a name, delete --yes NAME) deletes only the session that name belongs to,
+// even when another session's id equals that name.
+func TestCtlRefusesALeadingHashNameAndRoundTripDeletesOnlyTheNamedSession(t *testing.T) {
+	env := seedCtlSessions(t, []string{"x", "7", "keep"}, nil)
+	// A private tmux server directory and socket: delete kills the row's pane.
+	tmuxTmp, err := os.MkdirTemp("", "dkh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmuxTmp) })
+	socket := "ctlhash" + strings.NewReplacer("/", "", "_", "").Replace(strings.ToLower(t.Name()))[:12]
+	env = append(env, "DECK_TMUX_SOCKET="+socket, "TMUX_TMPDIR="+tmuxTmp)
+	for _, args := range [][]string{{"rename", "x", "#7"}, {"rename", "x", " ##7"}, {"new", "--name", "#7"}, {"new", "--name=#7"}, {"new", "--name", " #7"}} {
+		code, stdout, stderr := runWithEnv(t, env, append([]string{"-ctl"}, args...)...)
+		if code != 2 || stdout != "" || !strings.HasPrefix(stderr, "deck -ctl "+args[0]+": ") {
+			t.Errorf("deck -ctl %q: exit=%d stdout=%q stderr=%q, want 2 and `deck -ctl %s: <cause>`", args, code, stdout, stderr, args[0])
+		}
+	}
+	code, stdout, _ := runWithEnv(t, env, "-ctl", "list", "--json")
+	var rows []struct{ Name, ID string }
+	if err := json.Unmarshal([]byte(stdout), &rows); err != nil || code != 0 {
+		t.Fatalf("list --json: %d %v %q", code, err, stdout)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("a refused rename or new changed the session list: %q", stdout)
+	}
+	for _, row := range rows {
+		if row.Name == "7" {
+			if code, _, stderr := runWithEnv(t, env, "-ctl", "delete", "--yes", row.Name); code != 0 {
+				t.Fatalf("delete --yes 7: exit %d %q", code, stderr)
+			}
+		}
+	}
+	_, stdout, _ = runWithEnv(t, env, "-ctl", "list", "--json")
+	if strings.Contains(stdout, `"name":"7"`) || !strings.Contains(stdout, `"name":"x"`) || !strings.Contains(stdout, `"name":"keep"`) {
+		t.Fatalf("the round trip deleted more or less than the session it named: %q", stdout)
 	}
 }

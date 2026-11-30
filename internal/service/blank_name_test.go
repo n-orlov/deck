@@ -18,6 +18,8 @@ func TestDerivedSessionName(t *testing.T) {
 		{"dots kept", "/work/a.b", nil, "a.b-0820-1443"},
 		{"first suffix", "/work/api", map[string]bool{"api-0820-1443": true}, "api-0820-1443-2"},
 		{"first FREE suffix", "/work/api", map[string]bool{"api-0820-1443": true, "api-0820-1443-2": true, "api-0820-1443-4": true}, "api-0820-1443-3"},
+		{"basename starting with # (R459)", "/work/#7", nil, "7-0820-1443"},
+		{"basename of only # (R459)", "/work/##", nil, "session-0820-1443"},
 		{"other dir unaffected", "/work/web", map[string]bool{"api-0820-1443": true}, "web-0820-1443"},
 	}
 	for _, tc := range cases {

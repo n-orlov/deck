@@ -261,6 +261,9 @@ func runCtlRename(inv ctlInvocation) int {
 		if strings.TrimSpace(l.extra[0]) == "" {
 			return ctlFail(l.inv, ctlExitUsage, "the new name is blank")
 		}
+		if strings.HasPrefix(strings.TrimSpace(l.extra[0]), "#") {
+			return ctlFail(l.inv, ctlExitUsage, "%v", errNameStartsWithHash)
+		}
 		row, push, err := l.svc.RenameAndPush(context.Background(), l.session.ID, l.extra[0])
 		if err != nil {
 			return ctlFail(l.inv, ctlExitFailure, "rename session %q: %v", l.session.Name, err)

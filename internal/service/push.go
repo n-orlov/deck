@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/n-orlov/deck/internal/agent"
@@ -86,7 +85,7 @@ func (s Service) RenameAndPush(ctx context.Context, sessionID, newName string) (
 // is never touched. Any other row keeps Rename's own refusal, and a blank or
 // unknown row is left for Rename to refuse.
 func (s Service) harnessRenameName(ctx context.Context, sessionID, newName string) string {
-	trimmed := strings.TrimSpace(newName)
+	trimmed := agent.TrimLeadingHash(newName)
 	if s.Store == nil || trimmed == "" || sessionID == "" {
 		return newName
 	}

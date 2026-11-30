@@ -28,8 +28,23 @@ var namePrefixes = []string{"✳", "✶", "✻", "✽", "✢", "·", "⠋", "⠙
 // and the result is cut to MaxHarnessNameRunes. "" means no adoption.
 func SanitiseHarnessName(raw string) string {
 	cleaned := collapseSpace(stripControl(stripEscapes(raw)))
-	cleaned = stripNamePrefix(cleaned)
+	for {
+		next := stripNamePrefix(TrimLeadingHash(cleaned))
+		if next == cleaned {
+			break
+		}
+		cleaned = next
+	}
 	return truncateRunes(cleaned, MaxHarnessNameRunes)
+}
+
+// TrimLeadingHash is the stored form of a session name: surrounding space and
+// every leading `#` removed (SPEC §8, R459), because `#<n>` is how ctl and the
+// scripts built on it address a session by id and a name must never read as
+// one. "" when nothing but `#` and space was there, so the caller's blank-name
+// rule applies.
+func TrimLeadingHash(name string) string {
+	return strings.TrimSpace(strings.TrimLeftFunc(name, func(r rune) bool { return r == '#' || unicode.IsSpace(r) }))
 }
 
 // stripEscapes removes CSI, OSC/DCS/APC/PM/SOS strings and two-byte ESC
