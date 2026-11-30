@@ -660,11 +660,32 @@ so that work and home, or two organisations, never share a session list. (It is 
   and `new --wait` or `--print` writes its `ctl.new` when the session is created. The read-only verbs `list`,
   `show`, `wait` and `read` write no `events` row and no audit line. If the action happened but its record
   could not be written, the verb exits 1 and says so on stderr. There is no schema change.
+- **Each changing `group` subcommand writes its `ctl.group.<sub>` event(s) and one audit line; `group list` writes
+  none.** Once the change has happened, `group new` (only when it created the group), `group rename` (only when the
+  spelling changed) and `group delete` each append exactly one `events` row of kind `ctl.group.new`,
+  `ctl.group.rename` or `ctl.group.delete`, a row of no session (`session_id` NULL, the shape a hook's orphan event
+  has), with a `payload` of names only: `{"group":"<name>"}`, `{"group":"<new>","previous":"<old>"}` and
+  `{"group":"<name>","sessions":"none|moved|deleted"}`. `group move` appends one `ctl.group.move` row on each
+  session whose group it changed (`{"from":"<group>","to":"<group>"}`; a session already in the target gets none).
+  Every one of them also appends exactly one line to the audit log (`log/deck.jsonl`) whose `event` is the same
+  name, with a `timestamp`, a `duration_ms`, the `group` it names (the new name of a rename, the target of a move),
+  `sessions` (a move's count of changed sessions) and no `session_id`: a move of two sessions is two events and one
+  line. A call that changes nothing (a group that exists, a refused delete, a missing group or session, a move
+  into the current group) writes no record. A lazily created group (`new --group`, `group move`) is part of that
+  verb's own record, not a `ctl.group.new`, and the members `group delete --delete-sessions` deletes keep
+  their own `ctl.delete` records. If the change happened but its record could not be written the verb exits 1 and
+  says so on stderr. There is no schema change. Scenarios: `features/ctl_tui_sync.feature`; tests:
+  `cmd/deck/ctl_group_audit_test.go`.
 - **A running TUI sees `-ctl`'s changes through its normal reconcile.** `-ctl` is a separate process that
   writes the profile's `state.db` and drives its tmux server; it never signals, messages or restarts an open
   TUI, and an open TUI needs no special path to hear of it. A TUI already open on the profile shows a session
   `-ctl new` created, the status a `send` moves, the `stopped` row of a `stop` and the new name of a `rename`
   on its next reconcile pass (every `DECK_RECONCILE_MS`), with no restart. Scenario: `features/ctl_tui_sync.feature`.
+  The same holds for `group`: a group `-ctl group new` created, one `group rename` renamed, one `group delete`
+  removed and a session `group move` moved appear in the open sidebar (headers and counts) on its next reload with no
+  restart, and the create dialog's remembered last group, once `-ctl group delete` removed it, is not offered: the
+  dialog opens on `default` (§11.5), whether the remembered id was read at start-up or is still held by the open
+  client.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no

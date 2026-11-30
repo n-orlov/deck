@@ -138,10 +138,19 @@ func deleteCtlGroup(l ctlLifecycle, args ctlGroupDeleteArgs) int {
 	if code := ctlGroupDisposeMembers(l, args, members); code != 0 {
 		return code
 	}
-	if err := l.db.DeleteGroup(ctx, group.ID); err != nil {
-		return ctlFail(l.inv, ctlExitFailure, "%v", err)
+	if code := ctlGroupDeleteRow(ctx, l, group.ID, view); code != 0 {
+		return code
 	}
 	return printCtlGroupDeleted(l.inv, args, view)
+}
+
+// ctlGroupDeleteRow deletes the group row once its members are settled, then
+// records the delete.
+func ctlGroupDeleteRow(ctx context.Context, l ctlLifecycle, id int64, view ctlGroupDeleteView) int {
+	if err := l.db.DeleteGroup(ctx, id); err != nil {
+		return ctlFail(l.inv, ctlExitFailure, "%v", err)
+	}
+	return recordCtlGroupDelete(l.inv, l.db, view)
 }
 
 // ctlGroupDeleteMode is what becomes of the members: "none" for a group without

@@ -298,3 +298,34 @@ func TestOutputLinesCarryTheirFieldsAndTheEnvelope(t *testing.T) {
 		}
 	}
 }
+
+func TestCtlGroupWritesOneLineNamingTheGroupAndNoSession(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	clock, err := config.NewClock("2030-01-02T03:04:05Z", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger, err := New(config.Paths{Home: home, LogDir: filepath.Join(home, "log")}, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := logger.CtlGroup("move", "crew", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := logger.CtlGroup("", "crew", 0); err == nil {
+		t.Error("an empty subcommand was accepted")
+	}
+	raw, err := os.ReadFile(logger.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	var line map[string]any
+	if len(lines) != 1 || json.Unmarshal([]byte(lines[0]), &line) != nil {
+		t.Fatalf("log = %q, want exactly one JSON line", raw)
+	}
+	if line["event"] != "ctl.group.move" || line["group"] != "crew" || line["sessions"] != float64(2) || line["session_id"] != nil || line["timestamp"] == nil {
+		t.Errorf("line = %v", line)
+	}
+}

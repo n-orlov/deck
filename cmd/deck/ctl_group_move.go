@@ -167,6 +167,16 @@ func ctlSessionGroupName(s store.Session, groups []store.Group) string {
 // applyCtlGroupMove sets each session's group through SetSessionGroup, leaving a
 // session already in the target alone.
 func applyCtlGroupMove(ctx context.Context, inv ctlInvocation, db *store.Store, sessions []store.Session, target ctlGroupMoveTarget, groups []store.Group) ([]ctlGroupMoveEntry, int) {
+	entries, code := moveCtlGroupSessions(ctx, inv, db, sessions, target, groups)
+	if recorded := recordCtlGroupMove(inv, db, target.name, entries); code == 0 {
+		code = recorded
+	}
+	return entries, code
+}
+
+// moveCtlGroupSessions is the moves themselves; on a failure it returns the
+// entries of the sessions already moved, which still get their record.
+func moveCtlGroupSessions(ctx context.Context, inv ctlInvocation, db *store.Store, sessions []store.Session, target ctlGroupMoveTarget, groups []store.Group) ([]ctlGroupMoveEntry, int) {
 	var targetID int64
 	if target.group != nil {
 		targetID = target.group.ID

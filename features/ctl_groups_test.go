@@ -15,6 +15,34 @@ func registerCtlGroupSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the state database session "([^"]+)" is in no group$`, ctlSessionInNoGroup)
 	sc.Step(`^the state database still has the group "([^"]+)"$`, ctlGroupRowStays)
 	sc.Step(`^the state database session "([^"]+)" is in the existing group "([^"]+)"$`, ctlSessionInExistingGroup)
+	sc.Step(`^deck client "([^"]+)" opens the create modal and its Group field shows "([^"]+)"$`, clientOpensCreateModalWithGroup)
+}
+
+// clientOpensCreateModalWithGroup opens the create modal on a terminal tall
+// enough to show every field and waits for its Group field to read want (the
+// pre-selected group); the modal is left open for a following step to close.
+func clientOpensCreateModalWithGroup(ctx context.Context, clientName, want string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	client, err := h.Client(clientName)
+	if err != nil {
+		return err
+	}
+	if err := resizeNamedClient(ctx, clientName, createModalGroupColumns, createModalGroupRows); err != nil {
+		return err
+	}
+	if err := client.Send("n"); err != nil {
+		return err
+	}
+	marker := "Group: " + want + " (left/right cycles"
+	if _, err := client.WaitForFrameFunc(ctx, false, func(frame string) bool {
+		return strings.Contains(dewrapCreateModalRowLabelled(frame, "Group: "), marker)
+	}); err != nil {
+		return fmt.Errorf("the create modal's Group field never read %q: %w", want, err)
+	}
+	return nil
 }
 
 // ctlGroupPaneFacts is the pane id and pid tmux reports for the session's pane.

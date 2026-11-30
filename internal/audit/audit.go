@@ -102,6 +102,27 @@ func (l *Logger) Ctl(sessionID, verb string, message *MessageDigest) error {
 	})
 }
 
+// CtlGroupRecord is written once for each changing `-ctl group` subcommand: the
+// event is ctl.group.<sub>, Group is the group's name (the new name of a
+// rename, the target of a move) and Sessions the count of sessions a move
+// changed. It carries no session id: one call may touch several sessions or none.
+type CtlGroupRecord struct {
+	Record
+	Group    string `json:"group"`
+	Sessions int    `json:"sessions,omitempty"`
+}
+
+// CtlGroup appends one ctl.group.<sub> line.
+func (l *Logger) CtlGroup(sub, group string, sessions int) error {
+	if sub == "" {
+		return fmt.Errorf("audit ctl group requires a subcommand")
+	}
+	return l.write(CtlGroupRecord{
+		Record: Record{Event: "ctl.group." + sub, Timestamp: l.clock.Now().Format(time.RFC3339Nano), DurationMS: positiveMilliseconds(l.clock.Elapsed())},
+		Group:  group, Sessions: sessions,
+	})
+}
+
 // OutputRecorded appends one output.recorded line.
 func (l *Logger) OutputRecorded(sessionID string, rec OutputRecordedRecord) error {
 	rec.Record = Record{Event: "output.recorded", SessionID: sessionID, Timestamp: l.clock.Now().Format(time.RFC3339Nano), DurationMS: positiveMilliseconds(l.clock.Elapsed())}

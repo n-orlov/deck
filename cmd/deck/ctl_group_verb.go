@@ -215,6 +215,9 @@ func runCtlGroupNew(inv ctlInvocation) int {
 	if !created && strict {
 		return ctlFail(inv, ctlExitRefused, "group %q exists", name)
 	}
+	if code := recordCtlGroupNew(inv, db, group, created); code != 0 {
+		return code
+	}
 	return printCtlGroupNew(inv, asJSON, ctlGroupNewView{ID: group.ID, Name: group.Name, Created: created}, name)
 }
 
@@ -312,6 +315,9 @@ func runCtlGroupRename(inv ctlInvocation) int {
 		return code
 	}
 	if code := ctlRenameApply(ctx, inv, db, group.ID, newName); code != 0 {
+		return code
+	}
+	if code := recordCtlGroupRename(inv, db, group.Name, newName); code != 0 {
 		return code
 	}
 	return printCtlGroupRename(inv, asJSON, group, newName)
