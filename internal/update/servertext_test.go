@@ -114,7 +114,7 @@ func TestRunAndCheckScrubServerEchoedSecrets(t *testing.T) {
 			}
 			t.Run(s.name+"/"+e.name, func(t *testing.T) {
 				base := breakingURL(echoServer(t, func(uri string) string { return e.reply(s.value, uri) }), s.cfg)
-				o := Options{BaseURL: base, Exe: exe, Current: "v0.0.1"}
+				o := Options{BaseURL: base, Exe: exe, GOOS: "linux", GOARCH: "amd64", Current: "v0.0.1"}
 				if e.pinned {
 					o.Version = tagV
 				}
@@ -167,7 +167,7 @@ func TestChecksumFieldEchoIsScrubbed(t *testing.T) {
 		return "HTTP/1.1 200 OK\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\nConnection: close\r\n\r\n" + body
 	}
 	base := echoServer(t, reply) + "/m?t=QW"
-	_, err := Run(context.Background(), Options{BaseURL: base, Exe: exe, Current: "v0.0.1", Version: tagV})
+	_, err := Run(context.Background(), Options{BaseURL: base, Exe: exe, GOOS: "linux", GOARCH: "amd64", Current: "v0.0.1", Version: tagV})
 	assertScrubbed(t, "Run", err, "checksum mismatch for "+rel.asset+": checksums.txt says ***", false)
 	if b, _ := os.ReadFile(exe); string(b) != oldBody || len(listing(t, dir)) != 1 {
 		t.Errorf("binary %q / directory %v changed", b, listing(t, dir))

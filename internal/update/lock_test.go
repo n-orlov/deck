@@ -68,7 +68,7 @@ func TestOnlyIfNewerRechecksTheBinaryOnDisk(t *testing.T) {
 	base, hits := archiveHits(t, newRelease(t))
 	dir, exe := installAt(t, tagV)
 	before := fileSum(t, exe)
-	res, err := Run(context.Background(), Options{BaseURL: base, Exe: exe, Current: "v1.0.0", OnlyIfNewer: true, InstallLock: lockPathIn(t)})
+	res, err := Run(context.Background(), Options{BaseURL: base, Exe: exe, GOOS: "linux", GOARCH: "amd64", Current: "v1.0.0", OnlyIfNewer: true, InstallLock: lockPathIn(t)})
 	if err != nil || !res.Unchanged || res.Tag != tagV {
 		t.Fatalf("Run = %+v, %v; want Unchanged at %s", res, err, tagV)
 	}
@@ -85,7 +85,7 @@ func TestOnlyIfNewerRechecksTheBinaryOnDisk(t *testing.T) {
 func TestExplicitUpdateInstallsEvenWhenTargetIsAtTag(t *testing.T) {
 	base, hits := archiveHits(t, newRelease(t))
 	_, exe := installAt(t, tagV)
-	res, err := Run(context.Background(), Options{BaseURL: base, Exe: exe, Current: "v1.0.0", InstallLock: lockPathIn(t)})
+	res, err := Run(context.Background(), Options{BaseURL: base, Exe: exe, GOOS: "linux", GOARCH: "amd64", Current: "v1.0.0", InstallLock: lockPathIn(t)})
 	if err != nil || res.Unchanged || res.Tag != tagV {
 		t.Fatalf("Run = %+v, %v; want an install of %s", res, err, tagV)
 	}
@@ -103,7 +103,7 @@ func TestInstallLockUncreatableProceedsUnlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, exe := installOld(t)
-	res, err := Run(context.Background(), Options{BaseURL: srv.URL, Exe: exe, InstallLock: filepath.Join(file, "sub", InstallLockName)})
+	res, err := Run(context.Background(), Options{BaseURL: srv.URL, Exe: exe, GOOS: "linux", GOARCH: "amd64", InstallLock: filepath.Join(file, "sub", InstallLockName)})
 	if err != nil || res.Tag != tagV {
 		t.Fatalf("Run = %+v, %v; want an install", res, err)
 	}
@@ -116,7 +116,7 @@ func TestInstallLockReleasedAfterSuccess(t *testing.T) {
 	srv := newRelease(t).serve(t)
 	_, exe := installOld(t)
 	lock := lockPathIn(t)
-	if _, err := Run(context.Background(), Options{BaseURL: srv.URL, Exe: exe, InstallLock: lock}); err != nil {
+	if _, err := Run(context.Background(), Options{BaseURL: srv.URL, Exe: exe, GOOS: "linux", GOARCH: "amd64", InstallLock: lock}); err != nil {
 		t.Fatal(err)
 	}
 	if !lockIsFree(t, lock) {
@@ -130,7 +130,7 @@ func TestInstallLockReleasedAfterFailure(t *testing.T) {
 	srv := rel.serve(t)
 	_, exe := installOld(t)
 	lock := lockPathIn(t)
-	if _, err := Run(context.Background(), Options{BaseURL: srv.URL, Exe: exe, InstallLock: lock}); err == nil {
+	if _, err := Run(context.Background(), Options{BaseURL: srv.URL, Exe: exe, GOOS: "linux", GOARCH: "amd64", InstallLock: lock}); err == nil {
 		t.Fatal("Run succeeded with the archive missing")
 	}
 	if !lockIsFree(t, lock) {
@@ -151,7 +151,7 @@ func TestInstallLockWaiterCancelledReturnsContextError(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(100*time.Millisecond, cancel)
-	_, err := Run(ctx, Options{BaseURL: base, Exe: exe, InstallLock: lock})
+	_, err := Run(ctx, Options{BaseURL: base, Exe: exe, GOOS: "linux", GOARCH: "amd64", InstallLock: lock})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run error = %v; want one satisfying errors.Is(context.Canceled)", err)
 	}
@@ -193,7 +193,7 @@ func TestConcurrentOnlyIfNewerInstallsDownloadOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			results[i], errs[i] = Run(context.Background(), Options{BaseURL: srv.URL, Exe: exe, Current: "v1.0.0", OnlyIfNewer: true, InstallLock: lock})
+			results[i], errs[i] = Run(context.Background(), Options{BaseURL: srv.URL, Exe: exe, GOOS: "linux", GOARCH: "amd64", Current: "v1.0.0", OnlyIfNewer: true, InstallLock: lock})
 		}()
 	}
 	close(start)
