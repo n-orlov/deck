@@ -36,7 +36,9 @@ pipeline {
 
   environment {
     DECK_CI_OUT = 'ci-results'
-    DECK_CI_CACHE_VOLUME = 'deck-go-cache-jenkins'
+    // A fresh Go cache per build, removed in post { always }: a release never
+    // builds on a cache volume another job could have written to.
+    DECK_CI_CACHE_VOLUME = "deck-release-$BUILD_NUMBER"
     CANDIDATE = 'candidate/ci-results/release-candidate.json'
   }
 
@@ -103,9 +105,16 @@ pipeline {
                                           usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
           sh '''
             export GIT_TERMINAL_PROMPT=0
+            # The token travels in the environment (http.extraHeader through
+            # GIT_CONFIG_*), never in a URL or any command's argv; printf and
+            # export are shell builtins, so neither shows it in a process list.
+            auth=$(printf '%s:%s' "$GH_USER" "$GH_TOKEN" | base64 -w0)
+            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
+            export GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
             rc=0
-            git ls-remote --exit-code --tags "https://${GH_USER}:${GH_TOKEN}@github.com/n-orlov/deck.git" \
+            git ls-remote --exit-code --tags https://github.com/n-orlov/deck.git \
               "refs/tags/$VERSION" >/dev/null || rc=$?
+            unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 auth
             case $rc in
               2) echo "$VERSION is a new tag" ;;
               0) echo "tag $VERSION already exists on GitHub; not releasing" >&2; exit 1 ;;
@@ -184,6 +193,8 @@ pipeline {
 
   post {
     always {
+      // The per-build Go cache volume; the build may not have created it.
+      sh 'docker volume rm -f "$DECK_CI_CACHE_VOLUME" || true'
       archiveArtifacts artifacts: 'dist/*', allowEmptyArchive: true, fingerprint: true
       script {
         if (env.RELEASE_SHA) {

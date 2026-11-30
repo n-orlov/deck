@@ -323,3 +323,43 @@ func TestJenkinsfilesNotifyTelegram(t *testing.T) {
 		}
 	}
 }
+
+// TestJenkinsfileReleaseCacheAndToken (R465, #131, #132): deck/release builds
+// on its own per-build Go cache volume, removed when the build ends, never on
+// the shared deck-go-cache-jenkins volume; and its tag check hands GitHub the
+// token through the environment, never in a URL (a URL is a command's argv,
+// which any process on the agent can read).
+func TestJenkinsfileReleaseCacheAndToken(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile.release")
+	lines := jenkinsfileLines(jf)
+	for _, l := range lines {
+		if strings.Contains(l, "DECK_CI_CACHE_VOLUME") && strings.Contains(l, "deck-go-cache-jenkins") {
+			t.Errorf("Jenkinsfile.release line %q builds on the shared cache volume", l)
+		}
+		for _, bad := range []string{"${GH_TOKEN}@", "$GH_TOKEN@", "${GH_USER}:", "$GH_USER:"} {
+			if strings.Contains(l, bad) {
+				t.Errorf("Jenkinsfile.release line %q puts credentials in a URL (%q): pass the token through the environment", l, bad)
+			}
+		}
+	}
+	if !strings.Contains(jf, `DECK_CI_CACHE_VOLUME = "deck-release-$BUILD_NUMBER"`) {
+		t.Error(`Jenkinsfile.release does not set DECK_CI_CACHE_VOLUME = "deck-release-$BUILD_NUMBER"`)
+	}
+	_, post, ok := strings.Cut(jf, "\n  post {")
+	if !ok {
+		t.Fatal("Jenkinsfile.release has no pipeline-level post { } block")
+	}
+	always, _, _ := strings.Cut(post, "\n    cleanup {")
+	if !strings.Contains(always, `docker volume rm -f "$DECK_CI_CACHE_VOLUME"`) {
+		t.Error("post { always } does not remove the per-build cache volume")
+	}
+	check, ok := jenkinsStage(jf, "Version check")
+	if !ok {
+		t.Fatal("Jenkinsfile.release has no Version check stage")
+	}
+	for _, w := range []string{"GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0="} {
+		if !strings.Contains(check, w) {
+			t.Errorf("the Version check stage lacks %q: the token must travel as an http.extraHeader from the environment", w)
+		}
+	}
+}

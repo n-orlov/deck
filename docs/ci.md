@@ -20,7 +20,10 @@ Both live in the Jenkins folder `deck/`:
   time). A push reaches Jenkins through a GitHub webhook and builds that
   branch at once; an hourly branch scan catches anything a missed webhook
   dropped. Tags are not built, and there are no pull requests to build, the
-  project takes none.
+  project takes none: **pull-request discovery on `deck/ci` must stay off**.
+  A build of a pull request would run its `Jenkinsfile` with the agent's
+  Docker access and the `github-n-orlov` credential, so only trusted branches
+  of this repository may be built.
 - **`deck/release`**: a parameterized pipeline job running
   `Jenkinsfile.release` from `main`, started by hand. See "Release" below.
 - **Agent:** label `linux && amd64 && docker`, a host where the agent user can
@@ -575,7 +578,9 @@ Stages (`Jenkinsfile.release`):
    history, and detaches at that commit. Everything after this runs that
    commit's own scripts and `ci/Dockerfile`.
 3. **Version check** -- `git ls-remote --exit-code --tags` on GitHub (with the
-   `github-n-orlov` token, never echoed): the tag must not exist, and a lookup
+   `github-n-orlov` token, passed as an `http.extraHeader` through `GIT_CONFIG_*`
+   environment variables: never echoed, never in a URL or any command's
+   arguments): the tag must not exist, and a lookup
    that fails stops the release rather than passing it. The repository's
    immutable-releases setting must be on (`gh api
    repos/n-orlov/deck/immutable-releases` answers `"enabled": true`); off, or
@@ -601,6 +606,10 @@ Stages (`Jenkinsfile.release`):
    published, so publishing a half-uploaded release would freeze it
    incomplete. The stage then reads the release back and fails unless it is
    published, `immutable` and carries exactly the files in `dist/`.
+
+The release builds on its own Go cache volume, `deck-release-$BUILD_NUMBER`,
+created by the Build stage's `ci/jenkins-image.sh` and removed in `post {
+always }`; it never uses the cache volume `deck/ci` shares across builds.
 
 The build is named after the version, archives `dist/*`, and its summary
 names the version, the commit, the `deck/ci` build and the release link.
