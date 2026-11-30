@@ -134,11 +134,11 @@ func (Pi) Probe(pane string) (string, string) { return probe("pi", pane) }
 // separator stripped, then every remaining "/", "\" or ":" replaced with
 // "-">--, file "<timestamp>_<conversation id>.jsonl". Because the filename
 // carries a creation timestamp a caller who only knows the id cannot
-// predict, locating it means globbing the directory for the "_<id>.jsonl"
-// suffix, mirroring cmd/fake-pi's findExistingTranscript exactly. It
+// predict, locating it means scanning the directory for a plain "_<id>.jsonl"
+// suffix match (never a glob pattern), mirroring cmd/fake-pi's findExistingTranscript exactly. It
 // returns ok=false -- never an error -- when Home or ConversationID is
 // empty, ConversationID is not a single safe path component (a separator,
-// "." or ".."), the directory does not exist, or no entry matches: a missing HOME
+// "." or "..", or a glob character), the directory does not exist, or no entry matches: a missing HOME
 // and "no matching file" both degrade to "cannot locate". A lookup whose
 // in.Done closes stops reading and scanning the directory and declines.
 func (Pi) TranscriptPaths(in TranscriptInput) (string, bool) {

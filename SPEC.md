@@ -554,7 +554,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   (`isSidechain`) is not the conversation's own, and a last line that is not yet a complete JSON
   object is ignored, so the answer is the last complete message even while the agent is writing the
   next. Codex's adapter reads the conversation's rollout (`<CODEX_HOME, else $HOME/.codex>/sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<conversation
-  id>.jsonl`, located by glob on the conversation id): the last `response_item` line whose payload is an assistant `message`
+  id>.jsonl`, located by a plain `rollout-` prefix and `-<conversation id>.jsonl` suffix match on the file name, never a glob): the last `response_item` line whose payload is an assistant `message`
   (its `output_text` blocks joined one per line) or `event_msg` line of type `agent_message`, whichever
   comes last. Reasoning, tool calls and their outputs are not messages, and a last line that is not yet a
   complete JSON object is ignored. Copilot's adapter reads the conversation's `events.jsonl`
@@ -563,7 +563,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   sub-agent's response carries a `parentToolCallId`, and neither is the conversation's answer; a last line that is
   not yet a complete JSON object is ignored. Pi's adapter reads the conversation's session jsonl
   (`$HOME/.pi/agent/sessions/--<encoded cwd>--/<time>_<conversation id>.jsonl`, the directory name is the cleaned working directory with its leading separator dropped, each `/`, `:` and backslash written as `-`,
-  and wrapped in `--`; located by glob on the conversation id): the `text` blocks, one per line, of the last `message` entry whose
+  and wrapped in `--`; located by a plain `_<conversation id>.jsonl` suffix match on the file name, never a glob): the `text` blocks, one per line, of the last `message` entry whose
   `message.role` is `assistant` and that has any. `thinking` and `toolCall` blocks are not text, so a message that
   only calls tools, or that ended in an error with no content, is not the answer, and neither is a `toolResult` or
   a `user` message; a last line that is not yet a complete JSON object is ignored. A session whose transcript cannot be located or read, one whose transcript holds no
@@ -2953,7 +2953,7 @@ every session reads `stopped · resumable`, and `r` brings one back:
   4. `CLAUDE_CONFIG_DIR` is set (the transcript location cannot be known) → `--resume`.
   5. The home directory is unknown → `--resume`.
   6. Codex, Copilot and Pi → their resume argv from the table in §8, whatever the transcript state. Copilot's resume argv is its launch argv (§8.4), so a copilot session restarted before its first message comes back on the same conversation id and is never relaunched fresh.
-  Where an adapter reads a transcript from a cwd-derived path, the stored cwd is cleaned first: Pi's transcript directory (`$HOME/.pi/agent/sessions/--<cwd>--`) is encoded from the cleaned cwd, so a trailing slash, a doubled slash or a `.`/`..` element finds the same transcript. Codex (globbed by conversation id) and Copilot (`session-state/<id>/events.jsonl`) never read the cwd, so its spelling cannot change their result.
+  Where an adapter reads a transcript from a cwd-derived path, the stored cwd is cleaned first: Pi's transcript directory (`$HOME/.pi/agent/sessions/--<cwd>--`) is encoded from the cleaned cwd, so a trailing slash, a doubled slash or a `.`/`..` element finds the same transcript. Codex (located by a plain suffix match on the conversation id) and Copilot (`session-state/<id>/events.jsonl`) never read the cwd, so its spelling cannot change their result.
 
   `resume_state = fresh-once` is unchanged: it launches a new conversation id once.
 - `shell` sessions "resume" by recreating the shell with their history file, replayed

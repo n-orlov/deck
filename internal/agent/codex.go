@@ -213,9 +213,10 @@ func (Codex) Probe(pane string) (string, string) { return probe("codex", pane) }
 // <codex home>/sessions/<yyyy>/<mm>/<dd>/rollout-<ISO>-<conversation
 // id>.jsonl. Because the filename carries a creation timestamp a caller
 // who only knows the id cannot predict, and the date directories are not
-// derivable from the id either, locating it means globbing across both
-// (mirroring how Pi's own TranscriptPaths globs its timestamped
-// filenames).
+// derivable from the id either, locating it means walking both and matching
+// the file name by a plain "rollout-" prefix and "-<id>.jsonl" suffix, never
+// as a glob pattern (mirroring how Pi's own TranscriptPaths suffix-matches
+// its timestamped filenames).
 //
 // The codex home is in.Env["CODEX_HOME"] when the caller resolved a value
 // for that key from the session's own §6.1 env layering (Capabilities()
