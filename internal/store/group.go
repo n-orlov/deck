@@ -73,6 +73,16 @@ func validateGroupName(name string) (string, error) {
 	return trimmed, nil
 }
 
+// ErrGroupNameExists is wrapped by CreateGroup and RenameGroup when another
+// group already holds the name (case-insensitively), so a caller can tell a
+// clash from an invalid name or a failed write.
+var ErrGroupNameExists = errors.New("already exists")
+
+// ValidateGroupName applies the one group-name rule (validateGroupName) for a
+// caller that must refuse a name before it opens the store; it returns the
+// trimmed name.
+func ValidateGroupName(name string) (string, error) { return validateGroupName(name) }
+
 // isGroupNameUniqueConstraintErr recognises the groups.name UNIQUE COLLATE
 // NOCASE violation modernc.org/sqlite raises, the same substring-matching
 // idiom RenameSession already uses for sessions.name/sessions.slug.
@@ -91,7 +101,7 @@ func (s *Store) CreateGroup(ctx context.Context, name string) (Group, error) {
 	result, err := s.execWithin(ctx, `INSERT INTO groups (name) VALUES (?)`, trimmed)
 	if err != nil {
 		if isGroupNameUniqueConstraintErr(err) {
-			return Group{}, fmt.Errorf("group name %q already exists", trimmed)
+			return Group{}, fmt.Errorf("group name %q %w", trimmed, ErrGroupNameExists)
 		}
 		return Group{}, fmt.Errorf("create group: %w", err)
 	}
@@ -115,7 +125,7 @@ func (s *Store) RenameGroup(ctx context.Context, id int64, newName string) error
 	result, err := s.execWithin(ctx, `UPDATE groups SET name = ? WHERE id = ?`, trimmed, id)
 	if err != nil {
 		if isGroupNameUniqueConstraintErr(err) {
-			return fmt.Errorf("group name %q already exists", trimmed)
+			return fmt.Errorf("group name %q %w", trimmed, ErrGroupNameExists)
 		}
 		return fmt.Errorf("rename group: %w", err)
 	}

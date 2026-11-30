@@ -588,6 +588,24 @@ so that work and home, or two organisations, never share a session list. (It is 
   terminal is asked `delete "<name>". [y/N]` on stderr and only an answer that is exactly `y` deletes (any
   other answer is exit 1 and nothing is deleted); a stdin that is not a terminal is exit 2 and nothing is
   deleted.
+- **`-ctl group` lists, creates and renames the profile's manual groups (§11).** `deck [<profile>] -ctl group
+  <sub>`; `-ctl help` lists `group`, and `-ctl group --help` and `-ctl group <sub> --help` print usage on
+  stdout and exit 0. A missing or unknown subcommand, an unknown option and a wrong number of arguments are
+  exit 2. **`group list [--json]`** prints every group row, empty ones included, in the sidebar's order
+  (alphabetical, case-insensitive), then `default`, each with its member count: the sessions deck still keeps,
+  so a tombstoned (deleted) session is not counted and a session whose group row is gone counts under
+  `default`. Text is one `<name>  <members>` line each; `--json` is an array of `{"id","name","members"}`
+  with `default` as `{"id":null,"name":"default","members":N}`. **`group new <name> [--strict] [--json]`**
+  creates the group and prints `created group "<name>"` (exit 0). A name another group already holds,
+  case-insensitively for ASCII letters, prints `group "<name>" exists` and changes nothing (exit 0), or is
+  exit 4 with `--strict`; two creators racing on one name resolve the same way, the loser reporting exists.
+  `--json` is `{"id","name","created"}`. **`group rename <old> <new> [--json]`** renames through the store's
+  one-row update: members and the group's `collapsed_groups` entry (which §11 keys by group id) follow it. A
+  case-only change (`shells` to `Shells`) works; prints `renamed group "<old>" to "<new>"`; `--json` is
+  `{"id","name","previous"}`. `<new>` held by another group is exit 4 and `<old>` that matches no group is
+  exit 3. `default` is not a row: `group new default`, `group rename default <x>` and `group rename <x> default`
+  are exit 2, and so is a name the §11 validator refuses (empty, a control character, over 32 characters, or
+  starting with `-` or `#`), with nothing created or changed.
 - **Each changing `-ctl` verb writes one `ctl.<verb>` event and one audit line; a message is recorded as a
   length and a hash, never as text.** `new`, `send`, `resume`, `stop`, `rename` and `delete` each, once the
   action has happened, append exactly one `events` row of kind `ctl.new`, `ctl.send`, `ctl.resume`, `ctl.stop`,

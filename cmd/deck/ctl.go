@@ -38,7 +38,10 @@ type ctlVerb struct {
 	// argument (`--opt value`); that argument is a value even when it reads
 	// --help or -h, so help detection steps over it.
 	valueOptions []string
-	run          func(ctlInvocation) int
+	// subUsage, when set, answers `--help` given after a subcommand with that
+	// subcommand's own usage; ok is false when args name no subcommand.
+	subUsage func(args []string) (usage string, ok bool)
+	run      func(ctlInvocation) int
 }
 
 // ctlVerbs is the registry of verbs this build answers, keyed by name.
@@ -87,7 +90,13 @@ func runCtl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	inv := ctlInvocation{profile: profile, verb: verb.name, args: rest[1:], stdin: stdin, stdout: stdout, stderr: stderr}
 	if word != "help" && wantsCtlHelp(inv.args, verb.valueOptions) {
-		sayln(stdout, strings.TrimRight(verb.usage, "\n"))
+		usage := verb.usage
+		if verb.subUsage != nil {
+			if sub, ok := verb.subUsage(inv.args); ok {
+				usage = sub
+			}
+		}
+		sayln(stdout, strings.TrimRight(usage, "\n"))
 		return 0
 	}
 	return verb.run(inv)
