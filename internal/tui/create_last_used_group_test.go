@@ -246,6 +246,11 @@ func TestCreateIntoDefaultGroupForgetsTheRememberedNamedGroup(t *testing.T) {
 	}
 
 	// The very next modal in the SAME run opens on default, unlabelled.
+	// With no session rows the reload rests the cursor on the empty
+	// "sprint work" header, which the Group field would now follow
+	// (deck-18); park it on a row cursor that names no session, so the
+	// remembered-group fallback is what this assertion exercises.
+	m.selected = rowCursor(0)
 	updated, _ = m.Update(key("n"))
 	m = updated.(Model)
 	if m.createGroupID != 0 {

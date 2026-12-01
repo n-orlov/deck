@@ -1556,30 +1556,47 @@ func (m Model) computeAvailableGroups() []store.Group {
 }
 
 // pickCreateGroup chooses which group the create modal's Group field opens
-// on (R130), mirroring pickCreateAgent's identical precedent exactly:
+// on (deck-18, GH #156): the group of whatever the sidebar cursor rests on
+// -- a session row's group, or a group header's own group -- so pressing
+// "n" beside a session creates its sibling, not a session in whichever
+// group the previous create happened to use. A cursor in the default group
+// opens on 0 (default), and so does a cursor group that no longer resolves
+// against the CURRENT available set (m.createGroups, populated by the "n"
+// handler just before this runs) -- e.g. one deleted by another client --
+// the same degrade createGroupName applies.
+//
+// Only when the cursor names no group at all (an empty list, or a row
+// cursor drifted out of m.sessions' bounds) does it fall back to R130's
 // m.lastCreateGroupID -- the group the most recent successful create
 // actually targeted, read once at store-open time (see New) and never
-// re-read from the store here -- when it still names a group in the
-// CURRENT available set (m.createGroups, populated by the "n" handler just
-// before this runs), otherwise 0 (the structural default group). Checking
-// it again here against the live createGroups set (rather than trusting
-// GetLastCreateGroup's own store-side degrade alone) also catches a group
-// deleted by ANOTHER client since m.lastCreateGroupID was read at startup,
-// which the store-side check at New time could not have seen -- exactly
-// the "remembered default degrades to default, never to an empty field,
-// once its group is deleted" requirement. The second result reports
-// whether the picked id came from lastCreateGroupID, driving the
-// "(last used)" label the same way createAgentLastUsed does for Agent.
+// re-read from the store here -- when that still names a group in
+// m.createGroups, otherwise 0. Checking it here against the live set also
+// catches a group deleted by ANOTHER client since startup. The second
+// result reports whether the picked id came from lastCreateGroupID,
+// driving the "(last used)" label the same way createAgentLastUsed does
+// for Agent; a cursor-derived group is never labelled "last used".
 func (m Model) pickCreateGroup() (int64, bool) {
-	if m.lastCreateGroupID == 0 {
-		return 0, false
+	if gid, ok := m.cursorGroupID(); ok {
+		return m.resolveCreateGroup(gid), false
 	}
-	for _, g := range m.createGroups {
-		if g.ID == m.lastCreateGroupID {
-			return m.lastCreateGroupID, true
-		}
+	if id := m.resolveCreateGroup(m.lastCreateGroupID); id != 0 {
+		return id, true
 	}
 	return 0, false
+}
+
+// resolveCreateGroup returns id when it names a group in m.createGroups,
+// otherwise 0 (the structural default group).
+func (m Model) resolveCreateGroup(id int64) int64 {
+	if id == 0 {
+		return 0
+	}
+	for _, g := range m.createGroups {
+		if g.ID == id {
+			return id
+		}
+	}
+	return 0
 }
 
 // createGroupCycleOptions returns the Group field's full cycle order

@@ -3513,8 +3513,13 @@ hold them side by side.
       a colour), and a header's width and left column never shift as the cursor moves on or
       off it.
   - **Membership is set where the session is.** The create modal has a `Group` field that
-    cycles the available groups exactly as the `Agent` field cycles kinds (§11.4), defaulting
-    to the last group created into, and ends with a `+ new group…` option that names a group
+    cycles the available groups exactly as the `Agent` field cycles kinds (§11.4). It opens on
+    the group of whatever the cursor rests on — a session row's group, or a group header's own
+    group — so it is `default` on a default-group session or the `default` header, and a cursor
+    group that no longer resolves opens on `default`. Only when the cursor names no group (an
+    empty list) does it open on the last group created into, labelled *(last used)*, or on
+    `default` when that is gone or there is none; a cursor-derived group is never labelled
+    *(last used)*. The field stays editable, and ends with a `+ new group…` option that names a group
     in place (§11.4); the `i` detail dialog moves an existing session between
     groups (`g`), and its picker ends with the same `+ new group…` option, which names the
     group in place and moves the session into it when the dialog is confirmed (§11.4). The marked set is **not** extended to moves: `x` and `dd` remain the only batch
@@ -4394,7 +4399,8 @@ line says what the typed name would do:
 session is created into it. `esc` at the name input, or cancelling the dialog (`esc` outside the
 input), leaves no group behind. If another client created the same name in between, confirm
 joins that group. The create dialog's remembered group (the last group created into) is then the
-new group, so the next `n` opens on it. Outside the input the footer on the *Group* field names
+new group, so the next `n` with the cursor naming no group opens on it (with the cursor on a row or
+header, `n` opens on that cursor's group, §11). Outside the input the footer on the *Group* field names
 the option (`cycle to + new group… to name a new group`), and the `?` overlay's *Create dialog
 fields* lists it.
 
