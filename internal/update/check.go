@@ -35,15 +35,18 @@ func check(ctx context.Context, o Options) (CheckResult, error) {
 	return CheckResult{Current: o.Current, Latest: latest, Newer: IsNewer(latest, o.Current)}, nil
 }
 
-// IsNewer reports whether tag is a newer stable vX.Y.Z than current. Anything
-// that is not a stable tag (a "dev" build) is never older than tag's release
-// for this purpose: it returns false.
+// IsNewer reports whether tag is a newer stable vX.Y.Z than current. current
+// may be a stable tag or carry a build suffix ("v0.2.27+439e717-group",
+// "v0.2.27-rc1"): it is compared by its vX.Y.Z base, so a newer stable tag is
+// newer. A suffixed build of the same base as tag is NOT older: it is that
+// release plus local changes, so the tag is not an update for it. A build with
+// no vX.Y.Z base ("dev", empty) is never reported as having a newer release.
 func IsNewer(tag, current string) bool {
 	t, ok := parseStable(tag)
 	if !ok {
 		return false
 	}
-	c, ok := parseStable(current)
+	c, ok := ReleaseBase(current)
 	if !ok {
 		return false
 	}
@@ -53,6 +56,16 @@ func IsNewer(tag, current string) bool {
 		}
 	}
 	return false
+}
+
+// ReleaseBase parses the vX.Y.Z base of a version string that is a stable tag
+// or a stable tag followed by a "+" or "-" build suffix. ok is false for a
+// build that is not cut from a release ("dev", "dev-<rev>", empty).
+func ReleaseBase(v string) ([3]int, bool) {
+	if i := strings.IndexAny(v, "+-"); i >= 0 {
+		v = v[:i]
+	}
+	return parseStable(v)
 }
 
 func parseStable(tag string) ([3]int, bool) {

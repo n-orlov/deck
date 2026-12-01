@@ -767,3 +767,23 @@ func TestReportUpdateInstall(t *testing.T) {
 		t.Errorf("installed output = %q, want %q", installed.String(), want)
 	}
 }
+
+// TestUpdateCheckDistinguishesSuffixedAndNonReleaseBuilds: a vX.Y.Z+suffix
+// build compares by its base, while a dev build is told it is not a release.
+func TestUpdateCheckDistinguishesSuffixedAndNonReleaseBuilds(t *testing.T) {
+	rel := newFakeRelease(t, true)
+	t.Setenv("DECK_UPDATE_URL", rel.server.URL)
+	for _, c := range []struct{ version, want, not string }{
+		{"v1.1.0+439e717-group", "update available: v1.1.0+439e717-group -> " + updLatest, "non-release"},
+		{updLatest + "+439e717-group", "up to date", "non-release"},
+		{"dev", "non-release build", "up to date"},
+	} {
+		withVersion(t, c.version)
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"deck", "update", "--check"}, strings.NewReader(""), &stdout, &stderr)
+		out := stdout.String()
+		if code != 0 || !strings.Contains(out, c.want) || strings.Contains(out, c.not) {
+			t.Errorf("version %q: exit %d stdout %q stderr %q, want %q and not %q", c.version, code, out, stderr.String(), c.want, c.not)
+		}
+	}
+}

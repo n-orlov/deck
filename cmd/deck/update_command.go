@@ -132,14 +132,21 @@ func reportUpdateCheck(ctx context.Context, uo update.Options, stdout, stderr io
 	}
 	cur := buildVersion()
 	switch {
-	case uo.Current == update.DevVersion:
-		sayf(stdout, "deck %s is a dev build and cannot be updated in place; the latest release is %s\n", cur, res.Latest)
+	case !isReleaseBased(uo.Current):
+		sayf(stdout, "deck %s is running a non-release build (a dev build cannot be updated in place); the latest release is %s\n", cur, res.Latest)
 	case res.Newer:
 		sayf(stdout, "update available: %s -> %s (run `deck update` to install it)\n", cur, res.Latest)
 	default:
 		sayf(stdout, "deck %s is up to date (latest release: %s)\n", cur, res.Latest)
 	}
 	return 0
+}
+
+// isReleaseBased reports whether v is a release tag or a release tag with a
+// build suffix, as opposed to a "dev" build.
+func isReleaseBased(v string) bool {
+	_, ok := update.ReleaseBase(v)
+	return ok
 }
 
 // commandInstallLockPath is the install lock `deck update` takes: beside the
