@@ -94,3 +94,14 @@ func TestBundledSkillIsNamedDeckAndHasABody(t *testing.T) {
 		t.Fatalf("the bundled body is %d bytes, want the skill", len(Body()))
 	}
 }
+
+// deck-36: the skill shows the stdin form as the positional `-` and never
+// teaches `-m -`, which sends a literal dash.
+func TestBodyTeachesPositionalStdinNotDashM(t *testing.T) {
+	body := Body()
+	for _, want := range []string{"-ctl new --agent claude", "- < brief.md", `-ctl send "docs-audit" - < brief.md`, "Never write `-m -`"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("skill body lacks %q", want)
+		}
+	}
+}

@@ -185,6 +185,9 @@ func setCtlNewOption(targets map[string]*string, args []string, i int) (int, err
 		i++
 		value = args[i]
 	}
+	if flag == "-m" && value == "-" {
+		return i, errors.New("-m - sends a literal \"-\": use the positional - for stdin")
+	}
 	*target = value
 	return i, nil
 }

@@ -25,6 +25,7 @@ func TestParseCtlSendArgs(t *testing.T) {
 		{name: "-m", args: []string{"calm", "-m", "hi"}, want: ctlSendArgs{ref: "calm", message: "hi", sources: 1}},
 		{name: "-m=", args: []string{"-m=hi", "calm"}, want: ctlSendArgs{ref: "calm", message: "hi", sources: 1}},
 		{name: "stdin", args: []string{"calm", "-"}, want: ctlSendArgs{ref: "calm", stdin: true, sources: 1}},
+		{name: "-m - is not stdin", args: []string{"calm", "-m", "-"}, err: "use the positional - for stdin"},
 		{name: "no source", args: []string{"calm"}, want: ctlSendArgs{ref: "calm"}},
 		{name: "dash message after --", args: []string{"calm", "--", "-x"}, want: ctlSendArgs{ref: "calm", message: "-x", sources: 1}},
 		{name: "options", args: []string{"calm", "--wait", "--resume", "--json", "--timeout=2s", "hi"},

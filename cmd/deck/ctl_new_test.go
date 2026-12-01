@@ -64,6 +64,9 @@ func TestParseCtlNewArgs(t *testing.T) {
 		{name: "--timeout negative", args: []string{"--wait", "--timeout", "-1s"}, wantErr: "positive duration"},
 		{name: "--timeout twice", args: []string{"--wait", "--timeout=1s", "--timeout", "2s"}, wantErr: "given twice"},
 		{name: "--timeout without --wait", args: []string{"--timeout", "5s"}, wantErr: "--timeout needs --wait"},
+		{name: "-m - is not stdin", args: []string{"-m", "-"}, wantErr: "use the positional - for stdin"},
+		{name: "-m=- is not stdin", args: []string{"-m=-"}, wantErr: "use the positional - for stdin"},
+		{name: "positional - is stdin", args: []string{"-"}, want: ctlNewArgs{stdin: true, sources: 1}},
 		{name: "--json", args: []string{"--json", "--wait"}, want: ctlNewArgs{asJSON: true, wait: true}},
 		{name: "--attach with --json", args: []string{"--attach", "--json"}, wantErr: "cannot be combined"},
 	}

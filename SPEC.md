@@ -452,7 +452,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   (or `-m=<message>`); or stdin, read when the argument is `-`, or, when no other source is given,
   whenever stdin is not a terminal. One trailing newline of stdin's text is dropped (`\n` or `\r\n`);
   any other text is kept as written, multi-line text included. Giving more than one source (an argument
-  and `-m`, `-m` twice, `-m` and `-`) is exit 2. A message over 64 KiB (65536 bytes, after that newline
+  and `-m`, `-m` twice, `-m` and `-`) is exit 2. `-m -` is exit 2 too (`-m - sends a literal "-": use the positional - for stdin`): stdin is the
+  positional `-`, never `-m`'s value (the same holds for `send`). A message over 64 KiB (65536 bytes, after that newline
   is dropped) is exit 2 with `the message is over the 64 KiB limit` on stderr, found before anything is
   created, so no row exists. An empty message (an empty `-m`, an empty stdin) is no message: a plain
   detached create, with nothing delivered. A stdin read for the message is read in full before the session is

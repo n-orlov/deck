@@ -75,7 +75,14 @@ paths involved, what done looks like, constraints, and what to report at the end
 deck "$DECK_PROFILE" -ctl new --agent claude --name docs-audit --group work --cwd /path/to/repo --permission safe -m "Brief goes here"
 ```
 
-For a long or multi-line brief, send it on stdin with `-` as the message. `new` prints the child's name; use it, or
+For a long or multi-line brief, write it to a file and send it on stdin with the positional `-` (not `-m`):
+
+```
+deck "$DECK_PROFILE" -ctl new --agent claude --name docs-audit --cwd /path/to/repo --permission safe - < brief.md
+deck "$DECK_PROFILE" -ctl send "docs-audit" - < brief.md
+```
+
+Never write `-m -`: it is rejected (exit 2), because `-m` takes the message text itself. `new` prints the child's name; use it, or
 `"#<id>"` from `--json`, for every later call.
 
 ## 5. Wait in the background and act on the outcome
