@@ -221,8 +221,17 @@ func stoppedCommittedBy(tr stoppedTransition, id string, bound time.Time, stuck 
 // for a stopped status committed after the bound; the mark is now a row of the
 // writing transaction itself. Each case writes at controlled times and starts
 // the observer at another time.
+// stoppedWriteScale stretches every time in the table below by the same
+// factor, so each case keeps its order of events (on-time writes well inside
+// the bound, late ones well past it) while the slack grows with it. At 1 the
+// bound was 60ms, which an arm64 CI agent running -race overshot by ~18ms on
+// an on-time write that opens a second SQLite connection inside the window.
+const stoppedWriteScale = 3
+
+func ms(n int) time.Duration { return time.Duration(n) * stoppedWriteScale * time.Millisecond }
+
 func TestStoppedTransitionIsJudgedOnCommitNotObservation(t *testing.T) {
-	const bound = 60 * time.Millisecond
+	bound := ms(60)
 	type step func(t *testing.T, db *store.Store, id string)
 	sleep := func(d time.Duration) step { return func(*testing.T, *store.Store, string) { time.Sleep(d) } }
 	for _, tc := range []struct {
@@ -233,65 +242,65 @@ func TestStoppedTransitionIsJudgedOnCommitNotObservation(t *testing.T) {
 		wantViolation string // "" means the bound holds
 	}{
 		// A late write seen by an observer that also runs late.
-		{"late write, late observer", []step{sleep(140 * time.Millisecond), storeWrite("stopped")}, 400 * time.Millisecond, time.Second, "after its bound"},
+		{"late write, late observer", []step{sleep(ms(140)), storeWrite("stopped")}, ms(400), ms(1000), "after its bound"},
 		// A late write seen by an observer polling from the start.
-		{"late write, prompt observer", []step{sleep(140 * time.Millisecond), storeWrite("stopped")}, 0, time.Second, "after its bound"},
+		{"late write, prompt observer", []step{sleep(ms(140)), storeWrite("stopped")}, 0, ms(1000), "after its bound"},
 		// The statements run at once but COMMIT runs after the bound (the
 		// rejected form passed this: its stamps predated the commit).
-		{"on-time statements, late commit", []step{heldWrite(140 * time.Millisecond)}, 0, time.Second, "committed stopped"},
+		{"on-time statements, late commit", []step{heldWrite(ms(140))}, 0, ms(1000), "committed stopped"},
 		// The same, with an observer that only looks after the late commit.
-		{"on-time statements, late commit, late observer", []step{heldWrite(140 * time.Millisecond)}, 300 * time.Millisecond, time.Second, "committed stopped"},
+		{"on-time statements, late commit, late observer", []step{heldWrite(ms(140))}, ms(300), ms(1000), "committed stopped"},
 		// A stopped write that rolls back never committed the transition.
-		{"rolled back", []step{rolledBackWrite}, 0, 200 * time.Millisecond, "never committed stopped"},
+		{"rolled back", []step{rolledBackWrite}, 0, ms(200), "never committed stopped"},
 		// A committed stopped status overwritten before the bound is not
 		// visible at the bound.
-		{"stopped, then overwritten, late observer", []step{storeWrite("stopped"), sleep(5 * time.Millisecond), rawStatus("running")}, 100 * time.Millisecond, 200 * time.Millisecond, "never committed stopped"},
+		{"stopped, then overwritten, late observer", []step{storeWrite("stopped"), sleep(ms(5)), rawStatus("running")}, ms(100), ms(200), "never committed stopped"},
 		// The same, overwritten while the observer is already waiting for the bound.
-		{"stopped, then overwritten, prompt observer", []step{storeWrite("stopped"), sleep(30 * time.Millisecond), rawStatus("running")}, 0, time.Second, "independent reader still saw"},
+		{"stopped, then overwritten, prompt observer", []step{storeWrite("stopped"), sleep(ms(30)), rawStatus("running")}, 0, ms(1000), "independent reader still saw"},
 		// Precursor marks that are not the stopped status: an event row alone,
 		// or a stopped assignment undone inside its own transaction, commit at
 		// once. The actual stopped status lands after the bound, so the
 		// precursor's early commit must not stand in for it.
-		{"event only, then late stopped", []step{eventOnly, sleep(140 * time.Millisecond), storeWrite("stopped")}, 0, time.Second, "after its bound"},
-		{"event only, then late stopped, late observer", []step{eventOnly, sleep(140 * time.Millisecond), storeWrite("stopped")}, 300 * time.Millisecond, time.Second, "after its bound"},
-		{"overwritten inside transaction, then late stopped", []step{overwrittenInTx, sleep(140 * time.Millisecond), storeWrite("stopped")}, 0, time.Second, "after its bound"},
-		{"overwritten inside transaction, then late stopped, late observer", []step{overwrittenInTx, sleep(140 * time.Millisecond), storeWrite("stopped")}, 300 * time.Millisecond, time.Second, "after its bound"},
+		{"event only, then late stopped", []step{eventOnly, sleep(ms(140)), storeWrite("stopped")}, 0, ms(1000), "after its bound"},
+		{"event only, then late stopped, late observer", []step{eventOnly, sleep(ms(140)), storeWrite("stopped")}, ms(300), ms(1000), "after its bound"},
+		{"overwritten inside transaction, then late stopped", []step{overwrittenInTx, sleep(ms(140)), storeWrite("stopped")}, 0, ms(1000), "after its bound"},
+		{"overwritten inside transaction, then late stopped, late observer", []step{overwrittenInTx, sleep(ms(140)), storeWrite("stopped")}, ms(300), ms(1000), "after its bound"},
 		// Stopped committed on time, reverted, and stopped again only after the bound.
-		{"stopped, reverted, late stopped again", []step{storeWrite("stopped"), rawStatus("running"), sleep(140 * time.Millisecond), storeWrite("stopped")}, 300 * time.Millisecond, time.Second, "after its bound"},
+		{"stopped, reverted, late stopped again", []step{storeWrite("stopped"), rawStatus("running"), sleep(ms(140)), storeWrite("stopped")}, ms(300), ms(1000), "after its bound"},
 		// The same precursors undone below the transaction: a savepoint rolled
 		// back (then released), a stopped assignment in an inner savepoint
 		// rolled back while the outer one is released, and a statement whose
 		// stopped row is undone when a later row of the same statement fails.
 		// Each transaction commits only its event, at once.
-		{"savepoint rolled back, then late stopped", []step{savepointRolledBack, sleep(140 * time.Millisecond), storeWrite("stopped")}, 0, time.Second, "after its bound"},
-		{"savepoint rolled back, then late stopped, late observer", []step{savepointRolledBack, sleep(140 * time.Millisecond), storeWrite("stopped")}, 300 * time.Millisecond, time.Second, "after its bound"},
-		{"inner savepoint rolled back, then late stopped", []step{innerSavepointRolledBack, sleep(140 * time.Millisecond), storeWrite("stopped")}, 0, time.Second, "after its bound"},
-		{"inner savepoint rolled back, then late stopped, late observer", []step{innerSavepointRolledBack, sleep(140 * time.Millisecond), storeWrite("stopped")}, 300 * time.Millisecond, time.Second, "after its bound"},
-		{"statement rolled back, then late stopped", []step{statementRolledBack, sleep(140 * time.Millisecond), storeWrite("stopped")}, 0, time.Second, "after its bound"},
-		{"statement rolled back, then late stopped, late observer", []step{statementRolledBack, sleep(140 * time.Millisecond), storeWrite("stopped")}, 300 * time.Millisecond, time.Second, "after its bound"},
-		{"savepoint rolled back", []step{savepointRolledBack}, 0, 200 * time.Millisecond, "never committed stopped"},
-		{"statement rolled back", []step{statementRolledBack}, 0, 200 * time.Millisecond, "never committed stopped"},
+		{"savepoint rolled back, then late stopped", []step{savepointRolledBack, sleep(ms(140)), storeWrite("stopped")}, 0, ms(1000), "after its bound"},
+		{"savepoint rolled back, then late stopped, late observer", []step{savepointRolledBack, sleep(ms(140)), storeWrite("stopped")}, ms(300), ms(1000), "after its bound"},
+		{"inner savepoint rolled back, then late stopped", []step{innerSavepointRolledBack, sleep(ms(140)), storeWrite("stopped")}, 0, ms(1000), "after its bound"},
+		{"inner savepoint rolled back, then late stopped, late observer", []step{innerSavepointRolledBack, sleep(ms(140)), storeWrite("stopped")}, ms(300), ms(1000), "after its bound"},
+		{"statement rolled back, then late stopped", []step{statementRolledBack, sleep(ms(140)), storeWrite("stopped")}, 0, ms(1000), "after its bound"},
+		{"statement rolled back, then late stopped, late observer", []step{statementRolledBack, sleep(ms(140)), storeWrite("stopped")}, ms(300), ms(1000), "after its bound"},
+		{"savepoint rolled back", []step{savepointRolledBack}, 0, ms(200), "never committed stopped"},
+		{"statement rolled back", []step{statementRolledBack}, 0, ms(200), "never committed stopped"},
 		// A stopped assignment that a savepoint rollback undoes and the same
 		// transaction then makes again commits the stopped status on time.
-		{"savepoint rolled back, stopped again in the same transaction", []step{savepointRolledBackThenStopped}, 0, time.Second, ""},
+		{"savepoint rolled back, stopped again in the same transaction", []step{savepointRolledBackThenStopped}, 0, ms(1000), ""},
 		// Another connection rolling back its own read transaction while the
 		// stopped write is open does not touch that write's commit.
-		{"foreign read rolled back during an on-time write", []step{heldWriteWithForeignRollback(20 * time.Millisecond)}, 0, time.Second, ""},
-		{"foreign read rolled back during an on-time write, late observer", []step{heldWriteWithForeignRollback(20 * time.Millisecond)}, 300 * time.Millisecond, time.Second, ""},
+		{"foreign read rolled back during an on-time write", []step{heldWriteWithForeignRollback(ms(20))}, 0, ms(1000), ""},
+		{"foreign read rolled back during an on-time write, late observer", []step{heldWriteWithForeignRollback(ms(20))}, ms(300), ms(1000), ""},
 		// A precursor alone never counts.
-		{"event only", []step{eventOnly}, 0, 200 * time.Millisecond, "never committed stopped"},
-		{"overwritten inside transaction", []step{overwrittenInTx}, 0, 200 * time.Millisecond, "never committed stopped"},
+		{"event only", []step{eventOnly}, 0, ms(200), "never committed stopped"},
+		{"overwritten inside transaction", []step{overwrittenInTx}, 0, ms(200), "never committed stopped"},
 		// Precursors followed by the actual stopped status in time pass.
-		{"event only, then on-time stopped", []step{eventOnly, sleep(5 * time.Millisecond), storeWrite("stopped")}, 300 * time.Millisecond, time.Second, ""},
-		{"overwritten inside transaction, then on-time stopped", []step{overwrittenInTx, sleep(5 * time.Millisecond), storeWrite("stopped")}, 0, time.Second, ""},
+		{"event only, then on-time stopped", []step{eventOnly, sleep(ms(5)), storeWrite("stopped")}, ms(300), ms(1000), ""},
+		{"overwritten inside transaction, then on-time stopped", []step{overwrittenInTx, sleep(ms(5)), storeWrite("stopped")}, 0, ms(1000), ""},
 		// An on-time write is not failed by an observer that first looks after the bound.
-		{"on-time write, late observer", []step{sleep(5 * time.Millisecond), storeWrite("stopped")}, 300 * time.Millisecond, time.Second, ""},
+		{"on-time write, late observer", []step{sleep(ms(5)), storeWrite("stopped")}, ms(300), ms(1000), ""},
 		// An on-time write seen promptly passes.
-		{"on-time write, prompt observer", []step{sleep(5 * time.Millisecond), storeWrite("stopped")}, 0, time.Second, ""},
+		{"on-time write, prompt observer", []step{sleep(ms(5)), storeWrite("stopped")}, 0, ms(1000), ""},
 		// A transition to some other status is not the stopped transition.
-		{"other status only", []step{sleep(5 * time.Millisecond), storeWrite("waiting")}, 0, 200 * time.Millisecond, "never committed stopped"},
+		{"other status only", []step{sleep(ms(5)), storeWrite("waiting")}, 0, ms(200), "never committed stopped"},
 		// No write at all ends at the stuck-loop guard.
-		{"no write", nil, 0, 200 * time.Millisecond, "never committed stopped"},
+		{"no write", nil, 0, ms(200), "never committed stopped"},
 	} {
 		t.Run(strings.ReplaceAll(tc.name, " ", "_"), func(t *testing.T) {
 			db, path, id := stoppedWriteFixture(t)
