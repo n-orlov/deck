@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="4" failures="0" errors="0" time="190.000000">
+	<testsuite tests="1" failures="0" time="90.000000" name="example.com/shardfixture/alpha" errors="0">
+		<testcase classname="example.com/shardfixture/alpha" name="TestAlpha" time="90.000000"></testcase>
+	</testsuite>
+	<testsuite tests="1" failures="0" time="60.000000" name="example.com/shardfixture/beta" errors="0">
+		<testcase classname="example.com/shardfixture/beta" name="TestBeta" time="60.000000"></testcase>
+	</testsuite>
+	<testsuite tests="1" failures="0" time="30.000000" name="example.com/shardfixture/gamma" errors="0">
+		<testcase classname="example.com/shardfixture/gamma" name="TestGamma" time="30.000000"></testcase>
+	</testsuite>
+	<testsuite tests="1" failures="0" time="10.000000" name="example.com/shardfixture/features" errors="0">
+		<testcase classname="example.com/shardfixture/features" name="TestNonGodog" time="10.000000"></testcase>
+	</testsuite>
+</testsuites>

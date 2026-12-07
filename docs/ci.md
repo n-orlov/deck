@@ -68,6 +68,40 @@ test counts and duration. Only a red (failed, unstable or aborted) build of
 `main`, or a red nightly, makes a sound; other branches and green builds
 arrive silently. `deck/release` posts every result, with sound.
 
+## The shard planner (`ci/shardplan`, R471)
+
+`ci/shardplan` is a stdlib-only Go tool that turns a recorded whole-suite run
+into a shard plan. Run from the repository root:
+
+```
+ci/run.sh go run ./ci/shardplan -junit ci-results/junit-merged -target 240 -o ci/shard-plan.json
+```
+
+Its flags:
+
+| flag | meaning |
+|---|---|
+| `-junit <dir>` | the merged JUnit directory of a full suite run; it reads `junit-go.xml` and `junit-features.xml` from it. Both files must exist. |
+| `-target <seconds>` | the target recorded weight of one shard; default 240. Must be positive. |
+| `-o <file>` | the JSON plan file it writes. |
+
+The plan's `shards` each carry an `id` (`unit-NN` / `features-NN`), a `kind`, a
+`weight` in recorded seconds (rounded to milliseconds) and their `members`:
+unit shards partition every package `go list ./...` names (including
+`features/`, for its non-`TestFeatures` functions), and features shards
+partition every `features/*.feature` file present. Weights come from the
+JUnit testsuite times: `junit-go.xml` names its suites by package path, while
+godog names its suites by the `Feature:` title line, so each feature file is
+matched to its suite through its own `Feature:` title. A package or file the
+JUnit never saw is still placed, with weight 0.
+
+Each kind is cut toward the target by longest-processing-time-first greedy
+assignment into `ceil(total/target)` shards (at most one per member), so no
+shard exceeds the target by more than its largest single member. The output
+is deterministic for the same input: a second run on the same JUnit is
+byte-identical. Weights are scheduling estimates, never a gate; only a
+missing or duplicated member is a defect.
+
 ## Reports
 
 Everything is on the Jenkins build page, built in `post { always }` so a red

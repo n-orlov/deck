@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="" tests="6" skipped="0" failures="0" errors="0" time="110.000000">
+	<testsuite name="Fixture feature one" tests="2" skipped="0" failures="0" errors="0" time="50.000000">
+		<testcase name="a first known scenario" status="passed" time="25.000000"></testcase>
+		<testcase name="a second known scenario" status="passed" time="25.000000"></testcase>
+	</testsuite>
+	<testsuite name="Fixture feature two" tests="2" skipped="0" failures="0" errors="0" time="40.000000">
+		<testcase name="a first known scenario" status="passed" time="20.000000"></testcase>
+		<testcase name="a second known scenario" status="passed" time="20.000000"></testcase>
+	</testsuite>
+	<testsuite name="Fixture feature three" tests="2" skipped="0" failures="0" errors="0" time="20.000000">
+		<testcase name="a first known scenario" status="passed" time="10.000000"></testcase>
+		<testcase name="a second known scenario" status="passed" time="10.000000"></testcase>
+	</testsuite>
+</testsuites>

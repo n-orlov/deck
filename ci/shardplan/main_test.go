@@ -1,0 +1,299 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"testing"
+)
+
+// These tests run the REAL planner binary over the checked-in fixture module
+// (testdata/repo: five packages named by go list ./..., four feature files)
+// and the fixture merged JUnit (testdata/junit) with known per-package and
+// per-scenario times. They prove R471's contract: members disjoint and
+// complete (including members the JUnit never saw, placed with weight 0), no
+// shard above target by more than its largest single member, and a
+// byte-identical second run on the same input.
+
+// binPath is the planner binary TestMain builds once for the whole package.
+var binPath string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "shardplan-bin-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	binPath = filepath.Join(dir, "shardplan")
+	cmd := exec.Command("go", "build", "-o", binPath, ".")
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "building shardplan:", err)
+		_ = os.RemoveAll(dir)
+		os.Exit(1)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// Known fixture weights in recorded seconds. delta and unseen.feature are
+// absent from the fixture JUnit and must still be placed, with weight 0.
+var (
+	fixtureUnitWeights = map[string]float64{
+		"example.com/shardfixture/alpha":    90,
+		"example.com/shardfixture/beta":     60,
+		"example.com/shardfixture/gamma":    30,
+		"example.com/shardfixture/features": 10,
+		"example.com/shardfixture/delta":    0,
+	}
+	fixtureFeatureWeights = map[string]float64{
+		"features/one.feature":    50,
+		"features/two.feature":    40,
+		"features/three.feature":  20,
+		"features/unseen.feature": 0,
+	}
+)
+
+func sortedKeys(w map[string]float64) []string {
+	keys := make([]string, 0, len(w))
+	for k := range w {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func absPath(t *testing.T, rel string) string {
+	t.Helper()
+	p, err := filepath.Abs(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// runPlanner runs the binary once over the fixture module and JUnit and
+// returns its exit code, output file bytes and stderr.
+func runPlanner(t *testing.T, target float64, out string) (int, []byte, string) {
+	t.Helper()
+	cmd := exec.Command(binPath,
+		"-junit", absPath(t, "testdata/junit"),
+		"-target", strconv.FormatFloat(target, 'f', -1, 64),
+		"-o", out)
+	cmd.Dir = absPath(t, "testdata/repo")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	code := 0
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("running shardplan: %v", err)
+		}
+		code = ee.ExitCode()
+	}
+	data, readErr := os.ReadFile(out)
+	if readErr != nil && code == 0 {
+		t.Fatalf("shardplan exited 0 but wrote no plan: %v", readErr)
+	}
+	return code, data, stderr.String()
+}
+
+// runPlanTwice runs the planner twice on the same input, requires both runs
+// to succeed and be byte-identical, and parses the plan.
+func runPlanTwice(t *testing.T, target float64) Plan {
+	t.Helper()
+	dir := t.TempDir()
+	code1, first, stderr1 := runPlanner(t, target, filepath.Join(dir, "plan1.json"))
+	if code1 != 0 {
+		t.Fatalf("first run exited %d: %s", code1, stderr1)
+	}
+	code2, second, stderr2 := runPlanner(t, target, filepath.Join(dir, "plan2.json"))
+	if code2 != 0 {
+		t.Fatalf("second run exited %d: %s", code2, stderr2)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatalf("second run is not byte-identical:\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+	var plan Plan
+	if err := json.Unmarshal(first, &plan); err != nil {
+		t.Fatalf("plan is not valid JSON: %v", err)
+	}
+	return plan
+}
+
+// checkKind asserts one kind's shards: sequential ids, members disjoint and
+// complete against the known fixture set, each shard's weight the sum of its
+// members' known weights, and no shard above target by more than its largest
+// single member.
+func checkKind(t *testing.T, plan Plan, kind string, weights map[string]float64, target float64) {
+	t.Helper()
+	var shards []Shard
+	for _, s := range plan.Shards {
+		if s.Kind == kind {
+			shards = append(shards, s)
+		}
+	}
+	total := 0.0
+	for _, w := range weights {
+		total += w
+	}
+	wantCount := int(math.Ceil(total / target))
+	if wantCount < 1 {
+		wantCount = 1
+	}
+	if wantCount > len(weights) {
+		wantCount = len(weights)
+	}
+	if len(shards) != wantCount {
+		t.Errorf("%s: got %d shards, want %d (ceil(total/target) capped at one per member)", kind, len(shards), wantCount)
+	}
+	seen := make(map[string]bool)
+	for i, s := range shards {
+		wantID := fmt.Sprintf("%s-%02d", kind, i+1)
+		if s.ID != wantID {
+			t.Errorf("shard %d: id %q, want %q", i, s.ID, wantID)
+		}
+		sum, largest := 0.0, 0.0
+		for _, m := range s.Members {
+			if seen[m] {
+				t.Errorf("%s: member %q appears in more than one shard", kind, m)
+			}
+			seen[m] = true
+			w, known := weights[m]
+			if !known {
+				t.Errorf("%s: member %q is not a fixture member", kind, m)
+				continue
+			}
+			sum += w
+			if w > largest {
+				largest = w
+			}
+		}
+		if got, want := s.Weight, math.Round(sum*1000)/1000; got != want {
+			t.Errorf("%s: shard %s weight %v, want the member sum %v", kind, s.ID, got, want)
+		}
+		if s.Weight > target+largest+1e-9 {
+			t.Errorf("%s: shard %s weight %v exceeds target %v by more than its largest member %v", kind, s.ID, s.Weight, target, largest)
+		}
+	}
+	for _, m := range sortedKeys(weights) {
+		if !seen[m] {
+			t.Errorf("%s: member %q is missing from every shard", kind, m)
+		}
+	}
+}
+
+func TestShardplanPartitionsTheFixtureSuite(t *testing.T) {
+	for _, target := range []float64{240, 100, 60, 25, 10} {
+		t.Run(strconv.FormatFloat(target, 'f', -1, 64), func(t *testing.T) {
+			plan := runPlanTwice(t, target)
+			if plan.Target != target {
+				t.Errorf("plan target %v, want %v", plan.Target, target)
+			}
+			checkKind(t, plan, "unit", fixtureUnitWeights, target)
+			checkKind(t, plan, "features", fixtureFeatureWeights, target)
+		})
+	}
+}
+
+func TestShardplanRejectsBadUsage(t *testing.T) {
+	cases := []struct {
+		name string
+		args func(t *testing.T) []string
+	}{
+		{"no -junit", func(t *testing.T) []string {
+			return []string{"-o", filepath.Join(t.TempDir(), "plan.json")}
+		}},
+		{"no -o", func(t *testing.T) []string {
+			return []string{"-junit", absPath(t, "testdata/junit")}
+		}},
+		{"zero target", func(t *testing.T) []string {
+			return []string{"-junit", absPath(t, "testdata/junit"), "-target", "0", "-o", filepath.Join(t.TempDir(), "plan.json")}
+		}},
+		{"negative target", func(t *testing.T) []string {
+			return []string{"-junit", absPath(t, "testdata/junit"), "-target", "-5", "-o", filepath.Join(t.TempDir(), "plan.json")}
+		}},
+		{"junit dir without the reports", func(t *testing.T) []string {
+			return []string{"-junit", t.TempDir(), "-o", filepath.Join(t.TempDir(), "plan.json")}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(binPath, tc.args(t)...)
+			cmd.Dir = absPath(t, "testdata/repo")
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err == nil {
+				t.Fatal("shardplan exited 0 on bad usage")
+			}
+			if stderr.Len() == 0 {
+				t.Error("shardplan said nothing about why it failed")
+			}
+		})
+	}
+}
+
+func TestPartitionEmptyAndOversized(t *testing.T) {
+	if groups := partition(nil, 240); groups != nil {
+		t.Errorf("partition of no members = %v, want nil", groups)
+	}
+	groups := partition([]member{{name: "big", weight: 1000}}, 10)
+	if len(groups) != 1 || len(groups[0]) != 1 || groups[0][0].name != "big" {
+		t.Errorf("a single member larger than the target must occupy one shard alone, got %v", groups)
+	}
+	plan := buildPlan(nil, nil, nil, nil, 240)
+	if len(plan.Shards) != 0 {
+		t.Errorf("empty input produced shards: %v", plan.Shards)
+	}
+}
+
+func TestBuildPlanDuplicateFeatureTitlesWeighOnce(t *testing.T) {
+	feats := []featureFile{
+		{path: "features/a.feature", title: "Same title"},
+		{path: "features/b.feature", title: "Same title"},
+	}
+	plan := buildPlan(nil, feats, nil, map[string]float64{"Same title": 40}, 240)
+	if len(plan.Shards) != 1 {
+		t.Fatalf("got %d shards, want 1", len(plan.Shards))
+	}
+	if got := plan.Shards[0].Weight; got != 40 {
+		t.Errorf("shared title weighed %v, want 40 counted once", got)
+	}
+	if got := plan.Shards[0].Members; len(got) != 2 || got[0] != "features/a.feature" || got[1] != "features/b.feature" {
+		t.Errorf("both files must still be placed, got %v", got)
+	}
+}
+
+func TestReadSuiteWeightsBareRootAndRepeatedNames(t *testing.T) {
+	dir := t.TempDir()
+	bare := filepath.Join(dir, "bare.xml")
+	if err := os.WriteFile(bare, []byte(`<testsuite name="pkg/a" time="12.5"></testsuite>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w, err := readSuiteWeights(bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w["pkg/a"] != 12.5 {
+		t.Errorf("bare testsuite root: weight %v, want 12.5", w["pkg/a"])
+	}
+	repeated := filepath.Join(dir, "repeated.xml")
+	if err := os.WriteFile(repeated, []byte(`<testsuites><testsuite name="pkg/a" time="2"/><testsuite name="pkg/a" time="3"/></testsuites>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w, err = readSuiteWeights(repeated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w["pkg/a"] != 5 {
+		t.Errorf("repeated suite names: weight %v, want 5", w["pkg/a"])
+	}
+}
