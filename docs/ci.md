@@ -97,9 +97,11 @@ JUnit never saw is still placed, with weight 0.
 
 Each kind is cut toward the target by longest-processing-time-first greedy
 assignment into `ceil(total/target)` shards (at most one per member), so no
-shard exceeds the target by more than its largest single member. The output
-is deterministic for the same input: a second run on the same JUnit is
-byte-identical. Weights are scheduling estimates, never a gate; only a
+shard exceeds the target by more than its largest single member. Equal-load
+ties go to the shard with the fewest members, so weight-0 members spread
+over the still-empty shards and every shard in the plan is nonempty. The
+output is deterministic for the same input: a second run on the same JUnit
+is byte-identical. Weights are scheduling estimates, never a gate; only a
 missing or duplicated member is a defect.
 
 ## Reports

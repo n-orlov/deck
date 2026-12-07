@@ -78,12 +78,17 @@ func shardOf(kind string, idx int, members []member) Shard {
 
 // partition is longest-processing-time-first greedy list scheduling: members
 // sorted by weight descending (ties by name ascending) go one by one onto
-// the currently lightest shard (ties to the lowest-numbered shard), with
-// k = ceil(total/target) shards, capped at one per member. When the last
-// member lands, its shard's load before the placement is at most total/k <=
-// target, so no shard ends above target + its largest single member. Members
-// inside each shard are sorted by name, making the result deterministic for
-// the same input.
+// the currently lightest shard, with k = ceil(total/target) shards, capped
+// at one per member. Equal-load ties go to the shard with the fewest
+// members, then the lowest-numbered shard: zero-weight members therefore
+// spread round-robin over the still-empty shards instead of piling into the
+// first one, and every emitted shard is nonempty (k <= member count, and
+// the empty shards left after the positive-weight members are placed never
+// outnumber the zero-weight members still to place). When the last member
+// lands, its shard's load before the placement is at most total/k <= target,
+// so no shard ends above target + its largest single member. Members inside
+// each shard are sorted by name, making the result deterministic for the
+// same input.
 func partition(members []member, target float64) [][]member {
 	if len(members) == 0 {
 		return nil
@@ -111,7 +116,8 @@ func partition(members []member, target float64) [][]member {
 	for _, m := range sorted {
 		best := 0
 		for i := 1; i < k; i++ {
-			if loads[i] < loads[best] {
+			if loads[i] < loads[best] ||
+				(loads[i] == loads[best] && len(groups[i]) < len(groups[best])) {
 				best = i
 			}
 		}

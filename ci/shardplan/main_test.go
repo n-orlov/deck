@@ -15,12 +15,12 @@ import (
 )
 
 // These tests run the REAL planner binary over the checked-in fixture module
-// (testdata/repo: five packages named by go list ./..., four feature files)
+// (testdata/repo: eight packages named by go list ./..., six feature files)
 // and the fixture merged JUnit (testdata/junit) with known per-package and
 // per-scenario times. They prove R471's contract: members disjoint and
-// complete (including members the JUnit never saw, placed with weight 0), no
-// shard above target by more than its largest single member, and a
-// byte-identical second run on the same input.
+// complete (including members the JUnit never saw, placed with weight 0),
+// every shard nonempty, no shard above target by more than its largest
+// single member, and a byte-identical second run on the same input.
 
 // binPath is the planner binary TestMain builds once for the whole package.
 var binPath string
@@ -44,8 +44,10 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// Known fixture weights in recorded seconds. delta and unseen.feature are
-// absent from the fixture JUnit and must still be placed, with weight 0.
+// Known fixture weights in recorded seconds. delta, epsilon, zeta, eta and
+// the unseen*.feature files are absent from the fixture JUnit and must still
+// be placed, with weight 0 -- spread over the shards, never piled into one
+// while other allocated shards stay empty.
 var (
 	fixtureUnitWeights = map[string]float64{
 		"example.com/shardfixture/alpha":    90,
@@ -53,12 +55,17 @@ var (
 		"example.com/shardfixture/gamma":    30,
 		"example.com/shardfixture/features": 10,
 		"example.com/shardfixture/delta":    0,
+		"example.com/shardfixture/epsilon":  0,
+		"example.com/shardfixture/zeta":     0,
+		"example.com/shardfixture/eta":      0,
 	}
 	fixtureFeatureWeights = map[string]float64{
-		"features/one.feature":    50,
-		"features/two.feature":    40,
-		"features/three.feature":  20,
-		"features/unseen.feature": 0,
+		"features/one.feature":     50,
+		"features/two.feature":     40,
+		"features/three.feature":   20,
+		"features/unseen.feature":  0,
+		"features/unseen2.feature": 0,
+		"features/unseen3.feature": 0,
 	}
 )
 
@@ -129,10 +136,10 @@ func runPlanTwice(t *testing.T, target float64) Plan {
 	return plan
 }
 
-// checkKind asserts one kind's shards: sequential ids, members disjoint and
-// complete against the known fixture set, each shard's weight the sum of its
-// members' known weights, and no shard above target by more than its largest
-// single member.
+// checkKind asserts one kind's shards: sequential ids, every shard
+// nonempty, members disjoint and complete against the known fixture set,
+// each shard's weight the sum of its members' known weights, and no shard
+// above target by more than its largest single member.
 func checkKind(t *testing.T, plan Plan, kind string, weights map[string]float64, target float64) {
 	t.Helper()
 	var shards []Shard
@@ -160,6 +167,9 @@ func checkKind(t *testing.T, plan Plan, kind string, weights map[string]float64,
 		wantID := fmt.Sprintf("%s-%02d", kind, i+1)
 		if s.ID != wantID {
 			t.Errorf("shard %d: id %q, want %q", i, s.ID, wantID)
+		}
+		if len(s.Members) == 0 {
+			t.Errorf("%s: shard %s is empty; every allocated shard must carry members", kind, s.ID)
 		}
 		sum, largest := 0.0, 0.0
 		for _, m := range s.Members {
@@ -192,7 +202,7 @@ func checkKind(t *testing.T, plan Plan, kind string, weights map[string]float64,
 }
 
 func TestShardplanPartitionsTheFixtureSuite(t *testing.T) {
-	for _, target := range []float64{240, 100, 60, 25, 10} {
+	for _, target := range []float64{240, 100, 60, 25, 10, 2, 1} {
 		t.Run(strconv.FormatFloat(target, 'f', -1, 64), func(t *testing.T) {
 			plan := runPlanTwice(t, target)
 			if plan.Target != target {
@@ -252,6 +262,40 @@ func TestPartitionEmptyAndOversized(t *testing.T) {
 	plan := buildPlan(nil, nil, nil, nil, 240)
 	if len(plan.Shards) != 0 {
 		t.Errorf("empty input produced shards: %v", plan.Shards)
+	}
+}
+
+func TestPartitionZeroWeightMembersFillEveryShard(t *testing.T) {
+	// Two recorded members and four the JUnit never saw, cut at a target so
+	// small that k caps at one shard per member: the four zero-weight
+	// members must fill the four still-empty shards one each, not pile into
+	// the first empty shard while the rest stay empty.
+	members := []member{
+		{name: "pkg/heavy", weight: 100},
+		{name: "pkg/light", weight: 1},
+		{name: "pkg/unseen-a", weight: 0},
+		{name: "pkg/unseen-b", weight: 0},
+		{name: "pkg/unseen-c", weight: 0},
+		{name: "pkg/unseen-d", weight: 0},
+	}
+	groups := partition(members, 1)
+	if len(groups) != len(members) {
+		t.Fatalf("got %d shards, want %d (one per member)", len(groups), len(members))
+	}
+	seen := make(map[string]bool)
+	for i, g := range groups {
+		if len(g) == 0 {
+			t.Errorf("shard %d is empty; zero-weight members must spread over every allocated shard", i)
+		}
+		for _, m := range g {
+			if seen[m.name] {
+				t.Errorf("member %q placed twice", m.name)
+			}
+			seen[m.name] = true
+		}
+	}
+	if len(seen) != len(members) {
+		t.Errorf("placed %d members, want %d", len(seen), len(members))
 	}
 }
 

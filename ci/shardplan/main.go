@@ -20,8 +20,10 @@
 // time greedy assignment into ceil(total/target) shards, so no shard exceeds
 // the target by more than its largest single member. The output is
 // deterministic for the same input: members are ordered by weight then name,
-// ties go to the lowest-numbered shard, and members inside a shard are sorted
-// by name. Weights are estimates for scheduling, never a gate.
+// equal-load ties go to the shard with the fewest members (so zero-weight
+// members spread over the empty shards and every shard is nonempty), and
+// members inside a shard are sorted by name. Weights are estimates for
+// scheduling, never a gate.
 package main
 
 import (
