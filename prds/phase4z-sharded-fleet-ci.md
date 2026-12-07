@@ -41,10 +41,19 @@ the sweep still has to be green, and a scenario that fails at root is cured at r
 
 Context, not scope: GH #35 (CI/CD design), `prds/phase4w-nightly-stability.md` (the flake classes and the
 no-relaxed-bound rule), `prds/phase4d-backlog-sweep-and-ci.md` Tier 3. **Not in scope:** `deck/release`
-(`Jenkinsfile.release`, stays on int21h-ws/amd64); distributing the CI image through a registry (each node builds
-its own cached image, as the Stability nodes already do); any change to the product's behaviour, the hook
-contract, the schema, or the quality thresholds; curing the whole open-ended stability-flake domain (phase4w's
-territory) beyond what the sweep forces at root.
+(`Jenkinsfile.release`, stays on int21h-ws/amd64); building or publishing a CI image to a registry for
+distribution (each node builds its own cached image, as the Stability nodes already do — but it PULLS through the
+LAN mirror, R482); any change to the product's behaviour, the hook contract, the schema, or the quality
+thresholds; curing the whole open-ended stability-flake domain (phase4w's territory) beyond what the sweep forces
+at root.
+
+**The hotel dependency mirror (homelab-pi `services/deps`, trial since 6 Dec 2026).** A pull-through cache runs
+on hotel: `mirror.wisent-owl.ts.net` (zot, OCI image mirror) and `deps.wisent-owl.ts.net/go` (nginx cache of
+proxy.golang.org). Docker Hub pulls on every CI worker ALREADY go through `mirror.wisent-owl.ts.net` via dockerd
+`registry-mirrors` (fleet-wide Ansible config, including `FROM` in `docker build`) — deck inherits that for free,
+no repo change. The Go module proxy and the trivy DB mirror are **not yet used by anything**; R482 wires deck's
+CI to them. Both are tailnet-only and the trial may end, so every client setting falls back to the public source
+on any error (GOPROXY's `|` separator, dockerd's own mirror fallback).
 
 Code to follow (symbols as of `306f9b7921f`; drift is expected and is not a finding — find the current site and
 carry on):
@@ -169,18 +178,37 @@ carry on):
   `copyArtifactPermission('/deck/release,/deck/ci/*')` unchanged. Tests: the existing `ci/repocheck` assertions
   for the release candidate, the reports, the badges and the Telegram placement stay green, rewritten only where
   the shape moved (naming the covering node).
+- **R482 (the fleet pulls through hotel's mirror).** deck's CI uses the LAN dependency cache (homelab-pi
+  `services/deps`, on hotel) with a public fallback on any error:
+  - **Go modules:** `ci/Dockerfile` sets `GOPROXY=https://deps.wisent-owl.ts.net/go|https://proxy.golang.org|direct`
+    in BOTH the tools stage (before the `go install` of golangci-lint/govulncheck) and the final image, so every
+    `go` download — the image's tool installs, the gotestsum fetch, the module cache — tries the hotel cache first
+    and falls back to the public proxy on ANY error. The separator is `|`, not `,` (comma falls back only on
+    404/410, which a tailnet-only mirror that is unreachable off-tailnet would not trigger). `GOSUMDB` is unchanged
+    (sum.golang.org direct; the cache answers 404 on `/sumdb/`).
+  - **Trivy DB:** the image sets `TRIVY_DB_REPOSITORY=mirror.wisent-owl.ts.net/ghcr/aquasecurity/trivy-db` so the
+    quality gate's trivy (which inherits the process env) pulls its vulnerability DB through the LAN mirror,
+    including the nightly fresh-DB rescan.
+  - Docker Hub image pulls already go through `mirror.wisent-owl.ts.net` via dockerd `registry-mirrors`
+    fleet-wide; no repo change for that.
+
+  Tests (`ci/repocheck`, each failing at the parent): the Dockerfile sets `GOPROXY` with the hotel proxy first and
+  a `|`-fallback to `proxy.golang.org` then `direct`, in both stages; it sets `TRIVY_DB_REPOSITORY` to the mirror's
+  `trivy-db` path; a comma-only `GOPROXY` fallback (no `|`) fails the test.
 - **R480 (spec and docs).** SPEC §13.2's "CI runs the same thing" paragraph and `docs/ci.md` state the sharded
   pipeline in present tense — the plan, the parallel gate, the per-node exclusion, the retry, the merge, the
-  workspace cleanup — in the same commits as the behaviour they describe. No paragraph contradicts the live code.
-  A `ci/repocheck`/`ci/qualitycheck` test that pins a doc number (the CRAP ceiling) keeps passing.
+  workspace cleanup, the hotel mirror usage (R482) — in the same commits as the behaviour they describe. No
+  paragraph contradicts the live code. A `ci/repocheck`/`ci/qualitycheck` test that pins a doc number (the CRAP
+  ceiling) keeps passing.
 - **R481 (the sweep).** The last three tasks, in the order given in Standing rules, all at one `origin/main`
   head, each `sweep: true`, committing nothing.
 
 Pre-split into tasks at plan time: R471 tool + plan + coverage test; R472 selection + suitecheck tests; R473 merge
 + union tests; R474 Jenkinsfile parallel map + fixed view + ONLY_STAGES + repocheck rewrite; R475 twoTries +
 retried reporting; R476 IO slots; R477 workspace cleanup (deck-37); R478 Stability head + distinct phones; R479
-reports/release-candidate/Telegram from merged results; then the three sweep tasks. R480 is done inside each task
-that changes behaviour. Order: R471 → R472 → R473 before R474; R474 before R475/R476/R477/R478/R479; the sweep
+reports/release-candidate/Telegram from merged results; R482 hotel mirror (GOPROXY in both Dockerfile stages +
+trivy DB repository); then the three sweep tasks. R480 is done inside each task that changes behaviour. Order:
+R471 → R472 → R473 before R474; R474 before R475/R476/R477/R478/R479; R482 any time before the sweep; the sweep
 last.
 
 ## Materiality rubric
