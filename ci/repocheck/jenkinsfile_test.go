@@ -501,7 +501,10 @@ func TestJenkinsfileFixedStageView(t *testing.T) {
 // the build naming it; and a partial build never merges, never gates and
 // never writes release-candidate.json. The resolution cases below run the
 // pinned stageSelected algorithm (empty selects all, else any answered name
-// matches) over the names the Gate map declares for each stage.
+// matches) over the names the Gate map declares for each stage, modelling
+// Groovy's String/GString distinction: List.contains uses String.equals,
+// which never matches an interpolated GString, so a lane id declared
+// without .toString() selects nothing however ONLY_STAGES spells it.
 func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	if !strings.Contains(jf, "string(name: 'ONLY_STAGES', defaultValue: ''") {
@@ -530,12 +533,22 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 		"outOfScope([declared[i].id, declared[i].kind, 'gate'], false)",
 		"outOfScope(['lint', 'gate'], false)",
 		"outOfScope(['allure-smoke', 'gate'], false)",
-		`outOfScope(["stability-${n}", 'stability', 'extended'], true)`,
+		`outOfScope(["stability-${n}".toString(), 'stability', 'extended'], true)`,
 	} {
 		if !strings.Contains(gate, w) {
 			t.Errorf("the Gate map lacks the selection names %q", w)
 		}
 	}
+	// Read the stability id token the Gate map actually declares: only a
+	// plain String (interpolation closed by .toString()) can match a parsed
+	// selector through List.contains. The resolution cases below carry this
+	// as a GString flag, so an interpolated id without .toString() fails
+	// them exactly as it fails at runtime.
+	stabTok := regexp.MustCompile(`outOfScope\(\[("stability-\$\{n\}"(?:\.toString\(\))?), 'stability', 'extended'\], true\)`).FindStringSubmatch(gate)
+	if stabTok == nil {
+		t.Fatal("the Gate map does not declare the stability runs' selection names")
+	}
+	stabPlain := strings.HasSuffix(stabTok[1], ".toString()")
 	var plan struct {
 		Shards []struct {
 			ID   string `json:"id"`
@@ -548,14 +561,18 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 	if len(plan.Shards) == 0 {
 		t.Fatal("ci/shard-plan.json names no shards")
 	}
+	type selName struct {
+		text    string
+		gstring bool // interpolated without .toString(): contains never matches
+	}
 	type stage struct {
 		name  string
-		names []string
+		names []selName
 	}
 	var stages []stage
 	var unitIDs, featureIDs, gateNames []string
 	for _, s := range plan.Shards {
-		stages = append(stages, stage{s.ID, []string{s.ID, s.Kind, "gate"}})
+		stages = append(stages, stage{s.ID, []selName{{text: s.ID}, {text: s.Kind}, {text: "gate"}}})
 		gateNames = append(gateNames, s.ID)
 		if s.Kind == "unit" {
 			unitIDs = append(unitIDs, s.ID)
@@ -563,12 +580,12 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 			featureIDs = append(featureIDs, s.ID)
 		}
 	}
-	stages = append(stages, stage{"Lint", []string{"lint", "gate"}}, stage{"Allure smoke", []string{"allure-smoke", "gate"}})
+	stages = append(stages, stage{"Lint", []selName{{text: "lint"}, {text: "gate"}}}, stage{"Allure smoke", []selName{{text: "allure-smoke"}, {text: "gate"}}})
 	gateNames = append(gateNames, "Lint", "Allure smoke")
 	var extNames []string
 	for n := 1; n <= 3; n++ {
 		name := fmt.Sprintf("Stability run %d", n)
-		stages = append(stages, stage{name, []string{fmt.Sprintf("stability-%d", n), "stability", "extended"}})
+		stages = append(stages, stage{name, []selName{{text: fmt.Sprintf("stability-%d", n), gstring: !stabPlain}, {text: "stability"}, {text: "extended"}}})
 		extNames = append(extNames, name)
 	}
 	// The pinned stageSelected algorithm, applied to the declared names.
@@ -581,7 +598,7 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 				continue
 			}
 			for _, n := range s.names {
-				if slices.Contains(words, n) {
+				if !n.gstring && slices.Contains(words, n.text) {
 					got = append(got, s.name)
 					break
 				}
@@ -600,7 +617,10 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 		{plan.Shards[0].ID, []string{plan.Shards[0].ID}},
 		{"lint", []string{"Lint"}},
 		{plan.Shards[0].ID + ",lint", []string{plan.Shards[0].ID, "Lint"}},
+		{"stability-1", []string{"Stability run 1"}},
 		{"stability-2", []string{"Stability run 2"}},
+		{"stability-3", []string{"Stability run 3"}},
+		{"stability", extNames},
 	} {
 		if got := resolve(c.only); !slices.Equal(got, c.want) {
 			t.Errorf("ONLY_STAGES=%q selects %v, want %v", c.only, got, c.want)
@@ -681,7 +701,7 @@ func TestJenkinsfileNightlyLane(t *testing.T) {
 		!strings.Contains(gate, `branches["Stability run ${n}".toString()] = whyRun ? skippedBranch("Stability run ${n}".toString(), whyRun) : stabilityRunBranch(n)`) {
 		t.Error("the three Stability runs are not declared as the map's own stages on every build")
 	}
-	if !strings.Contains(gate, `outOfScope(["stability-${n}", 'stability', 'extended'], true)`) {
+	if !strings.Contains(gate, `outOfScope(["stability-${n}".toString(), 'stability', 'extended'], true)`) {
 		t.Error("a Stability run is not scoped to the extended lane (nightly/EXTENDED)")
 	}
 	stability, ok := groovyFunc(jf, "stabilityRunBranch")

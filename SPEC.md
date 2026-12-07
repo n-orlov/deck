@@ -5480,12 +5480,14 @@ in the help view.
   `-race` build. Every build keeps its reports on its own Jenkins page: the JUnit results, an
   Allure report whose trend carries over from the branch's previous build, and a CI summary
   (counts, flaky tests, slowest packages, coverage, the quality gate report). A `main` build
-  that ends fully green (not unstable) archives `ci-results/release-candidate.json` (commit,
+  that ends fully green (not unstable) with `ONLY_STAGES` empty archives
+  `ci-results/release-candidate.json` (commit,
   build URL, build number): the only way a commit becomes releasable.
   **Release:** the separate, manually started job `deck/release` (`Jenkinsfile.release`,
   parameters `VERSION` and optionally `CI_BUILD`) releases exactly the commit named by the
   release candidate of a green `deck/ci` `main` build (the last successful one by default). A
-  `deck/ci` build with no candidate was not green and never releases. `VERSION` must match
+  `deck/ci` build with no candidate was not a fully green whole-suite build -- red, unstable,
+  or an `ONLY_STAGES` partial build -- and never releases. `VERSION` must match
   `vMAJOR.MINOR.PATCH[-pre]` and must not exist as a tag yet; a check that cannot be answered
   fails the release rather than passing it. Before building, the release also requires the repository's
   immutable-releases setting to be enabled (`gh api repos/n-orlov/deck/immutable-releases`) and

@@ -776,7 +776,8 @@ Stages (`Jenkinsfile.release`):
 
 1. **Candidate** -- copies `ci-results/release-candidate.json` from
    `deck/ci/main` (build `CI_BUILD`, or the last stable one). A build without
-   that file was not fully green, and the release stops there.
+   that file was not a fully green whole-suite build -- red, unstable, or an
+   `ONLY_STAGES` partial build -- and the release stops there.
 2. **Checkout** -- checks out `main`, makes sure the candidate commit is in its
    history, and detaches at that commit. Everything after this runs that
    commit's own scripts and `ci/Dockerfile`.

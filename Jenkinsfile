@@ -181,7 +181,11 @@ pipeline {
           def whySmoke = outOfScope(['allure-smoke', 'gate'], false)
           branches['Allure smoke'] = whySmoke ? skippedBranch('Allure smoke', whySmoke) : allureSmokeBranch()
           for (int n = 1; n <= 3; n++) {
-            def whyRun = outOfScope(["stability-${n}", 'stability', 'extended'], true)
+            // .toString(): the selectors are plain Strings, and Groovy's
+            // List.contains uses String.equals, which never matches an
+            // interpolated GString -- "stability-${n}" alone would select
+            // no run however ONLY_STAGES spells it.
+            def whyRun = outOfScope(["stability-${n}".toString(), 'stability', 'extended'], true)
             branches["Stability run ${n}".toString()] = whyRun ? skippedBranch("Stability run ${n}".toString(), whyRun) : stabilityRunBranch(n)
           }
           parallel branches
