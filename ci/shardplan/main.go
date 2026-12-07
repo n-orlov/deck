@@ -42,8 +42,15 @@ func main() {
 	junitDir := flag.String("junit", "", "directory holding junit-go.xml and junit-features.xml of a merged whole-suite run")
 	target := flag.Float64("target", 240, "target shard weight in recorded seconds")
 	out := flag.String("o", "", "output JSON file (the shard plan)")
+	printPath := flag.String("print", "", "print the named plan JSON as TSV lines (id, kind, comma-separated members) and exit; the Jenkinsfile's Prepare stage reads the plan this way")
 	flag.Parse()
-	if err := run(*junitDir, *target, *out); err != nil {
+	var err error
+	if *printPath != "" {
+		err = printPlan(*printPath)
+	} else {
+		err = run(*junitDir, *target, *out)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "shardplan:", err)
 		os.Exit(1)
 	}

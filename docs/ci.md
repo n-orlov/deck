@@ -37,20 +37,43 @@ Both live in the Jenkins folder `deck/`:
 
 ## Stages
 
+The pipeline is `agent none`: three top-level stages, then the reports in
+`post`. No stage relies on another stage's node or workspace.
+
 | stage | what it does |
 |---|---|
-| CI image | `ci/jenkins-image.sh`: `docker build -t deck-ci:local -f ci/Dockerfile ci`, then makes sure the Go cache volume `deck-go-cache-jenkins` belongs to the agent's uid (the image owns `/go-cache` as 1000:1000; the volume is chowned once). Decides whether this is an extended build. |
-| Lint | `ci/run.sh ci/lint.sh`: `gofmt -l`, `go vet ./...`, `go mod tidy` drift, then golangci-lint (R188). A red lint stops the build before the suite. |
-| Suite | `ci/run.sh ci/suite.sh` -- the whole `go test -p=1 -count=1 ./...` matrix plus `features/`, retry-once (below), JUnit, Allure results and coverage into `ci-results/`. 45 minutes, 180 on an extended build. A failure marks the build red but the later stages still run. |
-| Allure smoke | Runs the Godog Allure formatter fixture in the CI image and `ci/allure-smoke.sh` over it (R196): the pinned Allure CLI must still render its steps and `@gh-61` link. |
-| Quality | Extended only: drops the cached trivy and govulncheck databases first (R190). Then `ci/run.sh ci/quality.sh ci-results` (R187; every gate in `ci/quality.json` is on). |
-| Stability | Extended only: three clean-state repetitions (R145) in parallel, each `ci/stability.sh 1` numbered by `DECK_STABILITY_FIRST_RUN`: run 1 on the build's own node, runs 2 and 3 each on any free `pmos && docker` executor (the five OnePlus 8 phones have two each, so two runs may share a phone), which check out, build the CI image and stash `ci-results/stability/` back. The stage prints `N/3 passed`. On the agent itself because the script starts its own `ci/run.sh` siblings. |
+| Prepare | One `pmos && docker` phone: `checkout scm`, `git clean -ffdxq`, the nightly/`EXTENDED` decision, `ci/jenkins-image.sh` (`docker build -t deck-ci:local -f ci/Dockerfile ci`, then makes sure the Go cache volume `deck-go-cache-jenkins` belongs to the agent's uid; the image owns `/go-cache` as 1000:1000, the volume is chowned once), and reads `ci/shard-plan.json` through `ci/run.sh go run ./ci/shardplan -print ci/shard-plan.json` (one TSV line per shard: id, kind, comma-separated members -- the CI image carries no JSON parser). 30 minutes. |
+| Gate | ONE `parallel` map whose branches are every `unit-NN` and `features-NN` shard in the plan, plus `Lint`, `Allure smoke` and (nightly only) `Stability`. Each shard branch is self-contained: its own `node('pmos && docker')`, `checkout scm`, `git clean -ffdxq`, `ci/jenkins-image.sh`, its `ci/run.sh ci/suite.sh` selection (below) and a `stash` of `ci-results/**` in `finally`, passed or failed. The suite fans out, so the build finishes near its slowest shard plus a short merge instead of the summed sequential runtime. 30 minutes per shard and per lane. |
+| Merge + Quality | Its own phone: unstashes every shard's stash into `shards/<id>/`, unions them with `ci/run.sh ci/merge.sh ci-results <shard dirs...>` (R473), prints `N/M shards passed`, and runs `ci/run.sh ci/quality.sh ci-results` on the merged union (R187; every gate in `ci/quality.json` is on). A shard that never stashed contributes nothing and its packages fail the coverage gate. Extended only: unstashes the three stability logs and prints `stability: N/3 passed`, and drops the cached trivy and govulncheck databases before the gates (R190). 30 minutes. |
+
+The lanes inside the map:
+
+- **Lint** -- `ci/run.sh ci/lint.sh`: `gofmt -l`, `go vet ./...`, `go mod tidy`
+  drift, then golangci-lint (R188), on its own node like every branch. A red
+  lint fails the build, and the merged quality gate re-runs the same golangci
+  invocation.
+- **Allure smoke** -- runs the Godog Allure formatter fixture in the CI image
+  and `ci/allure-smoke.sh` over it (R196): the pinned Allure CLI must still
+  render its steps and `@gh-61` link. 15 minutes.
+- **Stability** (extended only) -- three clean-state repetitions (R145) in
+  parallel, each `ci/stability.sh 1` numbered by `DECK_STABILITY_FIRST_RUN`,
+  each on its own `pmos && docker` node with its own checkout, clean and CI
+  image, stashing `ci-results/stability/` back in `finally`. Merge + Quality
+  unstashes all three and prints `N/3 passed`; a failed run makes the build
+  red. On the agent itself because the script starts its own `ci/run.sh`
+  siblings. 120 minutes.
+
+Stage bounds are infrastructure: they cap the harness, never a test's
+assertion -- at most 30 minutes per gate shard/lane, 30 on Prepare and
+Merge + Quality, 120 on Stability, and a 200-minute ceiling on the whole
+build.
 
 **Extended lane (nightly):** `main` is built every day at 03:17 (`cron`, on
 `main` only) in the extended lane, and any build started with the `EXTENDED`
-parameter (off by default) is too: it sets `DECK_CI_GO_EXTRA_FLAGS=-race`,
-drops the vulnerability databases and runs the Stability stage. Its build
-description says "extended".
+parameter (off by default) is too: Prepare sets `DECK_CI_GO_EXTRA_FLAGS=-race`
+pipeline-globally, so every shard's suite run inherits it; Merge + Quality
+drops the vulnerability databases and the Stability branch joins the map.
+Its build description says "extended".
 
 **Release candidate:** a `main` build that ends `SUCCESS` (not unstable, not
 failed) writes and archives `ci-results/release-candidate.json` --
@@ -84,6 +107,7 @@ Its flags:
 | `-junit <dir>` | the merged JUnit directory of a full suite run; it reads `junit-go.xml` and `junit-features.xml` from it. Both files must exist. |
 | `-target <seconds>` | the target recorded weight of one shard; default 240. Must be positive. |
 | `-o <file>` | the JSON plan file it writes. |
+| `-print <file>` | reads a plan JSON and prints one TSV line per shard (`id`, `kind`, comma-separated members) instead of planning. The Jenkinsfile's Prepare stage reads the checked-in plan this way -- the CI image carries no JSON parser -- and a malformed or empty plan fails Prepare loudly. |
 
 The plan's `shards` each carry an `id` (`unit-NN` / `features-NN`), a `kind`, a
 `weight` in recorded seconds (rounded to milliseconds) and their `members`:
@@ -105,7 +129,9 @@ is byte-identical.
 
 The plan is checked in as `ci/shard-plan.json`, generated at `-target 240`
 from the archived `ci-results/junit-merged/` of a green `deck/ci` main push
-build. To regenerate it, download that build's `junit-go.xml` and
+build, and the Jenkinsfile's Prepare stage reads it on every build: the Gate
+parallel map declares one branch per shard it names, never a hand-written
+stage list. To regenerate it, download that build's `junit-go.xml` and
 `junit-features.xml` artifacts (under `ci-results/junit-merged/` on the
 build's artifact page) into the gitignored `ci-results/junit-merged/` and
 run the command above; the same input reproduces the file byte-for-byte.
@@ -190,8 +216,8 @@ Everything is on the Jenkins build page, built in `post { always }` so a red
 build has them too:
 
 - **Test Result**: the merged JUnit (`ci-results/junit-merged/*.xml`), with
-  per-test history. It never marks a build unstable on its own: the Suite stage
-  decides.
+  per-test history. It never marks a build unstable on its own: the shard's
+  suite run decides.
 - **Allure**: `ci/jenkins-report.sh` runs `ci/allure-report.sh` on the agent
   (Allure needs a JRE, which the agent has and `ci/Dockerfile` does not). The
   report's `history/` is archived as `allure-history/` and copied into the next
@@ -469,7 +495,7 @@ every quality gate (`ci/run.sh ci/quality.sh`, defaulting `<suite-outdir>` to
 `ci/quality.json`). Like `ci/suite.sh`, it scrubs every `DECK_*` variable
 from its own environment before running anything, so a variable leaked from
 the caller's shell can never reach a gate subprocess. It is the
-Jenkinsfile's Quality stage.
+Jenkinsfile's Merge + Quality stage, gating the merged union of every shard.
 
 `ci/quality.json` is the single thresholds file -- every gate reads its
 threshold from here and nowhere else:
@@ -616,7 +642,7 @@ local run shows exactly the text CI shows) and also writes the same text to
 is what crosses the `ci/run.sh` sibling boundary: the sibling bind-mounts the
 checkout, so `ci/jenkins-report.sh` (in the Jenkinsfile's `post { always }`)
 reads it back and puts it on the build's "CI summary" page, whether the gates
-passed or failed. The Quality stage wraps the gates in `catchError`, so a red
+passed or failed. Merge + Quality wraps the gates in `catchError`, so a red
 gate fails the build without stopping the later stages or the reports. A run
 that died before printing any section leaves a one-line report saying so. The
 file is also archived with the build. `ci/qualitycheck`'s

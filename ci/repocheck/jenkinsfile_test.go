@@ -1,20 +1,33 @@
-// jenkinsfile_test.go probes the Jenkinsfile (deck/ci, deck's CI since the
-// move off GitHub Actions) and Jenkinsfile.release (deck/release): the CI
-// stages run in the documented order, the extended lane is scheduled on main,
-// the quality gates and reports stay wired in, only a fully green main build
-// leaves a release candidate, and the release job publishes exactly that
-// commit without pushing a tag. Plain text matching; both files are small and
-// declarative.
+// jenkinsfile_test.go probes the Jenkinsfile (deck/ci) and Jenkinsfile.release
+// (deck/release). Rewritten for task 006 (R474 part 1): deck/ci is now
+// `agent none` -- Prepare on one phone reads ci/shard-plan.json, ONE parallel
+// map fans the plan's shards out beside the Lint and Allure smoke lanes (and
+// nightly Stability), and Merge + Quality gates the union ci/merge.sh builds
+// from every shard's stash. The covering nodes for the new shape are
+// TestJenkinsfileStagesRunInOrder, TestJenkinsfileDeclaresEveryPlanShard,
+// TestJenkinsfileShardBranchesSelfContained, TestJenkinsfileStageBounds and
+// the rewritten TestJenkinsfileNightlyLane; the release-candidate, report,
+// badge and Telegram nodes below are unchanged and still cover post {}.
+// Plain text matching; both files are small and declarative.
 package repocheck
 
 import (
+	"encoding/json"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 var stageRE = regexp.MustCompile(`stage\('([^']+)'\)\s*\{`)
+
+// topStageRE matches only the pipeline's own stages (four-space indent inside
+// stages {}), never the scripted stage() calls inside the branch factories.
+var topStageRE = regexp.MustCompile(`(?m)^    stage\('([^']+)'\) \{`)
+
+// timeoutRE matches a timeout(time: N, unit: 'MINUTES') bound.
+var timeoutRE = regexp.MustCompile(`timeout\(time: (\d+), unit: 'MINUTES'\)`)
 
 // jenkinsfileLines returns a Jenkinsfile's lines with // comment lines
 // and blank lines dropped.
@@ -59,42 +72,283 @@ func jenkinsStage(jf, name string) (string, bool) {
 	return "", false
 }
 
-func stageBefore(jf, first, second string) bool {
-	fi, si := -1, -1
-	for i, n := range jenkinsStages(jf) {
-		if n == first && fi < 0 {
-			fi = i
-		}
-		if n == second && si < 0 {
-			si = i
+// pipelineStagesBlock returns the pipeline's own stages { ... } block, so
+// topStageRE never sees the scripted stage() calls in the branch factories
+// below the pipeline (which share its indent).
+func pipelineStagesBlock(jf string) string {
+	const marker = "\n  stages {"
+	i := strings.Index(jf, marker)
+	if i < 0 {
+		return ""
+	}
+	depth := 0
+	for j := i + len(marker) - 1; j < len(jf); j++ {
+		switch jf[j] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return jf[i:j]
+			}
 		}
 	}
-	return fi >= 0 && si >= 0 && fi < si
+	return ""
 }
 
+// groovyFunc returns the body of a top-level `def name(...) { ... }` helper
+// (the branch factories), up to its matching brace.
+func groovyFunc(jf, name string) (string, bool) {
+	i := strings.Index(jf, "\ndef "+name+"(")
+	if i < 0 {
+		return "", false
+	}
+	start := strings.Index(jf[i:], "{")
+	if start < 0 {
+		return "", false
+	}
+	depth := 0
+	for j := i + start; j < len(jf); j++ {
+		switch jf[j] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return jf[i+start : j], true
+			}
+		}
+	}
+	return "", false
+}
+
+// checkBound asserts the body carries at least one timeout and every one is
+// at most max minutes: infrastructure bounds cap the harness, never a test.
+func checkBound(t *testing.T, what, body string, limit int) {
+	t.Helper()
+	ms := timeoutRE.FindAllStringSubmatch(body, -1)
+	if len(ms) == 0 {
+		t.Errorf("%s carries no timeout bound", what)
+		return
+	}
+	for _, m := range ms {
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n > limit {
+			t.Errorf("%s timeout %s min exceeds the %d min bound", what, m[1], limit)
+		}
+	}
+}
+
+// TestJenkinsfileStagesRunInOrder: the pipeline is agent none and its own
+// stages run Prepare -> Gate (the one parallel map) -> Merge + Quality.
+// Prepare checks out, decides nightly/EXTENDED, reads the plan and builds the
+// image; Merge + Quality unstashes every shard, merges, counts and gates.
 func TestJenkinsfileStagesRunInOrder(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
-	want := []string{"CI image", "Lint", "Suite", "Allure smoke", "Quality", "Stability"}
-	if got := jenkinsStages(jf); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("stages = %q, want %q", got, want)
+	if !strings.Contains(jf, "agent none") {
+		t.Error("the Jenkinsfile is not agent none: stages must own their nodes")
 	}
-	image, _ := jenkinsStage(jf, "CI image")
-	if !strings.Contains(image, "sh 'ci/jenkins-image.sh'") {
-		t.Error("the CI image stage does not run ci/jenkins-image.sh")
+	var got []string
+	for _, m := range topStageRE.FindAllStringSubmatch(pipelineStagesBlock(jf), -1) {
+		got = append(got, m[1])
+	}
+	want := []string{"Prepare", "Gate", "Merge + Quality"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("top-level stages = %q, want %q", got, want)
+	}
+	prep, ok := jenkinsStage(jf, "Prepare")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no Prepare stage")
+	}
+	for _, w := range []string{
+		"agent { label 'pmos && docker' }",
+		"checkout scm",
+		"params.EXTENDED",
+		"TimerTrigger$TimerTriggerCause",
+		"ci/shard-plan.json",
+		"sh 'ci/jenkins-image.sh'",
+	} {
+		if !strings.Contains(prep, w) {
+			t.Errorf("the Prepare stage lacks %q", w)
+		}
 	}
 	if !strings.Contains(readRepoFile(t, "ci", "jenkins-image.sh"), "docker build -t deck-ci:local -f ci/Dockerfile ci") {
 		t.Error("ci/jenkins-image.sh does not build deck-ci:local from ci/Dockerfile")
 	}
-	suite, _ := jenkinsStage(jf, "Suite")
-	if !strings.Contains(suite, "ci/run.sh ci/suite.sh") {
-		t.Error("the Suite stage does not run ci/run.sh ci/suite.sh")
+	gate, ok := jenkinsStage(jf, "Gate")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no Gate stage")
+	}
+	if !strings.Contains(gate, "parallel branches") {
+		t.Error("the Gate stage does not run one parallel map of branches")
+	}
+	merge, ok := jenkinsStage(jf, "Merge + Quality")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no Merge + Quality stage")
+	}
+	for _, w := range []string{
+		`unstash "shard-${id}"`,
+		"ci/run.sh ci/merge.sh",
+		"shards passed",
+		`ci/run.sh ci/quality.sh "$DECK_CI_OUT"`,
+	} {
+		if !strings.Contains(merge, w) {
+			t.Errorf("the Merge + Quality stage lacks %q", w)
+		}
+	}
+}
+
+// TestJenkinsfileDeclaresEveryPlanShard: the Gate map is generated from the
+// checked-in plan, never hand-written -- Prepare reads every shard through
+// ci/shardplan -print, the Gate loop covers shardPlan.size() entries and keys
+// each branch by the plan's own id, so every shard id in ci/shard-plan.json
+// gets a branch. No shard id may be hardcoded (or excluded) in the map.
+func TestJenkinsfileDeclaresEveryPlanShard(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	var plan struct {
+		Shards []struct {
+			ID      string   `json:"id"`
+			Kind    string   `json:"kind"`
+			Members []string `json:"members"`
+		} `json:"shards"`
+	}
+	if err := json.Unmarshal([]byte(readRepoFile(t, "ci", "shard-plan.json")), &plan); err != nil {
+		t.Fatalf("parse ci/shard-plan.json: %v", err)
+	}
+	if len(plan.Shards) == 0 {
+		t.Fatal("ci/shard-plan.json names no shards")
+	}
+	prep, _ := jenkinsStage(jf, "Prepare")
+	if !strings.Contains(prep, "ci/run.sh go run ./ci/shardplan -print ci/shard-plan.json") {
+		t.Error("Prepare does not read ci/shard-plan.json through ci/shardplan -print")
+	}
+	gate, _ := jenkinsStage(jf, "Gate")
+	for _, w := range []string{
+		"for (int i = 0; i < shardPlan.size(); i++)",
+		"branches[shardPlan[i].id] = shardBranch(shardPlan[i])",
+		"parallel branches",
+	} {
+		if !strings.Contains(gate, w) {
+			t.Errorf("the Gate map lacks %q: it must declare one branch per plan shard", w)
+		}
+	}
+	branch, ok := groovyFunc(jf, "shardBranch")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no shardBranch factory")
+	}
+	if !strings.Contains(branch, "stage(shard.id)") {
+		t.Error("a shard branch's stage is not named by the plan's shard id")
+	}
+	for _, s := range plan.Shards {
+		if !strings.HasPrefix(s.ID, s.Kind+"-") || len(s.Members) == 0 {
+			t.Errorf("plan shard %q (kind %q, %d members) is malformed", s.ID, s.Kind, len(s.Members))
+		}
+		if strings.Contains(gate, "'"+s.ID+"'") {
+			t.Errorf("the Gate map hardcodes shard %q: branches come from the plan, never by hand", s.ID)
+		}
+	}
+}
+
+// TestJenkinsfileShardBranchesSelfContained: every shard branch carries its
+// own node, checkout, clean, image build, selection and result stash in
+// finally -- no branch relies on another stage's node or workspace. The Lint
+// and Allure smoke lanes are self-contained the same way.
+func TestJenkinsfileShardBranchesSelfContained(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	branch, ok := groovyFunc(jf, "shardBranch")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no shardBranch factory")
+	}
+	for _, w := range []string{
+		"node('pmos && docker')",
+		"checkout scm",
+		"sh 'git clean -ffdxq'",
+		"sh 'ci/jenkins-image.sh'",
+		"sh 'ci/run.sh ci/suite.sh'",
+		`stash name: "shard-${shard.id}", includes: 'ci-results/**'`,
+	} {
+		if !strings.Contains(branch, w) {
+			t.Errorf("a shard branch lacks %q", w)
+		}
+	}
+	fi, si := strings.Index(branch, "finally {"), strings.Index(branch, "stash name:")
+	if fi < 0 || si < fi {
+		t.Error("a shard branch does not stash its results in finally")
+	}
+	sel, ok := groovyFunc(jf, "shardSelection")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no shardSelection helper")
+	}
+	for _, w := range []string{
+		"'DECK_CI_GO_PACKAGES=' + shard.members.join(' ')",
+		"'DECK_CI_FEATURES_PATHS=none'",
+		"'DECK_CI_GO_PACKAGES=none'",
+		`replaceFirst(/^features\//, '')`,
+		"'DECK_CI_FEATURES_PATHS=' + paths.join(',')",
+	} {
+		if !strings.Contains(sel, w) {
+			t.Errorf("shardSelection lacks %q", w)
+		}
+	}
+	for _, lane := range []struct{ name, run string }{
+		{"lintBranch", "sh 'ci/run.sh ci/lint.sh'"},
+		{"allureSmokeBranch", "ci/allure-smoke.sh"},
+	} {
+		body, ok := groovyFunc(jf, lane.name)
+		if !ok {
+			t.Errorf("the Jenkinsfile has no %s factory", lane.name)
+			continue
+		}
+		for _, w := range []string{"node('pmos && docker')", "checkout scm", "sh 'git clean -ffdxq'", "sh 'ci/jenkins-image.sh'", lane.run} {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s lacks %q: a lane is self-contained like a shard", lane.name, w)
+			}
+		}
+	}
+}
+
+// TestJenkinsfileStageBounds: infrastructure bounds cap the harness, never a
+// test's assertion -- at most 30 min per gate shard and per Lint / Allure
+// smoke lane, 30 on Prepare and Merge + Quality, 120 on Stability, and the
+// pipeline ceiling of 200.
+func TestJenkinsfileStageBounds(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	if !strings.Contains(jf, "timeout(time: 200, unit: 'MINUTES')") {
+		t.Error("the pipeline ceiling is not 200 minutes")
+	}
+	for _, f := range []struct {
+		name string
+		max  int
+	}{
+		{"shardBranch", 30},
+		{"lintBranch", 30},
+		{"allureSmokeBranch", 30},
+		{"stabilityBranch", 120},
+	} {
+		body, ok := groovyFunc(jf, f.name)
+		if !ok {
+			t.Errorf("the Jenkinsfile has no %s factory", f.name)
+			continue
+		}
+		checkBound(t, f.name, body, f.max)
+	}
+	for _, s := range []string{"Prepare", "Merge + Quality"} {
+		body, ok := jenkinsStage(jf, s)
+		if !ok {
+			t.Errorf("the Jenkinsfile has no %s stage", s)
+			continue
+		}
+		checkBound(t, s, body, 30)
 	}
 }
 
 // TestJenkinsfileNightlyLane: main is built nightly at 03:17, and a nightly
-// (or EXTENDED) build adds -race, drops the vulnerability databases and runs
-// three stability runs: one on the build's own node and two on any free
-// phone executor, in parallel, their logs stashed back for the CI summary.
+// (or EXTENDED) build sets DECK_CI_GO_EXTRA_FLAGS=-race pipeline-globally in
+// Prepare, so every shard's ci/run.sh ci/suite.sh inherits it; Merge +
+// Quality drops the cached vulnerability databases before ci/quality.sh and
+// brings the three stability runs' logs back for the N/3 verdict. The
+// Stability branch joins the parallel map only on a nightly build, each run
+// on its own node with its own checkout, image and stash.
 func TestJenkinsfileNightlyLane(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	if !strings.Contains(jf, `cron(env.BRANCH_NAME == 'main' ? '17 3 * * *' : '')`) {
@@ -106,28 +360,45 @@ func TestJenkinsfileNightlyLane(t *testing.T) {
 	if !strings.Contains(jf, "booleanParam(name: 'EXTENDED', defaultValue: false") {
 		t.Error("the EXTENDED parameter is missing or not off by default")
 	}
-	if !strings.Contains(jf, "env.DECK_CI_GO_EXTRA_FLAGS = nightly ? '-race' : ''") {
-		t.Error("a nightly build does not set DECK_CI_GO_EXTRA_FLAGS=-race")
+	prep, _ := jenkinsStage(jf, "Prepare")
+	if !strings.Contains(prep, "env.DECK_CI_GO_EXTRA_FLAGS = nightly ? '-race' : ''") {
+		t.Error("a nightly build does not set DECK_CI_GO_EXTRA_FLAGS=-race in Prepare")
 	}
-	quality, _ := jenkinsStage(jf, "Quality")
-	if !strings.Contains(quality, "rm -rf /go-cache/trivy/db /go-cache/trivy/java-db /go-cache/xdg-cache/govulncheck") {
-		t.Error("the nightly lane no longer drops the cached vulnerability databases before the quality gates")
+	branch, _ := groovyFunc(jf, "shardBranch")
+	if !strings.Contains(branch, "sh 'ci/run.sh ci/suite.sh'") {
+		t.Error("a shard branch does not run ci/run.sh ci/suite.sh")
 	}
-	stability, _ := jenkinsStage(jf, "Stability")
-	if !strings.Contains(stability, "environment name: 'CI_NIGHTLY', value: 'true'") {
-		t.Error("the Stability stage does not run on nightly builds only")
+	if strings.Contains(branch, "DECK_CI_GO_EXTRA_FLAGS") {
+		t.Error("a shard branch overrides DECK_CI_GO_EXTRA_FLAGS: every shard inherits Prepare's -race")
 	}
-	for _, want := range []string{
-		"'run 1': { stabilityRun(1) }", // run 1 on the build's own node
-		"[2, 3].each",                  // runs 2 and 3 ...
-		"node('pmos && docker')",       // ... each on any free phone executor
+	merge, _ := jenkinsStage(jf, "Merge + Quality")
+	drop := strings.Index(merge, "rm -rf /go-cache/trivy/db /go-cache/trivy/java-db /go-cache/xdg-cache/govulncheck")
+	quality := strings.Index(merge, `ci/run.sh ci/quality.sh "$DECK_CI_OUT"`)
+	if drop < 0 || quality < 0 || drop > quality {
+		t.Error("Merge + Quality does not drop the cached vulnerability databases before the quality gates on a nightly build")
+	}
+	gate, _ := jenkinsStage(jf, "Gate")
+	if !strings.Contains(gate, "if (env.CI_NIGHTLY == 'true') {") || !strings.Contains(gate, "branches['Stability'] = stabilityBranch()") {
+		t.Error("the Stability branch does not join the parallel map on nightly builds only")
+	}
+	stability, ok := groovyFunc(jf, "stabilityBranch")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no stabilityBranch factory")
+	}
+	for _, w := range []string{
+		"for (int n = 1; n <= 3; n++)",
+		"node('pmos && docker')",
+		"stabilityRun(run)",
+		`stash name: "stability-${run}"`,
 		"parallel runs",
-		"stash name: \"stability-${n}\"",
-		"unstash \"stability-${n}\"",
-		"/3 passed",
 	} {
-		if !strings.Contains(stability, want) {
-			t.Errorf("the Stability stage lacks %q: three parallel runs with their logs brought back", want)
+		if !strings.Contains(stability, w) {
+			t.Errorf("the Stability branch lacks %q: three runs, each on its own node, logs stashed back", w)
+		}
+	}
+	for _, w := range []string{`unstash "stability-${n}"`, "/3 passed"} {
+		if !strings.Contains(merge, w) {
+			t.Errorf("Merge + Quality lacks %q: the three stability verdicts are reported from the unstashed logs", w)
 		}
 	}
 	if !strings.Contains(jf, "DECK_STABILITY_FIRST_RUN=${n} TMPDIR=\"\\$PWD/\\$DECK_CI_OUT/stability\" ci/stability.sh 1") {
@@ -135,13 +406,16 @@ func TestJenkinsfileNightlyLane(t *testing.T) {
 	}
 }
 
+// TestJenkinsfileRunsTheQualityGates: the gates run on the merged union in
+// Merge + Quality (the covering node of the former Quality stage), and a
+// failed gate still fails the build.
 func TestJenkinsfileRunsTheQualityGates(t *testing.T) {
-	quality, ok := jenkinsStage(readRepoFile(t, "Jenkinsfile"), "Quality")
+	quality, ok := jenkinsStage(readRepoFile(t, "Jenkinsfile"), "Merge + Quality")
 	if !ok {
-		t.Fatal("the Jenkinsfile has no Quality stage")
+		t.Fatal("the Jenkinsfile has no Merge + Quality stage")
 	}
 	if !strings.Contains(quality, `ci/run.sh ci/quality.sh "$DECK_CI_OUT"`) {
-		t.Error(`the Quality stage does not run ci/run.sh ci/quality.sh "$DECK_CI_OUT"`)
+		t.Error(`Merge + Quality does not run ci/run.sh ci/quality.sh "$DECK_CI_OUT"`)
 	}
 	if !strings.Contains(quality, "catchError(buildResult: 'FAILURE'") {
 		t.Error("a failed quality gate no longer fails the build")
@@ -260,7 +534,8 @@ func TestJenkinsfileReleasePublishesTheCandidate(t *testing.T) {
 }
 
 // TestJenkinsfilePublishesReports: test results, the Allure report and the
-// CI summary are on every build's page, red or green.
+// CI summary are on every build's page, red or green, built in post { always }
+// from the unstashed merged results.
 func TestJenkinsfilePublishesReports(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	_, post, ok := strings.Cut(jf, "\n  post {")
@@ -399,7 +674,7 @@ func TestJenkinsfileReleaseCacheAndToken(t *testing.T) {
 // puts bare URLs into href="…"; a double quote in the URL must not end the
 // attribute (R467). Runs the script's real markdown_html under sh and awk.
 func TestJenkinsReportEscapesQuotesInLinks(t *testing.T) {
-	script := readRepoFile(t, "ci/jenkins-report.sh")
+	script := readRepoFile(t, "ci", "jenkins-report.sh")
 	_, rest, ok := strings.Cut(script, "\nmarkdown_html() {")
 	if !ok {
 		t.Fatal("ci/jenkins-report.sh has no markdown_html function")
@@ -429,6 +704,6 @@ func TestJenkinsReportEscapesQuotesInLinks(t *testing.T) {
 		t.Errorf("href = %q, want the quote escaped inside it", got)
 	}
 	if strings.Contains(out, `"onfocus`) || strings.Contains(out, "'x'") {
-		t.Errorf("an unescaped quote reached the HTML: %q", out)
+		t.Error("an unescaped quote reached the HTML: " + out)
 	}
 }

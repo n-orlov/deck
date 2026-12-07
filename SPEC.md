@@ -5429,7 +5429,20 @@ in the help view.
   fall back only on 404/410, which an unreachable mirror never returns; `GOSUMDB` is
   unchanged (sum.golang.org direct). Only this repository's own
   branches build, never tags; the project takes no pull requests, so no outside code ever runs
-  on the agent. Lint runs first and a red lint stops the build. A failing test is retried once,
+  on the agent. The pipeline is `agent none`: a **Prepare** stage on one phone checks out,
+  decides nightly/`EXTENDED`, reads the checked-in `ci/shard-plan.json` (through
+  `ci/shardplan -print`) and builds the CI image; then **one parallel map** runs every
+  `unit-NN`/`features-NN` shard the plan names beside the `Lint` and `Allure smoke` lanes and
+  (nightly only) three `Stability` runs, each branch self-contained on its own
+  `pmos && docker` node -- its own checkout, `git clean -ffdxq`, image build, `ci/suite.sh`
+  selection and result stash in `finally` -- so the build finishes near its slowest shard
+  plus a short merge, not the summed sequential suite; then **Merge + Quality** unstashes
+  every shard's results, unions them with `ci/merge.sh`, prints `N/M shards passed` and runs
+  `ci/quality.sh` on the merged union. Stage bounds cap the harness, never a test's
+  assertion: at most 30 minutes per gate shard/lane and on Prepare and Merge + Quality,
+  120 on Stability, 200 on the whole build. Lint is a lane of the same map, and a red lint
+  fails the build -- its own and again through the merged quality gate, which re-runs the
+  same golangci-lint invocation. A failing test is retried once,
   and a pass on the retry is green but recorded as **flaky**, never hidden.
   `ci/suite.sh` accepts additive shard selectors: `DECK_CI_GO_PACKAGES=none` skips the unit
   pass, `DECK_CI_FEATURES_PATHS=<comma-separated feature files>` narrows the features pass
@@ -5442,7 +5455,9 @@ in the help view.
   results plus the merged unit JUnit converted once by `ci/junit2allure`), the `coverage-summary.txt`
   table and the concatenated flaky lists. `ci/quality.sh`'s coverage and CRAP gates read only that
   merged union profile, never a shard's partial one, so a dropped shard leaves its packages at 0%
-  and fails the gate naming them rather than passing silently. Every build sends
+  and fails the gate naming them rather than passing silently. The reports are built in
+  `post { always }` on a controller node of their own from the unstashed merged results, so
+  a red build has them too. Every build sends
   the operator one Telegram message with the result and the build link; only a red build of
   `main`, or a red nightly, sends it with sound. `main`
   is also built nightly in the extended lane (`-race`, fresh vulnerability databases and three

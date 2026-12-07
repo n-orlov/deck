@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"sort"
+	"strings"
 )
 
 // Shard is one planned shard: its id (unit-NN / features-NN), its kind, its
@@ -128,6 +130,34 @@ func partition(members []member, target float64) [][]member {
 		sort.Slice(g, func(i, j int) bool { return g[i].name < g[j].name })
 	}
 	return groups
+}
+
+// printPlan reads a checked-in plan JSON and prints one TSV line per shard:
+// id, kind, comma-separated members. The Jenkinsfile's Prepare stage reads
+// the plan through this mode (the CI image carries no JSON parser), so a
+// malformed or empty plan fails Prepare loudly instead of fanning out zero
+// shards. Weights are scheduling estimates and are not printed.
+func printPlan(path string) error {
+	data, err := os.ReadFile(path) //nolint:gosec // G304: the path is the checked-in plan the caller names
+	if err != nil {
+		return err
+	}
+	var plan Plan
+	if err := json.Unmarshal(data, &plan); err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	if len(plan.Shards) == 0 {
+		return fmt.Errorf("%s names no shards", path)
+	}
+	var out strings.Builder
+	for _, s := range plan.Shards {
+		if s.ID == "" || (s.Kind != "unit" && s.Kind != "features") || len(s.Members) == 0 {
+			return fmt.Errorf("%s: shard %+v is not a unit/features shard with members", path, s)
+		}
+		fmt.Fprintf(&out, "%s\t%s\t%s\n", s.ID, s.Kind, strings.Join(s.Members, ","))
+	}
+	_, err = os.Stdout.WriteString(out.String())
+	return err
 }
 
 // renderPlan marshals the plan deterministically: fixed field order, sorted

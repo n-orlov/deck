@@ -33,10 +33,13 @@ func anyLineContains(lines []string, sub string) bool {
 	return false
 }
 
-// TestLintJobRunsGolangciLintBeforeTheSuite: the Jenkinsfile's Lint stage
-// runs ci/lint.sh, ci/lint.sh runs the shared golangci-lint invocation, and
-// the Lint stage comes before the Suite stage, so the linter runs first.
-func TestLintJobRunsGolangciLintBeforeTheSuite(t *testing.T) {
+// TestLintLaneRunsGolangciLintAndTheMergeGatesIt (rewritten for task 006,
+// R474; formerly TestLintJobRunsGolangciLintBeforeTheSuite): the Jenkinsfile's
+// Lint lane runs ci/lint.sh as a self-contained branch of the one parallel
+// map, ci/lint.sh runs the shared golangci-lint invocation, and a red lint
+// fails the build twice over: its own catchError, and the merged quality
+// gate in Merge + Quality, which re-runs the same golangci invocation.
+func TestLintLaneRunsGolangciLintAndTheMergeGatesIt(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	lint, ok := jenkinsStage(jf, "Lint")
 	if !ok {
@@ -45,8 +48,16 @@ func TestLintJobRunsGolangciLintBeforeTheSuite(t *testing.T) {
 	if !strings.Contains(lint, "ci/run.sh ci/lint.sh") {
 		t.Error("the Lint stage does not run ci/run.sh ci/lint.sh")
 	}
-	if !stageBefore(jf, "Lint", "Suite") {
-		t.Error("the Lint stage does not come before the Suite stage, so the linter would not run first")
+	gate, ok := jenkinsStage(jf, "Gate")
+	if !ok || !strings.Contains(gate, "branches['Lint'] = lintBranch()") {
+		t.Error("Lint is not a branch of the Gate parallel map")
+	}
+	if !strings.Contains(lint, "catchError(buildResult: 'FAILURE'") {
+		t.Error("a red Lint lane no longer fails the build")
+	}
+	merge, ok := jenkinsStage(jf, "Merge + Quality")
+	if !ok || !strings.Contains(merge, `ci/run.sh ci/quality.sh "$DECK_CI_OUT"`) {
+		t.Error("Merge + Quality does not run the quality gates (which re-run golangci-lint) on the merged union")
 	}
 
 	lintSh := shellLines(readRepoFile(t, "ci", "lint.sh"))

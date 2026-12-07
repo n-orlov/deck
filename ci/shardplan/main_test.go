@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -339,5 +340,67 @@ func TestReadSuiteWeightsBareRootAndRepeatedNames(t *testing.T) {
 	}
 	if w["pkg/a"] != 5 {
 		t.Errorf("repeated suite names: weight %v, want 5", w["pkg/a"])
+	}
+}
+
+// TestShardplanPrintsThePlanAsTSV: -print reads a plan JSON and prints one
+// TSV line per shard (id, kind, comma-separated members) -- the form the
+// Jenkinsfile's Prepare stage parses, since the CI image carries no JSON
+// parser. The checked-in plan must print every shard it holds, in order.
+func TestShardplanPrintsThePlanAsTSV(t *testing.T) {
+	planPath := absPath(t, "../../ci/shard-plan.json")
+	data, err := os.ReadFile(planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan Plan
+	if err := json.Unmarshal(data, &plan); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binPath, "-print", planPath)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("shardplan -print: %v\n%s", err, stderr.String())
+	}
+	var want strings.Builder
+	for _, s := range plan.Shards {
+		fmt.Fprintf(&want, "%s\t%s\t%s\n", s.ID, s.Kind, strings.Join(s.Members, ","))
+	}
+	if stdout.String() != want.String() {
+		t.Errorf("-print output:\n%s\nwant:\n%s", stdout.String(), want.String())
+	}
+}
+
+// TestShardplanPrintRejectsBadPlans: an empty, malformed or member-less plan
+// fails -print loudly; Prepare must never fan out zero shards silently.
+func TestShardplanPrintRejectsBadPlans(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"malformed JSON", `{"shards": [`},
+		{"no shards", `{"target": 240, "shards": []}`},
+		{"shard without members", `{"shards": [{"id": "unit-01", "kind": "unit", "weight": 1, "members": []}]}`},
+		{"shard without id", `{"shards": [{"id": "", "kind": "unit", "weight": 1, "members": ["p"]}]}`},
+		{"unknown kind", `{"shards": [{"id": "x-01", "kind": "other", "weight": 1, "members": ["p"]}]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "plan.json")
+			if err := os.WriteFile(path, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(binPath, "-print", path)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err == nil {
+				t.Fatal("shardplan -print exited 0 on a bad plan")
+			}
+			if stderr.Len() == 0 {
+				t.Error("shardplan said nothing about why it failed")
+			}
+		})
 	}
 }
