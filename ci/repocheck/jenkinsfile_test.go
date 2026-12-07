@@ -156,8 +156,8 @@ func checkBound(t *testing.T, what, body string, limit int) {
 
 // TestJenkinsfileStagesRunInOrder: the pipeline is agent none and its own
 // stages run Prepare -> Gate (the one parallel map) -> Merge + Quality.
-// Prepare checks out, decides nightly/EXTENDED, reads the plan and builds the
-// image; Merge + Quality unstashes every shard, merges, counts and gates.
+// Prepare checks out, builds the image, reads the plan and decides
+// nightly/EXTENDED; Merge + Quality unstashes every shard, merges, counts and gates.
 func TestJenkinsfileStagesRunInOrder(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	if !strings.Contains(jf, "agent none") {
@@ -211,6 +211,29 @@ func TestJenkinsfileStagesRunInOrder(t *testing.T) {
 		if !strings.Contains(merge, w) {
 			t.Errorf("the Merge + Quality stage lacks %q", w)
 		}
+	}
+}
+
+// TestJenkinsfilePrepareImageBeforePlanRead: Prepare builds the CI image
+// before it reads the plan. The reader runs through ci/run.sh, which exits 1
+// with 'image deck-ci:local not found' when the image is absent -- on a fresh
+// agent a plan-first Prepare fails both tries without ever building it. Gate's
+// controller-side trustedPlanIds fallback (pinned by
+// TestJenkinsfileDeclaresEveryPlanShard) keeps the fixed view complete when
+// Prepare fails before the read, so nothing needs the read to come first.
+func TestJenkinsfilePrepareImageBeforePlanRead(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	prep, ok := jenkinsStage(jf, "Prepare")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no Prepare stage")
+	}
+	img := strings.Index(prep, "sh 'ci/jenkins-image.sh'")
+	plan := strings.Index(prep, "ci/run.sh go run ./ci/shardplan -print ci/shard-plan.json")
+	if img < 0 || plan < 0 {
+		t.Fatalf("Prepare lacks the image build (index %d) or the plan read (index %d)", img, plan)
+	}
+	if img > plan {
+		t.Error("Prepare reads the plan through ci/run.sh before building deck-ci:local: on a fresh agent ci/run.sh exits 1 ('image deck-ci:local not found') and both Prepare tries fail without ever building the image")
 	}
 }
 

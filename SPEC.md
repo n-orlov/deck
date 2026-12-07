@@ -5430,8 +5430,10 @@ in the help view.
   unchanged (sum.golang.org direct). Only this repository's own
   branches build, never tags; the project takes no pull requests, so no outside code ever runs
   on the agent. The pipeline is `agent none`: a **Prepare** stage on one phone checks out,
-  decides nightly/`EXTENDED`, reads the checked-in `ci/shard-plan.json` (through
-  `ci/shardplan -print`) and builds the CI image; then **one parallel map** runs every
+  builds the CI image first (the plan reader runs through `ci/run.sh`, which needs it), reads
+  the checked-in `ci/shard-plan.json` (through `ci/shardplan -print`) and decides
+  nightly/`EXTENDED`; a Prepare that fails before the plan read still leaves every shard stage
+  declared, from the checked-in plan on the controller; then **one parallel map** runs every
   `unit-NN`/`features-NN` shard the plan names beside the `Lint` and `Allure smoke` lanes and
   (nightly only) three `Stability` runs, each branch self-contained on its own
   `pmos && docker` node -- its own checkout, `git clean -ffdxq`, image build, `ci/suite.sh`

@@ -1,7 +1,7 @@
 // deck CI on the homelab Jenkins: multibranch job deck/ci (see docs/ci.md).
 //
-// agent none: Prepare on one phone reads ci/shard-plan.json and builds the CI
-// image, then ONE parallel map fans the suite out into the plan's unit-NN and
+// agent none: Prepare on one phone builds the CI image and reads
+// ci/shard-plan.json, then ONE parallel map fans the suite out into the plan's unit-NN and
 // features-NN shards beside the Lint and Allure smoke lanes (and, nightly,
 // three Stability runs), each branch on its own node with its own checkout,
 // clean, image build and result stash. Merge + Quality unstashes every
@@ -93,11 +93,17 @@ pipeline {
               def scmVars = checkout scm
               // The workspace persists between builds: start from the checkout alone.
               sh 'git clean -ffdxq'
+              // The image FIRST: the plan reader below runs through
+              // ci/run.sh, which exits 1 without deck-ci:local -- a fresh
+              // agent has no image, so a plan-first Prepare fails both
+              // tries without ever building it.
+              sh 'ci/jenkins-image.sh'
               // The plan is data: one branch per shard it names, never a
-              // hand-written stage list. Read it FIRST, before the image
-              // build, so a later Prepare failure still leaves Gate every
-              // shard name to declare. -print emits id/kind/members TSV (the
-              // CI image carries no JSON parser); a bad line fails Prepare.
+              // hand-written stage list. -print emits id/kind/members TSV
+              // (the CI image carries no JSON parser); a bad line fails
+              // Prepare. A Prepare that fails before this read still leaves
+              // Gate every shard name: Gate falls back to the checked-in
+              // plan on the controller (trustedPlanIds, no node needed).
               def lines = sh(returnStdout: true, script: 'ci/run.sh go run ./ci/shardplan -print ci/shard-plan.json').trim().split('\n')
               shardPlan = []
               for (int i = 0; i < lines.size(); i++) {
@@ -137,7 +143,6 @@ pipeline {
               if (nightly) {
                 currentBuild.description = 'extended (-race, stability)'
               }
-              sh 'ci/jenkins-image.sh'
             }
           }
         }
