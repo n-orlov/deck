@@ -31,6 +31,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -39,29 +40,34 @@ import (
 )
 
 func main() {
-	junitDir := flag.String("junit", "", "directory holding junit-go.xml and junit-features.xml of a merged whole-suite run")
-	target := flag.Float64("target", 240, "target shard weight in recorded seconds")
-	out := flag.String("o", "", "output JSON file (the shard plan)")
-	printPath := flag.String("print", "", "print the named plan JSON as TSV lines (id, kind, comma-separated members) and exit; the Jenkinsfile's Prepare stage reads the plan this way")
-	flag.Parse()
-	var err error
-	if *printPath != "" {
-		err = printPlan(*printPath)
-	} else {
-		err = run(*junitDir, *target, *out)
-	}
-	if err != nil {
+	if err := runFlags(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "shardplan:", err)
 		os.Exit(1)
 	}
 }
 
-func run(junitDir string, target float64, out string) error {
-	if junitDir == "" || out == "" {
-		return errors.New("usage: shardplan -junit <dir> [-target <seconds>] -o <file>")
+// runFlags parses args and dispatches: -print reads a plan, anything else
+// plans. It returns errors instead of exiting, so the dispatch is testable
+// in-process; main owns the exit.
+func runFlags(args []string) error {
+	fs := flag.NewFlagSet("shardplan", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	junitDir := fs.String("junit", "", "directory holding junit-go.xml and junit-features.xml of a merged whole-suite run")
+	target := fs.Float64("target", 240, "target shard weight in recorded seconds")
+	out := fs.String("o", "", "output JSON file (the shard plan)")
+	printPath := fs.String("print", "", "print the named plan JSON as TSV lines (id, kind, comma-separated members) and exit; the Jenkinsfile's Prepare stage reads the plan this way")
+	if err := fs.Parse(args); err != nil {
+		return err
 	}
-	if math.IsNaN(target) || math.IsInf(target, 0) || target <= 0 {
-		return fmt.Errorf("-target must be a positive number of seconds, got %v", target)
+	if *printPath != "" {
+		return printPlan(*printPath)
+	}
+	return run(*junitDir, *target, *out)
+}
+
+func run(junitDir string, target float64, out string) error {
+	if err := validatePlanArgs(junitDir, target, out); err != nil {
+		return err
 	}
 	pkgs, err := listPackages()
 	if err != nil {
@@ -84,6 +90,17 @@ func run(junitDir string, target float64, out string) error {
 		return err
 	}
 	return os.WriteFile(out, data, 0o644) //nolint:gosec // G306: the plan is checked in and read by other tools, so it is world-readable by design
+}
+
+// validatePlanArgs checks the planning flags before any work runs.
+func validatePlanArgs(junitDir string, target float64, out string) error {
+	if junitDir == "" || out == "" {
+		return errors.New("usage: shardplan -junit <dir> [-target <seconds>] -o <file>")
+	}
+	if math.IsNaN(target) || math.IsInf(target, 0) || target <= 0 {
+		return fmt.Errorf("-target must be a positive number of seconds, got %v", target)
+	}
+	return nil
 }
 
 // listPackages names every package of the module the working directory

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -116,13 +117,7 @@ func partition(members []member, target float64) [][]member {
 	groups := make([][]member, k)
 	loads := make([]float64, k)
 	for _, m := range sorted {
-		best := 0
-		for i := 1; i < k; i++ {
-			if loads[i] < loads[best] ||
-				(loads[i] == loads[best] && len(groups[i]) < len(groups[best])) {
-				best = i
-			}
-		}
+		best := lightestShard(loads, groups)
 		groups[best] = append(groups[best], m)
 		loads[best] += m.weight
 	}
@@ -146,18 +141,41 @@ func printPlan(path string) error {
 	if err := json.Unmarshal(data, &plan); err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
+	tsv, err := planTSV(plan)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	_, err = os.Stdout.WriteString(tsv)
+	return err
+}
+
+// planTSV renders a plan as the TSV text -print emits, validating every
+// shard on the way: an empty or malformed plan is an error, never zero lines.
+func planTSV(plan Plan) (string, error) {
 	if len(plan.Shards) == 0 {
-		return fmt.Errorf("%s names no shards", path)
+		return "", errors.New("plan names no shards")
 	}
 	var out strings.Builder
 	for _, s := range plan.Shards {
 		if s.ID == "" || (s.Kind != "unit" && s.Kind != "features") || len(s.Members) == 0 {
-			return fmt.Errorf("%s: shard %+v is not a unit/features shard with members", path, s)
+			return "", fmt.Errorf("shard %+v is not a unit/features shard with members", s)
 		}
 		fmt.Fprintf(&out, "%s\t%s\t%s\n", s.ID, s.Kind, strings.Join(s.Members, ","))
 	}
-	_, err = os.Stdout.WriteString(out.String())
-	return err
+	return out.String(), nil
+}
+
+// lightestShard picks the shard a member lands on: the lowest load, ties to
+// the fewest members, then the lowest-numbered shard.
+func lightestShard(loads []float64, groups [][]member) int {
+	best := 0
+	for i := 1; i < len(loads); i++ {
+		if loads[i] < loads[best] ||
+			(loads[i] == loads[best] && len(groups[i]) < len(groups[best])) {
+			best = i
+		}
+	}
+	return best
 }
 
 // renderPlan marshals the plan deterministically: fixed field order, sorted

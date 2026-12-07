@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -402,5 +403,241 @@ func TestShardplanPrintRejectsBadPlans(t *testing.T) {
 				t.Error("shardplan said nothing about why it failed")
 			}
 		})
+	}
+}
+
+// The in-process tests below cover the planner's own entry points (run,
+// listPackages, listFeatures, featureTitle, renderPlan, planTSV, printPlan)
+// directly, so the package's coverage and CRAP gates measure them: the
+// exec-based tests above prove the real binary's contract but their child
+// process writes no coverage into the suite's covdata.
+
+func TestRunPlansTheFixtureSuiteInProcess(t *testing.T) {
+	junit := absPath(t, "testdata/junit")
+	repo := absPath(t, "testdata/repo")
+	out := filepath.Join(t.TempDir(), "plan.json")
+	t.Chdir(repo)
+	if err := run(junit, 240, out); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan Plan
+	if err := json.Unmarshal(data, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Target != 240 || len(plan.Shards) == 0 {
+		t.Fatalf("plan target %v, %d shards; want 240 and a nonempty plan", plan.Target, len(plan.Shards))
+	}
+	kinds := map[string]int{}
+	for _, s := range plan.Shards {
+		kinds[s.Kind]++
+		if len(s.Members) == 0 {
+			t.Errorf("shard %s is empty", s.ID)
+		}
+	}
+	if kinds["unit"] == 0 || kinds["features"] == 0 {
+		t.Errorf("plan kinds %v; want both unit and features shards", kinds)
+	}
+}
+
+func TestRunRejectsBadArgsInProcess(t *testing.T) {
+	cases := []struct {
+		name   string
+		junit  string
+		target float64
+		out    string
+	}{
+		{"no junit", "", 240, "plan.json"},
+		{"no out", "junit", 240, ""},
+		{"zero target", "junit", 0, "plan.json"},
+		{"negative target", "junit", -5, "plan.json"},
+		{"NaN target", "junit", math.NaN(), "plan.json"},
+		{"Inf target", "junit", math.Inf(1), "plan.json"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := run(tc.junit, tc.target, tc.out); err == nil {
+				t.Fatal("run exited nil on bad args")
+			}
+		})
+	}
+}
+
+func TestRunFailsOnMissingJunitInProcess(t *testing.T) {
+	repo := absPath(t, "testdata/repo")
+	out := filepath.Join(t.TempDir(), "plan.json")
+	t.Chdir(repo)
+	if err := run(t.TempDir(), 240, out); err == nil {
+		t.Fatal("run exited nil with a junit dir holding no reports")
+	}
+}
+
+func TestListPackagesFailsOutsideAModule(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if _, err := listPackages(); err == nil {
+		t.Fatal("listPackages exited nil outside a module")
+	}
+}
+
+func TestListFeaturesAndFeatureTitleInProcess(t *testing.T) {
+	dir := absPath(t, "testdata/repo/features")
+	feats, err := listFeatures(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(feats) == 0 {
+		t.Fatal("listFeatures named no fixture files")
+	}
+	for i, f := range feats {
+		if i > 0 && feats[i-1].path >= f.path {
+			t.Errorf("listFeatures not sorted: %q then %q", feats[i-1].path, f.path)
+		}
+		want, err := featureTitle(f.path)
+		if err != nil || f.title != want {
+			t.Errorf("%s: title %q, featureTitle says %q (err %v)", f.path, f.title, want, err)
+		}
+	}
+	bare := filepath.Join(t.TempDir(), "bare.feature")
+	if err := os.WriteFile(bare, []byte("  # no Feature: line here\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if title, err := featureTitle(bare); err != nil || title != "" {
+		t.Errorf("featureTitle(bare) = %q, %v; want empty, nil", title, err)
+	}
+	if _, err := featureTitle(filepath.Join(t.TempDir(), "absent.feature")); err == nil {
+		t.Error("featureTitle exited nil on a missing file")
+	}
+}
+
+func TestRenderPlanInProcess(t *testing.T) {
+	plan := Plan{Target: 240, Shards: []Shard{{ID: "unit-01", Kind: "unit", Weight: 1.5, Members: []string{"a", "b"}}}}
+	data, err := renderPlan(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := renderPlan(plan)
+	if err != nil || !bytes.Equal(data, again) {
+		t.Fatalf("renderPlan not deterministic (err %v)", err)
+	}
+	if !bytes.HasSuffix(data, []byte("\n")) {
+		t.Error("renderPlan output has no trailing newline")
+	}
+	var back Plan
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.Target != plan.Target || len(back.Shards) != 1 || back.Shards[0].ID != "unit-01" {
+		t.Errorf("renderPlan round trip lost data: %+v", back)
+	}
+}
+
+func TestPlanTSVInProcess(t *testing.T) {
+	plan := Plan{Shards: []Shard{
+		{ID: "unit-01", Kind: "unit", Members: []string{"p1", "p2"}},
+		{ID: "features-01", Kind: "features", Members: []string{"features/a.feature"}},
+	}}
+	got, err := planTSV(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "unit-01\tunit\tp1,p2\nfeatures-01\tfeatures\tfeatures/a.feature\n"
+	if got != want {
+		t.Errorf("planTSV = %q, want %q", got, want)
+	}
+	bad := []struct {
+		name string
+		plan Plan
+	}{
+		{"no shards", Plan{}},
+		{"no members", Plan{Shards: []Shard{{ID: "unit-01", Kind: "unit"}}}},
+		{"no id", Plan{Shards: []Shard{{Kind: "unit", Members: []string{"p"}}}}},
+		{"unknown kind", Plan{Shards: []Shard{{ID: "x-01", Kind: "other", Members: []string{"p"}}}}},
+	}
+	for _, tc := range bad {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := planTSV(tc.plan); err == nil {
+				t.Fatal("planTSV exited nil on a bad plan")
+			}
+		})
+	}
+}
+
+func TestPrintPlanInProcess(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good.json")
+	if err := os.WriteFile(good, []byte(`{"target":240,"shards":[{"id":"unit-01","kind":"unit","weight":1,"members":["p"]}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	perr := printPlan(good)
+	_ = w.Close()
+	os.Stdout = old
+	out, _ := io.ReadAll(r)
+	if perr != nil {
+		t.Fatalf("printPlan: %v", perr)
+	}
+	if string(out) != "unit-01\tunit\tp\n" {
+		t.Errorf("printPlan wrote %q", out)
+	}
+	if err := printPlan(filepath.Join(dir, "absent.json")); err == nil {
+		t.Error("printPlan exited nil on a missing file")
+	}
+	badJSON := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(badJSON, []byte(`{"shards": [`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := printPlan(badJSON); err == nil {
+		t.Error("printPlan exited nil on malformed JSON")
+	}
+	empty := filepath.Join(dir, "empty.json")
+	if err := os.WriteFile(empty, []byte(`{"shards":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := printPlan(empty); err == nil {
+		t.Error("printPlan exited nil on an empty plan")
+	}
+}
+
+func TestRunFlagsInProcess(t *testing.T) {
+	junit := absPath(t, "testdata/junit")
+	repo := absPath(t, "testdata/repo")
+	planPath := absPath(t, "../../ci/shard-plan.json")
+	out := filepath.Join(t.TempDir(), "plan.json")
+	t.Chdir(repo)
+	if err := runFlags([]string{"-junit", junit, "-target", "240", "-o", out}); err != nil {
+		t.Fatalf("runFlags plan: %v", err)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("runFlags wrote no plan: %v", err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	perr := runFlags([]string{"-print", planPath})
+	_ = w.Close()
+	os.Stdout = old
+	outBytes, _ := io.ReadAll(r)
+	if perr != nil {
+		t.Fatalf("runFlags -print: %v", perr)
+	}
+	if !bytes.Contains(outBytes, []byte("unit-01\tunit\t")) {
+		t.Errorf("runFlags -print wrote %q", outBytes)
+	}
+	if err := runFlags(nil); err == nil {
+		t.Error("runFlags exited nil with no args")
+	}
+	if err := runFlags([]string{"-no-such-flag"}); err == nil {
+		t.Error("runFlags exited nil on an unknown flag")
 	}
 }
