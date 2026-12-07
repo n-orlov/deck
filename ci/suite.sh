@@ -509,7 +509,13 @@ done
 
 features_merged="$merged_dir/junit-features.xml"
 features_merge_ok=0
-if [ -s "$features_junit" ]; then
+# The features merge is gated on the pass having RUN (task 003, R472
+# retry): a skipped features pass must not merge a stale junit-features.xml
+# left in the output directory (e.g. copied in from another run) into
+# junit-merged/ -- that would fabricate features results for a shard that
+# never executed them, and step 3b would then convert them into features
+# Allure entries too.
+if [ "$run_features" -eq 1 ] && [ -s "$features_junit" ]; then
     # shellcheck disable=SC2086
     if merge_junit "$features_merged" "$features_junit" $features_reruns; then
         features_merge_ok=1
@@ -568,17 +574,24 @@ for f in "$allure_dir"/*-result.json; do
     [ -e "$f" ] && features_native=1
     break
 done
-if [ -s "$merged_dir/junit-go.xml" ]; then
+# Both conversions are gated on their pass having run (task 003, R472
+# retry): a skipped pass writes no Allure entries of its own, even when a
+# stale JUnit file of that pass (raw or already merged) sits in the output
+# directory -- converting it would fabricate results for a pass this shard
+# never executed.
+if [ "$run_unit" -eq 1 ] && [ -s "$merged_dir/junit-go.xml" ]; then
     go run ./ci/junit2allure -group unit -o "$allure_dir" "$merged_dir/junit-go.xml" || {
         echo "ci/suite.sh: could not convert $merged_dir/junit-go.xml to Allure results" >&2
         overall_status=1
     }
 fi
-if [ "$features_native" -eq 0 ] && [ -s "$merged_dir/junit-features.xml" ]; then
-    echo "ci/suite.sh: no native features/ Allure results; converting $merged_dir/junit-features.xml instead" >&2
-    go run ./ci/junit2allure -group features -o "$allure_dir" "$merged_dir/junit-features.xml" || overall_status=1
-elif [ -s "$outdir/junit-features-aborted.xml" ]; then
-    go run ./ci/junit2allure -group features -o "$allure_dir" "$outdir/junit-features-aborted.xml" || overall_status=1
+if [ "$run_features" -eq 1 ]; then
+    if [ "$features_native" -eq 0 ] && [ -s "$merged_dir/junit-features.xml" ]; then
+        echo "ci/suite.sh: no native features/ Allure results; converting $merged_dir/junit-features.xml instead" >&2
+        go run ./ci/junit2allure -group features -o "$allure_dir" "$merged_dir/junit-features.xml" || overall_status=1
+    elif [ -s "$outdir/junit-features-aborted.xml" ]; then
+        go run ./ci/junit2allure -group features -o "$allure_dir" "$outdir/junit-features-aborted.xml" || overall_status=1
+    fi
 fi
 
 # environment.properties: Allure's Environment widget. The tmux version is the

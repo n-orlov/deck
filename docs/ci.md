@@ -137,15 +137,20 @@ is the controller-side merge's job (R473), and the coverage/CRAP gates
 read that union, never a shard's own partial profile. The run-level
 `allure-results/environment.properties` and `executor.json` are written
 either way. Selecting out both passes is a misconfiguration: the script
-says so and exits non-zero.
+says so and exits non-zero. The merge and Allure-conversion steps are
+gated on pass execution, so a stale JUnit file of a skipped pass left in
+the output directory (raw, merged, or the synthetic aborted marker) is
+never merged into `junit-merged/` or converted into Allure results -- a
+shard reports only the passes it actually ran.
 
 The `DECK_*` scrub still runs after the selectors are captured, so a
 leaked `DECK_GODOG_PATHS` (or any other `DECK_*`) from the caller's shell
 never reaches a child; the captured selection is passed per invocation
 instead. `ci/suitecheck`'s selection tests (`selection_test.go`, against
 `testdata/selectfixture/`) pin all of this: the unit-only and features-only
-artifact sets, a narrowed features run executing only the named files, and
-a seeded `DECK_*` leak scrubbed alongside a selection.
+artifact sets, a narrowed features run executing only the named files,
+seeded stale JUnit files of a skipped pass ignored by the merge and Allure
+steps, and a seeded `DECK_*` leak scrubbed alongside a selection.
 
 ## Reports
 
