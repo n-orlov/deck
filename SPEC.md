@@ -5427,7 +5427,14 @@ in the help view.
   pass, `DECK_CI_FEATURES_PATHS=<comma-separated feature files>` narrows the features pass
   through `DECK_GODOG_PATHS` and the value `none` skips it; a skipped pass writes none of its
   artifacts, including the cross-pass `coverage-merged.out`, and with neither selector set the
-  whole suite runs unchanged. Every build sends
+  whole suite runs unchanged. A controller-side merge (`ci/merge.sh <outdir> <shard-dir>...`)
+  unions N shard output directories into the same artifact set one whole-suite run produces:
+  `coverage-merged.out` from one `go tool covdata textfmt` over every shard's `covdata-unit` and
+  `covdata-features`, `junit-merged/` via `ci/junitflaky`, one `allure-results/` (native features
+  results plus the merged unit JUnit converted once by `ci/junit2allure`), the `coverage-summary.txt`
+  table and the concatenated flaky lists. `ci/quality.sh`'s coverage and CRAP gates read only that
+  merged union profile, never a shard's partial one, so a dropped shard leaves its packages at 0%
+  and fails the gate naming them rather than passing silently. Every build sends
   the operator one Telegram message with the result and the build link; only a red build of
   `main`, or a red nightly, sends it with sound. `main`
   is also built nightly in the extended lane (`-race`, fresh vulnerability databases and three

@@ -152,6 +152,38 @@ artifact sets, a narrowed features run executing only the named files,
 seeded stale JUnit files of a skipped pass ignored by the merge and Allure
 steps, and a seeded `DECK_*` leak scrubbed alongside a selection.
 
+## Controller-side merge (`ci/merge.sh`, R473)
+
+`ci/merge.sh <outdir> <shard-dir>...` takes N shard output directories (each
+written by a selected `ci/suite.sh` run) and produces exactly the artifact
+set one whole-suite run produces, so every downstream consumer reads a
+whole-suite-equivalent union:
+
+| artifact | how the merge builds it |
+|---|---|
+| `coverage-merged.out` | one `go tool covdata textfmt -i=<dirs>` call over **every** shard's `covdata-unit` and `covdata-features` directory (the tool's own per-block de-duplication, never a concatenation of legacy profiles). No covdata at all, or a merged profile with no blocks, exits non-zero. |
+| `coverage-unit.out` / `coverage-features.out` | the same union restricted to each pass's covdata dirs, bridged to the legacy text format; a pass no shard ran gets a mode-only profile. |
+| `junit-merged/` | `ci/junitflaky` over the union of every shard's own `junit-merged/junit-go.xml` / `junit-features.xml`, in shard order. The shard already folded its retries and chose its features fallback; re-folding the union is idempotent on a folded case and recounts the totals. A pass no shard ran writes no merged file. |
+| `allure-results/` | every shard's native features results copied in, plus the merged unit JUnit converted **once** by `ci/junit2allure -group unit`. A shard's own unit conversion is dropped first (its results carry the compact label `{"name":"parentSuite","value":"unit"}`), so the merged conversion never duplicates it; `environment.properties` and `executor.json` are written fresh for the whole build. |
+| `coverage-summary.txt` | the same two-column package table `ci/suite.sh` prints. |
+| `flaky-go.txt` / `flaky-features.txt` | the shards' flaky lists concatenated in shard order, without loss. |
+
+A shard directory that does not exist is a usage error, and a shard that is
+simply not passed contributes nothing: its packages read 0% (or go missing)
+and `ci/covgate` fails naming them -- a dropped shard is never silently
+covered. Like `ci/suite.sh` and `ci/quality.sh`, the script scrubs every
+leaked `DECK_*` variable after capturing its own `DECK_CI_*` report settings.
+`ci/suitecheck`'s merge tests (`merge_test.go`, against
+`testdata/mergefixture/`) pin the union with the real `ci/covgate`: two
+complementary shards pass the gate, dropping one leaves its package at 0%
+and fails the gate naming it, and a test that failed in one shard and passed
+on its retry is one flaky-passing `<testcase>` in the merged JUnit with both
+shards' flaky lists intact.
+
+`ci/quality.sh`'s coverage and CRAP gates read **only** this merged
+`coverage-merged.out` -- in a sharded build the one `ci/merge.sh` writes --
+never a shard's own partial profile.
+
 ## Reports
 
 Everything is on the Jenkins build page, built in `post { always }` so a red
@@ -324,7 +356,9 @@ comparison vs. widen the bound), not in whether they consult it at all.
   `ci/suite.sh` exits non-zero when that merged profile has no blocks.
   This cross-pass merge happens only when both passes ran: a single-pass
   shard run writes no `coverage-merged.out` at all (see Shard selection
-  above).
+  above); the union of every shard's covdata is the controller-side merge's
+  job (`ci/merge.sh`, above), and the coverage and CRAP gates read that
+  union and no other profile.
 - `ci/suite.sh [<outdir>]` takes its output directory as an optional first
   argument (`DECK_CI_OUT` is still honoured when it is absent). After
   reading its own `DECK_CI_*` settings (including `DECK_CI_GO_EXTRA_FLAGS`,
