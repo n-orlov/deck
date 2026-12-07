@@ -29,6 +29,11 @@
 // TestJenkinsfileRetriedStagesReported (the retried-stages record reaching the
 // CI summary and the build page); TestJenkinsfileNodeBlocksRetryOnAnotherNode
 // keeps the task-006 pins and adds the exactly-one-twoTries assertion.
+// The task-008 cure moves the block's bound INSIDE twoTries, per try, and
+// gives the retry's queue wait its own deadline branch racing the node ask:
+// TestJenkinsfileRetryWaitBoundedWithFallback pins the independent queue
+// window (never queue-plus-execution) and TestJenkinsfileStageBounds is
+// rewritten to pin that no stage or factory timeout encloses twoTries.
 // Plain text matching; both files are small and declarative.
 package repocheck
 
@@ -38,7 +43,6 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -49,7 +53,8 @@ var stageRE = regexp.MustCompile(`stage\('([^']+)'\)\s*\{`)
 // stages {}), never the scripted stage() calls inside the branch factories.
 var topStageRE = regexp.MustCompile(`(?m)^    stage\('([^']+)'\) \{`)
 
-// timeoutRE matches a timeout(time: N, unit: 'MINUTES') bound.
+// timeoutRE matches a timeout(time: N, unit: 'MINUTES') bound with a literal
+// minute count (the per-try bounds inside twoTries use variables).
 var timeoutRE = regexp.MustCompile(`timeout\(time: (\d+), unit: 'MINUTES'\)`)
 
 // jenkinsfileLines returns a Jenkinsfile's lines with // comment lines
@@ -143,23 +148,6 @@ func groovyFunc(jf, name string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// checkBound asserts the body carries at least one timeout and every one is
-// at most max minutes: infrastructure bounds cap the harness, never a test.
-func checkBound(t *testing.T, what, body string, limit int) {
-	t.Helper()
-	ms := timeoutRE.FindAllStringSubmatch(body, -1)
-	if len(ms) == 0 {
-		t.Errorf("%s carries no timeout bound", what)
-		return
-	}
-	for _, m := range ms {
-		n, err := strconv.Atoi(m[1])
-		if err != nil || n > limit {
-			t.Errorf("%s timeout %s min exceeds the %d min bound", what, m[1], limit)
-		}
-	}
 }
 
 // TestJenkinsfileStagesRunInOrder: the pipeline is agent none and its own
@@ -423,13 +411,18 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 }
 
 // TestJenkinsfileRetryWaitBoundedWithFallback (task 008, R475): the second
-// try's wait for a node is bounded by RETRY_AGENT_MINUTES = 20 of agent wait
-// on top of the block's own bound (blockBoundMinutes), the exclusion label is
-// tried first and falls back once to the plain label, and if neither can be
-// scheduled the helper fails naming the stage and both labels. The acquired
-// flag tells a schedule timeout (never got a node) from a body that ran past
-// the bound, so no second-try node() wait is unbounded. The covering node is
-// the twoTries helper's second-try loop and blockBoundMinutes.
+// try's wait for a node has its OWN deadline -- RETRY_AGENT_MINUTES = 20 of
+// queue wait, independent of the block's execution bound (blockBoundMinutes).
+// A queue-deadline branch races the node ask (parallel, failFast): its timeout
+// wraps only the wait for the acquired flag, never node() or the body, so an
+// unschedulable exclusion label falls back after exactly the queue window --
+// never queue-plus-execution -- and the body keeps the block's own bound
+// inside the node once acquired. The exclusion label is tried first and falls
+// back once to the plain label; if neither can be scheduled the helper fails
+// naming the stage and both labels. The acquired flag tells a schedule
+// timeout (never got a node) from a body that ran past the bound, so no
+// second-try node() wait is unbounded. The covering node is the twoTries
+// helper's second-try loop and blockBoundMinutes.
 func TestJenkinsfileRetryWaitBoundedWithFallback(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	if !strings.Contains(jf, "RETRY_AGENT_MINUTES = 20") {
@@ -440,19 +433,53 @@ func TestJenkinsfileRetryWaitBoundedWithFallback(t *testing.T) {
 		t.Fatal("the Jenkinsfile has no twoTries helper")
 	}
 	for _, w := range []string{
-		"def bound = RETRY_AGENT_MINUTES + blockBoundMinutes(name)",
-		"timeout(time: bound, unit: 'MINUTES')",
+		"def bound = blockBoundMinutes(name)",
+		"failFast: true",
 		"node(label)",
 		"def acquired = false",
 		"acquired = true",
 		"def labels = ['(pmos && docker) && !' + quotedLabelAtom(failedNode), 'pmos && docker']",
 		"falling back to ' + labels[li + 1]",
-		"error(name + ': no agent could be scheduled for the second try within ' + bound + ' min on either ' + labels[0] + ' or ' + labels[1])",
+		"error(name + ': no agent could be scheduled for the second try within ' + RETRY_AGENT_MINUTES + ' min on either ' + labels[0] + ' or ' + labels[1])",
 		"if (acquired || !isTimeoutInterruption(err)) {",
 	} {
 		if !strings.Contains(body, w) {
 			t.Errorf("twoTries lacks %q: the second-try node wait must be bounded with a plain-label fallback", w)
 		}
+	}
+	// The queue window is never the execution bound plus the wait: the old
+	// combined bound encloses node() and the body, so an unschedulable label
+	// falls back only after queue-plus-execution minutes.
+	if strings.Contains(body, "RETRY_AGENT_MINUTES + blockBoundMinutes") {
+		t.Error("twoTries still combines the queue allowance with the execution bound: the queue wait needs its own deadline")
+	}
+	// The ask branch acquires the node and bounds only the body's execution;
+	// the deadline branch bounds only the wait for the acquired flag.
+	iAsk := strings.Index(body, "'node-ask':")
+	iDeadline := strings.Index(body, "'queue-deadline':")
+	if iAsk < 0 || iDeadline < 0 || iAsk >= iDeadline {
+		t.Fatal("twoTries' second try does not race a node-ask branch against a queue-deadline branch")
+	}
+	ask := body[iAsk:iDeadline]
+	for _, w := range []string{"node(label)", "acquired = true", "timeout(time: bound, unit: 'MINUTES')"} {
+		if !strings.Contains(ask, w) {
+			t.Errorf("the node-ask branch lacks %q", w)
+		}
+	}
+	if strings.Index(ask, "acquired = true") >= strings.Index(ask, "timeout(time: bound, unit: 'MINUTES')") {
+		t.Error("the execution bound must sit inside the node body, after acquisition -- it bounds execution, not the queue wait")
+	}
+	deadline := body[iDeadline:]
+	if i := strings.Index(deadline, "done = true"); i >= 0 {
+		deadline = deadline[:i]
+	}
+	for _, w := range []string{"timeout(time: RETRY_AGENT_MINUTES, unit: 'MINUTES')", "while (!acquired)", "sleep("} {
+		if !strings.Contains(deadline, w) {
+			t.Errorf("the queue-deadline branch lacks %q: it must bound the wait for a node alone", w)
+		}
+	}
+	if strings.Contains(deadline, "node(") {
+		t.Error("the queue deadline encloses a node ask: it must race the ask branch, never wrap it, so the queue window is RETRY_AGENT_MINUTES alone")
 	}
 	bound, ok := groovyFunc(jf, "blockBoundMinutes")
 	if !ok {
@@ -460,7 +487,7 @@ func TestJenkinsfileRetryWaitBoundedWithFallback(t *testing.T) {
 	}
 	for _, w := range []string{"return 120", "return 15", "return 30"} {
 		if !strings.Contains(bound, w) {
-			t.Errorf("blockBoundMinutes lacks %q: it mirrors the factories' own bounds", w)
+			t.Errorf("blockBoundMinutes lacks %q: it mirrors the per-block infrastructure bounds", w)
 		}
 	}
 }
@@ -548,27 +575,41 @@ func TestJenkinsfileRetriedStagesReported(t *testing.T) {
 // TestJenkinsfileStageBounds: infrastructure bounds cap the harness, never a
 // test's assertion -- at most 30 min per gate shard and per Lint / Allure
 // smoke lane, 30 on Prepare and Merge + Quality, 120 on Stability, and the
-// pipeline ceiling of 200.
+// pipeline ceiling of 200. The per-block bound lives INSIDE twoTries and
+// applies to each try separately (blockBoundMinutes): no stage or factory
+// timeout encloses the helper, so an outer bound can never interrupt the
+// retry before its own queue window (RETRY_AGENT_MINUTES) and execution bound
+// are spent. The only literal-minute timeout left in the file is the ceiling.
 func TestJenkinsfileStageBounds(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	if !strings.Contains(jf, "timeout(time: 200, unit: 'MINUTES')") {
 		t.Error("the pipeline ceiling is not 200 minutes")
 	}
-	for _, f := range []struct {
-		name string
-		max  int
-	}{
-		{"shardBranch", 30},
-		{"lintBranch", 30},
-		{"allureSmokeBranch", 30},
-		{"stabilityRunBranch", 120},
-	} {
-		body, ok := groovyFunc(jf, f.name)
+	bound, ok := groovyFunc(jf, "blockBoundMinutes")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no blockBoundMinutes helper")
+	}
+	for _, w := range []string{"return 120", "return 15", "return 30"} {
+		if !strings.Contains(bound, w) {
+			t.Errorf("blockBoundMinutes lacks %q: the per-block bounds are 120 Stability / 15 Allure smoke / 30 else", w)
+		}
+	}
+	two, ok := groovyFunc(jf, "twoTries")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no twoTries helper")
+	}
+	if n := strings.Count(two, "timeout(time: bound, unit: 'MINUTES')"); n < 2 {
+		t.Errorf("twoTries applies the block's own bound on %d tries, want both", n)
+	}
+	for _, f := range []string{"shardBranch", "lintBranch", "allureSmokeBranch", "stabilityRunBranch"} {
+		body, ok := groovyFunc(jf, f)
 		if !ok {
-			t.Errorf("the Jenkinsfile has no %s factory", f.name)
+			t.Errorf("the Jenkinsfile has no %s factory", f)
 			continue
 		}
-		checkBound(t, f.name, body, f.max)
+		if strings.Contains(body, "timeout(") {
+			t.Errorf("%s wraps twoTries in its own timeout: an outer bound would interrupt the retry before its own deadline; the block's bound lives inside twoTries, per try", f)
+		}
 	}
 	for _, s := range []string{"Prepare", "Merge + Quality"} {
 		body, ok := jenkinsStage(jf, s)
@@ -576,7 +617,14 @@ func TestJenkinsfileStageBounds(t *testing.T) {
 			t.Errorf("the Jenkinsfile has no %s stage", s)
 			continue
 		}
-		checkBound(t, s, body, 30)
+		if strings.Contains(body, "timeout(") {
+			t.Errorf("the %s stage wraps twoTries in its own timeout: an outer bound would interrupt the retry before its own deadline", s)
+		}
+	}
+	for _, m := range timeoutRE.FindAllStringSubmatch(jf, -1) {
+		if m[1] != "200" {
+			t.Errorf("a literal %s-minute timeout survives outside twoTries' per-try bounds and the 200-minute ceiling", m[1])
+		}
 	}
 }
 

@@ -65,9 +65,11 @@ The lanes inside the map:
   because the script starts its own `ci/run.sh` siblings. 120 minutes each.
 
 Stage bounds are infrastructure: they cap the harness, never a test's
-assertion -- at most 30 minutes per gate shard/lane, 30 on Prepare and
+assertion -- at most 30 minutes per gate shard/lane and on Prepare and
 Merge + Quality, 120 on Stability, and a 200-minute ceiling on the whole
-build.
+build. Each block's bound lives inside `twoTries` and applies to each try
+separately; no stage timeout encloses the helper, so an outer bound can
+never cut the retry's own queue window and execution bound short.
 
 **One retry on another phone (R475):** every node block of the build --
 Prepare, each shard and lane, each stability run, Merge + Quality and the
@@ -82,13 +84,19 @@ helper tells them apart by the interruption's cause: a timeout
 (`TimeoutStepExecution.ExceededTimeout`) is retried, a user abort passes
 through unretried.
 
-The second try's wait for a node is bounded: `RETRY_AGENT_MINUTES` = 20 of
-agent wait on top of the block's own bound. The exclusion label is tried
-first; if it cannot be scheduled in that window the helper falls back once
-to the plain `pmos && docker` label, and if that cannot be scheduled either
-it fails naming the stage and both labels -- no second-try node wait is
-unbounded. An `acquired` flag tells a schedule timeout (the try never got a
-node) from a body that ran past the bound, so only the former falls back.
+The second try's wait for a node has its own deadline: `RETRY_AGENT_MINUTES`
+= 20 of queue wait, independent of the block's execution bound. A
+queue-deadline branch races the node ask (`parallel`, `failFast`): its
+timeout wraps only the wait for the node, never the body, so an
+unschedulable label falls back after exactly the queue window -- never
+queue-plus-execution. The exclusion label is tried first; if it cannot be
+scheduled in that window the helper falls back once to the plain
+`pmos && docker` label, and if that cannot be scheduled either it fails
+naming the stage and both labels -- no second-try node wait is unbounded.
+Once a node is acquired the body runs under the block's own bound
+(`blockBoundMinutes`), on top of the queue window. An `acquired` flag tells
+a schedule timeout (the try never got a node) from a body that ran past the
+bound, so only the former falls back.
 
 The second try's stash replaces the first's under the same name, so Merge +
 Quality reads the last try's results. A stage that passes only on its second

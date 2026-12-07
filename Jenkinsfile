@@ -34,7 +34,9 @@
 // Every node block runs through twoTries (R475): a try that acquired a node
 // and failed runs once more on a DIFFERENT phone, so one bad phone cannot
 // fail the same block twice; an abort or a first try that never acquired a
-// node is never retried.
+// node is never retried. The block's own bound applies per try inside the
+// helper; the retry's wait for another phone has its own RETRY_AGENT_MINUTES
+// queue deadline with a plain-label fallback.
 //
 // Telegram: notifyTelegram from the homelab shared library
 // (github.com/n-orlov/jenkins-library), last, in post { cleanup }.
@@ -89,7 +91,6 @@ pipeline {
     // One phone: checkout, the nightly/EXTENDED decision, the shard plan and
     // this node's CI image. Nothing else shares its workspace.
     stage('Prepare') {
-      options { timeout(time: 30, unit: 'MINUTES') }
       steps {
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
           script {
@@ -207,7 +208,6 @@ pipeline {
     // shard verdict count and gate the merged profile. A shard that never
     // stashed contributes nothing and its packages fail the coverage gate.
     stage('Merge + Quality') {
-      options { timeout(time: 30, unit: 'MINUTES') }
       steps {
         script {
           if (env.PREPARE_FAILED == 'true') {
@@ -520,12 +520,18 @@ def firstLine(err) {
 // them apart. A first try that never acquired a node fails without a second
 // try: a label nothing can schedule does not change by asking again.
 //
-// The second try's wait for a node is bounded: RETRY_AGENT_MINUTES (20) of
-// agent wait on top of the block's own bound. If the exclusion label cannot
-// be scheduled in that window the helper falls back once to the plain label;
-// if that cannot be scheduled either it fails naming the stage and both
-// labels -- no second-try node wait is unbounded. The acquired flag tells a
-// schedule timeout (never got a node) from a body that ran past the bound.
+// The block's own bound (blockBoundMinutes) lives HERE and applies to each
+// try separately -- no stage timeout encloses the helper, so nothing outside
+// can interrupt the retry before its own windows are spent. The second try's
+// wait for a node has its OWN deadline: a queue-deadline branch races the
+// node ask (parallel, failFast), its timeout wrapping only the wait for the
+// acquired flag, never the node step or the body. So RETRY_AGENT_MINUTES (20) bounds
+// the queue wait alone, independent of the execution bound the body keeps
+// once a node is acquired. If the exclusion label cannot be scheduled in
+// that window the helper falls back once to the plain label; if that cannot
+// be scheduled either it fails naming the stage and both labels -- no
+// second-try node wait is unbounded. The acquired flag tells a schedule
+// timeout (never got a node) from a body that ran past the bound.
 //
 // The second try's stash replaces the first's under the same name, so Merge +
 // Quality reads the last try's results. A stage that passes only on its second
@@ -536,6 +542,7 @@ def twoTries(String name, Closure body) {
   def attempt = 0
   def failedNode = ''
   def firstError = ''
+  def bound = blockBoundMinutes(name)
   retry(count: 2) {
     attempt++
     if (attempt > 1 && !failedNode) {
@@ -544,9 +551,11 @@ def twoTries(String name, Closure body) {
     def passedNode = ''
     if (attempt == 1) {
       try {
-        node('pmos && docker') {
-          failedNode = env.NODE_NAME
-          body()
+        timeout(time: bound, unit: 'MINUTES') {
+          node('pmos && docker') {
+            failedNode = env.NODE_NAME
+            body()
+          }
         }
       } catch (err) {
         if (isUserAbort(err)) {
@@ -563,20 +572,33 @@ def twoTries(String name, Closure body) {
       }
     } else {
       // Second try: the exclusion label first, then the plain label once.
+      // The queue-deadline branch bounds the WAIT for a node alone; the ask
+      // branch keeps the block's own execution bound inside the node.
       def labels = ['(pmos && docker) && !' + quotedLabelAtom(failedNode), 'pmos && docker']
-      def bound = RETRY_AGENT_MINUTES + blockBoundMinutes(name)
       def done = false
       for (int li = 0; li < labels.size() && !done; li++) {
         def label = labels[li]
         def acquired = false
         try {
-          timeout(time: bound, unit: 'MINUTES') {
-            node(label) {
-              acquired = true
-              passedNode = env.NODE_NAME
-              body()
+          parallel(
+            failFast: true,
+            'node-ask': {
+              node(label) {
+                acquired = true
+                passedNode = env.NODE_NAME
+                timeout(time: bound, unit: 'MINUTES') {
+                  body()
+                }
+              }
+            },
+            'queue-deadline': {
+              timeout(time: RETRY_AGENT_MINUTES, unit: 'MINUTES') {
+                while (!acquired) {
+                  sleep(time: 1, unit: 'SECONDS')
+                }
+              }
             }
-          }
+          )
           done = true
         } catch (err) {
           if (isUserAbort(err)) {
@@ -587,9 +609,9 @@ def twoTries(String name, Closure body) {
             throw err
           }
           if (li + 1 < labels.size()) {
-            echo 'deck retry: ' + name + ' could not schedule ' + label + ' within ' + bound + ' min; falling back to ' + labels[li + 1]
+            echo 'deck retry: ' + name + ' could not schedule ' + label + ' within ' + RETRY_AGENT_MINUTES + ' min; falling back to ' + labels[li + 1]
           } else {
-            error(name + ': no agent could be scheduled for the second try within ' + bound + ' min on either ' + labels[0] + ' or ' + labels[1])
+            error(name + ': no agent could be scheduled for the second try within ' + RETRY_AGENT_MINUTES + ' min on either ' + labels[0] + ' or ' + labels[1])
           }
         }
       }
@@ -601,10 +623,12 @@ def twoTries(String name, Closure body) {
   }
 }
 
-// The block's own stage bound in minutes, by the name twoTries is called
-// with: the second try's wait allowance (RETRY_AGENT_MINUTES) sits on top of
-// it, so a retry never shrinks the body's own bound. Mirrors the factories'
-// timeout() bounds (TestJenkinsfileStageBounds).
+// The block's own bound in minutes, by the name twoTries is called with:
+// twoTries applies it to EACH try (the first try's node ask and body, the
+// second try's body once a node is acquired), and the second try's queue
+// wait adds RETRY_AGENT_MINUTES on top through its own deadline -- a retry
+// never shrinks the body's own bound, and no outer stage timeout cuts it
+// short (TestJenkinsfileStageBounds).
 def blockBoundMinutes(String name) {
   if (name ==~ /stability run [0-9]+/) {
     return 120
@@ -656,19 +680,17 @@ def shardBranch(Map shard) {
   return {
     stage(shard.id) {
       catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-        timeout(time: 30, unit: 'MINUTES') {
-          twoTries(shard.id) {
-            try {
-              checkout scm
-              sh 'git clean -ffdxq'
-              sh 'ci/jenkins-image.sh'
-              withEnv(shardSelection(shard)) {
-                sh 'ci/run.sh ci/suite.sh'
-              }
-              shardResults[shard.id] = 'passed'
-            } finally {
-              stash name: "shard-${shard.id}", includes: 'ci-results/**', allowEmpty: true
+        twoTries(shard.id) {
+          try {
+            checkout scm
+            sh 'git clean -ffdxq'
+            sh 'ci/jenkins-image.sh'
+            withEnv(shardSelection(shard)) {
+              sh 'ci/run.sh ci/suite.sh'
             }
+            shardResults[shard.id] = 'passed'
+          } finally {
+            stash name: "shard-${shard.id}", includes: 'ci-results/**', allowEmpty: true
           }
         }
       }
@@ -697,13 +719,11 @@ def lintBranch() {
   return {
     stage('Lint') {
       catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-        timeout(time: 30, unit: 'MINUTES') {
-          twoTries('Lint') {
-            checkout scm
-            sh 'git clean -ffdxq'
-            sh 'ci/jenkins-image.sh'
-            sh 'ci/run.sh ci/lint.sh'
-          }
+        twoTries('Lint') {
+          checkout scm
+          sh 'git clean -ffdxq'
+          sh 'ci/jenkins-image.sh'
+          sh 'ci/run.sh ci/lint.sh'
         }
       }
     }
@@ -717,18 +737,16 @@ def allureSmokeBranch() {
   return {
     stage('Allure smoke') {
       catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-        timeout(time: 15, unit: 'MINUTES') {
-          twoTries('Allure smoke') {
-            checkout scm
-            sh 'git clean -ffdxq'
-            sh 'ci/jenkins-image.sh'
-            sh '''
-              mkdir -p allure-smoke/fixture/allure-results
-              DECK_ALLURE_FIXTURE_OUT=/w/allure-smoke/fixture/allure-results \
-                ci/run.sh go test -count=1 -run '^TestAllureFormatterWritesResultsForAFixtureRun$' ./features/
-              ALLURE_CACHE_DIR="$HOME/.cache/deck-allure" ci/allure-smoke.sh allure-smoke/fixture allure-smoke/report
-            '''
-          }
+        twoTries('Allure smoke') {
+          checkout scm
+          sh 'git clean -ffdxq'
+          sh 'ci/jenkins-image.sh'
+          sh '''
+            mkdir -p allure-smoke/fixture/allure-results
+            DECK_ALLURE_FIXTURE_OUT=/w/allure-smoke/fixture/allure-results \
+              ci/run.sh go test -count=1 -run '^TestAllureFormatterWritesResultsForAFixtureRun$' ./features/
+            ALLURE_CACHE_DIR="$HOME/.cache/deck-allure" ci/allure-smoke.sh allure-smoke/fixture allure-smoke/report
+          '''
         }
       }
     }
@@ -747,16 +765,14 @@ def stabilityRunBranch(int run) {
   return {
     stage("Stability run ${run}") {
       catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-        timeout(time: 120, unit: 'MINUTES') {
-          twoTries("stability run ${run}") {
-            try {
-              checkout scm
-              sh 'git clean -ffdxq'
-              sh 'ci/jenkins-image.sh'
-              stabilityRun(run)
-            } finally {
-              stash name: "stability-${run}", includes: 'ci-results/stability/**', allowEmpty: true
-            }
+        twoTries("stability run ${run}") {
+          try {
+            checkout scm
+            sh 'git clean -ffdxq'
+            sh 'ci/jenkins-image.sh'
+            stabilityRun(run)
+          } finally {
+            stash name: "stability-${run}", includes: 'ci-results/stability/**', allowEmpty: true
           }
         }
       }

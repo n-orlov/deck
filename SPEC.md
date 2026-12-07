@@ -5450,14 +5450,19 @@ in the help view.
   build naming it, and such a partial build never merges, never gates and never writes
   `ci-results/release-candidate.json`. Stage bounds cap the harness, never a test's
   assertion: at most 30 minutes per gate shard/lane and on Prepare and Merge + Quality,
-  120 on Stability, 200 on the whole build. Every node block runs through one retry
+  120 on Stability, 200 on the whole build. Each block's bound lives inside `twoTries`
+  and applies to each try separately; no stage timeout encloses the helper, so an outer
+  bound can never cut the retry's own queue window and execution bound short. Every node
+  block runs through one retry
   (`twoTries`, R475): a try that acquired a node and failed runs once more on a different
   phone -- the second try's label excludes the first try's node -- while a user abort, or a
   first try that never acquired a node, is never retried. Jenkins raises
   `FlowInterruptedException` for both a user abort and a step timeout, so the helper tells
   them apart by the interruption's cause: a timeout (`TimeoutStepExecution.ExceededTimeout`)
-  is retried, a user abort passes through. The second try's wait for a node is bounded by
-  `RETRY_AGENT_MINUTES` = 20 of agent wait on top of the block's own bound; if the exclusion
+  is retried, a user abort passes through. The second try's wait for a node has its own
+  deadline: a queue-deadline branch races the node ask (`parallel`, `failFast`), so
+  `RETRY_AGENT_MINUTES` = 20 bounds the queue wait alone, independent of the block's
+  execution bound, which applies to the body once a node is acquired; if the exclusion
   label cannot be scheduled in that window the helper falls back once to the plain label,
   and if that cannot be scheduled either it fails naming the stage and both labels -- no
   second-try node wait is unbounded. The second try's stash replaces the first's under the
