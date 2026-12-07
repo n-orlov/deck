@@ -5440,7 +5440,12 @@ in the help view.
   every shard's results, unions them with `ci/merge.sh`, prints `N/M shards passed` and runs
   `ci/quality.sh` on the merged union. Stage bounds cap the harness, never a test's
   assertion: at most 30 minutes per gate shard/lane and on Prepare and Merge + Quality,
-  120 on Stability, 200 on the whole build. Lint is a lane of the same map, and a red lint
+  120 on Stability, 200 on the whole build. Every node block runs through one retry
+  (`twoTries`, R475): a try that acquired a node and failed runs once more on a different
+  phone -- the second try's label excludes the first try's node -- while an abort, or a first
+  try that never acquired a node, is never retried; the second try's stash replaces the
+  first's under the same name, so the merge reads the last try's results, and a successful
+  retry is echoed to the console. Lint is a lane of the same map, and a red lint
   fails the build -- its own and again through the merged quality gate, which re-runs the
   same golangci-lint invocation. A failing test is retried once,
   and a pass on the retry is green but recorded as **flaky**, never hidden.

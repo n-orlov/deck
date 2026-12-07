@@ -5,7 +5,9 @@
 // nightly Stability), and Merge + Quality gates the union ci/merge.sh builds
 // from every shard's stash. The covering nodes for the new shape are
 // TestJenkinsfileStagesRunInOrder, TestJenkinsfileDeclaresEveryPlanShard,
-// TestJenkinsfileShardBranchesSelfContained, TestJenkinsfileStageBounds and
+// TestJenkinsfileShardBranchesSelfContained, TestJenkinsfileStageBounds,
+// TestJenkinsfileNodeBlocksRetryOnAnotherNode (the R475-core retry cure: a
+// node block that failed on one phone runs once more on another) and
 // the rewritten TestJenkinsfileNightlyLane; the release-candidate, report,
 // badge and Telegram nodes below are unchanged and still cover post {}.
 // Plain text matching; both files are small and declarative.
@@ -161,7 +163,7 @@ func TestJenkinsfileStagesRunInOrder(t *testing.T) {
 		t.Fatal("the Jenkinsfile has no Prepare stage")
 	}
 	for _, w := range []string{
-		"agent { label 'pmos && docker' }",
+		"twoTries('Prepare')",
 		"checkout scm",
 		"params.EXTENDED",
 		"TimerTrigger$TimerTriggerCause",
@@ -187,6 +189,7 @@ func TestJenkinsfileStagesRunInOrder(t *testing.T) {
 		t.Fatal("the Jenkinsfile has no Merge + Quality stage")
 	}
 	for _, w := range []string{
+		"twoTries('Merge + Quality')",
 		`unstash "shard-${id}"`,
 		"ci/run.sh ci/merge.sh",
 		"shards passed",
@@ -250,9 +253,9 @@ func TestJenkinsfileDeclaresEveryPlanShard(t *testing.T) {
 }
 
 // TestJenkinsfileShardBranchesSelfContained: every shard branch carries its
-// own node, checkout, clean, image build, selection and result stash in
-// finally -- no branch relies on another stage's node or workspace. The Lint
-// and Allure smoke lanes are self-contained the same way.
+// own node (through twoTries), checkout, clean, image build, selection and
+// result stash in finally -- no branch relies on another stage's node or
+// workspace. The Lint and Allure smoke lanes are self-contained the same way.
 func TestJenkinsfileShardBranchesSelfContained(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	branch, ok := groovyFunc(jf, "shardBranch")
@@ -260,7 +263,7 @@ func TestJenkinsfileShardBranchesSelfContained(t *testing.T) {
 		t.Fatal("the Jenkinsfile has no shardBranch factory")
 	}
 	for _, w := range []string{
-		"node('pmos && docker')",
+		"twoTries(shard.id)",
 		"checkout scm",
 		"sh 'git clean -ffdxq'",
 		"sh 'ci/jenkins-image.sh'",
@@ -290,20 +293,73 @@ func TestJenkinsfileShardBranchesSelfContained(t *testing.T) {
 			t.Errorf("shardSelection lacks %q", w)
 		}
 	}
-	for _, lane := range []struct{ name, run string }{
-		{"lintBranch", "sh 'ci/run.sh ci/lint.sh'"},
-		{"allureSmokeBranch", "ci/allure-smoke.sh"},
+	for _, lane := range []struct{ name, run, retry string }{
+		{"lintBranch", "sh 'ci/run.sh ci/lint.sh'", "twoTries('Lint')"},
+		{"allureSmokeBranch", "ci/allure-smoke.sh", "twoTries('Allure smoke')"},
 	} {
 		body, ok := groovyFunc(jf, lane.name)
 		if !ok {
 			t.Errorf("the Jenkinsfile has no %s factory", lane.name)
 			continue
 		}
-		for _, w := range []string{"node('pmos && docker')", "checkout scm", "sh 'git clean -ffdxq'", "sh 'ci/jenkins-image.sh'", lane.run} {
+		for _, w := range []string{lane.retry, "checkout scm", "sh 'git clean -ffdxq'", "sh 'ci/jenkins-image.sh'", lane.run} {
 			if !strings.Contains(body, w) {
 				t.Errorf("%s lacks %q: a lane is self-contained like a shard", lane.name, w)
 			}
 		}
+	}
+}
+
+// TestJenkinsfileNodeBlocksRetryOnAnotherNode (R475 core; task 006's red-lane
+// cure for the phone whose broken network failed the image build): every
+// node block of the build runs through twoTries -- at most two tries, the
+// second try's label excluding the first try's node so the retry lands on a
+// DIFFERENT phone, an abort never retried (retry() lets it through) and a
+// first try that never acquired a node never given a second. No bare node()
+// call and no declarative agent survives outside the helper.
+func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	body, ok := groovyFunc(jf, "twoTries")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no twoTries helper")
+	}
+	for _, w := range []string{
+		"retry(count: 2)",
+		"'pmos && docker'",
+		"'(pmos && docker) && !' + quotedLabelAtom(failedNode)",
+		"node(label)",
+		"failedNode = env.NODE_NAME",
+		"never acquired a node",
+	} {
+		if !strings.Contains(body, w) {
+			t.Errorf("twoTries lacks %q", w)
+		}
+	}
+	// The helper's own node(label) is the only node( call in the file.
+	if n, m := strings.Count(jf, "node("), strings.Count(body, "node("); n != m {
+		t.Errorf("%d node( calls outside twoTries: every node block retries on another node", n-m)
+	}
+	if strings.Contains(jf, "agent { label") {
+		t.Error("a declarative agent allocates a node outside twoTries")
+	}
+	for _, caller := range []string{
+		"twoTries('Prepare')",
+		"twoTries('Merge + Quality')",
+		"twoTries(shard.id)",
+		"twoTries('Lint')",
+		"twoTries('Allure smoke')",
+		`twoTries("stability run ${run}")`,
+		"twoTries('reports')",
+		"twoTries('release candidate')",
+		"twoTries('Telegram')",
+	} {
+		if !strings.Contains(jf, caller) {
+			t.Errorf("no %s: that node block does not retry on another node", caller)
+		}
+	}
+	atom, ok := groovyFunc(jf, "quotedLabelAtom")
+	if !ok || !strings.Contains(atom, `name.replace('\\', '\\\\').replace('"', '\\"')`) {
+		t.Error("quotedLabelAtom does not quote and escape the node name for the label expression")
 	}
 }
 
@@ -387,7 +443,7 @@ func TestJenkinsfileNightlyLane(t *testing.T) {
 	}
 	for _, w := range []string{
 		"for (int n = 1; n <= 3; n++)",
-		"node('pmos && docker')",
+		`twoTries("stability run ${run}")`,
 		"stabilityRun(run)",
 		`stash name: "stability-${run}"`,
 		"parallel runs",

@@ -22,6 +22,11 @@
 // run; only Allure (needs the agent's JRE) and ci/stability.sh (starts its
 // own ci/run.sh siblings) run on the agent itself.
 //
+// Every node block runs through twoTries (R475): a try that acquired a node
+// and failed runs once more on a DIFFERENT phone, so one bad phone cannot
+// fail the same block twice; an abort or a first try that never acquired a
+// node is never retried.
+//
 // Telegram: notifyTelegram from the homelab shared library
 // (github.com/n-orlov/jenkins-library), last, in post { cleanup }.
 @Library('homelab') _
@@ -69,41 +74,40 @@ pipeline {
     // One phone: checkout, the nightly/EXTENDED decision, the shard plan and
     // this node's CI image. Nothing else shares its workspace.
     stage('Prepare') {
-      agent { label 'pmos && docker' }
       options { timeout(time: 30, unit: 'MINUTES') }
       steps {
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-          checkout scm
-          // The workspace persists between builds: start from the checkout alone.
-          sh 'git clean -ffdxq'
           script {
-            def nightly = params.EXTENDED || !currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause').isEmpty()
-            env.CI_NIGHTLY = nightly ? 'true' : 'false'
-            // Pipeline-global: every shard's ci/run.sh ci/suite.sh inherits it.
-            env.DECK_CI_GO_EXTRA_FLAGS = nightly ? '-race' : ''
-            env.DECK_CI_SHA = env.GIT_COMMIT ?: ''
-            if (nightly) {
-              currentBuild.description = 'extended (-race, stability)'
-            }
-          }
-          sh 'ci/jenkins-image.sh'
-          script {
-            // The plan is data: one branch per shard it names, never a
-            // hand-written stage list. -print emits id/kind/members TSV (the
-            // CI image carries no JSON parser); a bad line fails Prepare.
-            def lines = sh(returnStdout: true, script: 'ci/run.sh go run ./ci/shardplan -print ci/shard-plan.json').trim().split('\n')
-            shardPlan = []
-            for (int i = 0; i < lines.size(); i++) {
-              def f = lines[i].trim().split('\t')
-              if (f.size() != 3 || !(f[0] ==~ /^(unit|features)-[0-9]+$/) || f[2] == '') {
-                error('the shard plan printed a line that is not a shard: ' + lines[i])
+            twoTries('Prepare') {
+              checkout scm
+              // The workspace persists between builds: start from the checkout alone.
+              sh 'git clean -ffdxq'
+              def nightly = params.EXTENDED || !currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause').isEmpty()
+              env.CI_NIGHTLY = nightly ? 'true' : 'false'
+              // Pipeline-global: every shard's ci/run.sh ci/suite.sh inherits it.
+              env.DECK_CI_GO_EXTRA_FLAGS = nightly ? '-race' : ''
+              env.DECK_CI_SHA = env.GIT_COMMIT ?: ''
+              if (nightly) {
+                currentBuild.description = 'extended (-race, stability)'
               }
-              shardPlan << [id: f[0], kind: f[1], members: f[2].split(',')]
+              sh 'ci/jenkins-image.sh'
+              // The plan is data: one branch per shard it names, never a
+              // hand-written stage list. -print emits id/kind/members TSV (the
+              // CI image carries no JSON parser); a bad line fails Prepare.
+              def lines = sh(returnStdout: true, script: 'ci/run.sh go run ./ci/shardplan -print ci/shard-plan.json').trim().split('\n')
+              shardPlan = []
+              for (int i = 0; i < lines.size(); i++) {
+                def f = lines[i].trim().split('\t')
+                if (f.size() != 3 || !(f[0] ==~ /^(unit|features)-[0-9]+$/) || f[2] == '') {
+                  error('the shard plan printed a line that is not a shard: ' + lines[i])
+                }
+                shardPlan << [id: f[0], kind: f[1], members: f[2].split(',')]
+              }
+              if (shardPlan.isEmpty()) {
+                error('ci/shard-plan.json names no shards')
+              }
+              echo shardPlan.size() + ' shards in the plan'
             }
-            if (shardPlan.isEmpty()) {
-              error('ci/shard-plan.json names no shards')
-            }
-            echo shardPlan.size() + ' shards in the plan'
           }
         }
         script {
@@ -141,64 +145,65 @@ pipeline {
     // shard verdict count and gate the merged profile. A shard that never
     // stashed contributes nothing and its packages fail the coverage gate.
     stage('Merge + Quality') {
-      agent { label 'pmos && docker' }
       options { timeout(time: 30, unit: 'MINUTES') }
       steps {
-        checkout scm
-        sh 'git clean -ffdxq'
-        sh 'ci/jenkins-image.sh'
         script {
-          if (env.PREPARE_FAILED == 'true') {
-            echo 'Prepare failed: nothing to merge'
-          } else {
-            def dirs = []
-            def passed = 0
-            for (int i = 0; i < shardPlan.size(); i++) {
-              def id = shardPlan[i].id
-              dir("shards/${id}") {
-                try {
-                  unstash "shard-${id}"
-                } catch (err) {
-                  echo "shard ${id}: no results to unstash (${err.message})"
+          twoTries('Merge + Quality') {
+            checkout scm
+            sh 'git clean -ffdxq'
+            sh 'ci/jenkins-image.sh'
+            if (env.PREPARE_FAILED == 'true') {
+              echo 'Prepare failed: nothing to merge'
+            } else {
+              def dirs = []
+              def passed = 0
+              for (int i = 0; i < shardPlan.size(); i++) {
+                def id = shardPlan[i].id
+                dir("shards/${id}") {
+                  try {
+                    unstash "shard-${id}"
+                  } catch (err) {
+                    echo "shard ${id}: no results to unstash (${err.message})"
+                  }
+                }
+                if (fileExists("shards/${id}/ci-results")) {
+                  dirs << "shards/${id}/ci-results"
+                } else {
+                  echo "shard ${id}: no ci-results stashed"
+                }
+                if (shardResults[id] == 'passed') {
+                  passed++
                 }
               }
-              if (fileExists("shards/${id}/ci-results")) {
-                dirs << "shards/${id}/ci-results"
-              } else {
-                echo "shard ${id}: no ci-results stashed"
+              echo "${passed}/${shardPlan.size()} shards passed"
+              catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+                sh 'ci/run.sh ci/merge.sh "$DECK_CI_OUT" ' + dirs.join(' ')
               }
-              if (shardResults[id] == 'passed') {
-                passed++
+              if (env.CI_NIGHTLY == 'true') {
+                // The three stability runs' logs join the summary (they are
+                // not shards and never join the merge args).
+                for (int n = 1; n <= 3; n++) {
+                  try {
+                    unstash "stability-${n}"
+                  } catch (err) {
+                    echo "stability run ${n}: no logs to unstash (${err.message})"
+                  }
+                }
+                sh 'echo "stability: $(cat "$DECK_CI_OUT"/stability/*/summary.log 2>/dev/null | grep -c "^=== RUN [0-9]*: PASS")/3 passed"'
               }
-            }
-            echo "${passed}/${shardPlan.size()} shards passed"
-            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-              sh 'ci/run.sh ci/merge.sh "$DECK_CI_OUT" ' + dirs.join(' ')
-            }
-            if (env.CI_NIGHTLY == 'true') {
-              // The three stability runs' logs join the summary (they are
-              // not shards and never join the merge args).
-              for (int n = 1; n <= 3; n++) {
-                try {
-                  unstash "stability-${n}"
-                } catch (err) {
-                  echo "stability run ${n}: no logs to unstash (${err.message})"
+              if (env.CI_NIGHTLY == 'true') {
+                // Nightly vulnerability rescan (R190): drop the cached databases.
+                sh "ci/run.sh sh -c 'rm -rf /go-cache/trivy/db /go-cache/trivy/java-db /go-cache/xdg-cache/govulncheck'"
+              }
+              catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+                script {
+                  env.QUALITY_RESULT = 'failing'
+                  sh 'ci/run.sh ci/quality.sh "$DECK_CI_OUT"'
+                  env.QUALITY_RESULT = 'passing'
                 }
               }
-              sh 'echo "stability: $(cat "$DECK_CI_OUT"/stability/*/summary.log 2>/dev/null | grep -c "^=== RUN [0-9]*: PASS")/3 passed"'
+              stash name: 'merged', includes: 'ci-results/**', allowEmpty: true
             }
-            if (env.CI_NIGHTLY == 'true') {
-              // Nightly vulnerability rescan (R190): drop the cached databases.
-              sh "ci/run.sh sh -c 'rm -rf /go-cache/trivy/db /go-cache/trivy/java-db /go-cache/xdg-cache/govulncheck'"
-            }
-            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-              script {
-                env.QUALITY_RESULT = 'failing'
-                sh 'ci/run.sh ci/quality.sh "$DECK_CI_OUT"'
-                env.QUALITY_RESULT = 'passing'
-              }
-            }
-            stash name: 'merged', includes: 'ci-results/**', allowEmpty: true
           }
         }
       }
@@ -210,7 +215,7 @@ pipeline {
       // The controller: a node of its own (no stage relies on another's
       // workspace). It unstashes the merged results and builds the reports.
       script {
-        node('pmos && docker') {
+        twoTries('reports') {
           checkout scm
           sh 'git clean -ffdxq'
           try {
@@ -282,7 +287,7 @@ pipeline {
     success {
       script {
         if (env.BRANCH_NAME == 'main') {
-          node('pmos && docker') {
+          twoTries('release candidate') {
             writeFile file: 'ci-results/release-candidate.json',
                       text: '{"commit": "' + env.GIT_COMMIT + '", "build_url": "' + env.BUILD_URL +
                             '", "build_number": ' + env.BUILD_NUMBER + '}\n'
@@ -298,7 +303,7 @@ pipeline {
     // needs a node (curl) and a checkout for the commit subject.
     cleanup {
       script {
-        node('pmos && docker') {
+        twoTries('Telegram') {
           try {
             checkout scm
           } catch (err) {
@@ -313,16 +318,71 @@ pipeline {
   }
 }
 
-// One plan shard: its own node, checkout, clean workspace, CI image and its
-// ci/suite.sh selection, its results stashed in `finally` whether it passed
-// or failed. stage() is the closure's first step, before catchError and
-// before the node ask, so the stage view keeps the map's order.
+// A node name as a label-expression atom: quoted, with \ and " escaped.
+def quotedLabelAtom(String name) {
+  return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
+}
+
+// An error's first line, at most 200 characters: what the retry echo says
+// of the first try.
+def firstLine(err) {
+  def s = ('' + err).trim()
+  def nl = s.indexOf('\n')
+  if (nl >= 0) {
+    s = s.substring(0, nl)
+  }
+  return s.size() > 200 ? s.substring(0, 200) + '...' : s
+}
+
+// One retry for every node block of the build (R475): a try that acquired a
+// node and failed runs the block once more on a DIFFERENT node -- the second
+// try's label excludes the first try's node, so one phone with a broken
+// network or a lost agent cannot fail the same block twice. An abort is
+// never retried (retry() lets it through), and a first try that never
+// acquired a node fails without a second try: a label nothing can schedule
+// does not change by asking again. The second try's stash replaces the
+// first's under the same name, so Merge + Quality reads the last try's
+// results, and a successful retry is echoed to the console.
+def twoTries(String name, Closure body) {
+  def attempt = 0
+  def failedNode = ''
+  def firstError = ''
+  retry(count: 2) {
+    attempt++
+    if (attempt > 1 && !failedNode) {
+      error(name + ': its first try never acquired a node, so no second try (' + firstError + ')')
+    }
+    def label = attempt == 1 ? 'pmos && docker' : '(pmos && docker) && !' + quotedLabelAtom(failedNode)
+    try {
+      node(label) {
+        if (attempt == 1) {
+          failedNode = env.NODE_NAME
+        }
+        body()
+      }
+    } catch (err) {
+      if (attempt == 1) {
+        firstError = firstLine(err)
+        echo 'deck retry: ' + name + ' failed on ' + (failedNode ?: 'no node') + ' (' + firstError + ')'
+      }
+      throw err
+    }
+    if (attempt > 1) {
+      echo 'deck retry: ' + name + ' passed on its second try on ' + env.NODE_NAME + ' after failing on ' + failedNode
+    }
+  }
+}
+
+// One plan shard: its own node (through twoTries), checkout, clean workspace,
+// CI image and its ci/suite.sh selection, its results stashed in `finally`
+// whether it passed or failed. stage() is the closure's first step, before
+// catchError and before the node ask, so the stage view keeps the map's order.
 def shardBranch(Map shard) {
   return {
     stage(shard.id) {
       catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
         timeout(time: 30, unit: 'MINUTES') {
-          node('pmos && docker') {
+          twoTries(shard.id) {
             try {
               checkout scm
               sh 'git clean -ffdxq'
@@ -363,7 +423,7 @@ def lintBranch() {
     stage('Lint') {
       catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
         timeout(time: 30, unit: 'MINUTES') {
-          node('pmos && docker') {
+          twoTries('Lint') {
             checkout scm
             sh 'git clean -ffdxq'
             sh 'ci/jenkins-image.sh'
@@ -383,7 +443,7 @@ def allureSmokeBranch() {
     stage('Allure smoke') {
       catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
         timeout(time: 15, unit: 'MINUTES') {
-          node('pmos && docker') {
+          twoTries('Allure smoke') {
             checkout scm
             sh 'git clean -ffdxq'
             sh 'ci/jenkins-image.sh'
@@ -415,7 +475,7 @@ def stabilityBranch() {
             for (int n = 1; n <= 3; n++) {
               final int run = n
               runs["run ${run}".toString()] = {
-                node('pmos && docker') {
+                twoTries("stability run ${run}") {
                   try {
                     checkout scm
                     sh 'git clean -ffdxq'
