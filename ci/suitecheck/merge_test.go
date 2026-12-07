@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -302,6 +303,31 @@ func runFlakyShard(t *testing.T, module, pkg, shard, probe string) {
 	}
 }
 
+// flakyGoLines reads a flaky-go.txt into its non-empty lines.
+func flakyGoLines(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var lines []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// namesFlakyTest reports whether a rerun-report line names exactly the given
+// test at an identifier boundary -- never a bare substring: "TestFlakyOnceB"
+// contains "TestFlakyOnce", so a strings.Contains check would let a merge
+// that dropped shard 1's whole flaky list pass on shard 2's entry alone.
+func namesFlakyTest(line, name string) bool {
+	re := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(name) + `([^A-Za-z0-9_]|$)`)
+	return re.MatchString(line)
+}
+
 // TestMergeFoldsRetryAndConcatenatesFlakyLists is criterion (4): a test that
 // failed in one shard and passed on its retry is one flaky-passing <testcase>
 // in the merged JUnit, and both shards' flaky lists survive concatenation.
@@ -313,12 +339,17 @@ func TestMergeFoldsRetryAndConcatenatesFlakyLists(t *testing.T) {
 	runFlakyShard(t, module, "a", shard1, probe)
 	runFlakyShard(t, module, "b", shard2, probe)
 
-	// Each unit-only shard recorded its own flaky test. Sanity-check before
-	// merging, so a fold failure is attributable to the merge, not the shard.
-	for _, shard := range []string{shard1, shard2} {
-		data, err := os.ReadFile(filepath.Join(shard, "flaky-go.txt"))
-		if err != nil || strings.TrimSpace(string(data)) == "" {
-			t.Fatalf("shard %s wrote no flaky-go.txt entry (the fail-once test did not recover): %v", shard, err)
+	// Each unit-only shard recorded exactly one flaky entry naming its OWN
+	// fail-once test (checked at identifier boundaries, since TestFlakyOnceB
+	// contains TestFlakyOnce as a substring). Sanity-check before merging, so
+	// a fold failure is attributable to the merge, not the shard.
+	for _, s := range []struct{ dir, want, other string }{
+		{shard1, "TestFlakyOnce", "TestFlakyOnceB"},
+		{shard2, "TestFlakyOnceB", "TestFlakyOnce"},
+	} {
+		lines := flakyGoLines(t, filepath.Join(s.dir, "flaky-go.txt"))
+		if len(lines) != 1 || !namesFlakyTest(lines[0], s.want) || namesFlakyTest(lines[0], s.other) {
+			t.Fatalf("shard %s flaky-go.txt = %q, want exactly one entry naming %s and not %s (the fail-once test did not recover)", s.dir, lines, s.want, s.other)
 		}
 	}
 
@@ -375,23 +406,26 @@ func TestMergeFoldsRetryAndConcatenatesFlakyLists(t *testing.T) {
 		}
 	}
 
-	// Both shards' flaky lists survive concatenation.
-	goFlaky, err := os.ReadFile(filepath.Join(outdir, "flaky-go.txt"))
-	if err != nil {
-		t.Fatalf("merged flaky-go.txt missing: %v", err)
-	}
-	for _, want := range []string{"TestFlakyOnce", "TestFlakyOnceB"} {
-		if !strings.Contains(string(goFlaky), want) {
-			t.Errorf("merged flaky-go.txt lacks %q (a shard's flaky entry was lost):\n%s", want, goFlaky)
+	// Both shards' flaky lists survive concatenation: each merged file must
+	// equal the shards' lists concatenated in shard order, byte for byte.
+	// Exact comparison, not substring -- dropping either shard's list, or
+	// duplicating or reordering entries, fails even though TestFlakyOnceB
+	// contains TestFlakyOnce as a substring.
+	for _, list := range []string{"flaky-go.txt", "flaky-features.txt"} {
+		merged, err := os.ReadFile(filepath.Join(outdir, list))
+		if err != nil {
+			t.Fatalf("merged %s missing: %v", list, err)
 		}
-	}
-	featFlaky, err := os.ReadFile(filepath.Join(outdir, "flaky-features.txt"))
-	if err != nil {
-		t.Fatalf("merged flaky-features.txt missing: %v", err)
-	}
-	for _, want := range []string{"scenario-a.feature:3", "scenario-b.feature:3"} {
-		if !strings.Contains(string(featFlaky), want) {
-			t.Errorf("merged flaky-features.txt lacks %q:\n%s", want, featFlaky)
+		var want strings.Builder
+		for _, shard := range []string{shard1, shard2} {
+			data, err := os.ReadFile(filepath.Join(shard, list))
+			if err != nil {
+				t.Fatalf("read %s/%s: %v", shard, list, err)
+			}
+			want.Write(data)
+		}
+		if string(merged) != want.String() {
+			t.Errorf("merged %s = %q, want the shards' lists concatenated in shard order %q (a shard's flaky entries were lost, duplicated or reordered)", list, merged, want.String())
 		}
 	}
 
