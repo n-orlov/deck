@@ -34,7 +34,9 @@ func anyLineContains(lines []string, sub string) bool {
 }
 
 // TestLintLaneRunsGolangciLintAndTheMergeGatesIt (rewritten for task 006,
-// R474; formerly TestLintJobRunsGolangciLintBeforeTheSuite): the Jenkinsfile's
+// R474; formerly TestLintJobRunsGolangciLintBeforeTheSuite; the Gate pin
+// rewritten again for task 007's fixed stage view -- covering node: the Gate
+// map's unconditional Lint declaration): the Jenkinsfile's
 // Lint lane runs ci/lint.sh as a self-contained branch of the one parallel
 // map, ci/lint.sh runs the shared golangci-lint invocation, and a red lint
 // fails the build twice over: its own catchError, and the merged quality
@@ -49,8 +51,8 @@ func TestLintLaneRunsGolangciLintAndTheMergeGatesIt(t *testing.T) {
 		t.Error("the Lint stage does not run ci/run.sh ci/lint.sh")
 	}
 	gate, ok := jenkinsStage(jf, "Gate")
-	if !ok || !strings.Contains(gate, "branches['Lint'] = lintBranch()") {
-		t.Error("Lint is not a branch of the Gate parallel map")
+	if !ok || !strings.Contains(gate, "branches['Lint'] = whyLint ? skippedBranch('Lint', whyLint) : lintBranch()") {
+		t.Error("Lint is not a declared branch of the Gate parallel map")
 	}
 	if !strings.Contains(lint, "catchError(buildResult: 'FAILURE'") {
 		t.Error("a red Lint lane no longer fails the build")

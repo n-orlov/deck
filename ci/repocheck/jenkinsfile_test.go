@@ -14,13 +14,22 @@
 // rewritten for the same sha source (its covering node is post { success },
 // the release candidate); the report, badge and Telegram nodes below are
 // unchanged and still cover post {}.
+// Task 007 (R474 part 2) adds the fixed stage view and ONLY_STAGES: the
+// covering nodes are TestJenkinsfileFixedStageView (every stage declared in
+// one order, stage() first, skipped bodies naming their reason -- the Gate
+// map and the branch factories) and TestJenkinsfileOnlyStagesSelection (the
+// parameter, its resolution and the partial-build guards); the plan-shard,
+// nightly-lane and stage-bound nodes are rewritten for the same change
+// (Stability is now three declared stages, stabilityRunBranch).
 // Plain text matching; both files are small and declarative.
 package repocheck
 
 import (
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -231,13 +240,21 @@ func TestJenkinsfileDeclaresEveryPlanShard(t *testing.T) {
 	}
 	gate, _ := jenkinsStage(jf, "Gate")
 	for _, w := range []string{
-		"for (int i = 0; i < shardPlan.size(); i++)",
-		"branches[shardPlan[i].id] = shardBranch(shardPlan[i])",
+		"def declared = shardPlan",
+		"for (int i = 0; i < declared.size(); i++)",
+		"branches[declared[i].id] = why ? skippedBranch(declared[i].id, why) : shardBranch(declared[i])",
 		"parallel branches",
+		"def ids = trustedPlanIds()",
 	} {
 		if !strings.Contains(gate, w) {
 			t.Errorf("the Gate map lacks %q: it must declare one branch per plan shard", w)
 		}
+	}
+	// Even a Prepare that failed before reading the plan leaves every shard
+	// stage declared: the ids come from the checked-in plan on the controller.
+	trusted, ok := groovyFunc(jf, "trustedPlanIds")
+	if !ok || !strings.Contains(trusted, "readTrusted('ci/shard-plan.json')") {
+		t.Error("trustedPlanIds does not read the checked-in plan on the controller (readTrusted, no node)")
 	}
 	branch, ok := groovyFunc(jf, "shardBranch")
 	if !ok {
@@ -385,7 +402,7 @@ func TestJenkinsfileStageBounds(t *testing.T) {
 		{"shardBranch", 30},
 		{"lintBranch", 30},
 		{"allureSmokeBranch", 30},
-		{"stabilityBranch", 120},
+		{"stabilityRunBranch", 120},
 	} {
 		body, ok := groovyFunc(jf, f.name)
 		if !ok {
@@ -404,13 +421,233 @@ func TestJenkinsfileStageBounds(t *testing.T) {
 	}
 }
 
+// TestJenkinsfileFixedStageView (task 007, R474 part 2): every stage any
+// build can run is declared in one fixed order -- Prepare, the plan's shards
+// in plan order, Lint, Allure smoke, Stability runs 1-3, Merge + Quality --
+// on every build, stage() each branch's first step before it asks for a
+// node, and a stage outside this build's scope (Prepare failed, the extended
+// lane off, ONLY_STAGES) still appears with a body that echoes why it was
+// skipped. The covering node is the Gate map and the branch factories.
+func TestJenkinsfileFixedStageView(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	gate, ok := jenkinsStage(jf, "Gate")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no Gate stage")
+	}
+	// One fixed declaration order: the plan's shards, then Lint, then Allure
+	// smoke, then the three Stability runs -- never reordered by scope.
+	shards := strings.Index(gate, "for (int i = 0; i < declared.size(); i++)")
+	lint := strings.Index(gate, "branches['Lint'] =")
+	smoke := strings.Index(gate, "branches['Allure smoke'] =")
+	stab := strings.Index(gate, "for (int n = 1; n <= 3; n++)")
+	if shards < 0 || lint < 0 || smoke < 0 || stab < 0 || shards >= lint || lint >= smoke || smoke >= stab {
+		t.Errorf("the Gate map does not declare shards, Lint, Allure smoke, Stability runs 1-3 in that fixed order (indices %d %d %d %d)", shards, lint, smoke, stab)
+	}
+	// Every lane and run is declared unconditionally: scope decides only
+	// whether the branch runs or skips, never whether it is declared.
+	for _, w := range []string{
+		"branches['Lint'] = whyLint ? skippedBranch('Lint', whyLint) : lintBranch()",
+		"branches['Allure smoke'] = whySmoke ? skippedBranch('Allure smoke', whySmoke) : allureSmokeBranch()",
+		`branches["Stability run ${n}".toString()] = whyRun ? skippedBranch("Stability run ${n}".toString(), whyRun) : stabilityRunBranch(n)`,
+	} {
+		if !strings.Contains(gate, w) {
+			t.Errorf("the Gate map lacks the unconditional declaration %q", w)
+		}
+	}
+	// stage() is every branch's first step, before catchError, timeout or the
+	// node ask, so the stages are created in the map's order, never in the
+	// order agents come free.
+	firstStep := regexp.MustCompile(`return \{\s*stage\(`)
+	for _, f := range []string{"shardBranch", "lintBranch", "allureSmokeBranch", "stabilityRunBranch", "skippedBranch"} {
+		body, ok := groovyFunc(jf, f)
+		if !ok {
+			t.Errorf("the Jenkinsfile has no %s factory", f)
+			continue
+		}
+		if !firstStep.MatchString(body) {
+			t.Errorf("%s does not reach stage() as its first step", f)
+		}
+		if strings.Contains(body, "node(") {
+			t.Errorf("%s asks for a node itself; twoTries owns the node ask after stage()", f)
+		}
+	}
+	// A skipped stage's body names its reason.
+	skip, ok := groovyFunc(jf, "skippedBranch")
+	if !ok || !strings.Contains(skip, "echo 'skipped: not in this build\\'s scope (' + why + ')'") {
+		t.Error("a skipped stage's body does not echo why it was skipped")
+	}
+	oos, ok := groovyFunc(jf, "outOfScope")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no outOfScope helper")
+	}
+	for _, w := range []string{"'Prepare failed'", "'the extended lane is off (nightly or EXTENDED)'", "'ONLY_STAGES does not select it'"} {
+		if !strings.Contains(oos, w) {
+			t.Errorf("outOfScope never names the skip reason %s", w)
+		}
+	}
+	// Merge + Quality echoes its skip reason before it asks for a node.
+	merge, _ := jenkinsStage(jf, "Merge + Quality")
+	iPrep := strings.Index(merge, "echo 'skipped: Prepare failed, nothing to merge'")
+	iOnly := strings.Index(merge, "echo 'skipped: ONLY_STAGES selects a partial build")
+	iNode := strings.Index(merge, "twoTries('Merge + Quality')")
+	if iPrep < 0 || iOnly < 0 || iNode < 0 || iPrep > iNode || iOnly > iNode {
+		t.Error("Merge + Quality does not echo its skip reason before asking for a node")
+	}
+}
+
+// TestJenkinsfileOnlyStagesSelection (task 007, R474 part 2): ONLY_STAGES
+// (comma/space separated) selects shard ids, the selections unit/features,
+// lane ids and the groups gate/extended; a name no stage answers to fails
+// the build naming it; and a partial build never merges, never gates and
+// never writes release-candidate.json. The resolution cases below run the
+// pinned stageSelected algorithm (empty selects all, else any answered name
+// matches) over the names the Gate map declares for each stage.
+func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	if !strings.Contains(jf, "string(name: 'ONLY_STAGES', defaultValue: ''") {
+		t.Error("the ONLY_STAGES string parameter is missing or not empty by default")
+	}
+	split, ok := groovyFunc(jf, "splitWords")
+	if !ok || !strings.Contains(split, `v.split(/[\s,]+/)`) {
+		t.Error("splitWords does not split ONLY_STAGES on commas and spaces")
+	}
+	only, ok := groovyFunc(jf, "onlyStages")
+	if !ok || !strings.Contains(only, "splitWords(params.ONLY_STAGES ?: '')") {
+		t.Error("onlyStages does not read the ONLY_STAGES parameter")
+	}
+	sel, ok := groovyFunc(jf, "stageSelected")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no stageSelected helper")
+	}
+	for _, w := range []string{"if (only.isEmpty()) {", "only.contains(names[i])"} {
+		if !strings.Contains(sel, w) {
+			t.Errorf("stageSelected lacks %q: empty selects all, else any answered name matches", w)
+		}
+	}
+	// The names each stage answers to, exactly as the Gate map declares them.
+	gate, _ := jenkinsStage(jf, "Gate")
+	for _, w := range []string{
+		"outOfScope([declared[i].id, declared[i].kind, 'gate'], false)",
+		"outOfScope(['lint', 'gate'], false)",
+		"outOfScope(['allure-smoke', 'gate'], false)",
+		`outOfScope(["stability-${n}", 'stability', 'extended'], true)`,
+	} {
+		if !strings.Contains(gate, w) {
+			t.Errorf("the Gate map lacks the selection names %q", w)
+		}
+	}
+	var plan struct {
+		Shards []struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+		} `json:"shards"`
+	}
+	if err := json.Unmarshal([]byte(readRepoFile(t, "ci", "shard-plan.json")), &plan); err != nil {
+		t.Fatalf("parse ci/shard-plan.json: %v", err)
+	}
+	if len(plan.Shards) == 0 {
+		t.Fatal("ci/shard-plan.json names no shards")
+	}
+	type stage struct {
+		name  string
+		names []string
+	}
+	var stages []stage
+	var unitIDs, featureIDs, gateNames []string
+	for _, s := range plan.Shards {
+		stages = append(stages, stage{s.ID, []string{s.ID, s.Kind, "gate"}})
+		gateNames = append(gateNames, s.ID)
+		if s.Kind == "unit" {
+			unitIDs = append(unitIDs, s.ID)
+		} else {
+			featureIDs = append(featureIDs, s.ID)
+		}
+	}
+	stages = append(stages, stage{"Lint", []string{"lint", "gate"}}, stage{"Allure smoke", []string{"allure-smoke", "gate"}})
+	gateNames = append(gateNames, "Lint", "Allure smoke")
+	var extNames []string
+	for n := 1; n <= 3; n++ {
+		name := fmt.Sprintf("Stability run %d", n)
+		stages = append(stages, stage{name, []string{fmt.Sprintf("stability-%d", n), "stability", "extended"}})
+		extNames = append(extNames, name)
+	}
+	// The pinned stageSelected algorithm, applied to the declared names.
+	resolve := func(only string) []string {
+		words := strings.Fields(strings.ReplaceAll(only, ",", " "))
+		var got []string
+		for _, s := range stages {
+			if len(words) == 0 {
+				got = append(got, s.name)
+				continue
+			}
+			for _, n := range s.names {
+				if slices.Contains(words, n) {
+					got = append(got, s.name)
+					break
+				}
+			}
+		}
+		return got
+	}
+	for _, c := range []struct {
+		only string
+		want []string
+	}{
+		{"unit", unitIDs},
+		{"features", featureIDs},
+		{"gate", gateNames},
+		{"extended", extNames},
+		{plan.Shards[0].ID, []string{plan.Shards[0].ID}},
+		{"lint", []string{"Lint"}},
+		{plan.Shards[0].ID + ",lint", []string{plan.Shards[0].ID, "Lint"}},
+		{"stability-2", []string{"Stability run 2"}},
+	} {
+		if got := resolve(c.only); !slices.Equal(got, c.want) {
+			t.Errorf("ONLY_STAGES=%q selects %v, want %v", c.only, got, c.want)
+		}
+	}
+	// A name no stage answers to fails the build naming it, in Prepare.
+	prep, _ := jenkinsStage(jf, "Prepare")
+	for _, w := range []string{
+		"def known = ['unit', 'features', 'gate', 'extended', 'lint', 'allure-smoke', 'stability', 'stability-1', 'stability-2', 'stability-3']",
+		"known << shardPlan[i].id",
+		"error('ONLY_STAGES names ' + unknown",
+	} {
+		if !strings.Contains(prep, w) {
+			t.Errorf("Prepare lacks %q: an unknown ONLY_STAGES name must fail the build naming it", w)
+		}
+	}
+	// Naming the extended group or a stability run turns the extended lane on.
+	ext, ok := groovyFunc(jf, "onlyStagesNamesExtended")
+	if !ok || !strings.Contains(ext, "only[i] == 'extended'") || !strings.Contains(ext, "only[i] ==~ /stability-[123]/") {
+		t.Error("onlyStagesNamesExtended does not turn the extended lane on for extended/stability selections")
+	}
+	if !strings.Contains(prep, "params.EXTENDED || onlyStagesNamesExtended() ||") {
+		t.Error("Prepare's nightly decision ignores an ONLY_STAGES that names the extended lane")
+	}
+	// A partial build never merges or gates, and never writes a release candidate.
+	merge, _ := jenkinsStage(jf, "Merge + Quality")
+	if !strings.Contains(merge, "!onlyStages().isEmpty()") {
+		t.Error("Merge + Quality merges and gates a partial (ONLY_STAGES) build")
+	}
+	_, post, ok := strings.Cut(jf, "\n  post {")
+	if !ok {
+		t.Fatal("Jenkinsfile has no pipeline-level post { } block")
+	}
+	_, success, ok := strings.Cut(post, "\n    success {")
+	if !ok || !strings.Contains(success, "env.BRANCH_NAME == 'main' && onlyStages().isEmpty()") {
+		t.Error("an ONLY_STAGES build can write ci-results/release-candidate.json")
+	}
+}
+
 // TestJenkinsfileNightlyLane: main is built nightly at 03:17, and a nightly
 // (or EXTENDED) build sets DECK_CI_GO_EXTRA_FLAGS=-race pipeline-globally in
 // Prepare, so every shard's ci/run.sh ci/suite.sh inherits it; Merge +
 // Quality drops the cached vulnerability databases before ci/quality.sh and
-// brings the three stability runs' logs back for the N/3 verdict. The
-// Stability branch joins the parallel map only on a nightly build, each run
-// on its own node with its own checkout, image and stash.
+// brings the three stability runs' logs back for the N/3 verdict. The three
+// Stability runs are the map's own declared stages (task 007's fixed view),
+// each on its own node with its own checkout, image and stash, running only
+// in the extended lane's scope.
 func TestJenkinsfileNightlyLane(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	if !strings.Contains(jf, `cron(env.BRANCH_NAME == 'main' ? '17 3 * * *' : '')`) {
@@ -440,22 +677,25 @@ func TestJenkinsfileNightlyLane(t *testing.T) {
 		t.Error("Merge + Quality does not drop the cached vulnerability databases before the quality gates on a nightly build")
 	}
 	gate, _ := jenkinsStage(jf, "Gate")
-	if !strings.Contains(gate, "if (env.CI_NIGHTLY == 'true') {") || !strings.Contains(gate, "branches['Stability'] = stabilityBranch()") {
-		t.Error("the Stability branch does not join the parallel map on nightly builds only")
+	if !strings.Contains(gate, "for (int n = 1; n <= 3; n++)") ||
+		!strings.Contains(gate, `branches["Stability run ${n}".toString()] = whyRun ? skippedBranch("Stability run ${n}".toString(), whyRun) : stabilityRunBranch(n)`) {
+		t.Error("the three Stability runs are not declared as the map's own stages on every build")
 	}
-	stability, ok := groovyFunc(jf, "stabilityBranch")
+	if !strings.Contains(gate, `outOfScope(["stability-${n}", 'stability', 'extended'], true)`) {
+		t.Error("a Stability run is not scoped to the extended lane (nightly/EXTENDED)")
+	}
+	stability, ok := groovyFunc(jf, "stabilityRunBranch")
 	if !ok {
-		t.Fatal("the Jenkinsfile has no stabilityBranch factory")
+		t.Fatal("the Jenkinsfile has no stabilityRunBranch factory")
 	}
 	for _, w := range []string{
-		"for (int n = 1; n <= 3; n++)",
+		`stage("Stability run ${run}")`,
 		`twoTries("stability run ${run}")`,
 		"stabilityRun(run)",
 		`stash name: "stability-${run}"`,
-		"parallel runs",
 	} {
 		if !strings.Contains(stability, w) {
-			t.Errorf("the Stability branch lacks %q: three runs, each on its own node, logs stashed back", w)
+			t.Errorf("the Stability run branch lacks %q: three runs, each on its own node, logs stashed back", w)
 		}
 	}
 	for _, w := range []string{`unstash "stability-${n}"`, "/3 passed"} {

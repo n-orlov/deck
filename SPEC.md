@@ -5438,7 +5438,15 @@ in the help view.
   selection and result stash in `finally` -- so the build finishes near its slowest shard
   plus a short merge, not the summed sequential suite; then **Merge + Quality** unstashes
   every shard's results, unions them with `ci/merge.sh`, prints `N/M shards passed` and runs
-  `ci/quality.sh` on the merged union. Stage bounds cap the harness, never a test's
+  `ci/quality.sh` on the merged union. The stage view is fixed: every stage any build can
+  run -- Prepare, each plan shard, Lint, Allure smoke, Stability runs 1-3, Merge + Quality --
+  is declared in one order on every build, `stage()` its branch's first step before the node
+  ask, and a stage outside this build's scope (Prepare failed, the extended lane off,
+  `ONLY_STAGES`) still appears with a body echoing why it was skipped. The `ONLY_STAGES`
+  parameter (comma/space separated shard ids, the selections `unit`/`features`, lane ids, the
+  groups `gate`/`extended`) runs chosen stages alone; a name no stage answers to fails the
+  build naming it, and such a partial build never merges, never gates and never writes
+  `ci-results/release-candidate.json`. Stage bounds cap the harness, never a test's
   assertion: at most 30 minutes per gate shard/lane and on Prepare and Merge + Quality,
   120 on Stability, 200 on the whole build. Every node block runs through one retry
   (`twoTries`, R475): a try that acquired a node and failed runs once more on a different
@@ -5466,7 +5474,8 @@ in the help view.
   the operator one Telegram message with the result and the build link; only a red build of
   `main`, or a red nightly, sends it with sound. `main`
   is also built nightly in the extended lane (`-race`, fresh vulnerability databases and three
-  clean-state stability runs; the `EXTENDED` parameter asks for it on demand); a wall-clock
+  clean-state stability runs; the `EXTENDED` parameter, or an `ONLY_STAGES` naming `extended`
+  or a stability run, asks for it on demand); a wall-clock
   budget (such as `_hook`'s 20 ms, §3.1) is asserted on normal builds only, never on the
   `-race` build. Every build keeps its reports on its own Jenkins page: the JUnit results, an
   Allure report whose trend carries over from the branch's previous build, and a CI summary

@@ -9,6 +9,15 @@
 // ci/quality.sh, so the build finishes near its slowest shard plus a short
 // merge instead of the summed sequential suite.
 //
+// The stage view is fixed: every stage any build can run -- Prepare, each
+// plan shard, Lint, Allure smoke, Stability runs 1-3, Merge + Quality -- is
+// declared in one order on every build, stage() its branch's first step
+// before it asks for a node. A stage outside this build's scope (Prepare
+// failed, the extended lane off, ONLY_STAGES) still appears, its body
+// echoing why it was skipped. ONLY_STAGES runs chosen stages alone; such a
+// partial build never merges, never gates and never writes a release
+// candidate.
+//
 // main also runs nightly (03:17) in the extended lane (-race on every shard,
 // fresh vulnerability databases, three clean-state stability runs), which the
 // EXTENDED parameter asks for on demand. A fully green main build archives
@@ -57,6 +66,8 @@ pipeline {
   parameters {
     booleanParam(name: 'EXTENDED', defaultValue: false,
                  description: 'Extended CI: -race, fresh vulnerability databases, stability runs')
+    string(name: 'ONLY_STAGES', defaultValue: '',
+           description: 'Run only these stages (Prepare always runs): comma or space separated shard ids (unit-02, features-01), the selections unit / features, lane ids (lint, allure-smoke, stability-1..3, stability), or the groups gate / extended. Naming extended or a stability run turns the extended lane on. A name no stage answers to fails the build. A partial build never writes release-candidate.json. Empty: every stage the build runs anyway')
   }
 
   triggers {
@@ -82,19 +93,10 @@ pipeline {
               def scmVars = checkout scm
               // The workspace persists between builds: start from the checkout alone.
               sh 'git clean -ffdxq'
-              def nightly = params.EXTENDED || !currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause').isEmpty()
-              env.CI_NIGHTLY = nightly ? 'true' : 'false'
-              // Pipeline-global: every shard's ci/run.sh ci/suite.sh inherits it.
-              env.DECK_CI_GO_EXTRA_FLAGS = nightly ? '-race' : ''
-              // `agent none` leaves env.GIT_COMMIT unset: the checkout's
-              // return map on this node is where the built sha comes from.
-              env.DECK_CI_SHA = scmVars.GIT_COMMIT
-              if (nightly) {
-                currentBuild.description = 'extended (-race, stability)'
-              }
-              sh 'ci/jenkins-image.sh'
               // The plan is data: one branch per shard it names, never a
-              // hand-written stage list. -print emits id/kind/members TSV (the
+              // hand-written stage list. Read it FIRST, before the image
+              // build, so a later Prepare failure still leaves Gate every
+              // shard name to declare. -print emits id/kind/members TSV (the
               // CI image carries no JSON parser); a bad line fails Prepare.
               def lines = sh(returnStdout: true, script: 'ci/run.sh go run ./ci/shardplan -print ci/shard-plan.json').trim().split('\n')
               shardPlan = []
@@ -109,6 +111,33 @@ pipeline {
                 error('ci/shard-plan.json names no shards')
               }
               echo shardPlan.size() + ' shards in the plan'
+              // A selection that names nothing this build knows is a typing
+              // mistake, never a green empty build.
+              def known = ['unit', 'features', 'gate', 'extended', 'lint', 'allure-smoke', 'stability', 'stability-1', 'stability-2', 'stability-3']
+              for (int i = 0; i < shardPlan.size(); i++) {
+                known << shardPlan[i].id
+              }
+              def named = onlyStages()
+              def unknown = []
+              for (int i = 0; i < named.size(); i++) {
+                if (!known.contains(named[i])) {
+                  unknown << named[i]
+                }
+              }
+              if (unknown) {
+                error('ONLY_STAGES names ' + unknown + ', which no stage of this build answers to; known: ' + known)
+              }
+              def nightly = params.EXTENDED || onlyStagesNamesExtended() || !currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause').isEmpty()
+              env.CI_NIGHTLY = nightly ? 'true' : 'false'
+              // Pipeline-global: every shard's ci/run.sh ci/suite.sh inherits it.
+              env.DECK_CI_GO_EXTRA_FLAGS = nightly ? '-race' : ''
+              // `agent none` leaves env.GIT_COMMIT unset: the checkout's
+              // return map on this node is where the built sha comes from.
+              env.DECK_CI_SHA = scmVars.GIT_COMMIT
+              if (nightly) {
+                currentBuild.description = 'extended (-race, stability)'
+              }
+              sh 'ci/jenkins-image.sh'
             }
           }
         }
@@ -119,25 +148,43 @@ pipeline {
     }
 
     // ONE parallel map: every plan shard plus the fixed lanes, all started
-    // together. Each branch is self-contained (shardBranch/lintBranch/
-    // allureSmokeBranch/stabilityBranch below).
+    // together. Every stage any build can run is declared here in one fixed
+    // order -- the plan's shards, Lint, Allure smoke, Stability runs 1-3 --
+    // whether or not this build runs it: a stage out of scope (outOfScope,
+    // skippedBranch) still appears with a body saying why. Each running
+    // branch is self-contained (shardBranch/lintBranch/allureSmokeBranch/
+    // stabilityRunBranch below), stage() its first step before the node ask.
     stage('Gate') {
       steps {
         script {
-          if (env.PREPARE_FAILED == 'true') {
-            echo 'Prepare failed: no shard or lane runs'
-          } else {
-            def branches = [:]
-            for (int i = 0; i < shardPlan.size(); i++) {
-              branches[shardPlan[i].id] = shardBranch(shardPlan[i])
+          def declared = shardPlan
+          if (declared.isEmpty()) {
+            // Prepare failed before it could read the plan: the checked-in
+            // plan still names every shard stage. readTrusted reads it on the
+            // controller, no node needed, so even a lost phone leaves the
+            // fixed view complete (every entry below is skipped anyway).
+            def ids = trustedPlanIds()
+            for (int i = 0; i < ids.size(); i++) {
+              declared << [id: ids[i], kind: ids[i].startsWith('unit-') ? 'unit' : 'features', members: []]
             }
-            branches['Lint'] = lintBranch()
-            branches['Allure smoke'] = allureSmokeBranch()
-            if (env.CI_NIGHTLY == 'true') {
-              branches['Stability'] = stabilityBranch()
-            }
-            parallel branches
           }
+          if (env.PREPARE_FAILED == 'true') {
+            echo 'Prepare failed: every stage of the map is declared and skipped'
+          }
+          def branches = [:]
+          for (int i = 0; i < declared.size(); i++) {
+            def why = outOfScope([declared[i].id, declared[i].kind, 'gate'], false)
+            branches[declared[i].id] = why ? skippedBranch(declared[i].id, why) : shardBranch(declared[i])
+          }
+          def whyLint = outOfScope(['lint', 'gate'], false)
+          branches['Lint'] = whyLint ? skippedBranch('Lint', whyLint) : lintBranch()
+          def whySmoke = outOfScope(['allure-smoke', 'gate'], false)
+          branches['Allure smoke'] = whySmoke ? skippedBranch('Allure smoke', whySmoke) : allureSmokeBranch()
+          for (int n = 1; n <= 3; n++) {
+            def whyRun = outOfScope(["stability-${n}", 'stability', 'extended'], true)
+            branches["Stability run ${n}".toString()] = whyRun ? skippedBranch("Stability run ${n}".toString(), whyRun) : stabilityRunBranch(n)
+          }
+          parallel branches
         }
       }
     }
@@ -150,13 +197,15 @@ pipeline {
       options { timeout(time: 30, unit: 'MINUTES') }
       steps {
         script {
-          twoTries('Merge + Quality') {
-            checkout scm
-            sh 'git clean -ffdxq'
-            sh 'ci/jenkins-image.sh'
-            if (env.PREPARE_FAILED == 'true') {
-              echo 'Prepare failed: nothing to merge'
-            } else {
+          if (env.PREPARE_FAILED == 'true') {
+            echo 'skipped: Prepare failed, nothing to merge'
+          } else if (!onlyStages().isEmpty()) {
+            echo 'skipped: ONLY_STAGES selects a partial build; the gates read the union of every shard, so a partial build never merges or gates (and never writes a release candidate)'
+          } else {
+            twoTries('Merge + Quality') {
+              checkout scm
+              sh 'git clean -ffdxq'
+              sh 'ci/jenkins-image.sh'
               def dirs = []
               def passed = 0
               for (int i = 0; i < shardPlan.size(); i++) {
@@ -288,7 +337,9 @@ pipeline {
     // it unstable afterwards. deck/release copies this file.
     success {
       script {
-        if (env.BRANCH_NAME == 'main') {
+        // A partial (ONLY_STAGES) build never proves the whole suite, so it
+        // is never a release candidate, however green it ends.
+        if (env.BRANCH_NAME == 'main' && onlyStages().isEmpty()) {
           twoTries('release candidate') {
             // Prepare captured the sha from its checkout (env.GIT_COMMIT is
             // unset under agent none); never archive a candidate without it.
@@ -328,6 +379,109 @@ pipeline {
 // A node name as a label-expression atom: quoted, with \ and " escaped.
 def quotedLabelAtom(String name) {
   return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
+}
+
+// The words of a comma or space separated parameter, as a List built by
+// index. Never call a closure method (findAll, each, collect) on the String[]
+// that split() returns: the pipeline's saved state would hold a
+// non-serializable array iterator, and a save while it is live fails the
+// stage with NotSerializableException.
+def splitWords(String v) {
+  def parts = v.split(/[\s,]+/) as List
+  def words = []
+  for (int i = 0; i < parts.size(); i++) {
+    if (parts[i]) {
+      words << parts[i]
+    }
+  }
+  return words
+}
+
+// ONLY_STAGES: the stage names a build is limited to, comma or space
+// separated. Each names a shard id, a selection (unit, features), a lane id
+// (lint, allure-smoke, stability-1..3, stability) or a group (gate,
+// extended). Empty: every stage the build would run anyway.
+def onlyStages() {
+  return splitWords(params.ONLY_STAGES ?: '')
+}
+
+// Whether a stage that answers to `names` (its id, its selection and its
+// group) is selected: an empty ONLY_STAGES selects everything.
+def stageSelected(List names) {
+  def only = onlyStages()
+  if (only.isEmpty()) {
+    return true
+  }
+  for (int i = 0; i < names.size(); i++) {
+    if (only.contains(names[i])) {
+      return true
+    }
+  }
+  return false
+}
+
+// A selection naming the extended group or a stability run turns the
+// extended lane on for this build, as EXTENDED does.
+def onlyStagesNamesExtended() {
+  def only = onlyStages()
+  for (int i = 0; i < only.size(); i++) {
+    if (only[i] == 'extended' || only[i] == 'stability' || only[i] ==~ /stability-[123]/) {
+      return true
+    }
+  }
+  return false
+}
+
+// Why a map stage does not run in this build ('' when it does): Prepare
+// failed, the extended lane is off (a stability run outside nightly/EXTENDED
+// and an ONLY_STAGES that names it), or ONLY_STAGES leaves it out. `names`
+// are the stage's id, its selection and its group, as stageSelected reads
+// them.
+def outOfScope(List names, boolean ext) {
+  if (env.PREPARE_FAILED == 'true') {
+    return 'Prepare failed'
+  }
+  if (ext && env.CI_NIGHTLY != 'true') {
+    return 'the extended lane is off (nightly or EXTENDED)'
+  }
+  if (!stageSelected(names)) {
+    return 'ONLY_STAGES does not select it'
+  }
+  return ''
+}
+
+// A map stage this build does not run: declared all the same, stage() its
+// first step as in every running branch, so every build shows the same
+// stages in the same order, with a body that only says why it was skipped.
+def skippedBranch(String name, String why) {
+  return {
+    stage(name) {
+      echo 'skipped: not in this build\'s scope (' + why + ')'
+    }
+  }
+}
+
+// The checked-in plan's shard ids, read on the controller: readTrusted needs
+// no node, so Gate can declare every shard stage even when Prepare failed
+// before reading the plan. A line scan, not a regex Matcher: a Matcher is
+// not serializable, and the pipeline saves state between CPS steps.
+def trustedPlanIds() {
+  def text = readTrusted('ci/shard-plan.json')
+  def ids = []
+  def lines = text.split('\n')
+  for (int i = 0; i < lines.size(); i++) {
+    def line = lines[i]
+    def k = line.indexOf('"id"')
+    if (k < 0) {
+      continue
+    }
+    def a = line.indexOf('"', k + 4)
+    def b = a < 0 ? -1 : line.indexOf('"', a + 1)
+    if (a >= 0 && b > a) {
+      ids << line.substring(a + 1, b)
+    }
+  }
+  return ids
 }
 
 // An error's first line, at most 200 characters: what the retry echo says
@@ -470,34 +624,28 @@ def allureSmokeBranch() {
   }
 }
 
-// Nightly only: three clean-state runs (R145), each on its own node with its
-// own checkout, clean and image, each stashing ci-results/stability/ back in
-// `finally`. Merge + Quality unstashes all three and prints `N/3 passed`; a
-// failed run makes the build red. Each is `ci/stability.sh 1` on the agent
-// itself (not in ci/run.sh: the script starts its own ci/run.sh siblings).
-def stabilityBranch() {
+// Nightly only: three clean-state runs (R145), each its own stage of the
+// map's fixed order -- declared on every build, skipped with a reason when
+// the extended lane is off or ONLY_STAGES leaves it out -- each on its own
+// node with its own checkout, clean and image, stashing
+// ci-results/stability/ back in `finally`. Merge + Quality unstashes all
+// three and prints `N/3 passed`; a failed run makes the build red. Each is
+// `ci/stability.sh 1` on the agent itself (not in ci/run.sh: the script
+// starts its own ci/run.sh siblings).
+def stabilityRunBranch(int run) {
   return {
-    stage('Stability') {
+    stage("Stability run ${run}") {
       catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
         timeout(time: 120, unit: 'MINUTES') {
-          script {
-            def runs = [:]
-            for (int n = 1; n <= 3; n++) {
-              final int run = n
-              runs["run ${run}".toString()] = {
-                twoTries("stability run ${run}") {
-                  try {
-                    checkout scm
-                    sh 'git clean -ffdxq'
-                    sh 'ci/jenkins-image.sh'
-                    stabilityRun(run)
-                  } finally {
-                    stash name: "stability-${run}", includes: 'ci-results/stability/**', allowEmpty: true
-                  }
-                }
-              }
+          twoTries("stability run ${run}") {
+            try {
+              checkout scm
+              sh 'git clean -ffdxq'
+              sh 'ci/jenkins-image.sh'
+              stabilityRun(run)
+            } finally {
+              stash name: "stability-${run}", includes: 'ci-results/stability/**', allowEmpty: true
             }
-            parallel runs
           }
         }
       }
