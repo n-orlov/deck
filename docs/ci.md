@@ -258,6 +258,23 @@ rather than the `go 1.25.0` floor. CI and release builds use the image's Go.
 together with the image's Go. Both `FROM` lines of `ci/Dockerfile` are pinned
 by `@sha256` digest (`ci/repocheck/dockerfiledigest_test.go`).
 
+The image pulls Go modules through hotel's LAN dependency cache first
+(R482): both `ci/Dockerfile` stages set
+`GOPROXY=https://deps.wisent-owl.ts.net/go|https://proxy.golang.org|direct`
+(the tools stage's ENV before its `go install` of golangci-lint/govulncheck),
+and the final image sets
+`TRIVY_DB_REPOSITORY=mirror.wisent-owl.ts.net/ghcr/aquasecurity/trivy-db` so
+the quality gate's trivy pulls its vulnerability DB through the LAN OCI
+mirror, including the nightly fresh-DB rescan. The `|` separator falls back
+on ANY error -- the mirror is tailnet-only, so off-tailnet or down it must
+fall back to the public proxy; a comma would fall back only on 404/410,
+which an unreachable mirror never returns. `GOSUMDB` is unchanged (never
+set: sum.golang.org direct; the cache answers 404 on `/sumdb/`).
+`ci/repocheck/mirror_test.go` pins both settings per stage and rejects a
+comma-only fallback. Docker Hub image pulls already go through
+`mirror.wisent-owl.ts.net` via dockerd `registry-mirrors` fleet-wide; no
+repo change for that.
+
 ## Retry-once / flaky rule
 
 A test (or, for `features/`, a scenario) that fails once and then passes on

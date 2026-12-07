@@ -5,6 +5,10 @@
 # tag stays in the reference and in the comment above it, so a bump changes both.
 # golang:1.26.4-trixie
 FROM golang:1.26.4-trixie@sha256:68b7145ec43d1820b9a56704554b53d1520aa2a15cb5233e374188a31b2a1bce AS tools
+# Hotel's LAN dependency cache first (R482); `|` falls back on ANY error, so an
+# off-tailnet or down mirror still reaches the public proxy (`,` would fall
+# back only on 404/410). GOSUMDB stays unset: sum.golang.org direct.
+ENV GOPROXY=https://deps.wisent-owl.ts.net/go|https://proxy.golang.org|direct
 RUN GOBIN=/out go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 \
     && GOBIN=/out go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
 
@@ -22,6 +26,12 @@ COPY --from=tools /out/golangci-lint /out/govulncheck /usr/local/bin/
 
 # Trivy 0.72.0, pinned by digest.
 COPY --from=public.ecr.aws/aquasecurity/trivy@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f /usr/local/bin/trivy /usr/local/bin/trivy
+
+# Same hotel-first Go proxy as the tools stage, for every runtime `go`
+# download (gotestsum fetch, module cache); trivy pulls its vulnerability DB
+# through the LAN OCI mirror, including the nightly fresh-DB rescan.
+ENV GOPROXY=https://deps.wisent-owl.ts.net/go|https://proxy.golang.org|direct \
+    TRIVY_DB_REPOSITORY=mirror.wisent-owl.ts.net/ghcr/aquasecurity/trivy-db
 
 ENV GOMODCACHE=/go-cache/mod \
     GOCACHE=/go-cache/build \

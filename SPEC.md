@@ -5419,7 +5419,15 @@ in the help view.
   toolchain. Leaving root-owned files in the workspace is a defect, not a nuisance.
 - **CI runs the same thing.** The `Jenkinsfile` (the multibranch job `deck/ci` on the
   operator's own Jenkins, on an agent reserved for trusted jobs) runs the suite through
-  `ci/run.sh` in the same `ci/Dockerfile` image as a local run. Only this repository's own
+  `ci/run.sh` in the same `ci/Dockerfile` image as a local run. The image pulls Go modules
+  through hotel's LAN dependency cache first: both `ci/Dockerfile` stages set
+  `GOPROXY=https://deps.wisent-owl.ts.net/go|https://proxy.golang.org|direct` (the tools
+  stage's ENV before its `go install` of golangci-lint/govulncheck), and the final image sets
+  `TRIVY_DB_REPOSITORY=mirror.wisent-owl.ts.net/ghcr/aquasecurity/trivy-db` so the quality
+  gate's trivy pulls its vulnerability DB through the LAN mirror. The `|` separator falls
+  back to the public proxy on ANY error -- the mirror is tailnet-only, and a comma would
+  fall back only on 404/410, which an unreachable mirror never returns; `GOSUMDB` is
+  unchanged (sum.golang.org direct). Only this repository's own
   branches build, never tags; the project takes no pull requests, so no outside code ever runs
   on the agent. Lint runs first and a red lint stops the build. A failing test is retried once,
   and a pass on the retry is green but recorded as **flaky**, never hidden.
