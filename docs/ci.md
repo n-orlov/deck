@@ -115,6 +115,38 @@ present must appear exactly once in the plan of its kind, and a member the
 repository does not have is rejected. Weights are scheduling estimates,
 never a gate; only a missing or duplicated member is a defect.
 
+## Shard selection (`ci/suite.sh`, R472)
+
+`ci/suite.sh` accepts two additive selectors, both captured before the
+`DECK_*` scrub and both optional -- with neither set the script runs the
+whole suite exactly as before:
+
+| selector | effect |
+|---|---|
+| `DECK_CI_GO_PACKAGES` | narrows the unit pass's package list (the existing knob); the literal value `none` skips the unit pass entirely. |
+| `DECK_CI_FEATURES_PATHS` | a comma-separated list of feature files, handed verbatim to the features pass as `DECK_GODOG_PATHS` (paths are interpreted by `features/godog_test.go` relative to `features/`, e.g. `session_groups.feature`); the literal value `none` skips the features pass. |
+
+A skipped pass writes none of its own artifacts: no per-pass JUnit
+(`junit-go.xml` / `junit-features.xml`, raw or under `junit-merged/`), no
+`covdata-unit/` / `covdata-features/`, no `flaky-go.txt` /
+`flaky-features.txt`, no legacy `coverage-unit.out` /
+`coverage-features.out`, and no Allure entries for that pass. The
+cross-pass outputs that need both passes -- `coverage-merged.out` and the
+two-column `coverage-summary.txt` -- are skipped with it: a shard's union
+is the controller-side merge's job (R473), and the coverage/CRAP gates
+read that union, never a shard's own partial profile. The run-level
+`allure-results/environment.properties` and `executor.json` are written
+either way. Selecting out both passes is a misconfiguration: the script
+says so and exits non-zero.
+
+The `DECK_*` scrub still runs after the selectors are captured, so a
+leaked `DECK_GODOG_PATHS` (or any other `DECK_*`) from the caller's shell
+never reaches a child; the captured selection is passed per invocation
+instead. `ci/suitecheck`'s selection tests (`selection_test.go`, against
+`testdata/selectfixture/`) pin all of this: the unit-only and features-only
+artifact sets, a narrowed features run executing only the named files, and
+a seeded `DECK_*` leak scrubbed alongside a selection.
+
 ## Reports
 
 Everything is on the Jenkins build page, built in `post { always }` so a red
@@ -285,10 +317,14 @@ comparison vs. widen the bound), not in whether they consult it at all.
   Both counter directories are then merged by one `go tool covdata textfmt
   -i=<unit>,<features>` call into `<outdir>/coverage-merged.out`, and
   `ci/suite.sh` exits non-zero when that merged profile has no blocks.
+  This cross-pass merge happens only when both passes ran: a single-pass
+  shard run writes no `coverage-merged.out` at all (see Shard selection
+  above).
 - `ci/suite.sh [<outdir>]` takes its output directory as an optional first
   argument (`DECK_CI_OUT` is still honoured when it is absent). After
   reading its own `DECK_CI_*` settings (including `DECK_CI_GO_EXTRA_FLAGS`,
-  captured first so `-race` still reaches both passes), it unsets every
+  captured first so `-race` still reaches both passes, and the shard
+  selectors `DECK_CI_GO_PACKAGES`/`DECK_CI_FEATURES_PATHS`), it unsets every
   `DECK_*` variable in its environment before launching `go test`, so a
   leaked `DECK_GODOG_PATHS`/`DECK_HOME` from the caller's shell never
   reaches the tests; the `DECK_GODOG_*` values the script sets itself are

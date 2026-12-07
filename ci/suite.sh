@@ -17,6 +17,18 @@
 #   DECK_CI_OUT=/path/to/artifacts ci/suite.sh   # keep the JUnit/flaky files
 #   ci/suite.sh /path/to/artifacts               # same, as a positional argument
 #
+# Shard selection (task 003, R472): DECK_CI_GO_PACKAGES=none skips the unit
+# pass (a package list, the existing knob, narrows it);
+# DECK_CI_FEATURES_PATHS=<comma-separated feature files> narrows pass 2
+# through DECK_GODOG_PATHS (paths are interpreted by features/godog_test.go
+# relative to features/, e.g. `session_groups.feature`), and
+# DECK_CI_FEATURES_PATHS=none skips pass 2. A skipped pass writes none of
+# its own artifacts (JUnit, covdata dir, flaky list, legacy profile), and
+# the cross-pass steps that need both passes (coverage-merged.out,
+# coverage-summary.txt) are skipped with it -- a shard's union is the
+# controller-side merge's job (R473). With neither selector set the script
+# runs exactly as before.
+#
 # Coverage: the unit pass runs with -coverpkg=./... (every package in the
 # module, not just the ones a given test imports), and the per-pass
 # covdata this script already collects is merged into one
@@ -94,10 +106,32 @@ overall_status=0
 # DECK_CI_GO_PACKAGES lets a caller narrow the package list (used by this
 # task's own local demonstration, so a scratch worktree's throwaway package
 # can be exercised without also re-running the whole real suite); unset,
-# the default is every package (./...), features/ included. The
+# the default is every package (./...), features/ included; the literal
+# value `none` skips the unit pass entirely (task 003, R472). The
 # `-skip '^TestFeatures$'` below removes only the Godog entry point, which
 # pass 2 owns; every other test function in features/ runs here.
-pkgs=${DECK_CI_GO_PACKAGES:-$(go list ./...)}
+#
+# Both selectors are captured here, before the DECK_* scrub below unsets
+# them, exactly like every other DECK_CI_* setting this script honours.
+go_packages_sel=${DECK_CI_GO_PACKAGES:-}
+features_paths_sel=${DECK_CI_FEATURES_PATHS:-}
+run_unit=1
+run_features=1
+if [ "$go_packages_sel" = "none" ]; then
+    run_unit=0
+fi
+if [ "$features_paths_sel" = "none" ]; then
+    run_features=0
+fi
+if [ "$run_unit" -eq 0 ] && [ "$run_features" -eq 0 ]; then
+    echo "ci/suite.sh: both passes selected out (DECK_CI_GO_PACKAGES=none and DECK_CI_FEATURES_PATHS=none); nothing to run" >&2
+    exit 1
+fi
+if [ "$run_unit" -eq 1 ]; then
+    pkgs=${go_packages_sel:-$(go list ./...)}
+else
+    pkgs=""
+fi
 
 # DECK_CI_GO_EXTRA_FLAGS (task 017, R145 nightly): extra `go test` flags
 # appended, unquoted on purpose, to BOTH the unit pass below and the
@@ -158,7 +192,8 @@ unit_test_timeout=${DECK_CI_UNIT_TEST_TIMEOUT:-15m}
 
 # Scrub leaked DECK_* environment (task 002, R187): every DECK_CI_* setting
 # this script itself reads has already been captured into a shell variable
-# above (outdir, pkgs, go_extra_flags, covermode, features_test_timeout,
+# above (outdir, go_packages_sel, features_paths_sel, run_unit, run_features,
+# pkgs, go_extra_flags, covermode, features_test_timeout,
 # unit_test_timeout) -- so any DECK_* variable still present in the
 # environment at this point came from the CALLER's own shell (a stray
 # DECK_GODOG_PATHS left over from a manual `DECK_GODOG_PATHS=... go test
@@ -177,7 +212,6 @@ done
 go_junit="$outdir/junit-go.xml"
 go_rerun_report="$outdir/rerun-report-go.txt"
 go_flaky="$outdir/flaky-go.txt"
-: > "$go_flaky"
 
 # unit_coverprofile (R146/task 016 criterion 1, R146 cure-01-05): a
 # legacy-format coverage profile covering every package this pass tests.
@@ -218,10 +252,16 @@ go_flaky="$outdir/flaky-go.txt"
 # already expects, so no downstream consumer needs to know the collection
 # mechanism changed.
 unit_covdir="$outdir/covdata-unit"
-mkdir -p "$unit_covdir"
 unit_coverprofile="$outdir/coverage-unit.out"
 
-if [ -n "$pkgs" ]; then
+# A skipped unit pass (task 003, R472) writes no flaky list, no covdata
+# directory and no JUnit -- the truncation and mkdir happen only inside the
+# branch that actually runs the pass.
+if [ "$run_unit" -eq 0 ]; then
+    echo "ci/suite.sh: unit pass skipped (DECK_CI_GO_PACKAGES=none); writing no unit artifacts"
+elif [ -n "$pkgs" ]; then
+    : > "$go_flaky"
+    mkdir -p "$unit_covdir"
     go_status=0
     go run "$gotestsum_pkg" \
         --format testname \
@@ -269,7 +309,6 @@ allure_dir="$outdir/allure-results"
 mkdir -p "$allure_dir"
 features_log="$outdir/features-run1.log"
 features_flaky="$outdir/flaky-features.txt"
-: > "$features_flaky"
 
 # covdir (R146/task 016, criterion 2): a GOCOVERDIR passed to every
 # features/TestFeatures invocation below (the initial run and every solo
@@ -283,7 +322,16 @@ features_flaky="$outdir/flaky-features.txt"
 # one directory across the whole pass (including reruns) just accumulates
 # more data rather than clobbering it.
 covdir="$outdir/covdata-features"
-mkdir -p "$covdir"
+# A skipped features pass (task 003, R472) writes no flaky list and no
+# covdata directory; allure_dir itself stays unconditional because step 3b
+# writes the run-level environment.properties/executor.json (and the unit
+# conversion, on a unit-only run) into it either way.
+if [ "$run_features" -eq 1 ]; then
+    : > "$features_flaky"
+    mkdir -p "$covdir"
+else
+    echo "ci/suite.sh: features pass skipped (DECK_CI_FEATURES_PATHS=none); writing no features artifacts"
+fi
 
 # run_test_features <gotestsum-junit-path> <NAME=value>...: one gotestsum-driven
 # run of features/TestFeatures and nothing else. No --rerun-fails here on purpose
@@ -319,7 +367,12 @@ features_status=0
 # whether a synthetic failed/aborted TestFeatures marker is needed so the
 # report input never silently drops the pass.
 features_aborted_without_locations=0
-if ! run_test_features "$outdir/junit-features-gotestsum.xml" "DECK_GODOG_JUNIT=$features_junit" "DECK_GODOG_ALLURE=$allure_dir" "GOCOVERDIR=$covdir" > "$features_log" 2>&1; then
+# The captured selection (task 003, R472) rides into the initial run as
+# DECK_GODOG_PATHS only when non-empty: ${var:+"..."} expands to one quoted
+# word when set and to no argument at all when empty, so an unselected run
+# keeps the package's default "." path. The solo reruns below keep their
+# own per-scenario selector.
+if [ "$run_features" -eq 1 ] && ! run_test_features "$outdir/junit-features-gotestsum.xml" ${features_paths_sel:+"DECK_GODOG_PATHS=$features_paths_sel"} "DECK_GODOG_JUNIT=$features_junit" "DECK_GODOG_ALLURE=$allure_dir" "GOCOVERDIR=$covdir" > "$features_log" 2>&1; then
     features_status=1
     clean_log="$outdir/features-run1.clean.log"
     sed -E 's/\x1b\[[0-9;]*m//g' "$features_log" > "$clean_log"
@@ -441,7 +494,9 @@ write_aborted_testfeatures_junit() {
 EOF
 }
 
-merge_junit "$merged_dir/junit-go.xml" "$go_junit" || true
+if [ "$run_unit" -eq 1 ]; then
+    merge_junit "$merged_dir/junit-go.xml" "$go_junit" || true
+fi
 # Rerun files are numbered 1..i in the order the reruns ran.
 features_reruns=""
 features_reruns_gotestsum=""
@@ -460,7 +515,7 @@ if [ -s "$features_junit" ]; then
         features_merge_ok=1
     fi
 fi
-if [ "$features_merge_ok" -eq 0 ]; then
+if [ "$features_merge_ok" -eq 0 ] && [ "$run_features" -eq 1 ]; then
     if [ -s "$features_junit" ]; then
         echo "ci/suite.sh: godog JUnit for features/ ($features_junit) was malformed; falling back to gotestsum's own scenario results" >&2
     else
@@ -493,7 +548,7 @@ if [ "$features_status" -ne 0 ] && { [ "$features_aborted_without_locations" -eq
     fi
 fi
 
-if [ "$features_merge_ok" -eq 0 ]; then
+if [ "$features_merge_ok" -eq 0 ] && [ "$run_features" -eq 1 ]; then
     echo "ci/suite.sh: no features/ JUnit data survived to merge (godog JUnit, gotestsum JUnit and every rerun file were all missing, empty or malformed)" >&2
 fi
 
@@ -579,15 +634,21 @@ ensure_legacy_profile() {
     fi
 }
 
+# Each pass's legacy profile is bridged only when that pass ran (task 003,
+# R472): a skipped pass writes no coverage artifact of its own.
 features_coverprofile="$outdir/coverage-features.out"
-if ! go tool covdata textfmt -i="$covdir" -o="$features_coverprofile" 2>"$outdir/covdata-textfmt.log"; then
-    echo "ci/suite.sh: no features/ black-box coverage data in $covdir (see $outdir/covdata-textfmt.log)" >&2
+if [ "$run_features" -eq 1 ]; then
+    if ! go tool covdata textfmt -i="$covdir" -o="$features_coverprofile" 2>"$outdir/covdata-textfmt.log"; then
+        echo "ci/suite.sh: no features/ black-box coverage data in $covdir (see $outdir/covdata-textfmt.log)" >&2
+    fi
+    ensure_legacy_profile "$features_coverprofile"
 fi
-ensure_legacy_profile "$features_coverprofile"
-if ! go tool covdata textfmt -i="$unit_covdir" -o="$unit_coverprofile" 2>"$outdir/covdata-unit-textfmt.log"; then
-    echo "ci/suite.sh: no unit coverage data in $unit_covdir (see $outdir/covdata-unit-textfmt.log)" >&2
+if [ "$run_unit" -eq 1 ]; then
+    if ! go tool covdata textfmt -i="$unit_covdir" -o="$unit_coverprofile" 2>"$outdir/covdata-unit-textfmt.log"; then
+        echo "ci/suite.sh: no unit coverage data in $unit_covdir (see $outdir/covdata-unit-textfmt.log)" >&2
+    fi
+    ensure_legacy_profile "$unit_coverprofile"
 fi
-ensure_legacy_profile "$unit_coverprofile"
 
 # merged_coverprofile (task 002, R187): one profile covering BOTH passes'
 # own covdata directories (unit_covdir, covdir), merged in a single
@@ -606,15 +667,21 @@ ensure_legacy_profile "$unit_coverprofile"
 # merged_blocks (every line after the `mode:` header ensure_legacy_profile
 # guarantees) is what actually decides pass/fail here, not the command's
 # own exit status.
+# The cross-pass merge needs BOTH passes (task 003, R472): a single-pass
+# shard run writes no coverage-merged.out at all -- the union of every
+# shard's covdata is the controller-side merge's job (R473), and the gates
+# read that union, never a shard's own partial profile.
 merged_coverprofile="$outdir/coverage-merged.out"
-if ! go tool covdata textfmt -i="$unit_covdir,$covdir" -o="$merged_coverprofile" 2>"$outdir/covdata-merged-textfmt.log"; then
-    echo "ci/suite.sh: could not merge unit+features coverage into $merged_coverprofile (see $outdir/covdata-merged-textfmt.log)" >&2
-fi
-ensure_legacy_profile "$merged_coverprofile"
-merged_blocks=$(($(wc -l < "$merged_coverprofile") - 1))
-if [ "$merged_blocks" -le 0 ]; then
-    echo "ci/suite.sh: merged coverage profile $merged_coverprofile has no blocks (unit+features coverage data was empty)" >&2
-    overall_status=1
+if [ "$run_unit" -eq 1 ] && [ "$run_features" -eq 1 ]; then
+    if ! go tool covdata textfmt -i="$unit_covdir,$covdir" -o="$merged_coverprofile" 2>"$outdir/covdata-merged-textfmt.log"; then
+        echo "ci/suite.sh: could not merge unit+features coverage into $merged_coverprofile (see $outdir/covdata-merged-textfmt.log)" >&2
+    fi
+    ensure_legacy_profile "$merged_coverprofile"
+    merged_blocks=$(($(wc -l < "$merged_coverprofile") - 1))
+    if [ "$merged_blocks" -le 0 ]; then
+        echo "ci/suite.sh: merged coverage profile $merged_coverprofile has no blocks (unit+features coverage data was empty)" >&2
+        overall_status=1
+    fi
 fi
 
 # coverage_table <unit-profile> <features-profile>: prints one
@@ -665,8 +732,13 @@ coverage_table() {
     }' "$1" "$2"
 }
 
+# The two-column coverage table is a cross-pass output too: it is written
+# only when both passes ran (task 003, R472).
 coverage_summary="$outdir/coverage-summary.txt"
-coverage_table "$unit_coverprofile" "$features_coverprofile" | tee "$coverage_summary"
-
-echo "ci/suite.sh: done (go_flaky=$go_flaky, features_flaky=$features_flaky, outdir=$outdir, coverage_summary=$coverage_summary, coverage_merged=$merged_coverprofile)"
+if [ "$run_unit" -eq 1 ] && [ "$run_features" -eq 1 ]; then
+    coverage_table "$unit_coverprofile" "$features_coverprofile" | tee "$coverage_summary"
+    echo "ci/suite.sh: done (go_flaky=$go_flaky, features_flaky=$features_flaky, outdir=$outdir, coverage_summary=$coverage_summary, coverage_merged=$merged_coverprofile)"
+else
+    echo "ci/suite.sh: done (single-pass run, outdir=$outdir; no cross-pass coverage-merged.out/coverage-summary.txt -- the controller-side merge unions the shards, R473)"
+fi
 exit "$overall_status"

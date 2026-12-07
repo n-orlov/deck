@@ -5422,7 +5422,12 @@ in the help view.
   `ci/run.sh` in the same `ci/Dockerfile` image as a local run. Only this repository's own
   branches build, never tags; the project takes no pull requests, so no outside code ever runs
   on the agent. Lint runs first and a red lint stops the build. A failing test is retried once,
-  and a pass on the retry is green but recorded as **flaky**, never hidden. Every build sends
+  and a pass on the retry is green but recorded as **flaky**, never hidden.
+  `ci/suite.sh` accepts additive shard selectors: `DECK_CI_GO_PACKAGES=none` skips the unit
+  pass, `DECK_CI_FEATURES_PATHS=<comma-separated feature files>` narrows the features pass
+  through `DECK_GODOG_PATHS` and the value `none` skips it; a skipped pass writes none of its
+  artifacts, including the cross-pass `coverage-merged.out`, and with neither selector set the
+  whole suite runs unchanged. Every build sends
   the operator one Telegram message with the result and the build link; only a red build of
   `main`, or a red nightly, sends it with sound. `main`
   is also built nightly in the extended lane (`-race`, fresh vulnerability databases and three
