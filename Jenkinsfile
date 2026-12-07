@@ -79,14 +79,16 @@ pipeline {
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
           script {
             twoTries('Prepare') {
-              checkout scm
+              def scmVars = checkout scm
               // The workspace persists between builds: start from the checkout alone.
               sh 'git clean -ffdxq'
               def nightly = params.EXTENDED || !currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause').isEmpty()
               env.CI_NIGHTLY = nightly ? 'true' : 'false'
               // Pipeline-global: every shard's ci/run.sh ci/suite.sh inherits it.
               env.DECK_CI_GO_EXTRA_FLAGS = nightly ? '-race' : ''
-              env.DECK_CI_SHA = env.GIT_COMMIT ?: ''
+              // `agent none` leaves env.GIT_COMMIT unset: the checkout's
+              // return map on this node is where the built sha comes from.
+              env.DECK_CI_SHA = scmVars.GIT_COMMIT
               if (nightly) {
                 currentBuild.description = 'extended (-race, stability)'
               }
@@ -288,8 +290,13 @@ pipeline {
       script {
         if (env.BRANCH_NAME == 'main') {
           twoTries('release candidate') {
+            // Prepare captured the sha from its checkout (env.GIT_COMMIT is
+            // unset under agent none); never archive a candidate without it.
+            if (!(env.DECK_CI_SHA ==~ /^[0-9a-f]{40}$/)) {
+              error('release candidate: DECK_CI_SHA is not a full commit sha from the checkout: ' + env.DECK_CI_SHA)
+            }
             writeFile file: 'ci-results/release-candidate.json',
-                      text: '{"commit": "' + env.GIT_COMMIT + '", "build_url": "' + env.BUILD_URL +
+                      text: '{"commit": "' + env.DECK_CI_SHA + '", "build_url": "' + env.BUILD_URL +
                             '", "build_number": ' + env.BUILD_NUMBER + '}\n'
             archiveArtifacts artifacts: 'ci-results/release-candidate.json', fingerprint: true
           }

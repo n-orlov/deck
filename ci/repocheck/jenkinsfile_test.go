@@ -7,9 +7,13 @@
 // TestJenkinsfileStagesRunInOrder, TestJenkinsfileDeclaresEveryPlanShard,
 // TestJenkinsfileShardBranchesSelfContained, TestJenkinsfileStageBounds,
 // TestJenkinsfileNodeBlocksRetryOnAnotherNode (the R475-core retry cure: a
-// node block that failed on one phone runs once more on another) and
-// the rewritten TestJenkinsfileNightlyLane; the release-candidate, report,
-// badge and Telegram nodes below are unchanged and still cover post {}.
+// node block that failed on one phone runs once more on another),
+// TestJenkinsfileCommitShaFromCheckout (the built sha comes from Prepare's
+// checkout return map, never the unset env.GIT_COMMIT) and
+// the rewritten TestJenkinsfileNightlyLane; TestJenkinsfileNeverReleases is
+// rewritten for the same sha source (its covering node is post { success },
+// the release candidate); the report, badge and Telegram nodes below are
+// unchanged and still cover post {}.
 // Plain text matching; both files are small and declarative.
 package repocheck
 
@@ -504,7 +508,7 @@ func TestJenkinsfileNeverReleases(t *testing.T) {
 	for _, want := range []string{
 		"env.BRANCH_NAME == 'main'",
 		"writeFile file: 'ci-results/release-candidate.json'",
-		`'{"commit": "' + env.GIT_COMMIT`,
+		`'{"commit": "' + env.DECK_CI_SHA`,
 		`"build_url": "' + env.BUILD_URL`,
 		`"build_number": ' + env.BUILD_NUMBER`,
 		"archiveArtifacts artifacts: 'ci-results/release-candidate.json'",
@@ -515,6 +519,50 @@ func TestJenkinsfileNeverReleases(t *testing.T) {
 	}
 	if !strings.Contains(jf, "copyArtifactPermission('/deck/release,/deck/ci/*')") {
 		t.Error("deck/release (candidate) and deck/ci (Allure history) are not both allowed to copy artifacts")
+	}
+}
+
+// TestJenkinsfileCommitShaFromCheckout pins where the built commit's sha
+// comes from: under `agent none` Jenkins never sets env.GIT_COMMIT, so
+// Prepare must capture the checkout scm return map on its node and set
+// env.DECK_CI_SHA from it, the release candidate (post { success }) reads
+// that and refuses anything that is not a full 40-hex sha, and no line of
+// the Jenkinsfile reads env.GIT_COMMIT. Fails at the commit before this
+// pin, whose green build archived release-candidate.json with the string
+// "null" as commit.
+func TestJenkinsfileCommitShaFromCheckout(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	for _, l := range jenkinsfileLines(jf) {
+		if strings.Contains(l, "env.GIT_COMMIT") {
+			t.Errorf("Jenkinsfile line %q reads env.GIT_COMMIT: agent none leaves it unset", l)
+		}
+	}
+	prep, ok := jenkinsStage(jf, "Prepare")
+	if !ok {
+		t.Fatal("Jenkinsfile has no Prepare stage")
+	}
+	m := regexp.MustCompile(`def (\w+) = checkout scm`).FindStringSubmatch(prep)
+	if m == nil {
+		t.Fatal("Prepare does not capture the checkout scm return map on its node")
+	}
+	if !strings.Contains(prep, "env.DECK_CI_SHA = "+m[1]+".GIT_COMMIT") {
+		t.Errorf("Prepare does not set env.DECK_CI_SHA from %s.GIT_COMMIT", m[1])
+	}
+	_, post, ok := strings.Cut(jf, "\n  post {")
+	if !ok {
+		t.Fatal("Jenkinsfile has no pipeline-level post { } block")
+	}
+	_, success, ok := strings.Cut(post, "\n    success {")
+	if !ok {
+		t.Fatal("the release candidate is not written in post { success { } }")
+	}
+	for _, want := range []string{
+		`env.DECK_CI_SHA ==~ /^[0-9a-f]{40}$/`,
+		`'{"commit": "' + env.DECK_CI_SHA`,
+	} {
+		if !strings.Contains(success, want) {
+			t.Errorf("post { success } lacks %q", want)
+		}
 	}
 }
 
