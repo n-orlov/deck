@@ -47,6 +47,10 @@ import groovy.transform.Field
 // see them (a script-level def would be local to run()).
 @Field def shardPlan = []
 @Field def shardResults = [:]
+// R475: the second try's agent-wait allowance (minutes) on top of the block's
+// own bound, and the stages that passed only on their second try.
+@Field def RETRY_AGENT_MINUTES = 20
+@Field def retriedStages = []
 
 pipeline {
   agent none
@@ -283,6 +287,9 @@ pipeline {
           } catch (err) {
             echo "no merged results to unstash (${err.message})"
           }
+          // The retried-stages record (R475): stages that passed only on their
+          // second try, written for ci/jenkins-report.sh's CI summary section.
+          writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
           junit testResults: 'ci-results/junit-merged/*.xml', allowEmptyResults: true,
                 skipMarkingBuildUnstable: true, skipPublishingChecks: true
           copyArtifacts projectName: env.JOB_NAME, selector: lastCompleted(), filter: 'allure-history/**',
@@ -507,12 +514,24 @@ def firstLine(err) {
 // One retry for every node block of the build (R475): a try that acquired a
 // node and failed runs the block once more on a DIFFERENT node -- the second
 // try's label excludes the first try's node, so one phone with a broken
-// network or a lost agent cannot fail the same block twice. An abort is
-// never retried (retry() lets it through), and a first try that never
-// acquired a node fails without a second try: a label nothing can schedule
-// does not change by asking again. The second try's stash replaces the
-// first's under the same name, so Merge + Quality reads the last try's
-// results, and a successful retry is echoed to the console.
+// network or a lost agent cannot fail the same block twice. A user abort is
+// never retried; a timeout (TimeoutStepExecution.ExceededTimeout) is, because
+// Jenkins raises FlowInterruptedException for both and only the cause tells
+// them apart. A first try that never acquired a node fails without a second
+// try: a label nothing can schedule does not change by asking again.
+//
+// The second try's wait for a node is bounded: RETRY_AGENT_MINUTES (20) of
+// agent wait on top of the block's own bound. If the exclusion label cannot
+// be scheduled in that window the helper falls back once to the plain label;
+// if that cannot be scheduled either it fails naming the stage and both
+// labels -- no second-try node wait is unbounded. The acquired flag tells a
+// schedule timeout (never got a node) from a body that ran past the bound.
+//
+// The second try's stash replaces the first's under the same name, so Merge +
+// Quality reads the last try's results. A stage that passes only on its second
+// try is recorded (stage, failed node, passed node, first error line) in
+// retriedStages, echoed to the console and added to the build page; the
+// reports node writes the record for the CI summary. The build stays green.
 def twoTries(String name, Closure body) {
   def attempt = 0
   def failedNode = ''
@@ -522,28 +541,111 @@ def twoTries(String name, Closure body) {
     if (attempt > 1 && !failedNode) {
       error(name + ': its first try never acquired a node, so no second try (' + firstError + ')')
     }
-    def label = attempt == 1 ? 'pmos && docker' : '(pmos && docker) && !' + quotedLabelAtom(failedNode)
     def passedNode = ''
-    try {
-      node(label) {
-        if (attempt == 1) {
+    if (attempt == 1) {
+      try {
+        node('pmos && docker') {
           failedNode = env.NODE_NAME
-        } else {
-          passedNode = env.NODE_NAME
+          body()
         }
-        body()
-      }
-    } catch (err) {
-      if (attempt == 1) {
+      } catch (err) {
+        if (isUserAbort(err)) {
+          throw err
+        }
         firstError = firstLine(err)
         echo 'deck retry: ' + name + ' failed on ' + (failedNode ?: 'no node') + ' (' + firstError + ')'
+        if (err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) {
+          // A timeout, not a script failure: retry() lets interruptions
+          // through, so raise a normal failure to earn the second try.
+          error(name + ': its first try timed out (' + firstError + ')')
+        }
+        throw err
       }
-      throw err
-    }
-    if (attempt > 1) {
+    } else {
+      // Second try: the exclusion label first, then the plain label once.
+      def labels = ['(pmos && docker) && !' + quotedLabelAtom(failedNode), 'pmos && docker']
+      def bound = RETRY_AGENT_MINUTES + blockBoundMinutes(name)
+      def done = false
+      for (int li = 0; li < labels.size() && !done; li++) {
+        def label = labels[li]
+        def acquired = false
+        try {
+          timeout(time: bound, unit: 'MINUTES') {
+            node(label) {
+              acquired = true
+              passedNode = env.NODE_NAME
+              body()
+            }
+          }
+          done = true
+        } catch (err) {
+          if (isUserAbort(err)) {
+            throw err
+          }
+          if (acquired || !isTimeoutInterruption(err)) {
+            // The body itself failed (or ran past the bound): no third try.
+            throw err
+          }
+          if (li + 1 < labels.size()) {
+            echo 'deck retry: ' + name + ' could not schedule ' + label + ' within ' + bound + ' min; falling back to ' + labels[li + 1]
+          } else {
+            error(name + ': no agent could be scheduled for the second try within ' + bound + ' min on either ' + labels[0] + ' or ' + labels[1])
+          }
+        }
+      }
+      retriedStages << [stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError]
       echo 'deck retry: ' + name + ' passed on its second try on ' + passedNode + ' after failing on ' + failedNode
+      addSummary(icon: 'symbol-warning-outline plugin-ionicons-api',
+                 text: 'Retried: ' + name + ' failed on ' + failedNode + ', passed on ' + passedNode + ' (' + firstError + ')')
     }
   }
+}
+
+// The block's own stage bound in minutes, by the name twoTries is called
+// with: the second try's wait allowance (RETRY_AGENT_MINUTES) sits on top of
+// it, so a retry never shrinks the body's own bound. Mirrors the factories'
+// timeout() bounds (TestJenkinsfileStageBounds).
+def blockBoundMinutes(String name) {
+  if (name ==~ /stability run [0-9]+/) {
+    return 120
+  }
+  if (name == 'Allure smoke') {
+    return 15
+  }
+  return 30
+}
+
+// Whether an interruption is a step timeout (TimeoutStepExecution's
+// ExceededTimeout cause) rather than a user abort: Jenkins raises
+// FlowInterruptedException for both, and only the cause tells them apart.
+def isTimeoutInterruption(err) {
+  if (!(err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException)) {
+    return false
+  }
+  def causes = err.getCauses()
+  for (int i = 0; i < causes.size(); i++) {
+    if (causes[i] instanceof org.jenkinsci.plugins.workflow.steps.TimeoutStepExecution.ExceededTimeout) {
+      return true
+    }
+  }
+  return false
+}
+
+// A user abort (a FlowInterruptedException that is not a timeout): it passes
+// through unretried.
+def isUserAbort(err) {
+  return (err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) && !isTimeoutInterruption(err)
+}
+
+// The retried-stages record as tab-separated lines (stage, failed node,
+// passed node, first error line) for ci/jenkins-report.sh's CI summary.
+def retriedStagesText() {
+  def lines = []
+  for (int i = 0; i < retriedStages.size(); i++) {
+    def r = retriedStages[i]
+    lines << r.stage + '\t' + r.failedNode + '\t' + r.passedNode + '\t' + r.firstError
+  }
+  return lines.isEmpty() ? '' : lines.join('\n') + '\n'
 }
 
 // One plan shard: its own node (through twoTries), checkout, clean workspace,

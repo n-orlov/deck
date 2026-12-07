@@ -21,6 +21,14 @@
 // parameter, its resolution and the partial-build guards); the plan-shard,
 // nightly-lane and stage-bound nodes are rewritten for the same change
 // (Stability is now three declared stages, stabilityRunBranch).
+// Task 008 (R475) extends the task-006 twoTries (kept, never duplicated): the
+// covering nodes are TestJenkinsfileRetryWaitBoundedWithFallback (the bounded
+// RETRY_AGENT_MINUTES second-try wait with its plain-label fallback and
+// stage-and-both-labels failure), TestJenkinsfileRetryAbortVsTimeoutByCause (a
+// user abort rethrown, an ExceededTimeout timeout retried) and
+// TestJenkinsfileRetriedStagesReported (the retried-stages record reaching the
+// CI summary and the build page); TestJenkinsfileNodeBlocksRetryOnAnotherNode
+// keeps the task-006 pins and adds the exactly-one-twoTries assertion.
 // Plain text matching; both files are small and declarative.
 package repocheck
 
@@ -385,6 +393,11 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 	if n, m := strings.Count(jf, "node("), strings.Count(body, "node("); n != m {
 		t.Errorf("%d node( calls outside twoTries: every node block retries on another node", n-m)
 	}
+	// Exactly one twoTries definition owns every node block (task 008 keeps
+	// the task-006 helper and extends it; never a second, duplicated helper).
+	if n := strings.Count(jf, "def twoTries("); n != 1 {
+		t.Errorf("%d twoTries definitions: exactly one helper owns every node block", n)
+	}
 	if strings.Contains(jf, "agent { label") {
 		t.Error("a declarative agent allocates a node outside twoTries")
 	}
@@ -406,6 +419,129 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 	atom, ok := groovyFunc(jf, "quotedLabelAtom")
 	if !ok || !strings.Contains(atom, `name.replace('\\', '\\\\').replace('"', '\\"')`) {
 		t.Error("quotedLabelAtom does not quote and escape the node name for the label expression")
+	}
+}
+
+// TestJenkinsfileRetryWaitBoundedWithFallback (task 008, R475): the second
+// try's wait for a node is bounded by RETRY_AGENT_MINUTES = 20 of agent wait
+// on top of the block's own bound (blockBoundMinutes), the exclusion label is
+// tried first and falls back once to the plain label, and if neither can be
+// scheduled the helper fails naming the stage and both labels. The acquired
+// flag tells a schedule timeout (never got a node) from a body that ran past
+// the bound, so no second-try node() wait is unbounded. The covering node is
+// the twoTries helper's second-try loop and blockBoundMinutes.
+func TestJenkinsfileRetryWaitBoundedWithFallback(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	if !strings.Contains(jf, "RETRY_AGENT_MINUTES = 20") {
+		t.Error("RETRY_AGENT_MINUTES is not 20")
+	}
+	body, ok := groovyFunc(jf, "twoTries")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no twoTries helper")
+	}
+	for _, w := range []string{
+		"def bound = RETRY_AGENT_MINUTES + blockBoundMinutes(name)",
+		"timeout(time: bound, unit: 'MINUTES')",
+		"node(label)",
+		"def acquired = false",
+		"acquired = true",
+		"def labels = ['(pmos && docker) && !' + quotedLabelAtom(failedNode), 'pmos && docker']",
+		"falling back to ' + labels[li + 1]",
+		"error(name + ': no agent could be scheduled for the second try within ' + bound + ' min on either ' + labels[0] + ' or ' + labels[1])",
+		"if (acquired || !isTimeoutInterruption(err)) {",
+	} {
+		if !strings.Contains(body, w) {
+			t.Errorf("twoTries lacks %q: the second-try node wait must be bounded with a plain-label fallback", w)
+		}
+	}
+	bound, ok := groovyFunc(jf, "blockBoundMinutes")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no blockBoundMinutes helper")
+	}
+	for _, w := range []string{"return 120", "return 15", "return 30"} {
+		if !strings.Contains(bound, w) {
+			t.Errorf("blockBoundMinutes lacks %q: it mirrors the factories' own bounds", w)
+		}
+	}
+}
+
+// TestJenkinsfileRetryAbortVsTimeoutByCause (task 008, R475): Jenkins raises
+// FlowInterruptedException for both a user abort and a step timeout, so the
+// helper tells them apart by the interruption's cause -- a timeout
+// (TimeoutStepExecution.ExceededTimeout) is retried, a user abort passes
+// through unretried on both tries. The covering nodes are isTimeoutInterruption,
+// isUserAbort and the twoTries catch paths.
+func TestJenkinsfileRetryAbortVsTimeoutByCause(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	body, ok := groovyFunc(jf, "twoTries")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no twoTries helper")
+	}
+	if n := strings.Count(body, "if (isUserAbort(err)) {"); n < 2 {
+		t.Errorf("twoTries rethrows a user abort on %d tries, want both", n)
+	}
+	if !strings.Contains(body, "error(name + ': its first try timed out (' + firstError + ')')") {
+		t.Error("twoTries does not convert a first-try timeout into a retryable failure")
+	}
+	to, ok := groovyFunc(jf, "isTimeoutInterruption")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no isTimeoutInterruption helper")
+	}
+	for _, w := range []string{
+		"org.jenkinsci.plugins.workflow.steps.FlowInterruptedException",
+		"err.getCauses()",
+		"org.jenkinsci.plugins.workflow.steps.TimeoutStepExecution.ExceededTimeout",
+	} {
+		if !strings.Contains(to, w) {
+			t.Errorf("isTimeoutInterruption lacks %q: it must tell a timeout from an abort by cause", w)
+		}
+	}
+	ua, ok := groovyFunc(jf, "isUserAbort")
+	if !ok || !strings.Contains(ua, "!isTimeoutInterruption(err)") {
+		t.Error("isUserAbort does not treat a non-timeout interruption as a user abort")
+	}
+}
+
+// TestJenkinsfileRetriedStagesReported (task 008, R475): a stage that passes
+// only on its second try is recorded (stage, failed node, passed node, first
+// error line), added to the build page, and written by the reports node for
+// ci/jenkins-report.sh's CI summary section -- not only a console echo. The
+// covering nodes are twoTries' record/addSummary, the reports writeFile and
+// retriedStagesText, and ci/jenkins-report.sh's Retried stages section.
+func TestJenkinsfileRetriedStagesReported(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	if !strings.Contains(jf, "@Field def retriedStages = []") {
+		t.Error("the Jenkinsfile has no retriedStages record")
+	}
+	body, ok := groovyFunc(jf, "twoTries")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no twoTries helper")
+	}
+	if !strings.Contains(body, "retriedStages << [stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError]") {
+		t.Error("twoTries does not record the retried stage with its failed/passed nodes and first error")
+	}
+	if !strings.Contains(body, "addSummary(") {
+		t.Error("twoTries does not add the retried stage to the build page")
+	}
+	_, post, ok := strings.Cut(jf, "\n  post {")
+	if !ok {
+		t.Fatal("Jenkinsfile has no pipeline-level post { } block")
+	}
+	if !strings.Contains(post, "writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()") {
+		t.Error("the reports node does not write the retried-stages record for the CI summary")
+	}
+	txt, ok := groovyFunc(jf, "retriedStagesText")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no retriedStagesText helper")
+	}
+	if !strings.Contains(txt, "r.stage + '\\t' + r.failedNode + '\\t' + r.passedNode + '\\t' + r.firstError") {
+		t.Error("retriedStagesText does not emit stage/failed/passed/first-error fields")
+	}
+	report := readRepoFile(t, "ci", "jenkins-report.sh")
+	for _, w := range []string{"retried-stages.txt", "<h2>Retried stages</h2>"} {
+		if !strings.Contains(report, w) {
+			t.Errorf("ci/jenkins-report.sh lacks %q: the retried-stages record must reach the CI summary", w)
+		}
 	}
 }
 

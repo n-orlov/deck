@@ -5452,10 +5452,20 @@ in the help view.
   assertion: at most 30 minutes per gate shard/lane and on Prepare and Merge + Quality,
   120 on Stability, 200 on the whole build. Every node block runs through one retry
   (`twoTries`, R475): a try that acquired a node and failed runs once more on a different
-  phone -- the second try's label excludes the first try's node -- while an abort, or a first
-  try that never acquired a node, is never retried; the second try's stash replaces the
-  first's under the same name, so the merge reads the last try's results, and a successful
-  retry is echoed to the console. Lint is a lane of the same map, and a red lint
+  phone -- the second try's label excludes the first try's node -- while a user abort, or a
+  first try that never acquired a node, is never retried. Jenkins raises
+  `FlowInterruptedException` for both a user abort and a step timeout, so the helper tells
+  them apart by the interruption's cause: a timeout (`TimeoutStepExecution.ExceededTimeout`)
+  is retried, a user abort passes through. The second try's wait for a node is bounded by
+  `RETRY_AGENT_MINUTES` = 20 of agent wait on top of the block's own bound; if the exclusion
+  label cannot be scheduled in that window the helper falls back once to the plain label,
+  and if that cannot be scheduled either it fails naming the stage and both labels -- no
+  second-try node wait is unbounded. The second try's stash replaces the first's under the
+  same name, so the merge reads the last try's results. A stage that passes only on its
+  second try is recorded (stage, failed node, passed node, first error line), echoed to the
+  console, added to the build page, and listed in the CI summary's "Retried stages" section
+  (`ci/jenkins-report.sh` reads `ci-results/retried-stages.txt`); the build stays green.
+  Lint is a lane of the same map, and a red lint
   fails the build -- its own and again through the merged quality gate, which re-runs the
   same golangci-lint invocation. A failing test is retried once,
   and a pass on the retry is green but recorded as **flaky**, never hidden.

@@ -199,6 +199,23 @@ EOF
         echo '</tbody></table>'
         printf '<p>%s</p>\n' "$(tail -n 1 "$s" | html_escape)"
     done
+    echo '<h2>Retried stages</h2>'
+    if [ -s "$outdir/retried-stages.txt" ]; then
+        echo '<p>These stages passed only on their second try, on a different phone (R475); the build stays green.</p>'
+        echo '<table><thead><tr><th>stage</th><th>failed on</th><th>passed on</th><th>first error</th></tr></thead><tbody>'
+        tab=$(printf '\t')
+        while IFS="$tab" read -r stage failed passed firsterr; do
+            [ -n "$stage" ] || continue
+            printf '<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>\n' \
+                "$(printf '%s' "$stage" | html_escape)" \
+                "$(printf '%s' "$failed" | html_escape)" \
+                "$(printf '%s' "$passed" | html_escape)" \
+                "$(printf '%s' "$firsterr" | html_escape)"
+        done < "$outdir/retried-stages.txt"
+        echo '</tbody></table>'
+    else
+        echo '<p class="muted">(none: every stage passed on its first try)</p>'
+    fi
     echo '<h2>Quality gates</h2>'
     if [ -s "$quality_report" ]; then
         gates_html < "$quality_report"

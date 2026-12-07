@@ -71,15 +71,33 @@ build.
 
 **One retry on another phone (R475):** every node block of the build --
 Prepare, each shard and lane, each stability run, Merge + Quality and the
-three `post` nodes -- runs through `twoTries`: at most two tries, and a try
-that acquired a node and failed runs the block once more on a DIFFERENT
-phone (the second try's label is `(pmos && docker) && !"<first try's
-node>"`), so one phone with a broken network or a lost agent cannot fail
-the same block twice. An abort is never retried, and a first try that never
-acquired a node fails without a second try. The second try's stash replaces
-the first's under the same name, so Merge + Quality reads the last try's
-results; a successful retry is echoed to the console (`deck retry: <name>
-passed on its second try on <node> after failing on <node>`).
+three `post` nodes -- runs through the one `twoTries` helper: at most two
+tries, and a try that acquired a node and failed runs the block once more on
+a DIFFERENT phone (the second try's label is `(pmos && docker) && !"<first
+try's node>"`), so one phone with a broken network or a lost agent cannot
+fail the same block twice. A user abort is never retried, and a first try
+that never acquired a node fails without a second try. Jenkins raises
+`FlowInterruptedException` for both a user abort and a step timeout, so the
+helper tells them apart by the interruption's cause: a timeout
+(`TimeoutStepExecution.ExceededTimeout`) is retried, a user abort passes
+through unretried.
+
+The second try's wait for a node is bounded: `RETRY_AGENT_MINUTES` = 20 of
+agent wait on top of the block's own bound. The exclusion label is tried
+first; if it cannot be scheduled in that window the helper falls back once
+to the plain `pmos && docker` label, and if that cannot be scheduled either
+it fails naming the stage and both labels -- no second-try node wait is
+unbounded. An `acquired` flag tells a schedule timeout (the try never got a
+node) from a body that ran past the bound, so only the former falls back.
+
+The second try's stash replaces the first's under the same name, so Merge +
+Quality reads the last try's results. A stage that passes only on its second
+try is recorded (stage, failed node, passed node, first error line), echoed
+to the console (`deck retry: <name> passed on its second try on <node> after
+failing on <node>`), added to the build page, and listed in the CI summary's
+"Retried stages" section -- the reports node writes
+`ci-results/retried-stages.txt` and `ci/jenkins-report.sh` renders it. The
+build stays green.
 
 **Extended lane (nightly):** `main` is built every day at 03:17 (`cron`, on
 `main` only) in the extended lane, and any build started with the `EXTENDED`
