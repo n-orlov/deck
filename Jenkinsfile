@@ -353,10 +353,13 @@ def twoTries(String name, Closure body) {
       error(name + ': its first try never acquired a node, so no second try (' + firstError + ')')
     }
     def label = attempt == 1 ? 'pmos && docker' : '(pmos && docker) && !' + quotedLabelAtom(failedNode)
+    def passedNode = ''
     try {
       node(label) {
         if (attempt == 1) {
           failedNode = env.NODE_NAME
+        } else {
+          passedNode = env.NODE_NAME
         }
         body()
       }
@@ -368,7 +371,7 @@ def twoTries(String name, Closure body) {
       throw err
     }
     if (attempt > 1) {
-      echo 'deck retry: ' + name + ' passed on its second try on ' + env.NODE_NAME + ' after failing on ' + failedNode
+      echo 'deck retry: ' + name + ' passed on its second try on ' + passedNode + ' after failing on ' + failedNode
     }
   }
 }

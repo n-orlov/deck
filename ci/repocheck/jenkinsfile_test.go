@@ -329,6 +329,8 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 		"'(pmos && docker) && !' + quotedLabelAtom(failedNode)",
 		"node(label)",
 		"failedNode = env.NODE_NAME",
+		"passedNode = env.NODE_NAME",
+		"' passed on its second try on ' + passedNode",
 		"never acquired a node",
 	} {
 		if !strings.Contains(body, w) {
