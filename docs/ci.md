@@ -101,8 +101,19 @@ shard exceeds the target by more than its largest single member. Equal-load
 ties go to the shard with the fewest members, so weight-0 members spread
 over the still-empty shards and every shard in the plan is nonempty. The
 output is deterministic for the same input: a second run on the same JUnit
-is byte-identical. Weights are scheduling estimates, never a gate; only a
-missing or duplicated member is a defect.
+is byte-identical.
+
+The plan is checked in as `ci/shard-plan.json`, generated at `-target 240`
+from the archived `ci-results/junit-merged/` of a green `deck/ci` main push
+build. To regenerate it, download that build's `junit-go.xml` and
+`junit-features.xml` artifacts (under `ci-results/junit-merged/` on the
+build's artifact page) into the gitignored `ci-results/junit-merged/` and
+run the command above; the same input reproduces the file byte-for-byte.
+The `ci/repocheck` shard-plan test pins the plan to the live repository:
+every package `go list ./...` names and every `features/*.feature` file
+present must appear exactly once in the plan of its kind, and a member the
+repository does not have is rejected. Weights are scheduling estimates,
+never a gate; only a missing or duplicated member is a defect.
 
 ## Reports
 
