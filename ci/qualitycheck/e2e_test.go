@@ -144,6 +144,20 @@ func TestQualityShScrubsEveryDeckNameShape(t *testing.T) {
 	)
 }
 
+// TestQualityShInheritedScrubGuardCannotSkipNonIdentifierDrop
+// (cure-01-03 retry 2, R472): ci/quality.sh's env -u drop uses the same
+// CI_SCRUB_REEXEC loop guard as ci/suite.sh, and an INHERITED marker
+// (CI_SCRUB_REEXEC=1 from the caller) must not be trusted as evidence
+// the drop already happened -- the non-identifier DECK_* entry must
+// still be scrubbed before any child. Fails at the parent commit
+// (34bb58718e3), where the inherited boolean guard skips the drop.
+func TestQualityShInheritedScrubGuardCannotSkipNonIdentifierDrop(t *testing.T) {
+	runQualityShScrubProbe(t, "bash", "#!/bin/bash",
+		"CI_SCRUB_REEXEC=1",
+		"DECK_BAD-NAME=leaked-non-identifier",
+	)
+}
+
 // runQualityShScrubProbe runs the real ci/quality.sh (every gate off) under
 // scriptShell with the seeded DECK_* entries, a recording `go` wrapper
 // (shebang probeShebang) ahead of the real toolchain on PATH, and fails if

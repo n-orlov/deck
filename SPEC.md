@@ -5544,7 +5544,10 @@ in the help view.
   so a leaked selector never reaches a child. The scrub covers every name shape: digit-leading
   suffixes (`DECK_9SELECTOR`) and the empty suffix (`DECK_`) included, and environment entries
   whose names are not valid shell identifiers (plantable only through `env(1)`) are dropped by
-  a one-shot `env -u` re-exec, since the shell's `unset` cannot remove them. `ci/merge.sh` and
+  a one-shot `env -u` re-exec, since the shell's `unset` cannot remove them. The re-exec's
+  one-shot loop guard is bound to the script's own PID (preserved across `exec`), so an
+  inherited `CI_SCRUB_REEXEC` marker from the caller can never skip the drop, and the marker
+  itself is unset before any child is spawned. `ci/merge.sh` and
   `ci/quality.sh` scrub with the same mechanism. A controller-side merge (`ci/merge.sh <outdir> <shard-dir>...`)
   unions N shard output directories into the same artifact set one whole-suite run produces:
   `coverage-merged.out` from one `go tool covdata textfmt` over every shard's `covdata-unit` and

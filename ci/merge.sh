@@ -47,13 +47,18 @@ set -eu
 # cannot be removed by the `unset` scrub below: the shell refuses the name.
 # Drop them by re-execing this script once through `env -u`, before any
 # setting is captured or any child spawned. CI_SCRUB_REEXEC is the one-shot
-# loop guard -- a non-DECK_* name, unset again immediately on the re-exec'd
-# pass so no workload child ever sees it. The original arguments ride along
-# unchanged; names are read one per line so a name containing spaces
-# survives intact. Identical mechanism to ci/suite.sh's own drop.
-if [ -n "${CI_SCRUB_REEXEC:-}" ]; then
-    unset CI_SCRUB_REEXEC
-else
+# loop guard, bound to this process's own PID: `exec` preserves the PID
+# across the `env -u` re-exec, so the re-exec'd pass recognises its own
+# marker -- but a marker INHERITED from the caller (any value, e.g. a
+# leaked CI_SCRUB_REEXEC=1) can never equal this fresh process's own PID,
+# so it cannot skip the drop. The inherited marker is unset
+# unconditionally, before any child is spawned, so no workload child ever
+# sees it. The original arguments ride along unchanged; names are read one
+# per line so a name containing spaces survives intact. Identical
+# mechanism to ci/suite.sh's own drop.
+deck_scrub_guard=${CI_SCRUB_REEXEC:-}
+unset CI_SCRUB_REEXEC
+if [ "$deck_scrub_guard" != "$$" ]; then
     deck_invalid_names=$(mktemp "${TMPDIR:-/tmp}/deck-scrub.XXXXXX")
     env | sed -n 's/^\(DECK_[^=]*\)=.*/\1/p' | sort -u \
         | grep '[^A-Za-z0-9_]' > "$deck_invalid_names" || true
@@ -63,7 +68,7 @@ else
             set -- "$@" -u "$deck_name"
         done < "$deck_invalid_names"
         rm -f "$deck_invalid_names"
-        set -- "$@" CI_SCRUB_REEXEC=1 sh "$0"
+        set -- "$@" "CI_SCRUB_REEXEC=$$" sh "$0"
         while [ "$deck_argc" -gt 0 ]; do
             deck_head=$1
             shift

@@ -341,7 +341,11 @@ every name shape: digit-leading suffixes (`DECK_9SELECTOR`) and the empty
 suffix (`DECK_`) included, and environment entries whose names are not
 valid shell identifiers (e.g. `DECK_FOO-BAR`, plantable only through
 `env(1)`) are dropped by a one-shot `env -u` re-exec, since the shell's
-`unset` cannot remove them. `ci/merge.sh` and `ci/quality.sh` scrub with
+`unset` cannot remove them. The re-exec's one-shot loop guard is bound to
+the script's own PID (preserved across `exec`), so an inherited
+`CI_SCRUB_REEXEC` marker from the caller can never skip the drop, and the
+marker itself is unset before any child is spawned. `ci/merge.sh` and
+`ci/quality.sh` scrub with
 the same mechanism. `ci/suitecheck`'s
 selection tests (`selection_test.go`, against
 `testdata/selectfixture/`) pin all of this: the unit-only and features-only
@@ -357,6 +361,12 @@ widened rule: digit-leading and empty suffixes, other purely numeric
 suffixes, and non-identifier names (the last under `bash`, which keeps the
 entries `dash` drops at import) are scrubbed from every child, and the
 `env -u` re-exec preserves the run's arguments and captured `DECK_CI_OUT`.
+The inherited-guard tests (`scrubguard_test.go`, same fixture, plus
+`ci/qualitycheck`'s own e2e case) pin that an inherited `CI_SCRUB_REEXEC`
+marker -- any value -- cannot skip the non-identifier drop in
+`ci/suite.sh`, `ci/merge.sh` or `ci/quality.sh`, that no workload child
+ever sees the marker itself, and that the whole-suite and shard-selection
+contracts survive an inherited guard.
 
 ## Controller-side merge (`ci/merge.sh`, R473)
 

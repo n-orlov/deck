@@ -42,14 +42,17 @@ import (
 
 // goRecordTemplate is the recording wrapper. SUITECHECK_GO_RECORD is not
 // a DECK_* name, so the scrub leaves it alone; the wrapper records argv
-// (one [arg] per word) plus every DECK_* variable present in its own
-// environment, then execs the real toolchain so the suite still runs.
+// (one [arg] per word) plus every DECK_* variable and the CI_SCRUB_REEXEC
+// scrub-guard marker present in its own environment, then execs the real
+// toolchain so the suite still runs. The marker is recorded because no
+// workload child may ever see it either: the scripts unset it (inherited
+// or their own) before spawning anything.
 const goRecordTemplate = `#!%s
 {
     printf 'ARGS:'
     for a in "$@"; do printf ' [%%s]' "$a"; done
     printf '\n'
-    env | grep '^DECK_' || true
+    env | grep -E '^DECK_|^CI_SCRUB_REEXEC=' || true
     printf 'END\n'
 } >> "$SUITECHECK_GO_RECORD"
 exec "%s" "$@"
