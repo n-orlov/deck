@@ -5487,13 +5487,16 @@ in the help view.
   on the new phone.
   Every node block leaves no workspace behind (R477, deck-37): both `twoTries` node bodies
   wrap the stage body in `try`/`finally`, and the `finally` (`cleanWorkspace`) removes the job
-  workspace and its `@tmp`/`@2` siblings (`$WORKSPACE`, `$WORKSPACE@tmp`, `$WORKSPACE@2`,
-  `$WORKSPACE@2@tmp`, `$WORKSPACE@libs`) from outside the tree, on pass, failure and abort
-  alike, after the body's own `finally` has stashed or archived its results -- including the
-  `post` nodes (reports, release candidate, Telegram), the controller nodes of the build,
-  cleaned the same way through the same helper. The per-agent caches are never removed: the
-  `deck-go-cache-jenkins` Docker volume and `~/.cache/deck-allure` live outside the workspace
-  and survive. A cleanup that cannot finish says so on the console and never fails the build.
+  workspace and its `@tmp`/`@2` siblings -- one `sh` step takes `$WORKSPACE@2`,
+  `$WORKSPACE@2@tmp` and `$WORKSPACE@libs`, then `deleteDir()` takes the workspace itself and
+  `dir(env.WORKSPACE + '@tmp') { deleteDir() }` the `@tmp` sibling, file operations after the
+  shell step completed (the durable-task controller fails a running `sh` step whose workspace
+  disappears mid-step) -- on pass, failure and abort alike, after the body's own `finally` has
+  stashed or archived its results, including the `post` nodes (reports, release candidate,
+  Telegram), the controller nodes of the build, cleaned the same way through the same helper.
+  The per-agent caches are never removed: the `deck-go-cache-jenkins` Docker volume and
+  `~/.cache/deck-allure` live outside the workspace and survive. A cleanup that cannot finish
+  says so on the console and never fails the build.
   Lint is a lane of the same map, and a red lint
   fails the build -- its own and again through the merged quality gate, which re-runs the
   same golangci-lint invocation. A failing test is retried once,

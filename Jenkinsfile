@@ -47,11 +47,13 @@
 //
 // Per-node workspace cleanup (R477, deck-37): every node block leaves no
 // workspace behind. Both twoTries node bodies wrap the stage body in
-// try/finally, and the finally calls cleanWorkspace: the job workspace and
-// its @tmp/@2 siblings are removed from outside the tree on pass, failure
-// and abort alike -- including the post nodes (reports, release candidate,
-// Telegram), the controller nodes of the build. The per-agent caches are
-// never removed: the deck-go-cache-jenkins Docker volume and
+// try/finally, and the finally calls cleanWorkspace: the @2/@2@tmp/@libs
+// siblings go through one sh step, then the workspace itself and its @tmp
+// sibling through deleteDir() file operations once that step has completed
+// (a running sh step whose workspace disappears mid-step fails), on pass,
+// failure and abort alike -- including the post nodes (reports, release
+// candidate, Telegram), the controller nodes of the build. The per-agent
+// caches are never removed: the deck-go-cache-jenkins Docker volume and
 // ~/.cache/deck-allure live outside the workspace and survive. A cleanup
 // that cannot finish says so and never fails the build.
 //
@@ -724,21 +726,24 @@ def ioExclusion(String name, Closure body) {
 // R477 (deck-37): leave no workspace behind. Called in `finally` inside
 // both twoTries node bodies, so it runs on pass, failure and abort alike,
 // after the body's own finally has stashed/archived everything the merge
-// and the reports read. The job workspace and its siblings -- @tmp (the
-// durable-task scripts), @2 and @2@tmp (a second workspace of the same job
-// on this node), @libs (the shared-library checkout) -- are removed from
-// OUTSIDE the tree (cd / first), so no deleted directory is ever the cwd.
-// The per-agent caches are never touched: deck-go-cache-jenkins is a Docker
-// volume and ~/.cache/deck-allure lives in the agent's home, both outside
-// every path below. A cleanup that cannot finish (an abort interrupts even
-// this step) says so and never fails the build.
+// and the reports read. The @2/@2@tmp/@libs siblings go first through one
+// sh step; the workspace itself and its @tmp sibling then go through
+// deleteDir() file operations, AFTER that step has completed: the
+// durable-task controller fails any running sh step whose workspace
+// directory disappears mid-step ("missing workspace"), so no shell step
+// ever deletes the workspace it is running in. The per-agent caches are
+// never touched: deck-go-cache-jenkins is a Docker volume and
+// ~/.cache/deck-allure lives in the agent's home, both outside every path
+// below. A cleanup that cannot finish (an abort interrupts even this step)
+// says so and never fails the build.
 def cleanWorkspace(String name) {
   try {
-    sh '''
-      cd /
-      rm -rf "$WORKSPACE" "$WORKSPACE@tmp" "$WORKSPACE@2" "$WORKSPACE@2@tmp" "$WORKSPACE@libs"
-      echo "deck cleanup: removed $WORKSPACE and its @tmp/@2 siblings"
-    '''
+    sh 'rm -rf "$WORKSPACE@2" "$WORKSPACE@2@tmp" "$WORKSPACE@libs"'
+    deleteDir()
+    dir(env.WORKSPACE + '@tmp') {
+      deleteDir()
+    }
+    echo 'deck cleanup: removed ' + env.WORKSPACE + ' and its @tmp/@2 siblings'
   } catch (err) {
     try {
       echo 'deck cleanup: ' + name + ' could not clean its workspace (' + firstLine(err) + '); the build is not failed'

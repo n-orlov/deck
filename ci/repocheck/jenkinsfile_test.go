@@ -788,33 +788,47 @@ func TestJenkinsfilePerNodeIoSlots(t *testing.T) {
 // and on the retry's node. That covers every node the build allocates,
 // including the top-level post's controller nodes (reports, release
 // candidate, Telegram), which run through the same helper and ask for no
-// node of their own. cleanWorkspace removes the job workspace and its
-// @tmp/@2 siblings from outside the tree, never the per-agent caches (the
-// deck-go-cache-jenkins Docker volume, ~/.cache/deck-allure), and a cleanup
-// that cannot finish echoes that and never fails the build. The covering
-// nodes are cleanWorkspace and the twoTries node bodies' finally.
+// node of their own. cleanWorkspace removes the @2/@2@tmp/@libs siblings
+// through one sh step and then the workspace itself and its @tmp sibling
+// through deleteDir() file operations AFTER that step completed -- the
+// durable-task controller fails a running sh step whose workspace directory
+// disappears mid-step ("missing workspace"), so no shell step may delete the
+// workspace it runs in. The per-agent caches (the deck-go-cache-jenkins
+// Docker volume, ~/.cache/deck-allure) are never named, and a cleanup that
+// cannot finish echoes that and never fails the build. The covering nodes
+// are cleanWorkspace and the twoTries node bodies' finally.
 func TestJenkinsfileWorkspaceCleanup(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	clean, ok := groovyFunc(jf, "cleanWorkspace")
 	if !ok {
 		t.Fatal("the Jenkinsfile has no cleanWorkspace helper: no node block cleans its workspace")
 	}
-	// The deleted paths are the workspace and its siblings, removed from
-	// outside the tree (cd / first, so no deleted directory is the cwd).
-	for _, w := range []string{
-		"cd /",
-		`rm -rf "$WORKSPACE" "$WORKSPACE@tmp" "$WORKSPACE@2"`,
-	} {
-		if !strings.Contains(clean, w) {
-			t.Errorf("cleanWorkspace lacks %q: it must remove the workspace and its @tmp/@2 siblings", w)
-		}
+	// The deleted paths are the workspace and its siblings: the @2/@2@tmp/
+	// @libs siblings through sh, the workspace itself and @tmp through
+	// deleteDir() file operations, in that order -- the sh step must complete
+	// before the workspace it runs in is deleted.
+	iSh := strings.Index(clean, `sh 'rm -rf "$WORKSPACE@2" "$WORKSPACE@2@tmp" "$WORKSPACE@libs"'`)
+	iDel := strings.Index(clean, "deleteDir()")
+	iTmp := strings.Index(clean, "dir(env.WORKSPACE + '@tmp') {")
+	if iSh < 0 {
+		t.Error(`cleanWorkspace lacks the sh removal of "$WORKSPACE@2" "$WORKSPACE@2@tmp" "$WORKSPACE@libs": the workspace's siblings must go`)
 	}
-	// Every rm target is workspace-derived: no cache, home or absolute path
-	// is ever deleted.
-	for _, m := range regexp.MustCompile(`rm -rf ([^\n]+)`).FindAllStringSubmatch(clean, -1) {
+	if iDel < 0 || !strings.Contains(clean[iDel:], "deleteDir()") {
+		t.Error("cleanWorkspace does not deleteDir() the workspace itself")
+	}
+	if iTmp < 0 || !strings.Contains(clean[iTmp:], "deleteDir()") {
+		t.Error("cleanWorkspace does not deleteDir() the workspace's @tmp sibling (dir(env.WORKSPACE + '@tmp'))")
+	}
+	if iSh < 0 || iDel < 0 || iTmp < 0 || iSh >= iDel || iDel >= iTmp {
+		t.Error("the cleanup order is wrong: the sh step removes the siblings first, then deleteDir() the workspace, then @tmp -- a running sh step whose workspace disappears mid-step fails (missing workspace)")
+	}
+	// Every rm target is a workspace-derived sibling: no cache, home or
+	// absolute path is ever deleted, and no shell step deletes the workspace
+	// it is running in.
+	for _, m := range regexp.MustCompile(`rm -rf ([^\n']+)`).FindAllStringSubmatch(clean, -1) {
 		for _, f := range strings.Fields(m[1]) {
-			if !strings.HasPrefix(f, `"$WORKSPACE`) {
-				t.Errorf("cleanWorkspace deletes %q: only the workspace and its siblings may be removed", f)
+			if !strings.HasPrefix(f, `"$WORKSPACE@`) {
+				t.Errorf("cleanWorkspace's sh deletes %q: only workspace siblings may go through sh; the workspace itself goes through deleteDir() after the step completes", f)
 			}
 		}
 	}

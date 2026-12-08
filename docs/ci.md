@@ -131,10 +131,13 @@ new phone.
 
 **Per-node workspace cleanup (R477, deck-37):** every node block leaves no
 workspace behind. Both `twoTries` node bodies wrap the stage body in
-`try`/`finally`, and the `finally` calls `cleanWorkspace`, which removes the
-job workspace and its siblings -- `$WORKSPACE`, `$WORKSPACE@tmp`,
-`$WORKSPACE@2`, `$WORKSPACE@2@tmp` and `$WORKSPACE@libs` -- from outside the
-tree (`cd /` first), on pass, failure and abort alike, after the body's own
+`try`/`finally`, and the `finally` calls `cleanWorkspace`: one `sh` step
+removes the `$WORKSPACE@2`, `$WORKSPACE@2@tmp` and `$WORKSPACE@libs`
+siblings, then `deleteDir()` removes the workspace itself and
+`dir(env.WORKSPACE + '@tmp') { deleteDir() }` the `@tmp` sibling -- file
+operations, after the shell step has completed, because the durable-task
+controller fails any running `sh` step whose workspace directory disappears
+mid-step. This runs on pass, failure and abort alike, after the body's own
 `finally` has stashed or archived everything the merge and the reports read.
 That covers every node the build allocates: Prepare, each shard and lane,
 each Stability run, Merge + Quality, and the three `post` nodes (reports,
