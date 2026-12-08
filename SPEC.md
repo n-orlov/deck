@@ -5485,18 +5485,22 @@ in the help view.
   slot through `extra` in one `lock` step; Prepare, Merge + Quality and the `post` nodes take
   no slot. The lock is taken inside `twoTries`' node body on both tries, so a retry re-locks
   on the new phone.
-  Every node block leaves no workspace behind (R477, deck-37): both `twoTries` node bodies
-  wrap the stage body in `try`/`finally`, and the `finally` (`cleanWorkspace`) removes the job
-  workspace and its `@tmp`/`@2` siblings -- one `sh` step takes `$WORKSPACE@2`,
-  `$WORKSPACE@2@tmp` and `$WORKSPACE@libs`, then `deleteDir()` takes the workspace itself and
-  `dir(env.WORKSPACE + '@tmp') { deleteDir() }` the `@tmp` sibling, file operations after the
-  shell step completed (the durable-task controller fails a running `sh` step whose workspace
-  disappears mid-step) -- on pass, failure and abort alike, after the body's own `finally` has
-  stashed or archived its results, including the `post` nodes (reports, release candidate,
-  Telegram), the controller nodes of the build, cleaned the same way through the same helper.
-  The per-agent caches are never removed: the `deck-go-cache-jenkins` Docker volume and
-  `~/.cache/deck-allure` live outside the workspace and survive. A cleanup that cannot finish
-  says so on the console and never fails the build.
+  Every node block leaves no workspace behind, and never touches another block's (R477,
+  deck-37): both `twoTries` node bodies wrap the stage body in `try`/`finally`, and the
+  `finally` (`cleanWorkspace`) removes only this block's own allocation -- `$WORKSPACE` is
+  exactly the workspace Jenkins leased to it (the base name, or `@2`/`@3` when a concurrent
+  block on the same agent holds the base), so a block whose own lease is `@2` already has it in
+  `$WORKSPACE`. One `sh` step takes `$WORKSPACE@libs`, then `deleteDir()` takes the workspace
+  itself and `dir(env.WORKSPACE + '@tmp') { deleteDir() }` the `@tmp` sibling, file operations
+  after the shell step completed (the durable-task controller fails a running `sh` step whose
+  workspace disappears mid-step). It never deletes `$WORKSPACE@2` or `$WORKSPACE@2@tmp`: on a
+  shared agent that sibling is another concurrent node block's live workspace. This runs on
+  pass, failure and abort alike, after the body's own `finally` has stashed or archived its
+  results, including the `post` nodes (reports, release candidate, Telegram), the controller
+  nodes of the build, cleaned the same way through the same helper. The per-agent caches are
+  never removed: the `deck-go-cache-jenkins` Docker volume and `~/.cache/deck-allure` live
+  outside the workspace and survive. A cleanup that cannot finish says so on the console and
+  never fails the build.
   Lint is a lane of the same map, and a red lint
   fails the build -- its own and again through the merged quality gate, which re-runs the
   same golangci-lint invocation. A failing test is retried once,

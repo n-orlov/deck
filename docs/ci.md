@@ -130,14 +130,19 @@ Merge + Quality and the `post` nodes take no slot. The lock is taken inside
 new phone.
 
 **Per-node workspace cleanup (R477, deck-37):** every node block leaves no
-workspace behind. Both `twoTries` node bodies wrap the stage body in
-`try`/`finally`, and the `finally` calls `cleanWorkspace`: one `sh` step
-removes the `$WORKSPACE@2`, `$WORKSPACE@2@tmp` and `$WORKSPACE@libs`
-siblings, then `deleteDir()` removes the workspace itself and
-`dir(env.WORKSPACE + '@tmp') { deleteDir() }` the `@tmp` sibling -- file
-operations, after the shell step has completed, because the durable-task
-controller fails any running `sh` step whose workspace directory disappears
-mid-step. This runs on pass, failure and abort alike, after the body's own
+workspace behind, and never touches another block's. Both `twoTries` node
+bodies wrap the stage body in `try`/`finally`, and the `finally` calls
+`cleanWorkspace`, which deletes only this block's own allocation:
+`$WORKSPACE` is exactly the workspace Jenkins leased to it (the base name,
+or `@2`/`@3` when a concurrent block on the same agent holds the base), so a
+block whose own lease is `@2` already has it in `$WORKSPACE`. One `sh` step
+removes the `$WORKSPACE@libs` sibling, then `deleteDir()` removes the
+workspace itself and `dir(env.WORKSPACE + '@tmp') { deleteDir() }` the `@tmp`
+sibling -- file operations, after the shell step has completed, because the
+durable-task controller fails any running `sh` step whose workspace directory
+disappears mid-step. It never deletes `$WORKSPACE@2` or `$WORKSPACE@2@tmp`:
+on a shared agent that sibling is another concurrent node block's live
+workspace. This runs on pass, failure and abort alike, after the body's own
 `finally` has stashed or archived everything the merge and the reports read.
 That covers every node the build allocates: Prepare, each shard and lane,
 each Stability run, Merge + Quality, and the three `post` nodes (reports,
@@ -147,7 +152,7 @@ removed: the `deck-go-cache-jenkins` Docker volume and `~/.cache/deck-allure`
 live outside the workspace and survive. A cleanup that cannot finish (an
 abort interrupts even the cleanup step) echoes `deck cleanup: <name> could
 not clean its workspace (...)` and never fails the build; a successful one
-echoes `deck cleanup: removed <workspace> and its @tmp/@2 siblings`.
+echoes `deck cleanup: removed <workspace> and its @tmp/@libs siblings`.
 
 **Extended lane (nightly):** `main` is built every day at 03:17 (`cron`, on
 `main` only) in the extended lane, and any build started with the `EXTENDED`

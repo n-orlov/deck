@@ -46,16 +46,21 @@
 // NODE_NAME, never build-wide, and are shared across builds and jobs alike.
 //
 // Per-node workspace cleanup (R477, deck-37): every node block leaves no
-// workspace behind. Both twoTries node bodies wrap the stage body in
-// try/finally, and the finally calls cleanWorkspace: the @2/@2@tmp/@libs
-// siblings go through one sh step, then the workspace itself and its @tmp
+// workspace behind, and never touches another block's. Both twoTries node
+// bodies wrap the stage body in try/finally, and the finally calls
+// cleanWorkspace: it deletes ONLY this block's own allocation -- $WORKSPACE
+// is exactly the workspace Jenkins leased to it (the base name, or @2/@3
+// when a concurrent block on the same agent holds the base). The @libs
+// sibling goes through one sh step, then the workspace itself and its @tmp
 // sibling through deleteDir() file operations once that step has completed
 // (a running sh step whose workspace disappears mid-step fails), on pass,
 // failure and abort alike -- including the post nodes (reports, release
-// candidate, Telegram), the controller nodes of the build. The per-agent
-// caches are never removed: the deck-go-cache-jenkins Docker volume and
-// ~/.cache/deck-allure live outside the workspace and survive. A cleanup
-// that cannot finish says so and never fails the build.
+// candidate, Telegram), the controller nodes of the build. It never deletes
+// $WORKSPACE@2: on a shared agent that sibling is another concurrent block's
+// live workspace. The per-agent caches are never removed: the
+// deck-go-cache-jenkins Docker volume and ~/.cache/deck-allure live outside
+// the workspace and survive. A cleanup that cannot finish says so and never
+// fails the build.
 //
 // Telegram: notifyTelegram from the homelab shared library
 // (github.com/n-orlov/jenkins-library), last, in post { cleanup }.
@@ -301,7 +306,7 @@ pipeline {
       // The controller: a node of its own (no stage relies on another's
       // workspace). It unstashes the merged results and builds the reports.
       // Like every node block it runs through twoTries, whose finally
-      // cleans this node's workspace and its @tmp/@2 siblings (R477).
+      // cleans this node's own workspace and its @tmp/@libs siblings (R477).
       script {
         twoTries('reports') {
           checkout scm
@@ -723,27 +728,35 @@ def ioExclusion(String name, Closure body) {
   }
 }
 
-// R477 (deck-37): leave no workspace behind. Called in `finally` inside
-// both twoTries node bodies, so it runs on pass, failure and abort alike,
-// after the body's own finally has stashed/archived everything the merge
-// and the reports read. The @2/@2@tmp/@libs siblings go first through one
-// sh step; the workspace itself and its @tmp sibling then go through
-// deleteDir() file operations, AFTER that step has completed: the
-// durable-task controller fails any running sh step whose workspace
-// directory disappears mid-step ("missing workspace"), so no shell step
-// ever deletes the workspace it is running in. The per-agent caches are
-// never touched: deck-go-cache-jenkins is a Docker volume and
-// ~/.cache/deck-allure lives in the agent's home, both outside every path
-// below. A cleanup that cannot finish (an abort interrupts even this step)
-// says so and never fails the build.
+// R477 (deck-37): leave no workspace behind, without touching another
+// block's. Called in `finally` inside both twoTries node bodies, so it runs
+// on pass, failure and abort alike, after the body's own finally has
+// stashed/archived everything the merge and the reports read. It deletes
+// ONLY this block's own allocation: $WORKSPACE is exactly the workspace
+// Jenkins leased to this node block (the base name, or @2/@3 when a
+// concurrent block on the same agent holds the base), so a block whose own
+// lease is @2 already has it in $WORKSPACE and cleans it there. The @libs
+// sibling goes first through one sh step; the workspace itself and its @tmp
+// sibling then go through deleteDir() file operations, AFTER that step has
+// completed: the durable-task controller fails any running sh step whose
+// workspace directory disappears mid-step ("missing workspace"), so no
+// shell step ever deletes the workspace it is running in. It NEVER deletes
+// $WORKSPACE@2 or $WORKSPACE@2@tmp: on a shared agent that sibling is
+// ANOTHER concurrent node block's live workspace (build #187: unit-03's
+// cleanup removed features-03's deck_ci_main@2 mid-run, destroying its test
+// results and durable-task state). The per-agent caches are never touched:
+// deck-go-cache-jenkins is a Docker volume and ~/.cache/deck-allure lives in
+// the agent's home, both outside every path below. A cleanup that cannot
+// finish (an abort interrupts even this step) says so and never fails the
+// build.
 def cleanWorkspace(String name) {
   try {
-    sh 'rm -rf "$WORKSPACE@2" "$WORKSPACE@2@tmp" "$WORKSPACE@libs"'
+    sh 'rm -rf "$WORKSPACE@libs"'
     deleteDir()
     dir(env.WORKSPACE + '@tmp') {
       deleteDir()
     }
-    echo 'deck cleanup: removed ' + env.WORKSPACE + ' and its @tmp/@2 siblings'
+    echo 'deck cleanup: removed ' + env.WORKSPACE + ' and its @tmp/@libs siblings'
   } catch (err) {
     try {
       echo 'deck cleanup: ' + name + ' could not clean its workspace (' + firstLine(err) + '); the build is not failed'
