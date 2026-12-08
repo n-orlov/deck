@@ -60,7 +60,11 @@ The lanes inside the map:
   order, started with no dependency on the gate; skipped with a reason when
   the extended lane is off), each `ci/stability.sh 1` numbered
   by `DECK_STABILITY_FIRST_RUN`, each on its own `pmos && docker` node
-  (never Prepare's) with its own checkout, clean and CI image, stashing
+  (never Prepare's, and never a sibling run's: each run claims its phone at
+  allocation and keeps the claim for the build, and every stability node ask
+  excludes the claimed phones, so the three runs land on three DISTINCT
+  phones -- an ask that still lands on a claimed phone releases it and
+  re-asks) with its own checkout, clean and CI image, stashing
   `ci-results/stability/` back in `finally`. Merge + Quality unstashes all
   three and prints `stability: N/3 passed`; the CI summary lists the three
   verdicts and one `stability: N/3 passed` line computed from the unstashed
@@ -79,7 +83,8 @@ Prepare, each shard and lane, each stability run, Merge + Quality and the
 three `post` nodes -- runs through the one `twoTries` helper: at most two
 tries, and a try that acquired a node and failed runs the block once more on
 a DIFFERENT phone (the second try's label is `(pmos && docker) && !"<first
-try's node>"`), so one phone with a broken network or a lost agent cannot
+try's node>"`, built by `nodeLabel`, which for a stability run also excludes
+the phones its sibling runs have claimed), so one phone with a broken network or a lost agent cannot
 fail the same block twice. A user abort is never retried, and a first try
 that never acquired a node fails without a second try. Jenkins raises
 `FlowInterruptedException` for a user abort, a step timeout and a lost agent
@@ -101,7 +106,8 @@ timeout wraps only the wait for the node, never the body, so an
 unschedulable label falls back after exactly the queue window -- never
 queue-plus-execution. The exclusion label is tried first; if it cannot be
 scheduled in that window the helper falls back once to the plain
-`pmos && docker` label, and if that cannot be scheduled either it fails
+`pmos && docker` label (for a stability run, still minus its siblings'
+claimed phones), and if that cannot be scheduled either it fails
 naming the stage and both labels -- no second-try node wait is unbounded.
 Once a node is acquired the body runs under the block's own bound
 (`blockBoundMinutes`), on top of the queue window. An `acquired` flag tells

@@ -3,7 +3,7 @@
 // agent none: Prepare on one phone builds the CI image and reads
 // ci/shard-plan.json, then ONE parallel map fans the suite out into the plan's unit-NN and
 // features-NN shards beside the Lint and Allure smoke lanes (and, nightly,
-// three Stability runs at its head), each branch on its own node with its own checkout,
+// three Stability runs at its head, one per DISTINCT phone), each branch on its own node with its own checkout,
 // clean, image build and result stash. Merge + Quality unstashes every
 // shard's results, unions them with ci/merge.sh and gates the union with
 // ci/quality.sh, so the build finishes near its slowest shard plus a short
@@ -80,6 +80,13 @@ import groovy.transform.Field
 // R476: the per-node IO slot count. Two ephemeral lockable slots per node
 // (deck-io-<NODE_NAME>-0/-1), shared across builds and jobs alike.
 @Field def IO_SLOTS = 2
+// R478: the phones this build's stability runs have claimed. A stability run
+// claims its phone at allocation (claimPhone) and keeps the claim for the
+// whole build, and every stability node ask excludes the claimed phones
+// (nodeLabel), so the three runs land on three DISTINCT phones -- never two
+// runs serialized on one phone by the IO lock. Gate shards and lanes do not
+// claim: they share phones through R476's IO slots.
+@Field def stabilityNodes = []
 
 pipeline {
   agent none
@@ -432,6 +439,42 @@ def quotedLabelAtom(String name) {
   return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
 }
 
+// The label a block asks its node with (R478): 'pmos && docker', minus the
+// failed node on a second try (exclude, already a quotedLabelAtom), and minus
+// every phone a sibling stability run has claimed -- a stability run never
+// shares its phone with another stability run, on either try. Every other
+// block asks the plain label: R476's IO slots arbitrate their sharing.
+def nodeLabel(String name, String exclude) {
+  def label = 'pmos && docker'
+  if (exclude) {
+    label = '(pmos && docker) && !' + exclude
+  }
+  if (name ==~ /stability run [0-9]+/) {
+    for (int i = 0; i < stabilityNodes.size(); i++) {
+      label = '(' + label + ') && !' + quotedLabelAtom(stabilityNodes[i])
+    }
+  }
+  return label
+}
+
+// Claim this node for a stability run (R478): true when the phone is this
+// run's to keep, false when a sibling run already claimed it. The check and
+// the append are plain Groovy with no pipeline step between them, and
+// parallel branches interleave only at step boundaries, so two runs never
+// both claim one phone. The claim lasts the build: a finished run's phone is
+// never reused by a sibling. Non-stability blocks always claim -- they share
+// phones through the IO slots, not through this list.
+def claimPhone(String name) {
+  if (!(name ==~ /stability run [0-9]+/)) {
+    return true
+  }
+  if (stabilityNodes.contains(env.NODE_NAME)) {
+    return false
+  }
+  stabilityNodes << env.NODE_NAME
+  return true
+}
+
 // The words of a comma or space separated parameter, as a List built by
 // index. Never call a closure method (findAll, each, collect) on the String[]
 // that split() returns: the pipeline's saved state would hold a
@@ -591,12 +634,23 @@ def twoTries(String name, Closure body) {
     if (attempt == 1) {
       try {
         timeout(time: bound, unit: 'MINUTES') {
-          node('pmos && docker') {
-            failedNode = env.NODE_NAME
-            try {
-              ioExclusion(name) { body() }
-            } finally {
-              cleanWorkspace(name)
+          // R478: a stability run keeps asking until it lands on a phone no
+          // sibling run has claimed (the ask excludes every claimed phone);
+          // every other block claims its node at once.
+          def claimed = false
+          while (!claimed) {
+            node(nodeLabel(name, '')) {
+              if (claimPhone(name)) {
+                claimed = true
+                failedNode = env.NODE_NAME
+                try {
+                  ioExclusion(name) { body() }
+                } finally {
+                  cleanWorkspace(name)
+                }
+              } else {
+                echo 'deck stability: ' + name + ' landed on ' + env.NODE_NAME + ', already claimed by a sibling run; asking for another phone'
+              }
             }
           }
         }
@@ -620,7 +674,7 @@ def twoTries(String name, Closure body) {
       // Second try: the exclusion label first, then the plain label once.
       // The queue-deadline branch bounds the WAIT for a node alone; the ask
       // branch keeps the block's own execution bound inside the node.
-      def labels = ['(pmos && docker) && !' + quotedLabelAtom(failedNode), 'pmos && docker']
+      def labels = [nodeLabel(name, quotedLabelAtom(failedNode)), nodeLabel(name, '')]
       def done = false
       for (int li = 0; li < labels.size() && !done; li++) {
         def label = labels[li]
@@ -629,15 +683,29 @@ def twoTries(String name, Closure body) {
           parallel(
             failFast: true,
             'node-ask': {
-              node(label) {
-                acquired = true
-                passedNode = env.NODE_NAME
-                try {
-                  timeout(time: bound, unit: 'MINUTES') {
-                    ioExclusion(name) { body() }
+              // R478: the same claim as the first try -- a stability retry
+              // that lands on a sibling's claimed phone releases it and
+              // re-asks with fresh exclusions, inside the same queue window.
+              def claimed = false
+              while (!claimed) {
+                node(label) {
+                  if (claimPhone(name)) {
+                    claimed = true
+                    acquired = true
+                    passedNode = env.NODE_NAME
+                    try {
+                      timeout(time: bound, unit: 'MINUTES') {
+                        ioExclusion(name) { body() }
+                      }
+                    } finally {
+                      cleanWorkspace(name)
+                    }
+                  } else {
+                    echo 'deck stability: ' + name + ' landed on ' + env.NODE_NAME + ', already claimed by a sibling run; asking for another phone'
                   }
-                } finally {
-                  cleanWorkspace(name)
+                }
+                if (!claimed) {
+                  label = nodeLabel(name, li == 0 ? quotedLabelAtom(failedNode) : '')
                 }
               }
             },
@@ -904,8 +972,9 @@ def allureSmokeBranch() {
 // Nightly only: three clean-state runs (R145), the map's FIRST entries
 // (R478: at the head, no dependency on the gate) -- declared on every
 // build, skipped with a reason when the extended lane is off or
-// ONLY_STAGES leaves it out -- each on its own node (never Prepare's) with
-// its own checkout, clean and image, stashing ci-results/stability/ back
+// ONLY_STAGES leaves it out -- each on its own node (never Prepare's, and
+// never a sibling run's: twoTries claims each run's phone for the build,
+// R478) with its own checkout, clean and image, stashing ci-results/stability/ back
 // in `finally`. Merge + Quality unstashes all three and prints `N/3
 // passed`; the CI summary lists the three verdicts and one `stability:
 // N/3 passed` line from the same logs; a failed run makes the build red.

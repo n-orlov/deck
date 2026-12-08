@@ -5526,7 +5526,9 @@ in the help view.
   is also built nightly in the extended lane (`-race`, fresh vulnerability databases and three
   clean-state stability runs -- `ci/stability.sh 1` numbered by `DECK_STABILITY_FIRST_RUN`
   1/2/3, each a whole `-p=1` suite, never sharded, each on its own exclusive node at the head
-  of the parallel map; Merge + Quality unstashes all three runs' `ci-results/stability/` logs
+  of the parallel map -- a distinct phone per run: each run claims its phone at allocation
+  for the whole build and every stability node ask excludes the claimed phones, so two runs
+  never share one phone; Merge + Quality unstashes all three runs' `ci-results/stability/` logs
   and the CI summary lists three verdicts and one `stability: N/3 passed` line computed from
   them; a failed run makes the build red; the `EXTENDED` parameter, or an `ONLY_STAGES` naming
   `extended`

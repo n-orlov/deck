@@ -48,12 +48,17 @@
 // deck-go-cache-jenkins volume or ~/.cache/deck-allure; a cleanup that cannot
 // finish echoes that and never fails the build).
 // Task 011 (R478) moves the three nightly Stability runs to the HEAD of the
-// parallel map: the covering node is TestJenkinsfileStabilityAtHeadOfMap
+// parallel map, one per DISTINCT phone: the covering node is
+// TestJenkinsfileStabilityAtHeadOfMap
 // (runs 1-3 are the map's first entries, before the plan's unit-NN/features-NN
 // branches; each run owns its node, checkout, image and stash; a failed run
 // marks the build FAILURE; Merge + Quality unstashes all three and the CI
 // summary lists three verdicts and ONE `stability: N/3 passed` line counted
-// from the unstashed ci-results/stability logs). TestJenkinsfileFixedStageView
+// from the unstashed ci-results/stability logs), and
+// TestJenkinsfileStabilityDistinctPhones (the stabilityNodes claim list,
+// claimPhone and nodeLabel: each run claims its phone for the build and every
+// stability node ask excludes the claimed phones, so two runs never share one
+// phone). TestJenkinsfileFixedStageView
 // is rewritten in the same commit for the new declaration order (its covering
 // node is the Gate map's declaration loop: Stability runs 1-3, then the plan's
 // shards, Lint, Allure smoke).
@@ -379,7 +384,11 @@ func TestJenkinsfileShardBranchesSelfContained(t *testing.T) {
 // second try's label excluding the first try's node so the retry lands on a
 // DIFFERENT phone, an abort never retried (retry() lets it through) and a
 // first try that never acquired a node never given a second. No bare node()
-// call and no declarative agent survives outside the helper.
+// call and no declarative agent survives outside the helper. Task 011 (R478)
+// rewrote the label pins: both tries now ask through nodeLabel (the covering
+// node of the base label and the failed-node exclusion), which also excludes
+// the stability runs' claimed phones -- pinned by
+// TestJenkinsfileStabilityDistinctPhones.
 func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	body, ok := groovyFunc(jf, "twoTries")
@@ -388,8 +397,8 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 	}
 	for _, w := range []string{
 		"retry(count: 2)",
-		"'pmos && docker'",
-		"'(pmos && docker) && !' + quotedLabelAtom(failedNode)",
+		"node(nodeLabel(name, ''))",
+		"nodeLabel(name, quotedLabelAtom(failedNode))",
 		"node(label)",
 		"failedNode = env.NODE_NAME",
 		"passedNode = env.NODE_NAME",
@@ -398,6 +407,18 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 	} {
 		if !strings.Contains(body, w) {
 			t.Errorf("twoTries lacks %q", w)
+		}
+	}
+	label, ok := groovyFunc(jf, "nodeLabel")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no nodeLabel helper")
+	}
+	for _, w := range []string{
+		"def label = 'pmos && docker'",
+		"label = '(pmos && docker) && !' + exclude",
+	} {
+		if !strings.Contains(label, w) {
+			t.Errorf("nodeLabel lacks %q: the base ask and the failed-node exclusion", w)
 		}
 	}
 	// The helper's own node(label) is the only node( call in the file.
@@ -445,7 +466,10 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 // naming the stage and both labels. The acquired flag tells a schedule
 // timeout (never got a node) from a body that ran past the bound, so no
 // second-try node() wait is unbounded. The covering node is the twoTries
-// helper's second-try loop and blockBoundMinutes.
+// helper's second-try loop and blockBoundMinutes. Task 011 (R478) rewrote the
+// labels pin: both labels are built by nodeLabel, which for a stability run
+// also excludes its siblings' claimed phones
+// (TestJenkinsfileStabilityDistinctPhones).
 func TestJenkinsfileRetryWaitBoundedWithFallback(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	if !strings.Contains(jf, "RETRY_AGENT_MINUTES = 20") {
@@ -461,7 +485,7 @@ func TestJenkinsfileRetryWaitBoundedWithFallback(t *testing.T) {
 		"node(label)",
 		"def acquired = false",
 		"acquired = true",
-		"def labels = ['(pmos && docker) && !' + quotedLabelAtom(failedNode), 'pmos && docker']",
+		"def labels = [nodeLabel(name, quotedLabelAtom(failedNode)), nodeLabel(name, '')]",
 		"falling back to ' + labels[li + 1]",
 		"error(name + ': no agent could be scheduled for the second try within ' + RETRY_AGENT_MINUTES + ' min on either ' + labels[0] + ' or ' + labels[1])",
 		"if (acquired || !isTimeoutInterruption(err)) {",
@@ -884,7 +908,7 @@ func TestJenkinsfileWorkspaceCleanup(t *testing.T) {
 	if len(fis) != 2 {
 		t.Fatalf("twoTries carries %d finally cleanWorkspace blocks, want both node bodies (first try and retry)", len(fis))
 	}
-	iFirstNode := strings.Index(two, "node('pmos && docker') {")
+	iFirstNode := strings.Index(two, "node(nodeLabel(name, '')) {")
 	iSecondNode := strings.Index(two, "node(label) {")
 	if iFirstNode < 0 || iSecondNode < 0 || iFirstNode >= fis[0][0] || fis[0][1] >= iSecondNode || iSecondNode >= fis[1][0] {
 		t.Error("the finally cleanWorkspace blocks are not inside the two node bodies: each node block must clean its own workspace")
@@ -1247,8 +1271,9 @@ func TestJenkinsfileNightlyLane(t *testing.T) {
 // before the plan's unit-NN/features-NN gate branches (the plan is parsed
 // from ci/shard-plan.json) and before Lint and Allure smoke, so they start
 // at the head with no dependency on the gate. Run 1 never reuses Prepare's
-// node: each run goes through twoTries (whose node ask is 'pmos && docker')
-// with its own checkout scm, git clean, ci/jenkins-image.sh, ONE numbered
+// node: each run goes through twoTries (whose node ask goes through nodeLabel
+// and claimPhone, so the three runs land on three DISTINCT phones --
+// TestJenkinsfileStabilityDistinctPhones) with its own checkout scm, git clean, ci/jenkins-image.sh, ONE numbered
 // ci/stability.sh 1 run (DECK_STABILITY_FIRST_RUN, a whole suite, never
 // sharded) and a stash of ci-results/stability/** in finally; catchError
 // marks a failed run's build FAILURE. Merge + Quality unstashes all three
@@ -1326,8 +1351,8 @@ func TestJenkinsfileStabilityAtHeadOfMap(t *testing.T) {
 		t.Error("stabilityRunBranch asks for a node itself; twoTries owns the node ask")
 	}
 	two, ok := groovyFunc(jf, "twoTries")
-	if !ok || !strings.Contains(two, "node('pmos && docker')") {
-		t.Error("twoTries does not ask for a 'pmos && docker' node: each Stability run must get its own phone")
+	if !ok || !strings.Contains(two, "node(nodeLabel(name, ''))") || !strings.Contains(two, "claimPhone(name)") {
+		t.Error("twoTries does not ask its node through nodeLabel and claimPhone: each Stability run must get its own DISTINCT phone")
 	}
 	fi, si := strings.Index(stability, "finally {"), strings.Index(stability, "stash name:")
 	if fi < 0 || si < fi {
@@ -1376,6 +1401,102 @@ func TestJenkinsfileStabilityAtHeadOfMap(t *testing.T) {
 	}
 	if !strings.Contains(report, `grep -cE '^=== RUN [0-9]+: PASS'`) {
 		t.Error("ci/jenkins-report.sh does not count the N of N/3 from the PASS verdict lines of the unstashed logs")
+	}
+}
+
+// TestJenkinsfileStabilityDistinctPhones (task 011, R478): the three nightly
+// Stability runs land on three DISTINCT phones -- never two runs allocated to
+// one phone and merely serialized there by the IO lock (the IO lock is taken
+// only AFTER allocation, so it cannot make the phones distinct). The covering
+// nodes are the stabilityNodes claim list, claimPhone, nodeLabel and both
+// twoTries node asks: a stability run claims its phone at allocation (an
+// atomic check-and-append -- plain Groovy with no pipeline step between check
+// and append, and parallel branches interleave only at step boundaries, so
+// two runs never both claim one phone), keeps the claim for the whole build,
+// and every stability node ask -- the first try, the retry's exclusion label
+// and the retry's fallback -- excludes every claimed phone. An ask that still
+// lands on a sibling's claimed phone (the claim raced the label evaluation)
+// releases the node and re-asks with fresh exclusions, on both tries; the
+// retry's re-ask stays inside its own queue window (acquired stays false
+// until a phone is claimed). Gate shards and lanes never claim: nodeLabel
+// gives them the plain label and claimPhone always passes them, so R476's IO
+// slots keep arbitrating their sharing.
+func TestJenkinsfileStabilityDistinctPhones(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	if !strings.Contains(jf, "@Field def stabilityNodes = []") {
+		t.Fatal("the Jenkinsfile has no build-wide stabilityNodes claim list")
+	}
+	claim, ok := groovyFunc(jf, "claimPhone")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no claimPhone helper")
+	}
+	for _, w := range []string{
+		"/stability run [0-9]+/",
+		"stabilityNodes.contains(env.NODE_NAME)",
+		"stabilityNodes << env.NODE_NAME",
+	} {
+		if !strings.Contains(claim, w) {
+			t.Errorf("claimPhone lacks %q: a stability run claims its phone for the build", w)
+		}
+	}
+	// The check and the append are adjacent plain Groovy: no pipeline step
+	// between them, so the claim is atomic against the sibling branches.
+	iCheck := strings.Index(claim, "stabilityNodes.contains(env.NODE_NAME)")
+	iAppend := strings.Index(claim, "stabilityNodes << env.NODE_NAME")
+	if iCheck < 0 || iAppend < iCheck {
+		t.Fatal("claimPhone does not check-then-append the claimed phone")
+	}
+	between := claim[iCheck:iAppend]
+	for _, step := range []string{"sh ", "echo ", "node(", "lock(", "sleep(", "timeout("} {
+		if strings.Contains(between, step) {
+			t.Errorf("claimPhone has a %q step between the check and the append: parallel branches interleave at steps, so the claim would race", step)
+		}
+	}
+	label, ok := groovyFunc(jf, "nodeLabel")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no nodeLabel helper")
+	}
+	for _, w := range []string{
+		"def label = 'pmos && docker'",
+		"/stability run [0-9]+/",
+		"stabilityNodes.size()",
+		"quotedLabelAtom(stabilityNodes[i])",
+	} {
+		if !strings.Contains(label, w) {
+			t.Errorf("nodeLabel lacks %q: a stability ask excludes every claimed phone", w)
+		}
+	}
+	two, ok := groovyFunc(jf, "twoTries")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no twoTries helper")
+	}
+	// First try: ask through nodeLabel, claim the phone BEFORE the body, and
+	// re-ask when a sibling already claimed the allocated phone.
+	iAsk := strings.Index(two, "node(nodeLabel(name, ''))")
+	iClaim := strings.Index(two, "if (claimPhone(name))")
+	iBody := strings.Index(two, "ioExclusion(name) { body() }")
+	if iAsk < 0 || iClaim < iAsk || iBody < iClaim {
+		t.Error("the first try does not ask through nodeLabel and claim the phone before running the body")
+	}
+	if !strings.Contains(two, "while (!claimed)") {
+		t.Error("a stability ask that lands on a claimed phone does not release it and re-ask")
+	}
+	if !strings.Contains(two, "already claimed by a sibling run") {
+		t.Error("a claim collision is not surfaced on the console")
+	}
+	// Second try: BOTH labels go through nodeLabel (so the retry and its
+	// fallback exclude the claimed phones too), and a collision re-asks with
+	// fresh exclusions inside the same queue window.
+	if !strings.Contains(two, "def labels = [nodeLabel(name, quotedLabelAtom(failedNode)), nodeLabel(name, '')]") {
+		t.Error("the second try's labels do not go through nodeLabel: a retry could land on a sibling's claimed phone")
+	}
+	if !strings.Contains(two, "label = nodeLabel(name, li == 0 ? quotedLabelAtom(failedNode) : '')") {
+		t.Error("the second try does not re-ask with fresh claimed-phone exclusions after a collision")
+	}
+	// The runs still go through the ONE twoTries helper, never a private node.
+	stability, ok := groovyFunc(jf, "stabilityRunBranch")
+	if !ok || !strings.Contains(stability, `twoTries("stability run ${run}")`) || strings.Contains(stability, "node(") {
+		t.Error("stabilityRunBranch does not run through twoTries alone: the claim must live in the one helper every node block uses")
 	}
 }
 
