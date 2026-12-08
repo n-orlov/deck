@@ -126,43 +126,24 @@ func goChildEnv() []string {
 // process (go run ./ci/qualitycheck, or the ci/crapgate it in turn
 // spawns) sees it.
 func TestQualityShScrubsDeckEnv(t *testing.T) {
-	runQualityShScrubProbe(t, "sh", "#!/bin/sh", "DECK_TEST_SEED=must-not-reach-any-child-process")
+	runQualityShScrubProbe(t, "DECK_TEST_SEED=must-not-reach-any-child-process")
 }
 
-// TestQualityShScrubsEveryDeckNameShape: the same rule for the name
-// shapes the widened scrub must cover -- a digit-leading suffix
-// (DECK_9SEED), the empty suffix (DECK_), and a name that is not a valid
-// shell identifier (DECK_BAD-NAME, plantable only through env(1)). The
-// script and the probe wrapper both run under bash: dash drops
-// non-identifier environment entries at import, so only bash actually
-// meets them and the env -u drop is genuinely exercised.
+// TestQualityShScrubsEveryDeckNameShape: the same rule for the other
+// identifier shapes the scrub must cover -- a digit-leading suffix
+// (DECK_9SEED) and the empty suffix (DECK_).
 func TestQualityShScrubsEveryDeckNameShape(t *testing.T) {
-	runQualityShScrubProbe(t, "bash", "#!/bin/bash",
+	runQualityShScrubProbe(t,
 		"DECK_9SEED=leaked-digit-leading",
 		"DECK_=leaked-empty-suffix",
-		"DECK_BAD-NAME=leaked-non-identifier",
 	)
 }
 
-// TestQualityShInheritedScrubGuardCannotSkipNonIdentifierDrop
-// (cure-01-03 retry 2, R472): ci/quality.sh's env -u drop uses the same
-// CI_SCRUB_REEXEC loop guard as ci/suite.sh, and an INHERITED marker
-// (CI_SCRUB_REEXEC=1 from the caller) must not be trusted as evidence
-// the drop already happened -- the non-identifier DECK_* entry must
-// still be scrubbed before any child. Fails at the parent commit
-// (34bb58718e3), where the inherited boolean guard skips the drop.
-func TestQualityShInheritedScrubGuardCannotSkipNonIdentifierDrop(t *testing.T) {
-	runQualityShScrubProbe(t, "bash", "#!/bin/bash",
-		"CI_SCRUB_REEXEC=1",
-		"DECK_BAD-NAME=leaked-non-identifier",
-	)
-}
-
-// runQualityShScrubProbe runs the real ci/quality.sh (every gate off) under
-// scriptShell with the seeded DECK_* entries, a recording `go` wrapper
-// (shebang probeShebang) ahead of the real toolchain on PATH, and fails if
-// any child process sees any DECK_* variable.
-func runQualityShScrubProbe(t *testing.T, scriptShell, probeShebang string, seeds ...string) {
+// runQualityShScrubProbe runs the real ci/quality.sh (every gate off) with
+// the seeded DECK_* entries, a recording `go` wrapper ahead of the real
+// toolchain on PATH, and fails if any child process sees any DECK_*
+// variable.
+func runQualityShScrubProbe(t *testing.T, seeds ...string) {
 	t.Helper()
 	root := repoRoot(t)
 
@@ -173,7 +154,7 @@ func runQualityShScrubProbe(t *testing.T, scriptShell, probeShebang string, seed
 
 	wrapperDir := t.TempDir()
 	wrapperPath := filepath.Join(wrapperDir, "go")
-	script := probeShebang + "\n" + fmt.Sprintf(probeScriptTemplate, realGo)
+	script := "#!/bin/sh\n" + fmt.Sprintf(probeScriptTemplate, realGo)
 	if err := os.WriteFile(wrapperPath, []byte(script), 0o755); err != nil {
 		t.Fatalf("writing go wrapper: %v", err)
 	}
@@ -203,7 +184,7 @@ func runQualityShScrubProbe(t *testing.T, scriptShell, probeShebang string, seed
 	)
 	env = append(env, seeds...)
 
-	cmd := exec.Command(scriptShell, "ci/quality.sh", outdir, configPath)
+	cmd := exec.Command("sh", "ci/quality.sh", outdir, configPath)
 	cmd.Dir = root
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()

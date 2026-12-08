@@ -464,13 +464,11 @@ func TestMergeFoldsRetryAndConcatenatesFlakyLists(t *testing.T) {
 }
 
 // TestMergeShScrubsEveryDeckNameShape: ci/merge.sh promises the same
-// scrub as ci/suite.sh -- every inherited DECK_* variable, of any name
-// shape, is gone before any workload child (`go tool covdata`,
-// ci/junitflaky, ci/junit2allure). merge.sh sets no per-invocation
-// DECK_* controls of its own, so no recorded `go` child may see any
-// DECK_* at all. The script and the recording wrapper run under bash:
-// dash drops non-identifier environment entries at import, so only
-// bash actually meets them and the env -u drop is genuinely exercised.
+// scrub as ci/suite.sh -- every inherited identifier-shaped DECK_*
+// variable (digit-leading suffixes and the empty suffix included) is
+// gone before any workload child (`go tool covdata`, ci/junitflaky,
+// ci/junit2allure). merge.sh sets no per-invocation DECK_* controls of
+// its own, so no recorded `go` child may see any DECK_* at all.
 func TestMergeShScrubsEveryDeckNameShape(t *testing.T) {
 	module := setupMergeFixture(t)
 	shard1 := filepath.Join(module, "shard1")
@@ -479,16 +477,16 @@ func TestMergeShScrubsEveryDeckNameShape(t *testing.T) {
 	seedCoverageShard(t, module, "b", shard2)
 	outdir := filepath.Join(module, "out")
 
-	wrapperDir, recordFile := recordingGoWrapperShell(t, "/bin/bash")
+	wrapperDir, recordFile := recordingGoWrapper(t)
 	env := mergeEnv(
 		"DECK_9LEAK=leaked-digit-leading",
 		"DECK_=leaked-empty-suffix",
-		"DECK_BAD-NAME=leaked-non-identifier",
+		"DECK_SOMETHING=leaked-ordinary",
 		"PATH="+wrapperDir+":"+os.Getenv("PATH"),
 		"SUITECHECK_GO_RECORD="+recordFile,
 	)
 	args := append([]string{filepath.Join(module, "ci", "merge.sh"), outdir}, shard1, shard2)
-	cmd := exec.Command("bash", args...)
+	cmd := exec.Command("sh", args...)
 	cmd.Dir = module
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()

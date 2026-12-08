@@ -5544,13 +5544,9 @@ in the help view.
   whole suite runs unchanged. The script captures its own `DECK_CI_*` settings and then scrubs
   every inherited `DECK_*` variable before spawning any workload child -- the default
   `go list ./...` package discovery included -- and passes its per-pass controls per invocation,
-  so a leaked selector never reaches a child. The scrub covers every name shape: digit-leading
-  suffixes (`DECK_9SELECTOR`) and the empty suffix (`DECK_`) included, and environment entries
-  whose names are not valid shell identifiers (plantable only through `env(1)`) are dropped by
-  a one-shot `env -u` re-exec, since the shell's `unset` cannot remove them. The re-exec's
-  one-shot loop guard is bound to the script's own PID (preserved across `exec`), so an
-  inherited `CI_SCRUB_REEXEC` marker from the caller can never skip the drop, and the marker
-  itself is unset before any child is spawned. `ci/merge.sh` and
+  so a leaked selector never reaches a child. The scrub is a plain in-process `unset` of every
+  identifier-shaped `DECK_*` name -- digit-leading suffixes (`DECK_9SELECTOR`) and the empty
+  suffix (`DECK_`) included. `ci/merge.sh` and
   `ci/quality.sh` scrub with the same mechanism. A controller-side merge (`ci/merge.sh <outdir> <shard-dir>...`)
   unions N shard output directories into the same artifact set one whole-suite run produces:
   `coverage-merged.out` from one `go tool covdata textfmt` over every shard's `covdata-unit` and

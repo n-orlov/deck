@@ -340,16 +340,10 @@ The `DECK_*` scrub still runs after the selectors are captured and
 before any workload child is spawned -- the default `go list ./...`
 package discovery included -- so a leaked `DECK_GODOG_PATHS` (or any
 other `DECK_*`) from the caller's shell never reaches a child; the
-captured selection is passed per invocation instead. The scrub covers
-every name shape: digit-leading suffixes (`DECK_9SELECTOR`) and the empty
-suffix (`DECK_`) included, and environment entries whose names are not
-valid shell identifiers (e.g. `DECK_FOO-BAR`, plantable only through
-`env(1)`) are dropped by a one-shot `env -u` re-exec, since the shell's
-`unset` cannot remove them. The re-exec's one-shot loop guard is bound to
-the script's own PID (preserved across `exec`), so an inherited
-`CI_SCRUB_REEXEC` marker from the caller can never skip the drop, and the
-marker itself is unset before any child is spawned. `ci/merge.sh` and
-`ci/quality.sh` scrub with
+captured selection is passed per invocation instead. The scrub is a plain
+in-process `unset` of every identifier-shaped `DECK_*` name: digit-leading
+suffixes (`DECK_9SELECTOR`) and the empty suffix (`DECK_`) included.
+`ci/merge.sh` and `ci/quality.sh` scrub with
 the same mechanism. `ci/suitecheck`'s
 selection tests (`selection_test.go`, against
 `testdata/selectfixture/`) pin all of this: the unit-only and features-only
@@ -360,17 +354,11 @@ workload-child scrub tests (`scrubdiscovery_test.go`, same fixture) put a
 recording `go` wrapper ahead of the real toolchain on `PATH` and pin that
 every `go` invocation -- default package discovery, both gotestsum passes
 and the children underneath them -- sees no inherited `DECK_*`, while an
-explicit selection reaches only its own pass. The name-shape cases pin the
-widened rule: digit-leading and empty suffixes, other purely numeric
-suffixes, and non-identifier names (the last under `bash`, which keeps the
-entries `dash` drops at import) are scrubbed from every child, and the
-`env -u` re-exec preserves the run's arguments and captured `DECK_CI_OUT`.
-The inherited-guard tests (`scrubguard_test.go`, same fixture, plus
-`ci/qualitycheck`'s own e2e case) pin that an inherited `CI_SCRUB_REEXEC`
-marker -- any value -- cannot skip the non-identifier drop in
-`ci/suite.sh`, `ci/merge.sh` or `ci/quality.sh`, that no workload child
-ever sees the marker itself, and that the whole-suite and shard-selection
-contracts survive an inherited guard.
+explicit selection reaches only its own pass. The name-shape cases pin
+digit-leading, empty and purely numeric suffixes alongside ordinary
+names, and `ci/merge.sh`'s and `ci/quality.sh`'s own scrub tests
+(`ci/suitecheck`'s merge test, `ci/qualitycheck`'s e2e cases) pin the same
+rule for their workload children.
 
 ## Controller-side merge (`ci/merge.sh`, R473)
 

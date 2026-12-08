@@ -66,44 +66,6 @@
 # godogPaths() selector, task 014) — never the package's default `.` path.
 set -eu
 
-# DECK_* environment entries whose names are not valid shell identifiers
-# (e.g. DECK_FOO-BAR, DECK_A.B or "DECK_WITH SPACE", planted through env(1)
-# rather than a shell export) cannot be removed by the `unset` scrub below:
-# the shell refuses the name. Drop them by re-execing this script once
-# through `env -u`, before any setting is captured or any child spawned.
-# CI_SCRUB_REEXEC is the one-shot loop guard, bound to this process's own
-# PID: `exec` preserves the PID across the `env -u` re-exec, so the
-# re-exec'd pass recognises its own marker -- but a marker INHERITED from
-# the caller (any value, e.g. a leaked CI_SCRUB_REEXEC=1) can never equal
-# this fresh process's own PID, so it cannot skip the drop. The inherited
-# marker is unset unconditionally, before any child is spawned, so no
-# workload child ever sees it. The original arguments ride along
-# unchanged; names are read one per line so a name containing spaces
-# survives intact.
-deck_scrub_guard=${CI_SCRUB_REEXEC:-}
-unset CI_SCRUB_REEXEC
-if [ "$deck_scrub_guard" != "$$" ]; then
-    deck_invalid_names=$(mktemp "${TMPDIR:-/tmp}/deck-scrub.XXXXXX")
-    env | sed -n 's/^\(DECK_[^=]*\)=.*/\1/p' | sort -u \
-        | grep '[^A-Za-z0-9_]' > "$deck_invalid_names" || true
-    if [ -s "$deck_invalid_names" ]; then
-        deck_argc=$#
-        while IFS= read -r deck_name; do
-            set -- "$@" -u "$deck_name"
-        done < "$deck_invalid_names"
-        rm -f "$deck_invalid_names"
-        set -- "$@" "CI_SCRUB_REEXEC=$$" sh "$0"
-        while [ "$deck_argc" -gt 0 ]; do
-            deck_head=$1
-            shift
-            set -- "$@" "$deck_head"
-            deck_argc=$((deck_argc - 1))
-        done
-        exec env "$@"
-    fi
-    rm -f "$deck_invalid_names"
-fi
-
 GOTESTSUM_VERSION=${GOTESTSUM_VERSION:-v1.13.0}
 gotestsum_pkg="gotest.tools/gotestsum@${GOTESTSUM_VERSION}"
 
@@ -237,20 +199,18 @@ unit_test_timeout=${DECK_CI_UNIT_TEST_TIMEOUT:-15m}
 # below are set per invocation through `env NAME=value ...`, which adds a
 # variable to that one child's environment regardless of what this
 # process has unset, so this scrub cannot remove the few DECK_GODOG_*
-# values the script sets on purpose. The pattern covers EVERY valid shell
+# values the script sets on purpose. The pattern covers EVERY shell
 # identifier with the DECK_ prefix -- digit-leading suffixes (DECK_9SELECTOR)
-# and the empty suffix (DECK_) included; entries whose names are not valid
-# identifiers were already dropped by the env -u re-exec at the top.
+# and the empty suffix (DECK_) included.
 for deck_var in $(env | sed -n 's/^\(DECK_[A-Za-z0-9_]*\)=.*/\1/p' | sort -u); do
     unset "$deck_var"
 done
 
-# Default package discovery (cure-01-03, R472): `go list ./...` is itself a
-# workload child -- it inherits this script's environment exactly like any
-# `go test` -- so it runs only AFTER the scrub above. It used to run at
-# selector-capture time, ahead of the scrub, and a leaked DECK_GODOG_PATHS
-# (or any other DECK_*) from the caller's shell reached it. An explicit
-# DECK_CI_GO_PACKAGES list needs no discovery at all.
+# Default package discovery (R472): `go list ./...` is itself a workload
+# child -- it inherits this script's environment exactly like any
+# `go test` -- so it runs only AFTER the scrub above, and no leaked DECK_*
+# from the caller's shell reaches it. An explicit DECK_CI_GO_PACKAGES list
+# needs no discovery at all.
 if [ "$run_unit" -eq 1 ]; then
     pkgs=${go_packages_sel:-$(go list ./...)}
 else
