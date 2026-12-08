@@ -64,6 +64,7 @@ func runSelectFixtureSeeded(t *testing.T, seed map[string]string, extraEnv ...st
 	copyFile(t, filepath.Join(fixture, "go.mod.fixture"), filepath.Join(module, "go.mod"), 0o644)
 	for _, rel := range []string{
 		"unit/unit_test.go",
+		"unit/covered.go",
 		"features/fixture_test.go",
 		"features/alpha.feature",
 		"features/beta.feature",

@@ -5538,7 +5538,10 @@ in the help view.
   pass, `DECK_CI_FEATURES_PATHS=<comma-separated feature files>` narrows the features pass
   through `DECK_GODOG_PATHS` and the value `none` skips it; a skipped pass writes none of its
   artifacts, including the cross-pass `coverage-merged.out`, and with neither selector set the
-  whole suite runs unchanged. A controller-side merge (`ci/merge.sh <outdir> <shard-dir>...`)
+  whole suite runs unchanged. The script captures its own `DECK_CI_*` settings and then scrubs
+  every inherited `DECK_*` variable before spawning any workload child -- the default
+  `go list ./...` package discovery included -- and passes its per-pass controls per invocation,
+  so a leaked selector never reaches a child. A controller-side merge (`ci/merge.sh <outdir> <shard-dir>...`)
   unions N shard output directories into the same artifact set one whole-suite run produces:
   `coverage-merged.out` from one `go tool covdata textfmt` over every shard's `covdata-unit` and
   `covdata-features`, `junit-merged/` via `ci/junitflaky`, one `allure-results/` (native features

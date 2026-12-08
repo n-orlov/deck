@@ -332,14 +332,21 @@ the output directory (raw, merged, or the synthetic aborted marker) is
 never merged into `junit-merged/` or converted into Allure results -- a
 shard reports only the passes it actually ran.
 
-The `DECK_*` scrub still runs after the selectors are captured, so a
-leaked `DECK_GODOG_PATHS` (or any other `DECK_*`) from the caller's shell
-never reaches a child; the captured selection is passed per invocation
-instead. `ci/suitecheck`'s selection tests (`selection_test.go`, against
+The `DECK_*` scrub still runs after the selectors are captured and
+before any workload child is spawned -- the default `go list ./...`
+package discovery included -- so a leaked `DECK_GODOG_PATHS` (or any
+other `DECK_*`) from the caller's shell never reaches a child; the
+captured selection is passed per invocation instead. `ci/suitecheck`'s
+selection tests (`selection_test.go`, against
 `testdata/selectfixture/`) pin all of this: the unit-only and features-only
 artifact sets, a narrowed features run executing only the named files,
 seeded stale JUnit files of a skipped pass ignored by the merge and Allure
-steps, and a seeded `DECK_*` leak scrubbed alongside a selection.
+steps, and a seeded `DECK_*` leak scrubbed alongside a selection. The
+workload-child scrub tests (`scrubdiscovery_test.go`, same fixture) put a
+recording `go` wrapper ahead of the real toolchain on `PATH` and pin that
+every `go` invocation -- default package discovery, both gotestsum passes
+and the children underneath them -- sees no inherited `DECK_*`, while an
+explicit selection reaches only its own pass.
 
 ## Controller-side merge (`ci/merge.sh`, R473)
 
@@ -579,9 +586,10 @@ comparison vs. widen the bound), not in whether they consult it at all.
   reading its own `DECK_CI_*` settings (including `DECK_CI_GO_EXTRA_FLAGS`,
   captured first so `-race` still reaches both passes, and the shard
   selectors `DECK_CI_GO_PACKAGES`/`DECK_CI_FEATURES_PATHS`), it unsets every
-  `DECK_*` variable in its environment before launching `go test`, so a
+  `DECK_*` variable in its environment before launching any workload child
+  -- the default `go list ./...` package discovery included -- so a
   leaked `DECK_GODOG_PATHS`/`DECK_HOME` from the caller's shell never
-  reaches the tests; the `DECK_GODOG_*` values the script sets itself are
+  reaches discovery or the tests; the `DECK_GODOG_*` values the script sets itself are
   passed per invocation.
 - `ci/suite.sh` prints a per-package coverage table (`unit` column vs
   `features/ (black-box)` column) plus a `TOTAL` row. That table is

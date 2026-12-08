@@ -37,7 +37,8 @@
 # every DECK_* variable from its own environment, right after reading the
 # handful of DECK_CI_* settings it honours itself, so a leaked
 # DECK_GODOG_PATHS/DECK_HOME from the caller's shell cannot reach `go
-# test` or the deck binaries it spawns.
+# list`, `go test` or the deck binaries it spawns -- the scrub precedes
+# EVERY workload child, default package discovery included.
 #
 # Why features/ gets a second, different retry path
 # ---------------------------------------------------
@@ -127,12 +128,6 @@ if [ "$run_unit" -eq 0 ] && [ "$run_features" -eq 0 ]; then
     echo "ci/suite.sh: both passes selected out (DECK_CI_GO_PACKAGES=none and DECK_CI_FEATURES_PATHS=none); nothing to run" >&2
     exit 1
 fi
-if [ "$run_unit" -eq 1 ]; then
-    pkgs=${go_packages_sel:-$(go list ./...)}
-else
-    pkgs=""
-fi
-
 # DECK_CI_GO_EXTRA_FLAGS (task 017, R145 nightly): extra `go test` flags
 # appended, unquoted on purpose, to BOTH the unit pass below and the
 # features/TestFeatures pass further down -- the nightly-only `-race` flag
@@ -193,7 +188,7 @@ unit_test_timeout=${DECK_CI_UNIT_TEST_TIMEOUT:-15m}
 # Scrub leaked DECK_* environment (task 002, R187): every DECK_CI_* setting
 # this script itself reads has already been captured into a shell variable
 # above (outdir, go_packages_sel, features_paths_sel, run_unit, run_features,
-# pkgs, go_extra_flags, covermode, features_test_timeout,
+# go_extra_flags, covermode, features_test_timeout,
 # unit_test_timeout) -- so any DECK_* variable still present in the
 # environment at this point came from the CALLER's own shell (a stray
 # DECK_GODOG_PATHS left over from a manual `DECK_GODOG_PATHS=... go test
@@ -208,6 +203,18 @@ unit_test_timeout=${DECK_CI_UNIT_TEST_TIMEOUT:-15m}
 for deck_var in $(env | sed -n 's/^\(DECK_[A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u); do
     unset "$deck_var"
 done
+
+# Default package discovery (cure-01-03, R472): `go list ./...` is itself a
+# workload child -- it inherits this script's environment exactly like any
+# `go test` -- so it runs only AFTER the scrub above. It used to run at
+# selector-capture time, ahead of the scrub, and a leaked DECK_GODOG_PATHS
+# (or any other DECK_*) from the caller's shell reached it. An explicit
+# DECK_CI_GO_PACKAGES list needs no discovery at all.
+if [ "$run_unit" -eq 1 ]; then
+    pkgs=${go_packages_sel:-$(go list ./...)}
+else
+    pkgs=""
+fi
 
 go_junit="$outdir/junit-go.xml"
 go_rerun_report="$outdir/rerun-report-go.txt"
