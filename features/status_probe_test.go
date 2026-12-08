@@ -66,25 +66,46 @@ func configureProbeScenario(ctx context.Context) error {
 	arm := filepath.Join(h.Home, "probe-capture.arm")
 	started := filepath.Join(h.Home, "probe-capture.started")
 	release := filepath.Join(h.Home, "probe-capture.release")
+	claimed := filepath.Join(h.Home, "probe-capture.claimed")
+	// The TUI schedules its next reconcile tick without waiting for the current
+	// pass, so while one probe capture is paused here a later tick can start a
+	// second pass that also reads the victim stale and issues its own probe
+	// capture. Only the FIRST probe capture may race the hook: it claims the
+	// arm (atomic mkdir), pauses, and is released after the hook lands, recording
+	// the single losing-probe evidence event. Every later concurrent probe
+	// capture waits for the same release and then sees the pane as already gone
+	// (a removal race, R140, which leaves the row untouched), so it records no
+	// second event. The output clock's own CapturePaneSized of the same pane is
+	// chained with a display-message size read; it is not the probe and is never
+	// paused.
 	wrapper := fmt.Sprintf(`#!/bin/sh
 arm=%q
 started=%q
 release=%q
+claimed=%q
 capture=0
 match=0
+sized=0
 target=""
 [ ! -f "$arm" ] || target=$(cat "$arm")
 for arg in "$@"; do
   [ "$arg" != capture-pane ] || capture=1
+  [ "$arg" != display-message ] || sized=1
   [ -z "$target" ] || [ "$arg" != "$target" ] || match=1
 done
-if [ "$capture" = 1 ] && [ "$match" = 1 ]; then
-  : > "$started"
+if [ "$capture" = 1 ] && [ "$match" = 1 ] && [ "$sized" = 0 ]; then
   i=0
+  if mkdir "$claimed" 2>/dev/null; then
+    : > "$started"
+    while [ ! -f "$release" ] && [ "$i" -lt 300 ]; do sleep 0.01; i=$((i+1)); done
+    exec %q "$@"
+  fi
   while [ ! -f "$release" ] && [ "$i" -lt 300 ]; do sleep 0.01; i=$((i+1)); done
+  echo "can't find pane: $target" >&2
+  exit 1
 fi
 exec %q "$@"
-`, arm, started, release, realTMux)
+`, arm, started, release, claimed, realTMux, realTMux)
 	if err := os.WriteFile(filepath.Join(h.agentPATHDir, "tmux"), []byte(wrapper), 0o700); err != nil {
 		return fmt.Errorf("write probe capture wrapper: %w", err)
 	}
@@ -739,8 +760,10 @@ func raceFreshHookAgainstProbe(ctx context.Context, victim, emitter string) erro
 	arm := filepath.Join(h.Home, "probe-capture.arm")
 	started := filepath.Join(h.Home, "probe-capture.started")
 	release := filepath.Join(h.Home, "probe-capture.release")
+	claimed := filepath.Join(h.Home, "probe-capture.claimed")
 	_ = os.Remove(started)
 	_ = os.Remove(release)
+	_ = os.RemoveAll(claimed)
 	if err := os.WriteFile(arm, []byte(strings.TrimSpace(string(paneIDRaw))), 0o600); err != nil {
 		return err
 	}

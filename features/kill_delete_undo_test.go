@@ -24,6 +24,7 @@ import (
 func registerKillDeleteUndoSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^deck client "([^"]+)" is started with a short undo window$`, clientStartedWithShortUndoWindow)
 	sc.Step(`^deck client "([^"]+)" is started with a short delete grace window$`, clientStartedWithShortDeleteGraceWindow)
+	sc.Step(`^deck client "([^"]+)" is started with a (\d+) millisecond delete grace window$`, clientStartedWithDeleteGraceMS)
 	sc.Step(`^deck client "([^"]+)" is started with the clock frozen at "([^"]+)" and short undo and delete windows$`, clientStartedWithFrozenClockAndShortUndoAndDeleteWindows)
 	sc.Step(`^deck client "([^"]+)" presses u$`, clientPressesUndo)
 	sc.Step(`^(\d+) milliseconds pass$`, millisecondsPass)
@@ -357,11 +358,24 @@ func auditLogStillContainsEarlierEventForReapedSession(ctx context.Context, sess
 // tea.Tick, not the frozen DECK_CLOCK (see internal/tui.Model's
 // sessionDeleted/deleteGraceExpired handling).
 func clientStartedWithShortDeleteGraceWindow(ctx context.Context, name string) error {
+	return clientStartedWithDeleteGraceMS(ctx, name, 200)
+}
+
+// clientStartedWithDeleteGraceMS starts a client with an explicit
+// DECK_DELETE_GRACE_MS. The window is scheduled via a real tea.Tick, not the
+// frozen DECK_CLOCK (see internal/tui.Model's sessionDeleted/
+// deleteGraceExpired handling), so a scenario waits it out in real wall-clock
+// time. A scenario that only waits for the reap can use a very short window;
+// a scenario that must OBSERVE the tombstone and undo it before the reap
+// needs a window longer than its own observation latency, or the reap wins
+// the race on a slow host. Every assertion is unchanged either way -- the
+// window length is a fixture, not a bound the scenario asserts on.
+func clientStartedWithDeleteGraceMS(ctx context.Context, name string, ms int) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
 	}
-	client, err := h.StartNamedClient(ctx, name, "DECK_DELETE_GRACE_MS=200")
+	client, err := h.StartNamedClient(ctx, name, fmt.Sprintf("DECK_DELETE_GRACE_MS=%d", ms))
 	if err != nil {
 		return err
 	}
