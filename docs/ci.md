@@ -114,6 +114,21 @@ failing on <node>`), added to the build page, and listed in the CI summary's
 `ci-results/retried-stages.txt` and `ci/jenkins-report.sh` renders it. The
 build stays green.
 
+**Per-node IO exclusion (R476):** inside the node block, each stage locks its
+node's ephemeral IO slots before it runs. Every node has two slots,
+`deck-io-<NODE_NAME>-0` and `deck-io-<NODE_NAME>-1`, named by `NODE_NAME` and
+never build-wide, so builds and jobs alike see the same locks. A `features-NN`
+shard and each Stability run hold BOTH slots at once (exclusive: the
+sub-second tmux/SQLite deadlines the features suite asserts never share a
+phone); a `unit-NN` shard, `Lint` and `Allure smoke` hold ONE -- the slot its
+executor names (`EXECUTOR_NUMBER` modulo the slot count) -- so two shared
+stages still share a phone while a features shard never shares with anything.
+The exclusive class locks slot 0 plus the other slot through `extra` in one
+`lock` step; the shared class locks its single executor-named slot. Prepare,
+Merge + Quality and the `post` nodes take no slot. The lock is taken inside
+`twoTries`' node body on both tries (`ioExclusion`), so a retry re-locks on the
+new phone.
+
 **Extended lane (nightly):** `main` is built every day at 03:17 (`cron`, on
 `main` only) in the extended lane, and any build started with the `EXTENDED`
 parameter (off by default) -- or an `ONLY_STAGES` naming `extended` or a

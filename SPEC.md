@@ -5475,6 +5475,16 @@ in the help view.
   second try is recorded (stage, failed node, passed node, first error line), echoed to the
   console, added to the build page, and listed in the CI summary's "Retried stages" section
   (`ci/jenkins-report.sh` reads `ci-results/retried-stages.txt`); the build stays green.
+  Inside the node block each stage locks its node's ephemeral IO slots (R476): two per
+  node, `deck-io-<NODE_NAME>-0` and `deck-io-<NODE_NAME>-1`, named by `NODE_NAME` and never
+  build-wide, shared across builds and jobs alike. A `features-NN` shard and each Stability
+  run hold BOTH slots at once (exclusive -- the sub-second tmux/SQLite deadlines never share
+  a phone); a `unit-NN` shard, `Lint` and `Allure smoke` hold ONE, the slot its executor names
+  (`EXECUTOR_NUMBER` modulo the slot count), so two shared stages still share a phone while a
+  features shard never shares with anything. The exclusive class locks slot 0 plus the other
+  slot through `extra` in one `lock` step; Prepare, Merge + Quality and the `post` nodes take
+  no slot. The lock is taken inside `twoTries`' node body on both tries, so a retry re-locks
+  on the new phone.
   Lint is a lane of the same map, and a red lint
   fails the build -- its own and again through the merged quality gate, which re-runs the
   same golangci-lint invocation. A failing test is retried once,

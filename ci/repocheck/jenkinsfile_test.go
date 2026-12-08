@@ -34,6 +34,11 @@
 // TestJenkinsfileRetryWaitBoundedWithFallback pins the independent queue
 // window (never queue-plus-execution) and TestJenkinsfileStageBounds is
 // rewritten to pin that no stage or factory timeout encloses twoTries.
+// Task 009 (R476) adds the per-node IO exclusion: the covering node is
+// TestJenkinsfilePerNodeIoSlots (two ephemeral deck-io-<NODE_NAME> slots, the
+// exclusive features/stability class holding both in one lock step, the shared
+// unit/Lint/Allure-smoke class holding one executor-named slot, the lock taken
+// inside the node block on both twoTries tries).
 // Plain text matching; both files are small and declarative.
 package repocheck
 
@@ -654,6 +659,118 @@ func TestJenkinsfileStageBounds(t *testing.T) {
 		if m[1] != "200" {
 			t.Errorf("a literal %s-minute timeout survives outside twoTries' per-try bounds and the 200-minute ceiling", m[1])
 		}
+	}
+}
+
+// TestJenkinsfilePerNodeIoSlots (task 009, R476): per-node contention
+// exclusion. Two ephemeral lockable slots per node (deck-io-<NODE_NAME>-0/-1),
+// named by NODE_NAME and never build-wide, shared across builds and jobs. The
+// exclusive class -- the plan's features-NN shards and Stability runs 1-3 --
+// holds BOTH slots in one lock step; the shared class -- the plan's unit-NN
+// shards, Lint and Allure smoke -- holds ONE (the slot its executor names, so
+// two shared stages still share a phone). The lock is taken inside the node
+// block: ioExclusion wraps the body on both twoTries tries. The covering nodes
+// are ioSlotCount, ioExclusion and the twoTries node bodies.
+func TestJenkinsfilePerNodeIoSlots(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	if !strings.Contains(jf, "IO_SLOTS = 2") {
+		t.Error("IO_SLOTS is not 2: the per-node exclusion has two slots")
+	}
+	count, ok := groovyFunc(jf, "ioSlotCount")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no ioSlotCount helper")
+	}
+	excl, ok := groovyFunc(jf, "ioExclusion")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no ioExclusion helper")
+	}
+	// The exclusive branch returns IO_SLOTS (both slots) for features shards
+	// and stability runs; the shared branch returns 1 for unit shards, Lint
+	// and Allure smoke.
+	iExcl := strings.Index(count, "return IO_SLOTS")
+	iShared := strings.Index(count, "return 1")
+	if iExcl < 0 || iShared < 0 || iExcl >= iShared {
+		t.Fatal("ioSlotCount does not return IO_SLOTS for the exclusive class before 1 for the shared class")
+	}
+	for _, w := range []string{"/features-[0-9]+/", "/stability run [0-9]+/"} {
+		if !strings.Contains(count[:iExcl], w) {
+			t.Errorf("ioSlotCount's exclusive branch lacks %q: features shards and stability runs hold both slots", w)
+		}
+	}
+	for _, w := range []string{"/unit-[0-9]+/", "'Lint'", "'Allure smoke'"} {
+		if !strings.Contains(count[iExcl:iShared], w) {
+			t.Errorf("ioSlotCount's shared branch lacks %q: unit shards, Lint and Allure smoke hold one slot", w)
+		}
+	}
+	// The plan's real shard ids fall in the right class, and Stability runs
+	// 1-3 match the exclusive pattern.
+	var plan struct {
+		Shards []struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+		} `json:"shards"`
+	}
+	if err := json.Unmarshal([]byte(readRepoFile(t, "ci", "shard-plan.json")), &plan); err != nil {
+		t.Fatalf("parse ci/shard-plan.json: %v", err)
+	}
+	featRE := regexp.MustCompile(`^features-[0-9]+$`)
+	unitRE := regexp.MustCompile(`^unit-[0-9]+$`)
+	nFeat, nUnit := 0, 0
+	for _, s := range plan.Shards {
+		switch s.Kind {
+		case "features":
+			nFeat++
+			if !featRE.MatchString(s.ID) {
+				t.Errorf("plan features shard %q does not match the exclusive pattern features-[0-9]+", s.ID)
+			}
+		case "unit":
+			nUnit++
+			if !unitRE.MatchString(s.ID) {
+				t.Errorf("plan unit shard %q does not match the shared pattern unit-[0-9]+", s.ID)
+			}
+		}
+	}
+	if nFeat == 0 || nUnit == 0 {
+		t.Errorf("ci/shard-plan.json names %d features and %d unit shards: both classes must be present", nFeat, nUnit)
+	}
+	stabRE := regexp.MustCompile(`^stability run [0-9]+$`)
+	for _, n := range []string{"1", "2", "3"} {
+		if !stabRE.MatchString("stability run " + n) {
+			t.Errorf("stability run %s does not match the exclusive pattern stability run [0-9]+", n)
+		}
+	}
+	if !strings.Contains(jf, `twoTries("stability run ${run}")`) {
+		t.Error("stabilityRunBranch does not call twoTries with the stability-run name ioSlotCount classifies")
+	}
+	// The slots are named by NODE_NAME, never build-wide.
+	if !strings.Contains(excl, "'deck-io-' + env.NODE_NAME + '-'") {
+		t.Error("ioExclusion does not name the slots deck-io-<NODE_NAME>-: they must be per-node")
+	}
+	if strings.Contains(excl, "BUILD_NUMBER") || strings.Contains(excl, "BUILD_TAG") {
+		t.Error("ioExclusion names the slots by BUILD_NUMBER/BUILD_TAG: they must be per-node, never build-wide")
+	}
+	// Exclusive: both slots in ONE lock step (slot 0 plus the rest via extra).
+	if !strings.Contains(excl, "lock(resource: slot + 0, extra: rest)") {
+		t.Error("the exclusive class does not lock both slots in one lock step (resource + extra)")
+	}
+	if !strings.Contains(excl, "rest << [resource: slot + i]") {
+		t.Error("ioExclusion does not build the extra slots from the same per-node prefix")
+	}
+	// Shared: a single slot, the one the executor names.
+	if !strings.Contains(excl, "lock(resource: slot + (((env.EXECUTOR_NUMBER ?: '0') as int) % IO_SLOTS))") {
+		t.Error("the shared class does not lock a single executor-named slot")
+	}
+	// The lock is taken inside the node block: ioExclusion wraps the body on
+	// both tries of twoTries, and reads NODE_NAME (set only inside a node).
+	two, ok := groovyFunc(jf, "twoTries")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no twoTries helper")
+	}
+	if n := strings.Count(two, "ioExclusion(name) { body() }"); n != 2 {
+		t.Errorf("twoTries wraps the body in ioExclusion on %d tries, want both: the lock is taken inside the node block", n)
+	}
+	if !strings.Contains(excl, "env.NODE_NAME") {
+		t.Error("ioExclusion does not read NODE_NAME: the lock must be taken inside the node block")
 	}
 }
 

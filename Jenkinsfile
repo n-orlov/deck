@@ -38,6 +38,13 @@
 // helper; the retry's wait for another phone has its own RETRY_AGENT_MINUTES
 // queue deadline with a plain-label fallback.
 //
+// Per-node IO exclusion (R476): inside the node block, a features shard or a
+// stability run locks BOTH of its node's two ephemeral IO slots at once
+// (exclusive -- the sub-second tmux/SQLite deadlines never share a phone),
+// while a unit shard, Lint or Allure smoke locks ONE (the slot its executor
+// names), so two shared stages still share a phone. The slots are named by
+// NODE_NAME, never build-wide, and are shared across builds and jobs alike.
+//
 // Telegram: notifyTelegram from the homelab shared library
 // (github.com/n-orlov/jenkins-library), last, in post { cleanup }.
 @Library('homelab') _
@@ -53,6 +60,9 @@ import groovy.transform.Field
 // own bound, and the stages that passed only on their second try.
 @Field def RETRY_AGENT_MINUTES = 20
 @Field def retriedStages = []
+// R476: the per-node IO slot count. Two ephemeral lockable slots per node
+// (deck-io-<NODE_NAME>-0/-1), shared across builds and jobs alike.
+@Field def IO_SLOTS = 2
 
 pipeline {
   agent none
@@ -558,7 +568,7 @@ def twoTries(String name, Closure body) {
         timeout(time: bound, unit: 'MINUTES') {
           node('pmos && docker') {
             failedNode = env.NODE_NAME
-            body()
+            ioExclusion(name) { body() }
           }
         }
       } catch (err) {
@@ -594,7 +604,7 @@ def twoTries(String name, Closure body) {
                 acquired = true
                 passedNode = env.NODE_NAME
                 timeout(time: bound, unit: 'MINUTES') {
-                  body()
+                  ioExclusion(name) { body() }
                 }
               }
             },
@@ -644,6 +654,51 @@ def blockBoundMinutes(String name) {
     return 15
   }
   return 30
+}
+
+// How many of its node's IO slots a stage holds (R476): both for the
+// exclusive class (the plan's features-NN shards and the stability runs), one
+// for the shared class (the plan's unit-NN shards, Lint and Allure smoke),
+// none for every other block (Prepare, Merge + Quality, reports, release
+// candidate, Telegram). The name is the one twoTries is called with.
+def ioSlotCount(String name) {
+  if (name ==~ /features-[0-9]+/ || name ==~ /stability run [0-9]+/) {
+    return IO_SLOTS
+  }
+  if (name ==~ /unit-[0-9]+/ || name == 'Lint' || name == 'Allure smoke') {
+    return 1
+  }
+  return 0
+}
+
+// Wrap a node block's body in its per-node IO lock (R476), taken inside the
+// node where NODE_NAME and EXECUTOR_NUMBER are set. The slots are ephemeral
+// lockable resources deck-io-<NODE_NAME>-0/-1, one set per node, never
+// build-wide, so builds and jobs alike see them. An exclusive stage locks
+// slot 0 plus every other slot through `extra` in ONE lock step; a shared
+// stage locks the single slot its executor names (EXECUTOR_NUMBER modulo the
+// slot count), so two shared stages on one phone take different slots and
+// still share it, while an exclusive stage never shares its phone.
+def ioExclusion(String name, Closure body) {
+  def slots = ioSlotCount(name)
+  if (slots <= 0) {
+    body()
+    return
+  }
+  def slot = 'deck-io-' + env.NODE_NAME + '-'
+  if (slots >= IO_SLOTS) {
+    def rest = []
+    for (int i = 1; i < IO_SLOTS; i++) {
+      rest << [resource: slot + i]
+    }
+    lock(resource: slot + 0, extra: rest) {
+      body()
+    }
+  } else {
+    lock(resource: slot + (((env.EXECUTOR_NUMBER ?: '0') as int) % IO_SLOTS)) {
+      body()
+    }
+  }
 }
 
 // Whether an interruption carries a cause the retry policy treats as
