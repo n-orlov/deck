@@ -55,7 +55,7 @@
 // sibling through deleteDir() file operations once that step has completed
 // (a running sh step whose workspace disappears mid-step fails), on pass,
 // failure and abort alike -- including the post nodes (reports, release
-// candidate, Telegram), the controller nodes of the build. It never deletes
+// candidate, Telegram, retry record), the controller nodes of the build. It never deletes
 // $WORKSPACE@2: on a shared agent that sibling is another concurrent block's
 // live workspace. The per-agent caches are never removed: the
 // deck-go-cache-jenkins Docker volume and ~/.cache/deck-allure live outside
@@ -63,7 +63,11 @@
 // fails the build.
 //
 // Telegram: notifyTelegram from the homelab shared library
-// (github.com/n-orlov/jenkins-library), last, in post { cleanup }.
+// (github.com/n-orlov/jenkins-library), in post { cleanup }. The build's LAST
+// node block is 'retry record', after Telegram: it publishes the complete
+// retried-stages record (R475) once every other node block -- including the
+// post nodes and itself -- has finished, so the published CI summary and the
+// archived record carry every recovery that belongs to the build.
 @Library('homelab') _
 
 import groovy.transform.Field
@@ -417,6 +421,10 @@ pipeline {
           // the only full record of a stability failure (the console has an excerpt).
           archiveArtifacts artifacts: 'ci-results/**/*.txt, ci-results/**/*.xml, ci-results/**/*.out, ci-results/stability/**/*.log, ci-summary/**, allure-history/**',
                            allowEmptyArchive: true
+          // The final 'retry record' post node (cleanup, after Telegram)
+          // refreshes this summary once every post node has finished: the
+          // later post nodes' recoveries are not known yet here.
+          stash name: 'ci-summary', includes: 'ci-summary/**', allowEmpty: true
           if (reportStatus != 0) {
             error('reports: ci/jenkins-report.sh exited ' + reportStatus)
           }
@@ -461,6 +469,30 @@ pipeline {
           def watched = env.BRANCH_NAME == 'main' || env.CI_NIGHTLY == 'true'
           notifyTelegram(notifyOn: 'ALL', silent: watched ? null : true,
                          extra: env.CI_NIGHTLY == 'true' ? 'nightly (extended lane)' : null)
+        }
+      }
+      // The retry record's FINAL publication (R475): the reports node writes
+      // its summary before the later post nodes run, so that summary cannot
+      // carry their recoveries. This node runs after EVERY other node block
+      // of the build -- reports, release candidate, Telegram -- so every
+      // record that belongs to the build is known, including its own (the
+      // recovery is recorded when a second try acquires its node, before the
+      // body). It rewrites the archived retried-stages.txt, refreshes the
+      // published CI summary's Retried stages section and re-archives both.
+      script {
+        twoTries('retry record') {
+          checkout scm
+          sh 'git clean -ffdxq'
+          try {
+            unstash 'ci-summary'
+          } catch (err) {
+            echo "no CI summary to refresh (${err.message})"
+          }
+          writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
+          sh 'ci/retried-refresh.sh ci-summary ci-results/retried-stages.txt'
+          publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
+                       keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
+          archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**', allowEmptyArchive: true
         }
       }
     }
@@ -661,8 +693,12 @@ def firstLine(err) {
 // The second try's stash replaces the first's under the same name, so Merge +
 // Quality reads the last try's results. A stage that passes only on its second
 // try is recorded (stage, failed node, passed node, first error line) in
-// retriedStages, echoed to the console and added to the build page; the
-// reports node writes the record for the CI summary. The build stays green.
+// retriedStages, echoed to the console and added to the build page. The record
+// is appended WHEN the second try acquires its node, BEFORE its body runs, and
+// removed again if that try fails or is aborted: a node that publishes the
+// record (reports, and the final 'retry record' post node) then sees its OWN
+// recovery while its body runs, and a failed retry never leaves a false
+// recovery behind. The build stays green.
 def twoTries(String name, Closure body) {
   def attempt = 0
   def failedNode = ''
@@ -720,6 +756,7 @@ def twoTries(String name, Closure body) {
       // branch keeps the block's own execution bound inside the node.
       def labels = [nodeLabel(name, quotedLabelAtom(failedNode)), nodeLabel(name, '')]
       def done = false
+      def recovery = null
       for (int li = 0; li < labels.size() && !done; li++) {
         def label = labels[li]
         def acquired = false
@@ -738,6 +775,13 @@ def twoTries(String name, Closure body) {
                     claimed = true
                     acquired = true
                     passedNode = env.NODE_NAME
+                    // Record the recovery BEFORE the body: a publishing node
+                    // (reports, retry record) must see its own recovery in
+                    // retriedStagesText() while its body runs. The catch below
+                    // removes it again if this try fails -- only a try that
+                    // passes is a recovery.
+                    recovery = [stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError]
+                    retriedStages << recovery
                     try {
                       timeout(time: bound, unit: 'MINUTES') {
                         ioExclusion(name) { body() }
@@ -764,6 +808,18 @@ def twoTries(String name, Closure body) {
           )
           done = true
         } catch (err) {
+          if (recovery != null) {
+            // This try failed or was aborted: not a recovery. Remove its
+            // provisional record (by content -- stage names are unique per
+            // build, and parallel branches only ever append).
+            for (int ri = 0; ri < retriedStages.size(); ri++) {
+              if (retriedStages[ri] == recovery) {
+                retriedStages.remove(ri)
+                break
+              }
+            }
+            recovery = null
+          }
           if (isUserAbort(err)) {
             throw err
           }
@@ -778,7 +834,6 @@ def twoTries(String name, Closure body) {
           }
         }
       }
-      retriedStages << [stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError]
       echo 'deck retry: ' + name + ' passed on its second try on ' + passedNode + ' after failing on ' + failedNode
       addSummary(icon: 'symbol-warning-outline plugin-ionicons-api',
                  text: 'Retried: ' + name + ' failed on ' + failedNode + ', passed on ' + passedNode + ' (' + firstError + ')')
@@ -806,7 +861,7 @@ def blockBoundMinutes(String name) {
 // exclusive class (the plan's features-NN shards and the stability runs), one
 // for the shared class (the plan's unit-NN shards, Lint and Allure smoke),
 // none for every other block (Prepare, Merge + Quality, reports, release
-// candidate, Telegram). The name is the one twoTries is called with.
+// candidate, Telegram, retry record). The name is the one twoTries is called with.
 def ioSlotCount(String name) {
   if (name ==~ /features-[0-9]+/ || name ==~ /stability run [0-9]+/) {
     return IO_SLOTS

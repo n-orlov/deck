@@ -232,23 +232,10 @@ EOF
         echo '</tbody></table>'
         printf '<p>stability: %s/3 passed</p>\n' "$stab_pass"
     fi
-    echo '<h2>Retried stages</h2>'
-    if [ -s "$outdir/retried-stages.txt" ]; then
-        echo '<p>These stages passed only on their second try, on a different phone (R475); the build stays green.</p>'
-        echo '<table><thead><tr><th>stage</th><th>failed on</th><th>passed on</th><th>first error</th></tr></thead><tbody>'
-        tab=$(printf '\t')
-        while IFS="$tab" read -r stage failed passed firsterr; do
-            [ -n "$stage" ] || continue
-            printf '<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>\n' \
-                "$(printf '%s' "$stage" | html_escape)" \
-                "$(printf '%s' "$failed" | html_escape)" \
-                "$(printf '%s' "$passed" | html_escape)" \
-                "$(printf '%s' "$firsterr" | html_escape)"
-        done < "$outdir/retried-stages.txt"
-        echo '</tbody></table>'
-    else
-        echo '<p class="muted">(none: every stage passed on its first try)</p>'
-    fi
+    # The retried-stages section (R475) has ONE renderer, ci/retried-stages.sh:
+    # the build's last node block ('retry record') splices the same rendering
+    # of the FINAL record into this page once every post node has finished.
+    sh "$here/retried-stages.sh" "$outdir/retried-stages.txt"
     echo '<h2>Quality gates</h2>'
     if [ -s "$quality_report" ]; then
         gates_html < "$quality_report"

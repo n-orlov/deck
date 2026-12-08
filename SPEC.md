@@ -5480,8 +5480,17 @@ in the help view.
   second-try node wait is unbounded. The second try's stash replaces the first's under the
   same name, so the merge reads the last try's results. A stage that passes only on its
   second try is recorded (stage, failed node, passed node, first error line), echoed to the
-  console, added to the build page, and listed in the CI summary's "Retried stages" section
-  (`ci/jenkins-report.sh` reads `ci-results/retried-stages.txt`); the build stays green.
+  console and added to the build page; the build stays green. The record is appended when
+  the second try acquires its node, before its body runs, and removed again if that try
+  fails or is aborted -- a node that publishes the record sees its own recovery, and a
+  failed retry never leaves a false recovery behind. The CI summary's "Retried stages"
+  section has one renderer (`ci/retried-stages.sh`, reading `ci-results/retried-stages.txt`),
+  embedded by `ci/jenkins-report.sh`; the build's last node block (`twoTries('retry record')`,
+  `post { cleanup }` after Telegram) publishes the complete record once every other node
+  block -- including the post nodes and itself -- has finished: it rewrites the archived
+  `ci-results/retried-stages.txt`, refreshes the published summary's section from the reports
+  node's stashed `ci-summary` (`ci/retried-refresh.sh`) and re-archives both, so the published
+  summary carries every recovery that belongs to the build, including the post nodes' own.
   Inside the node block each stage locks its node's ephemeral IO slots (R476): two per
   node, `deck-io-<NODE_NAME>-0` and `deck-io-<NODE_NAME>-1`, named by `NODE_NAME` and never
   build-wide, shared across builds and jobs alike. A `features-NN` shard and each Stability
@@ -5503,7 +5512,7 @@ in the help view.
   workspace disappears mid-step). It never deletes `$WORKSPACE@2` or `$WORKSPACE@2@tmp`: on a
   shared agent that sibling is another concurrent node block's live workspace. This runs on
   pass, failure and abort alike, after the body's own `finally` has stashed or archived its
-  results, including the `post` nodes (reports, release candidate, Telegram), the controller
+  results, including the `post` nodes (reports, release candidate, Telegram, retry record), the controller
   nodes of the build, cleaned the same way through the same helper. The per-agent caches are
   never removed: the `deck-go-cache-jenkins` Docker volume and `~/.cache/deck-allure` live
   outside the workspace and survive. A cleanup that cannot finish says so on the console and
