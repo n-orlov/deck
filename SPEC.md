@@ -5486,11 +5486,15 @@ in the help view.
   failed retry never leaves a false recovery behind. The CI summary's "Retried stages"
   section has one renderer (`ci/retried-stages.sh`, reading `ci-results/retried-stages.txt`),
   embedded by `ci/jenkins-report.sh`; the build's last node block (`twoTries('retry record')`,
-  `post { cleanup }` after Telegram) publishes the complete record once every other node
+  `post { cleanup }` after Telegram, in the finally of the try wrapping Telegram's `twoTries`)
+  publishes the complete record once every other node
   block -- including the post nodes and itself -- has finished: it rewrites the archived
   `ci-results/retried-stages.txt`, refreshes the published summary's section from the reports
   node's stashed `ci-summary` (`ci/retried-refresh.sh`) and re-archives both, so the published
   summary carries every recovery that belongs to the build, including the post nodes' own.
+  The finally runs even when Telegram fails on both tries -- a throw from an earlier separate
+  script block would skip the rest of cleanup -- and Telegram's failure still propagates
+  afterwards to red the build.
   Inside the node block each stage locks its node's ephemeral IO slots (R476): two per
   node, `deck-io-<NODE_NAME>-0` and `deck-io-<NODE_NAME>-1`, named by `NODE_NAME` and never
   build-wide, shared across builds and jobs alike. A `features-NN` shard and each Stability

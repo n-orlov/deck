@@ -64,10 +64,13 @@
 //
 // Telegram: notifyTelegram from the homelab shared library
 // (github.com/n-orlov/jenkins-library), in post { cleanup }. The build's LAST
-// node block is 'retry record', after Telegram: it publishes the complete
-// retried-stages record (R475) once every other node block -- including the
-// post nodes and itself -- has finished, so the published CI summary and the
-// archived record carry every recovery that belongs to the build.
+// node block is 'retry record', after Telegram, in the SAME script's
+// finally: it publishes the complete retried-stages record (R475) once every
+// other node block -- including the post nodes and itself -- has finished,
+// so the published CI summary and the archived record carry every recovery
+// that belongs to the build. The finally runs even when Telegram fails on
+// both tries (a thrown error would otherwise skip the rest of cleanup);
+// Telegram's failure still propagates afterwards and reds the build.
 @Library('homelab') _
 
 import groovy.transform.Field
@@ -459,40 +462,46 @@ pipeline {
     // runs after success {}, so the message carries the final result. It
     // needs a node (curl) and a checkout for the commit subject.
     cleanup {
+      // ONE script: the retry record's FINAL publication (R475) sits in the
+      // Telegram try's finally. The reports node writes its summary before
+      // the later post nodes run, so that summary cannot carry their
+      // recoveries; this node runs after EVERY other node block of the build
+      // -- reports, release candidate, Telegram -- so every record that
+      // belongs to the build is known, including its own (the recovery is
+      // recorded when a second try acquires its node, before the body). It
+      // rewrites the archived retried-stages.txt, refreshes the published CI
+      // summary's Retried stages section and re-archives both. The finally
+      // is what makes that true even when Telegram fails on BOTH tries: a
+      // throw from a separate earlier script block would skip the rest of
+      // cleanup and the recovery record would never be published. Telegram's
+      // failure still propagates after the finally -- the build goes red.
       script {
-        twoTries('Telegram') {
-          try {
+        try {
+          twoTries('Telegram') {
+            try {
+              checkout scm
+            } catch (err) {
+              echo "no checkout for the Telegram message (${err})"
+            }
+            def watched = env.BRANCH_NAME == 'main' || env.CI_NIGHTLY == 'true'
+            notifyTelegram(notifyOn: 'ALL', silent: watched ? null : true,
+                           extra: env.CI_NIGHTLY == 'true' ? 'nightly (extended lane)' : null)
+          }
+        } finally {
+          twoTries('retry record') {
             checkout scm
-          } catch (err) {
-            echo "no checkout for the Telegram message (${err})"
+            sh 'git clean -ffdxq'
+            try {
+              unstash 'ci-summary'
+            } catch (err) {
+              echo "no CI summary to refresh (${err.message})"
+            }
+            writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
+            sh 'ci/retried-refresh.sh ci-summary ci-results/retried-stages.txt'
+            publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
+                         keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
+            archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**', allowEmptyArchive: true
           }
-          def watched = env.BRANCH_NAME == 'main' || env.CI_NIGHTLY == 'true'
-          notifyTelegram(notifyOn: 'ALL', silent: watched ? null : true,
-                         extra: env.CI_NIGHTLY == 'true' ? 'nightly (extended lane)' : null)
-        }
-      }
-      // The retry record's FINAL publication (R475): the reports node writes
-      // its summary before the later post nodes run, so that summary cannot
-      // carry their recoveries. This node runs after EVERY other node block
-      // of the build -- reports, release candidate, Telegram -- so every
-      // record that belongs to the build is known, including its own (the
-      // recovery is recorded when a second try acquires its node, before the
-      // body). It rewrites the archived retried-stages.txt, refreshes the
-      // published CI summary's Retried stages section and re-archives both.
-      script {
-        twoTries('retry record') {
-          checkout scm
-          sh 'git clean -ffdxq'
-          try {
-            unstash 'ci-summary'
-          } catch (err) {
-            echo "no CI summary to refresh (${err.message})"
-          }
-          writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
-          sh 'ci/retried-refresh.sh ci-summary ci-results/retried-stages.txt'
-          publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
-                       keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
-          archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**', allowEmptyArchive: true
         }
       }
     }

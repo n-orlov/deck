@@ -145,13 +145,17 @@ recovery behind. The CI summary's "Retried stages" section has one renderer,
 `ci/retried-stages.sh` (it reads `ci-results/retried-stages.txt`), embedded
 by `ci/jenkins-report.sh`. The reports node writes that summary before the
 later post nodes run, so the build's LAST node block -- `twoTries('retry
-record')` in `post { cleanup }`, after Telegram -- publishes the complete
+record')` in `post { cleanup }`, after Telegram, in the finally of the try
+wrapping Telegram's `twoTries` -- publishes the complete
 record once every other node block (including the post nodes and itself) has
 finished: it rewrites the archived `ci-results/retried-stages.txt`, refreshes
 the published summary's section from the reports node's stashed `ci-summary`
-(`ci/retried-refresh.sh`) and re-archives both. The published CI summary and
+(`ci/retried-refresh.sh`) and re-archives both. The finally runs even when
+Telegram fails on both tries (a throw from an earlier separate script block
+would skip the rest of cleanup); Telegram's failure still propagates
+afterwards and reds the build. The published CI summary and
 the archived record therefore carry every recovery that belongs to the
-build, including the post nodes' own. The build stays green.
+build, including the post nodes' own. A recovery itself never reds the build.
 
 **Per-node IO exclusion (R476):** inside the node block, each stage locks its
 node's ephemeral IO slots before it runs. Every node has two slots,

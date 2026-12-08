@@ -35,7 +35,12 @@
 // record and refreshes the CI summary, so every post node's recovery
 // (including the publisher's own) reaches the published summary and archive:
 // TestJenkinsfileRetriedStagesReported is rewritten and
-// TestJenkinsfileRetryRecordPublishedLast added in the same commit.
+// TestJenkinsfileRetryRecordPublishedLast added in the same commit. Its
+// retry pins the publication's survival of a persistent Telegram failure:
+// the 'retry record' block sits in the finally of the try wrapping
+// Telegram's twoTries (one script), so a Telegram failure on both tries
+// still publishes the record before propagating --
+// TestJenkinsfileRetryRecordPublishedLast is rewritten for that.
 // The task-008 cure moves the block's bound INSIDE twoTries, per try, and
 // gives the retry's queue wait its own deadline branch racing the node ask:
 // TestJenkinsfileRetryWaitBoundedWithFallback pins the independent queue
@@ -708,19 +713,26 @@ func TestJenkinsfileRetriedStagesReported(t *testing.T) {
 	}
 }
 
-// TestJenkinsfileRetryRecordPublishedLast (cure-01-02, R475): the published
-// CI summary and the archived retried-stages record carry EVERY recovered
-// twoTries stage, including the post nodes' own recoveries, so publication
-// happens after all records that belong to the build are known. The reports
-// node writes its summary before the later post nodes (release candidate,
-// Telegram) run, so it cannot carry their recoveries: the build's LAST node
-// block, twoTries('retry record') in post { cleanup } AFTER Telegram,
-// rewrites the record, refreshes the published summary's Retried stages
-// section from the reports node's stashed ci-summary and re-archives both.
-// Its own recovery is visible to it because twoTries appends the record at
-// the second try's node acquisition (TestJenkinsfileRetriedStagesReported).
-// The covering nodes are post { cleanup }'s 'retry record' block, the
-// reports node's ci-summary stash, and ci/retried-refresh.sh.
+// TestJenkinsfileRetryRecordPublishedLast (cure-01-02, R475; rewritten for
+// its retry): the published CI summary and the archived retried-stages
+// record carry EVERY recovered twoTries stage, including the post nodes'
+// own recoveries, so publication happens after all records that belong to
+// the build are known -- EVEN when an earlier post node fails on both tries.
+// The reports node writes its summary before the later post nodes (release
+// candidate, Telegram) run, so it cannot carry their recoveries: the build's
+// LAST node block, twoTries('retry record') in post { cleanup } AFTER
+// Telegram, rewrites the record, refreshes the published summary's Retried
+// stages section from the reports node's stashed ci-summary and re-archives
+// both. That block sits in the FINALLY of the try wrapping Telegram's
+// twoTries, in ONE script: a throw from a separate earlier script block
+// (Telegram failing on both tries) would skip the rest of cleanup and the
+// record would never be published; the finally runs regardless, and
+// Telegram's failure still propagates afterwards to red the build. Its own
+// recovery is visible to it because twoTries appends the record at the
+// second try's node acquisition (TestJenkinsfileRetriedStagesReported).
+// The covering nodes are post { cleanup }'s try/finally around Telegram and
+// the 'retry record' block, the reports node's ci-summary stash, and
+// ci/retried-refresh.sh.
 func TestJenkinsfileRetryRecordPublishedLast(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	_, post, ok := strings.Cut(jf, "\n  post {")
@@ -731,13 +743,33 @@ func TestJenkinsfileRetryRecordPublishedLast(t *testing.T) {
 	if !ok {
 		t.Fatal("Jenkinsfile has no post { cleanup } block")
 	}
-	iTelegram := strings.Index(cleanup, "notifyTelegram(")
+	// Bound the block: post runs to EOF, and the helpers after the pipeline
+	// mention catchError in their own comments.
+	cleanup, _, ok = strings.Cut(cleanup, "\n    }\n  }\n}")
+	if !ok {
+		t.Fatal("post { cleanup } is not closed before the pipeline's end")
+	}
+	iTelegram := strings.Index(cleanup, "twoTries('Telegram')")
 	iRecord := strings.Index(cleanup, "twoTries('retry record')")
 	if iTelegram < 0 || iRecord < 0 {
 		t.Fatal("post { cleanup } lacks the Telegram message or the final retry-record node")
 	}
 	if iRecord <= iTelegram {
 		t.Error("the retry-record publication does not run AFTER Telegram: a later post node's recovery would never reach the published record")
+	}
+	// The publication must survive Telegram failing on BOTH tries: it sits
+	// in the finally of the try wrapping Telegram, in one script block. A
+	// throw from an earlier separate script block skips the rest of cleanup.
+	iTry := strings.Index(cleanup, "try {")
+	iFinally := strings.Index(cleanup, "} finally {")
+	if iTry < 0 || iTry >= iTelegram {
+		t.Error("Telegram's twoTries is not wrapped in a try: its persistent failure would skip the retry-record publication")
+	}
+	if iFinally < 0 || iFinally <= iTelegram || iFinally >= iRecord {
+		t.Error("the retry-record publication is not in the finally of Telegram's try: Telegram failing on both tries would skip the final publication and the CI summary would omit the build's recoveries")
+	}
+	if strings.Contains(cleanup, "catchError") {
+		t.Error("post { cleanup } swallows a post node's failure with catchError: a persistent Telegram failure must still propagate and red the build after the record is published")
 	}
 	_, record, ok := strings.Cut(cleanup, "twoTries('retry record')")
 	if !ok {
