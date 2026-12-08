@@ -560,7 +560,35 @@ func TestReconcilerCapturesAndCollectsCrashFirstWriterOnly(t *testing.T) {
 	}
 	socket := "priv-crash-" + strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
 	t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
-	svc := Service{Store: db, TMux: tmux.Client{Socket: socket}, Audit: logger, Clock: clock}
+	// Both reconcilers must take their liveness snapshot while the corpse is
+	// still retained, so the race is over crash capture / first-write (what
+	// this test names), never over a snapshot taken after the other's
+	// collection kill. A tmux wrapper holds kill-session until both racing
+	// list-panes calls have landed; every other command passes straight
+	// through to real tmux, so capture, kill and the retained corpse are all
+	// genuine.
+	barrier := t.TempDir()
+	lists := filepath.Join(barrier, "lists")
+	wrapper := filepath.Join(barrier, "tmux")
+	script := strings.ReplaceAll(`#!/bin/sh
+lists='__LISTS__'
+case "$3" in
+  list-panes) printf 'x\n' >> "$lists" ;;
+  kill-session)
+    i=0
+    while :; do
+      n=$(wc -l < "$lists" 2>/dev/null); n=$((n + 0))
+      [ "$n" -ge 2 ] && break
+      i=$((i+1)); [ "$i" -gt 400 ] && break
+      sleep 0.01
+    done ;;
+esac
+exec tmux "$@"
+`, "__LISTS__", lists)
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	svc := Service{Store: db, TMux: tmux.Client{Socket: socket, Binary: wrapper}, Audit: logger, Clock: clock}
 
 	session, err := db.CreateSession(context.Background(), store.CreateSessionInput{
 		ID: "00000000-0000-4000-8000-000000000023", Name: "crasher", CWD: cwd,
@@ -586,6 +614,11 @@ func TestReconcilerCapturesAndCollectsCrashFirstWriterOnly(t *testing.T) {
 	defer secondDB.Close()
 	second := svc
 	second.Store = secondDB
+	// Only the racing passes' snapshots count toward the kill barrier; the
+	// setup's own list-panes calls (create, waitForDeadPane) are discarded.
+	if err := os.WriteFile(lists, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	for _, reconciler := range []Service{svc, second} {
