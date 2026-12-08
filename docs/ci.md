@@ -91,7 +91,7 @@ never cut the retry's own queue window and execution bound short.
 
 **One retry on another phone (R475):** every node block of the build --
 Prepare, each shard and lane, each stability run, Merge + Quality and the
-five `post` nodes -- runs through the one `twoTries` helper: at most two
+four `post` nodes -- runs through the one `twoTries` helper: at most two
 tries, and a try that acquired a node and failed runs the block once more on
 a DIFFERENT phone (the second try's label is `(pmos && docker) && !"<first
 try's node>"`, built by `nodeLabel`, which for a stability run also excludes
@@ -139,39 +139,25 @@ transient report failure retries on another phone and an otherwise-green
 build stays successful, while a persistent one is exposed only after the
 retry with the final attempt's diagnostics archived.
 A stage that passes only on its second
-try is recorded (stage, failed node, passed node, first error line), echoed
-to the console (`deck retry: <name> passed on its second try on <node> after
-failing on <node>`) and added to the build page. The record is appended WHEN
-the second try acquires its node, BEFORE its body runs, and removed again if
-that try fails or is aborted: a node that publishes the record sees its own
-recovery while its body runs, and a failed retry never leaves a false
-recovery behind. The CI summary's "Retried stages" section has one renderer,
+try is recorded once, when that try succeeds (stage, failed node, passed
+node, first error line), echoed to the console (`deck retry: <name> passed
+on its second try on <node> after failing on <node>`) and added to the build
+page. The CI summary's "Retried stages" section has one renderer,
 `ci/retried-stages.sh` (it reads `ci-results/retried-stages.txt`), embedded
-by `ci/jenkins-report.sh`. The reports node writes that summary before the
-later post nodes run, so the build's LAST node blocks -- `twoTries('retry
-record')` then `twoTries('summary publish')` in `post { cleanup }`, after
-Telegram, in nested finallys of the try wrapping Telegram's `twoTries` --
-publish the complete record once every other node block (including the post
-nodes and themselves) has finished. `retry record` rewrites the archived
-`ci-results/retried-stages.txt`, refreshes the summary's section from the
-reports node's stashed `ci-summary` (`ci/retried-refresh.sh`), re-stashes and
-re-archives both; its archive is its LAST step and it never calls
-`publishHTML`, so a persistent archive failure removes its provisional
-recovery (twoTries) without ever having published a false row. `summary
-publish`, in the retry record's own finally, publishes AFTER that block
-settles: it re-renders the record from the settled `retriedStages` (a failed
-retry's provisional entry already removed), refreshes the stashed summary
-and calls `publishHTML` as its LAST step -- its own recovery reaches the
-published summary only when the publication itself succeeds. The finallys
-run even when Telegram or the retry record fails on both tries (a throw from
-an earlier separate script block would skip the rest of cleanup); the
-failure still propagates afterwards and reds the build. When the reports
-node died before producing a summary and the record is nonempty,
-`ci/retried-refresh.sh` CREATES a minimal page carrying the record, so a
-late recovery is still published. The published CI summary and the build
-page therefore carry every recovery that belongs to the build, including
-the post nodes' own, and publication happens after all records that belong
-to the build are known. A recovery itself never reds the build.
+by `ci/summary-page.sh`. The reports node (`post { always }`) builds the
+Allure report, the summary inputs (`ci-summary/summary.md`,
+`ci-summary/counts.txt`) and the badges, writes and archives the retry record
+as it stands at reports time, and stashes `ci-summary`. The build's LAST node
+block -- `twoTries('CI summary')` in `post { cleanup }`, after Telegram --
+renders the CI summary page once from the settled record (every other node
+block, including the post nodes, has finished by then), archives the settled
+record and publishes the page with `publishHTML`. The published CI summary
+therefore carries every recovery settled before it is rendered, including
+the post nodes' own; a recovery of the publishing block itself is on the
+build page. When the publishing machinery fails on both tries, the build
+page and the reports node's archived record still carry the recoveries; the
+CI summary may lack them, and the failure reds the build. A recovery itself
+never reds the build.
 
 **Per-node IO exclusion (R476):** inside the node block, each stage locks its
 node's ephemeral IO slots before it runs. Every node has two slots,
@@ -204,8 +190,8 @@ on a shared agent that sibling is another concurrent node block's live
 workspace. This runs on pass, failure and abort alike, after the body's own
 `finally` has stashed or archived everything the merge and the reports read.
 That covers every node the build allocates: Prepare, each shard and lane,
-each Stability run, Merge + Quality, and the five `post` nodes (reports,
-release candidate, Telegram, retry record, summary publish) -- the controller nodes of the build, cleaned
+each Stability run, Merge + Quality, and the four `post` nodes (reports,
+release candidate, Telegram, CI summary) -- the controller nodes of the build, cleaned
 the same way through the same helper. The per-agent caches are never
 removed: the `deck-go-cache-jenkins` Docker volume and `~/.cache/deck-allure`
 live outside the workspace and survive. A cleanup that cannot finish (an
@@ -394,11 +380,12 @@ never a shard's own partial profile.
 
 ## Reports
 
-Everything is on the Jenkins build page, built in `post { always }` on the
-reports node (through `twoTries`) from the unstashed merged results
+Everything is on the Jenkins build page. The reports node (`post { always }`,
+through `twoTries`) builds them from the unstashed merged results
 (`unstash 'merged'` -- what Merge + Quality stashed; a build that never
 merged has no such stash, and the unstash's absence is tolerated), so a red
-build has them too:
+build has them too; the CI summary page is rendered once by the build's last
+node block (`post { cleanup }`, after Telegram) from those inputs:
 
 - **Test Result**: the merged JUnit (`ci-results/junit-merged/*.xml`), with
   per-test history. It never marks a build unstable on its own: the shard's
@@ -417,7 +404,10 @@ build has them too:
   `stability: N/3 passed` line counted per run from the unstashed logs; a
   run that left no log is a FAIL, no-results verdict) and the
   quality gate report,
-  rendered as HTML by `ci/jenkins-report.sh`: headline tiles, tables, and one
+  rendered as HTML by `ci/summary-page.sh` -- once, in the build's last node
+  block (`twoTries('CI summary')`, `post { cleanup }` after Telegram), from
+  `ci/jenkins-report.sh`'s inputs and the settled retried-stages record:
+  headline tiles, tables, and one
   collapsible section per gate (open when it failed). The counts read only
   the merged JUnit union (`junit-merged/`, what the unstash brings): the raw
   per-pass JUnit files are one pass's (one shard's) partial results and are
@@ -836,8 +826,9 @@ Where the report appears: `ci/quality.sh` prints the report on stdout (so a
 local run shows exactly the text CI shows) and also writes the same text to
 `<suite-outdir>/quality-report.txt` (`ci-results/quality-report.txt`). That file
 is what crosses the `ci/run.sh` sibling boundary: the sibling bind-mounts the
-checkout, so `ci/jenkins-report.sh` (in the Jenkinsfile's `post { always }`)
-reads it back and puts it on the build's "CI summary" page, whether the gates
+checkout, so the reports node (`ci/jenkins-report.sh`, in the Jenkinsfile's
+`post { always }`) reads it back for the build's "CI summary" page
+(`ci/summary-page.sh`), whether the gates
 passed or failed. Merge + Quality wraps the gates in `catchError`, so a red
 gate fails the build without stopping the later stages or the reports. A run
 that died before printing any section leaves a one-line report saying so. The

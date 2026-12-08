@@ -23,9 +23,12 @@
 // EXTENDED parameter asks for on demand. A fully green main build archives
 // ci-results/release-candidate.json, which the separate deck/release job
 // (Jenkinsfile.release) releases from; this job never releases. Reports are
-// Jenkins HTML reports on the build page ("Allure", "CI summary"), built in
-// post { always } on a controller node of its own so a red build still has
-// them; no stage relies on another stage's node or workspace.
+// Jenkins HTML reports on the build page ("Allure", "CI summary"): the
+// reports node in post { always } builds the Allure report and the summary
+// inputs on a controller node of its own so a red build still has them, and
+// the build's last node block ('CI summary', post { cleanup }) renders and
+// publishes the summary page once from the settled retry record; no stage
+// relies on another stage's node or workspace.
 //
 // Everything Go runs in the deck-ci image through ci/run.sh, like a local
 // run; only Allure (needs the agent's JRE) and ci/stability.sh (starts its
@@ -55,7 +58,7 @@
 // sibling through deleteDir() file operations once that step has completed
 // (a running sh step whose workspace disappears mid-step fails), on pass,
 // failure and abort alike -- including the post nodes (reports, release
-// candidate, Telegram, retry record, summary publish), the controller nodes
+// candidate, Telegram, CI summary), the controller nodes
 // of the build. It never deletes
 // $WORKSPACE@2: on a shared agent that sibling is another concurrent block's
 // live workspace. The per-agent caches are never removed: the
@@ -65,18 +68,13 @@
 //
 // Telegram: notifyTelegram from the homelab shared library
 // (github.com/n-orlov/jenkins-library), in post { cleanup }. The build's LAST
-// node blocks are 'retry record' then 'summary publish', after Telegram, in
-// the SAME script's nested finallys (R475): 'retry record' rewrites and
-// archives the complete retried-stages record once every other node block
-// -- including the post nodes and itself -- has finished; 'summary publish'
-// then publishes the CI summary from the SETTLED record, after the retry
-// record's own outcome is known (a failed retry's provisional entry is
-// already removed), with publishHTML as its last step -- so no publication
-// ever carries a provisional recovery, and a persistent archive failure in
-// 'retry record' still leaves the summary published. The finallys run even
-// when Telegram or the retry record fails on both tries (a thrown error
-// would otherwise skip the rest of cleanup); the failure still propagates
-// afterwards and reds the build.
+// node block is 'CI summary', after Telegram in the same script (R475): it
+// renders the CI summary page ONCE from the settled retried-stages record --
+// every other node block, including the post nodes, has finished by then --
+// archives the record and publishes the page. The reports node archives the
+// record as it stands at reports time, so the build carries an archived retry
+// record even when a later publishing node fails on both tries; the build
+// page carries every recovery regardless.
 @Library('homelab') _
 
 import groovy.transform.Field
@@ -363,8 +361,9 @@ pipeline {
           } catch (err) {
             echo "no merged results to unstash (${err.message})"
           }
-          // The retried-stages record (R475): stages that passed only on their
-          // second try, written for ci/jenkins-report.sh's CI summary section.
+          // The retried-stages record (R475) as it stands at reports time,
+          // archived with the build below; the final 'CI summary' node
+          // rewrites it from the settled record.
           writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
           junit testResults: 'ci-results/junit-merged/*.xml', allowEmptyResults: true,
                 skipMarkingBuildUnstable: true, skipPublishingChecks: true
@@ -383,8 +382,6 @@ pipeline {
           // classification unchanged.
           def reportStatus = sh(script: 'ALLURE_CACHE_DIR="$HOME/.cache/deck-allure" ci/jenkins-report.sh "$DECK_CI_OUT" previous/allure-history', returnStatus: true)
           publishHTML([reportName: 'Allure', reportDir: 'allure-report', reportFiles: 'index.html',
-                       keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
-          publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
                        keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
           script {
             // README badges (public via https://int21h.mooo.com/jenkins-static/
@@ -430,9 +427,8 @@ pipeline {
           // the only full record of a stability failure (the console has an excerpt).
           archiveArtifacts artifacts: 'ci-results/**/*.txt, ci-results/**/*.xml, ci-results/**/*.out, ci-results/stability/**/*.log, ci-summary/**, allure-history/**',
                            allowEmptyArchive: true
-          // The final 'retry record' post node (cleanup, after Telegram)
-          // refreshes this summary once every post node has finished: the
-          // later post nodes' recoveries are not known yet here.
+          // The final 'CI summary' post node (cleanup, after Telegram)
+          // renders the page from this stash and the settled retry record.
           stash name: 'ci-summary', includes: 'ci-summary/**', allowEmpty: true
           if (reportStatus != 0) {
             error('reports: ci/jenkins-report.sh exited ' + reportStatus)
@@ -468,68 +464,42 @@ pipeline {
     // runs after success {}, so the message carries the final result. It
     // needs a node (curl) and a checkout for the commit subject.
     cleanup {
-      // ONE script, nested finallys (R475): the retry record's FINAL
-      // publication happens after every record that belongs to the build is
-      // known -- including the outcome of the publishing nodes themselves.
-      // The reports node writes its summary before the later post nodes run,
-      // so that summary cannot carry their recoveries. 'retry record' runs
-      // after EVERY other node block -- reports, release candidate, Telegram
-      // -- rewrites retried-stages.txt, refreshes the summary's Retried
-      // stages section, re-stashes and re-archives both; its archive is its
-      // LAST step and it never calls publishHTML, so a persistent archive
-      // failure cannot publish its own provisional recovery row. 'summary
-      // publish' sits in the retry record's finally and publishes AFTER that
-      // block settles: it re-renders the record from the settled retriedStages
-      // (twoTries has already removed a failed retry's provisional entry),
-      // refreshes the stashed summary again and calls publishHTML as its LAST
-      // step -- its own recovery reaches the published summary only when the
-      // publication itself succeeds. The finallys are what make that true
-      // even when Telegram or the retry record fails on BOTH tries: a throw
-      // from a separate earlier script block would skip the rest of cleanup
-      // and the recoveries would never be published. The failure still
-      // propagates after the finallys -- the build goes red.
+      // Telegram, then the build's LAST node block (R475): 'CI summary'
+      // renders the CI summary page once from the settled retried-stages
+      // record -- every other node block, including the post nodes, has
+      // finished by then -- archives the record and publishes the page. A
+      // persistent failure of either node reds the build; the reports node's
+      // archive still carries the retry record as it stands at reports time,
+      // and the build page carries every recovery.
       script {
-        try {
-          twoTries('Telegram') {
-            try {
-              checkout scm
-            } catch (err) {
-              echo "no checkout for the Telegram message (${err})"
-            }
-            def watched = env.BRANCH_NAME == 'main' || env.CI_NIGHTLY == 'true'
-            notifyTelegram(notifyOn: 'ALL', silent: watched ? null : true,
-                           extra: env.CI_NIGHTLY == 'true' ? 'nightly (extended lane)' : null)
-          }
-        } finally {
+        twoTries('Telegram') {
           try {
-            twoTries('retry record') {
-              checkout scm
-              sh 'git clean -ffdxq'
-              try {
-                unstash 'ci-summary'
-              } catch (err) {
-                echo "no CI summary to refresh (${err.message})"
-              }
-              writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
-              sh 'ci/retried-refresh.sh ci-summary ci-results/retried-stages.txt'
-              stash name: 'ci-summary', includes: 'ci-summary/**', allowEmpty: true
-              archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**', allowEmptyArchive: true
-            }
-          } finally {
-            twoTries('summary publish') {
-              checkout scm
-              sh 'git clean -ffdxq'
-              try {
-                unstash 'ci-summary'
-              } catch (err) {
-                echo "no CI summary to publish (${err.message})"
-              }
-              writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
-              sh 'ci/retried-refresh.sh ci-summary ci-results/retried-stages.txt'
-              publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
-                           keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
-            }
+            checkout scm
+          } catch (err) {
+            echo "no checkout for the Telegram message (${err})"
           }
+          def watched = env.BRANCH_NAME == 'main' || env.CI_NIGHTLY == 'true'
+          notifyTelegram(notifyOn: 'ALL', silent: watched ? null : true,
+                         extra: env.CI_NIGHTLY == 'true' ? 'nightly (extended lane)' : null)
+        }
+        twoTries('CI summary') {
+          checkout scm
+          sh 'git clean -ffdxq'
+          try {
+            unstash 'merged'
+          } catch (err) {
+            echo "no merged results for the CI summary (${err.message})"
+          }
+          try {
+            unstash 'ci-summary'
+          } catch (err) {
+            echo "no report inputs to unstash (${err.message})"
+          }
+          writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
+          sh 'ci/summary-page.sh "$DECK_CI_OUT" ci-summary'
+          archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**', allowEmptyArchive: true
+          publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
+                       keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
         }
       }
     }
@@ -729,13 +699,9 @@ def firstLine(err) {
 //
 // The second try's stash replaces the first's under the same name, so Merge +
 // Quality reads the last try's results. A stage that passes only on its second
-// try is recorded (stage, failed node, passed node, first error line) in
-// retriedStages, echoed to the console and added to the build page. The record
-// is appended WHEN the second try acquires its node, BEFORE its body runs, and
-// removed again if that try fails or is aborted: a node that writes the
-// record (reports, and the final 'retry record' / 'summary publish' post
-// nodes) then sees its OWN recovery while its body runs, and a failed retry
-// never leaves a false recovery behind. The build stays green.
+// try is recorded ONCE, when that try succeeds (stage, failed node, passed
+// node, first error line) in retriedStages, echoed to the console and added to
+// the build page. The build stays green.
 def twoTries(String name, Closure body) {
   def attempt = 0
   def failedNode = ''
@@ -793,7 +759,6 @@ def twoTries(String name, Closure body) {
       // branch keeps the block's own execution bound inside the node.
       def labels = [nodeLabel(name, quotedLabelAtom(failedNode)), nodeLabel(name, '')]
       def done = false
-      def recovery = null
       for (int li = 0; li < labels.size() && !done; li++) {
         def label = labels[li]
         def acquired = false
@@ -812,14 +777,6 @@ def twoTries(String name, Closure body) {
                     claimed = true
                     acquired = true
                     passedNode = env.NODE_NAME
-                    // Record the recovery BEFORE the body: a node that writes
-                    // the record (reports, retry record, summary publish) must
-                    // see its own recovery in
-                    // retriedStagesText() while its body runs. The catch below
-                    // removes it again if this try fails -- only a try that
-                    // passes is a recovery.
-                    recovery = [stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError]
-                    retriedStages << recovery
                     try {
                       timeout(time: bound, unit: 'MINUTES') {
                         ioExclusion(name) { body() }
@@ -846,18 +803,6 @@ def twoTries(String name, Closure body) {
           )
           done = true
         } catch (err) {
-          if (recovery != null) {
-            // This try failed or was aborted: not a recovery. Remove its
-            // provisional record (by content -- stage names are unique per
-            // build, and parallel branches only ever append).
-            for (int ri = 0; ri < retriedStages.size(); ri++) {
-              if (retriedStages[ri] == recovery) {
-                retriedStages.remove(ri)
-                break
-              }
-            }
-            recovery = null
-          }
           if (isUserAbort(err)) {
             throw err
           }
@@ -872,6 +817,7 @@ def twoTries(String name, Closure body) {
           }
         }
       }
+      retriedStages << [stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError]
       echo 'deck retry: ' + name + ' passed on its second try on ' + passedNode + ' after failing on ' + failedNode
       addSummary(icon: 'symbol-warning-outline plugin-ionicons-api',
                  text: 'Retried: ' + name + ' failed on ' + failedNode + ', passed on ' + passedNode + ' (' + firstError + ')')
@@ -899,7 +845,7 @@ def blockBoundMinutes(String name) {
 // exclusive class (the plan's features-NN shards and the stability runs), one
 // for the shared class (the plan's unit-NN shards, Lint and Allure smoke),
 // none for every other block (Prepare, Merge + Quality, reports, release
-// candidate, Telegram, retry record). The name is the one twoTries is called with.
+// candidate, Telegram, CI summary). The name is the one twoTries is called with.
 def ioSlotCount(String name) {
   if (name ==~ /features-[0-9]+/ || name ==~ /stability run [0-9]+/) {
     return IO_SLOTS
@@ -1016,7 +962,7 @@ def isUserAbort(err) {
 }
 
 // The retried-stages record as tab-separated lines (stage, failed node,
-// passed node, first error line) for ci/jenkins-report.sh's CI summary.
+// passed node, first error line) for ci/summary-page.sh's CI summary page.
 def retriedStagesText() {
   def lines = []
   for (int i = 0; i < retriedStages.size(); i++) {

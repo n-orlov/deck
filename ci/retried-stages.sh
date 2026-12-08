@@ -2,12 +2,10 @@
 # ci/retried-stages.sh — the CI summary's "Retried stages" section (R475),
 # rendered from the retried-stages record (tab-separated stage, failed node,
 # passed node, first error lines the Jenkinsfile's retriedStagesText writes).
-# One renderer, two callers: ci/jenkins-report.sh embeds it in the summary it
-# builds, and ci/retried-refresh.sh splices it into the already-published
-# summary when the build's LAST node blocks ('retry record' then 'summary
-# publish', post cleanup, after Telegram) publish the complete record --
-# every recovery of the build, including the post nodes' own, is known by
-# then.
+# One renderer, one caller: ci/summary-page.sh embeds it in the CI summary
+# page the build's LAST node block ('CI summary', post cleanup, after
+# Telegram) renders once from the settled record -- every recovery of the
+# build settled before that render, including the post nodes' own, is in it.
 #
 #   ci/retried-stages.sh <retried-stages.txt>
 #

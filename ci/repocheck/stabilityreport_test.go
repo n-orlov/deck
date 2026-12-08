@@ -1,5 +1,6 @@
-// stabilityreport_test.go (task 011, R478): ci/jenkins-report.sh's nightly
-// stability section must show a verdict for EACH of the three expected runs
+// stabilityreport_test.go (task 011, R478): the CI summary page's nightly
+// stability section (ci/summary-page.sh, from ci/jenkins-report.sh's inputs)
+// must show a verdict for EACH of the three expected runs
 // -- 1, 2 and 3 -- and ONE `stability: N/3 passed` line counted per run from
 // the unstashed ci-results/stability logs. A run can exhaust both tries
 // before ci/stability.sh writes a summary.log (ci/jenkins-image.sh fails,
@@ -37,7 +38,8 @@ func stabilityReportEnv(extra ...string) []string {
 }
 
 // runStabilityReport runs ci/jenkins-report.sh over outdir in a scratch
-// workdir and returns the rendered CI summary page.
+// workdir, then ci/summary-page.sh over its report inputs, and returns the
+// rendered CI summary page.
 func runStabilityReport(t *testing.T, outdir string, env ...string) string {
 	t.Helper()
 	root, err := repositoryRoot()
@@ -50,6 +52,12 @@ func runStabilityReport(t *testing.T, outdir string, env ...string) string {
 	cmd.Env = stabilityReportEnv(env...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("ci/jenkins-report.sh: %v\n%s", err, out)
+	}
+	cmd = exec.Command("sh", filepath.Join(root, "ci", "summary-page.sh"), outdir, filepath.Join(workdir, "ci-summary"))
+	cmd.Dir = workdir
+	cmd.Env = stabilityReportEnv(env...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ci/summary-page.sh: %v\n%s", err, out)
 	}
 	html, err := os.ReadFile(filepath.Join(workdir, "ci-summary", "index.html"))
 	if err != nil {

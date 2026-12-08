@@ -5,8 +5,9 @@
 //     chain: Merge + Quality stashes 'merged', post { always } unstashes it on
 //     the reports node (twoTries('reports'), tolerating its absence on a red
 //     build), and the JUnit result, ci/jenkins-report.sh (the Allure report
-//     with the previous build's history via copyArtifacts, and the CI summary)
-//     and the README badges all read what that unstash brought.
+//     with the previous build's history via copyArtifacts, and the CI
+//     summary's inputs) and the README badges all read what that unstash
+//     brought.
 //   - TestSummaryCountsReadTheMergedUnion and
 //     TestSummaryNeverCountsRawPerPassJUnit run the real ci/summary.sh -- the
 //     source of the CI summary's counts and of ci-summary/counts.txt, which
