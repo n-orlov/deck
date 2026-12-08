@@ -20,6 +20,39 @@
 # (task 086) before any gate was live.
 set -eu
 
+# DECK_* environment entries whose names are not valid shell identifiers
+# (e.g. DECK_FOO-BAR, planted through env(1) rather than a shell export)
+# cannot be removed by the `unset` scrub below: the shell refuses the name.
+# Drop them by re-execing this script once through `env -u`, before any
+# child is spawned. CI_SCRUB_REEXEC is the one-shot loop guard -- a
+# non-DECK_* name, unset again immediately on the re-exec'd pass so no
+# workload child ever sees it. The original arguments ride along unchanged;
+# names are read one per line so a name containing spaces survives intact.
+# Identical mechanism to ci/suite.sh's own drop.
+if [ -n "${CI_SCRUB_REEXEC:-}" ]; then
+    unset CI_SCRUB_REEXEC
+else
+    deck_invalid_names=$(mktemp "${TMPDIR:-/tmp}/deck-scrub.XXXXXX")
+    env | sed -n 's/^\(DECK_[^=]*\)=.*/\1/p' | sort -u \
+        | grep '[^A-Za-z0-9_]' > "$deck_invalid_names" || true
+    if [ -s "$deck_invalid_names" ]; then
+        deck_argc=$#
+        while IFS= read -r deck_name; do
+            set -- "$@" -u "$deck_name"
+        done < "$deck_invalid_names"
+        rm -f "$deck_invalid_names"
+        set -- "$@" CI_SCRUB_REEXEC=1 sh "$0"
+        while [ "$deck_argc" -gt 0 ]; do
+            deck_head=$1
+            shift
+            set -- "$@" "$deck_head"
+            deck_argc=$((deck_argc - 1))
+        done
+        exec env "$@"
+    fi
+    rm -f "$deck_invalid_names"
+fi
+
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
@@ -38,8 +71,11 @@ config=${2:-ci/quality.json}
 # every DECK_* variable"), identical in mechanism to ci/suite.sh's own
 # scrub -- a stray DECK_GODOG_PATHS/DECK_HOME from the caller's shell
 # must never reach `go run ./ci/qualitycheck` or anything it spawns
-# (ci/crapgate, in turn, via `go run ./ci/crapgate`).
-for deck_var in $(env | sed -n 's/^\(DECK_[A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u); do
+# (ci/crapgate, in turn, via `go run ./ci/crapgate`). The pattern covers
+# EVERY valid shell identifier with the DECK_ prefix -- digit-leading
+# suffixes and the empty suffix (DECK_) included; non-identifier entries
+# were already dropped by the env -u re-exec at the top.
+for deck_var in $(env | sed -n 's/^\(DECK_[A-Za-z0-9_]*\)=.*/\1/p' | sort -u); do
     unset "$deck_var"
 done
 

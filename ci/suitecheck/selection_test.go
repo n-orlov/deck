@@ -52,6 +52,16 @@ func runSelectFixture(t *testing.T, extraEnv ...string) selectFixtureRun {
 // run (or copied in from another shard).
 func runSelectFixtureSeeded(t *testing.T, seed map[string]string, extraEnv ...string) selectFixtureRun {
 	t.Helper()
+	return runSelectFixtureSeededShell(t, "sh", seed, extraEnv...)
+}
+
+// runSelectFixtureSeededShell is runSelectFixtureSeeded with the shell
+// the script runs under chosen by the caller. "sh" (dash) drops
+// environment entries whose names are not valid shell identifiers at
+// import, so a test pinning the scrub of such entries (plantable only
+// through env(1)) must run the script under "bash", which keeps them.
+func runSelectFixtureSeededShell(t *testing.T, shell string, seed map[string]string, extraEnv ...string) selectFixtureRun {
+	t.Helper()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Fatalf("go toolchain not on PATH: %v", err)
 	}
@@ -111,7 +121,7 @@ func runSelectFixtureSeeded(t *testing.T, seed map[string]string, extraEnv ...st
 	)
 	env = append(env, extraEnv...)
 
-	cmd := exec.Command("sh", filepath.Join(module, "ci", "suite.sh"))
+	cmd := exec.Command(shell, filepath.Join(module, "ci", "suite.sh"))
 	cmd.Dir = module
 	cmd.Env = env
 	run.out, run.err = cmd.CombinedOutput()

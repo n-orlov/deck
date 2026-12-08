@@ -83,7 +83,11 @@ set -- "$@" docker run --rm \
 # behave exactly like the longhand form
 #   ci/run.sh env DECK_GODOG_PATHS=x go test ./features/ -run TestFeatures
 # which keeps working unchanged. Nothing is added when no DECK_* variable is set.
-forwarded=$(env | sed -n 's/^\(DECK_[A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u)
+# The pattern covers every valid shell identifier with the DECK_ prefix --
+# digit-leading suffixes (DECK_9X) and the empty suffix (DECK_) included.
+# Entries whose names are not valid identifiers are not shell variables and
+# are not forwarded; they never enter the container at all.
+forwarded=$(env | sed -n 's/^\(DECK_[A-Za-z0-9_]*\)=.*/\1/p' | sort -u)
 if [ -n "$forwarded" ]; then
     set -- "$@" env
     for name in $forwarded; do

@@ -19,6 +19,15 @@
 // colliding with a control the script sets itself per invocation), and
 // an explicit per-pass selection riding ONLY its own pass while a leak
 // of the very same variable is scrubbed everywhere else.
+//
+// The cure-01-03 retry adds the name-shape cases: the scrub's old pattern
+// (DECK_[A-Za-z_][A-Za-z0-9_]*) required a letter or underscore right
+// after DECK_, so digit-leading suffixes (DECK_9SELECTOR) and the empty
+// suffix (DECK_) -- the review's own probe seeds -- reached every child,
+// and environment entries whose names are not valid shell identifiers
+// (DECK_FOO-BAR, plantable only through env(1)) could not be unset at all.
+// The tests below pin the widened rule: EVERY inherited DECK_* name, of
+// any suffix shape, is scrubbed before every workload child.
 package suitecheck
 
 import (
@@ -35,7 +44,7 @@ import (
 // a DECK_* name, so the scrub leaves it alone; the wrapper records argv
 // (one [arg] per word) plus every DECK_* variable present in its own
 // environment, then execs the real toolchain so the suite still runs.
-const goRecordTemplate = `#!/bin/sh
+const goRecordTemplate = `#!%s
 {
     printf 'ARGS:'
     for a in "$@"; do printf ' [%%s]' "$a"; done
@@ -64,35 +73,32 @@ func (g goInvocation) hasArg(want string) bool {
 
 var goRecordArgPattern = regexp.MustCompile(`\[([^\]]*)\]`)
 
-// runRecordingSelectFixture is runSelectFixture with the recording `go`
-// wrapper prepended to PATH; it returns the fixture run plus every `go`
-// invocation the script (and gotestsum underneath it) made.
-func runRecordingSelectFixture(t *testing.T, extraEnv ...string) (selectFixtureRun, []goInvocation) {
+// recordingGoWrapperShell writes the recording `go` wrapper (running
+// under the given shell) into a fresh dir and returns that dir plus the
+// record file path. Prepend the dir to PATH (last duplicate key wins in
+// exec) to record every `go` child. A /bin/sh (dash) wrapper drops
+// non-identifier environment entries at import, so recording those needs
+// a /bin/bash wrapper.
+func recordingGoWrapperShell(t *testing.T, shell string) (string, string) {
 	t.Helper()
 	realGo, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatalf("go toolchain not on PATH: %v", err)
 	}
 	wrapperDir := t.TempDir()
-	script := fmt.Sprintf(goRecordTemplate, realGo)
+	script := fmt.Sprintf(goRecordTemplate, shell, realGo)
 	if err := os.WriteFile(filepath.Join(wrapperDir, "go"), []byte(script), 0o755); err != nil {
 		t.Fatalf("writing go wrapper: %v", err)
 	}
-	recordFile := filepath.Join(t.TempDir(), "go-records.log")
+	return wrapperDir, filepath.Join(t.TempDir(), "go-records.log")
+}
 
-	// Appended last, so this PATH wins over the inherited one (exec
-	// keeps the last value of a duplicated key).
-	env := make([]string, 0, len(extraEnv)+2)
-	env = append(env, extraEnv...)
-	env = append(env,
-		"PATH="+wrapperDir+":"+os.Getenv("PATH"),
-		"SUITECHECK_GO_RECORD="+recordFile,
-	)
-	run := runSelectFixture(t, env...)
-
+// parseGoRecords reads the wrapper's record file into invocations.
+func parseGoRecords(t *testing.T, recordFile string, suiteOut []byte) []goInvocation {
+	t.Helper()
 	raw, err := os.ReadFile(recordFile)
 	if err != nil {
-		t.Fatalf("recording go wrapper never ran (no record file): %v\nsuite output:\n%s", err, run.out)
+		t.Fatalf("recording go wrapper never ran (no record file): %v\nsuite output:\n%s", err, suiteOut)
 	}
 	var invocations []goInvocation
 	for _, rec := range strings.Split(string(raw), "END\n") {
@@ -116,9 +122,36 @@ func runRecordingSelectFixture(t *testing.T, extraEnv ...string) (selectFixtureR
 		invocations = append(invocations, inv)
 	}
 	if len(invocations) == 0 {
-		t.Fatalf("recording go wrapper logged no invocations\nsuite output:\n%s", run.out)
+		t.Fatalf("recording go wrapper logged no invocations\nsuite output:\n%s", suiteOut)
 	}
-	return run, invocations
+	return invocations
+}
+
+// runRecordingSelectFixture is runSelectFixture with the recording `go`
+// wrapper prepended to PATH; it returns the fixture run plus every `go`
+// invocation the script (and gotestsum underneath it) made.
+func runRecordingSelectFixture(t *testing.T, extraEnv ...string) (selectFixtureRun, []goInvocation) {
+	t.Helper()
+	return runRecordingSelectFixtureShell(t, "sh", "/bin/sh", extraEnv...)
+}
+
+// runRecordingSelectFixtureShell is runRecordingSelectFixture with the
+// script's shell and the wrapper's shell chosen (see
+// runSelectFixtureSeededShell and recordingGoWrapperShell).
+func runRecordingSelectFixtureShell(t *testing.T, scriptShell, wrapperShell string, extraEnv ...string) (selectFixtureRun, []goInvocation) {
+	t.Helper()
+	wrapperDir, recordFile := recordingGoWrapperShell(t, wrapperShell)
+
+	// Appended last, so this PATH wins over the inherited one (exec
+	// keeps the last value of a duplicated key).
+	env := make([]string, 0, len(extraEnv)+2)
+	env = append(env, extraEnv...)
+	env = append(env,
+		"PATH="+wrapperDir+":"+os.Getenv("PATH"),
+		"SUITECHECK_GO_RECORD="+recordFile,
+	)
+	run := runSelectFixtureSeededShell(t, scriptShell, nil, env...)
+	return run, parseGoRecords(t, recordFile, run.out)
 }
 
 // requireGoInvocation returns the single recorded invocation matching
@@ -241,6 +274,123 @@ func TestSuiteScriptExplicitSelectionRidesOnlyItsOwnPassWhileLeakIsScrubbed(t *t
 	// The fixture's own test process confirms what actually executed.
 	if got := readProbe(t, run, "features-paths-env"); got != "alpha.feature" {
 		t.Errorf("features test process saw DECK_GODOG_PATHS=%q, want \"alpha.feature\"", got)
+	}
+	if got := readProbe(t, run, "features-executed"); got != "alpha.feature" {
+		t.Errorf("features pass executed %q, want only the selected alpha.feature", got)
+	}
+	assertPresent(t, filepath.Join(run.outdir, "junit-go.xml"), false)
+}
+
+// requireNoDeckEnv asserts that no recorded `go` invocation saw any of
+// the named DECK_* variables (the leak shapes under test).
+func requireNoDeckEnv(t *testing.T, invs []goInvocation, names ...string) {
+	t.Helper()
+	for _, inv := range invs {
+		for _, name := range names {
+			if v, ok := inv.deckEnv[name]; ok {
+				t.Errorf("go %v saw leaked %s=%q; every inherited DECK_* must be scrubbed before every workload child", inv.args, name, v)
+			}
+		}
+	}
+}
+
+// TestSuiteScriptScrubsDigitLeadingAndEmptySuffixDeckVars is the review
+// finding's own probe: DECK_9SELECTOR (digit-leading suffix) and DECK_
+// (empty suffix) are valid shell identifiers the old scrub pattern
+// DECK_[A-Za-z_][A-Za-z0-9_]* refused to match, so both reached the
+// default `go list ./...` discovery and the features gotestsum child.
+// With no selection made, no `go` child at all may see either.
+func TestSuiteScriptScrubsDigitLeadingAndEmptySuffixDeckVars(t *testing.T) {
+	run, invs := runRecordingSelectFixture(t,
+		"DECK_9SELECTOR=leaked-digit-leading",
+		"DECK_=leaked-empty-suffix",
+	)
+	if run.err != nil {
+		t.Fatalf("whole-suite ci/suite.sh exited non-zero: %v\n%s", run.err, run.out)
+	}
+	discovery := requireGoInvocation(t, invs, "go list ./... discovery", isDiscovery)
+	if len(discovery.deckEnv) != 0 {
+		t.Errorf("default package discovery saw DECK_* environment %v, want none", discovery.deckEnv)
+	}
+	requireNoDeckEnv(t, invs, "DECK_9SELECTOR", "DECK_")
+}
+
+// TestSuiteScriptScrubsOtherDigitLeadingSuffixes: the same rule for
+// digit-leading shapes the finding did not list -- a purely numeric
+// suffix (DECK_0, DECK_42) and a digit-leading alphanumeric one
+// (DECK_2ND_PASS). All are valid shell identifiers a caller can export,
+// and none may reach any workload child.
+func TestSuiteScriptScrubsOtherDigitLeadingSuffixes(t *testing.T) {
+	run, invs := runRecordingSelectFixture(t,
+		"DECK_0=zero",
+		"DECK_42=answer",
+		"DECK_2ND_PASS=leaked",
+	)
+	if run.err != nil {
+		t.Fatalf("whole-suite ci/suite.sh exited non-zero: %v\n%s", run.err, run.out)
+	}
+	discovery := requireGoInvocation(t, invs, "go list ./... discovery", isDiscovery)
+	if len(discovery.deckEnv) != 0 {
+		t.Errorf("default package discovery saw DECK_* environment %v, want none", discovery.deckEnv)
+	}
+	requireNoDeckEnv(t, invs, "DECK_0", "DECK_42", "DECK_2ND_PASS")
+	// The script's own per-invocation controls still ride their passes.
+	features := requireGoInvocation(t, invs, "features gotestsum", isFeaturesGotestsum)
+	if got, want := features.deckEnv["DECK_GODOG_JUNIT"], filepath.Join(run.outdir, "junit-features.xml"); got != want {
+		t.Errorf("features pass saw DECK_GODOG_JUNIT=%q, want the script's own %q", got, want)
+	}
+}
+
+// TestSuiteScriptScrubsNonIdentifierDeckEnvEntries: DECK_* environment
+// entries whose names are not valid shell identifiers (a dash, a dot, a
+// space) can only be planted through env(1), never a shell export -- and
+// `unset` cannot remove them, so the script drops them by re-execing once
+// through `env -u`. None may reach any workload child, and the re-exec
+// must preserve the run itself: the captured DECK_CI_OUT still lands the
+// artifacts where the caller asked.
+func TestSuiteScriptScrubsNonIdentifierDeckEnvEntries(t *testing.T) {
+	// bash, not dash: dash drops non-identifier environment entries at
+	// import, so only under bash does the script actually meet them and
+	// the env -u drop is genuinely exercised (wrapper likewise bash, so
+	// a leak would be recorded rather than dropped at the wrapper's own
+	// import).
+	run, invs := runRecordingSelectFixtureShell(t, "bash", "/bin/bash",
+		"DECK_FOO-BAR=leaked-dash",
+		"DECK_A.B=leaked-dot",
+		"DECK_WITH SPACE=leaked-space",
+	)
+	if run.err != nil {
+		t.Fatalf("whole-suite ci/suite.sh exited non-zero: %v\n%s", run.err, run.out)
+	}
+	discovery := requireGoInvocation(t, invs, "go list ./... discovery", isDiscovery)
+	if len(discovery.deckEnv) != 0 {
+		t.Errorf("default package discovery saw DECK_* environment %v, want none", discovery.deckEnv)
+	}
+	requireNoDeckEnv(t, invs, "DECK_FOO-BAR", "DECK_A.B", "DECK_WITH SPACE")
+	// The re-exec preserved DECK_CI_OUT and the positional contract: the
+	// usual whole-suite artifacts landed in the requested outdir.
+	assertPresent(t, filepath.Join(run.outdir, "junit-go.xml"), false)
+	assertPresent(t, filepath.Join(run.outdir, "junit-features.xml"), false)
+}
+
+// TestSuiteScriptDigitLeadingLeakScrubbedWhileSelectionRidesItsOwnPass:
+// the name-shape rule composed with shard selection -- an explicit
+// DECK_CI_FEATURES_PATHS selection still reaches only the features pass
+// while digit-leading and empty-suffix leaks of other names are scrubbed
+// from discovery, the unit pass and every other child.
+func TestSuiteScriptDigitLeadingLeakScrubbedWhileSelectionRidesItsOwnPass(t *testing.T) {
+	run, invs := runRecordingSelectFixture(t,
+		"DECK_CI_FEATURES_PATHS=alpha.feature",
+		"DECK_9LEAK=leaked-digit-leading",
+		"DECK_=leaked-empty-suffix",
+	)
+	if run.err != nil {
+		t.Fatalf("selected ci/suite.sh exited non-zero: %v\n%s", run.err, run.out)
+	}
+	requireNoDeckEnv(t, invs, "DECK_9LEAK", "DECK_")
+	features := requireGoInvocation(t, invs, "features gotestsum", isFeaturesGotestsum)
+	if got := features.deckEnv["DECK_GODOG_PATHS"]; got != "alpha.feature" {
+		t.Errorf("features pass saw DECK_GODOG_PATHS=%q, want the captured selection \"alpha.feature\"", got)
 	}
 	if got := readProbe(t, run, "features-executed"); got != "alpha.feature" {
 		t.Errorf("features pass executed %q, want only the selected alpha.feature", got)

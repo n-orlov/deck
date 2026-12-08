@@ -102,8 +102,7 @@ func TestQualityShSeededFailingGateExitsNonZero(t *testing.T) {
 // DECK_*-prefixed name on purpose: a DECK_*-prefixed carrier would be
 // scrubbed by ci/quality.sh itself before this wrapper ever had a
 // chance to read it back out.
-const probeScriptTemplate = `#!/bin/sh
-env | grep '^DECK_' >> "$QUALITYCHECK_PROBE_LOG" || true
+const probeScriptTemplate = `env | grep '^DECK_' >> "$QUALITYCHECK_PROBE_LOG" || true
 exec "%s" "$@"
 `
 
@@ -127,6 +126,30 @@ func goChildEnv() []string {
 // process (go run ./ci/qualitycheck, or the ci/crapgate it in turn
 // spawns) sees it.
 func TestQualityShScrubsDeckEnv(t *testing.T) {
+	runQualityShScrubProbe(t, "sh", "#!/bin/sh", "DECK_TEST_SEED=must-not-reach-any-child-process")
+}
+
+// TestQualityShScrubsEveryDeckNameShape: the same rule for the name
+// shapes the widened scrub must cover -- a digit-leading suffix
+// (DECK_9SEED), the empty suffix (DECK_), and a name that is not a valid
+// shell identifier (DECK_BAD-NAME, plantable only through env(1)). The
+// script and the probe wrapper both run under bash: dash drops
+// non-identifier environment entries at import, so only bash actually
+// meets them and the env -u drop is genuinely exercised.
+func TestQualityShScrubsEveryDeckNameShape(t *testing.T) {
+	runQualityShScrubProbe(t, "bash", "#!/bin/bash",
+		"DECK_9SEED=leaked-digit-leading",
+		"DECK_=leaked-empty-suffix",
+		"DECK_BAD-NAME=leaked-non-identifier",
+	)
+}
+
+// runQualityShScrubProbe runs the real ci/quality.sh (every gate off) under
+// scriptShell with the seeded DECK_* entries, a recording `go` wrapper
+// (shebang probeShebang) ahead of the real toolchain on PATH, and fails if
+// any child process sees any DECK_* variable.
+func runQualityShScrubProbe(t *testing.T, scriptShell, probeShebang string, seeds ...string) {
+	t.Helper()
 	root := repoRoot(t)
 
 	realGo, err := exec.LookPath("go")
@@ -136,7 +159,7 @@ func TestQualityShScrubsDeckEnv(t *testing.T) {
 
 	wrapperDir := t.TempDir()
 	wrapperPath := filepath.Join(wrapperDir, "go")
-	script := fmt.Sprintf(probeScriptTemplate, realGo)
+	script := probeShebang + "\n" + fmt.Sprintf(probeScriptTemplate, realGo)
 	if err := os.WriteFile(wrapperPath, []byte(script), 0o755); err != nil {
 		t.Fatalf("writing go wrapper: %v", err)
 	}
@@ -163,10 +186,10 @@ func TestQualityShScrubsDeckEnv(t *testing.T) {
 	env = append(env,
 		"PATH="+wrapperDir+":"+os.Getenv("PATH"),
 		"QUALITYCHECK_PROBE_LOG="+probeLog,
-		"DECK_TEST_SEED=must-not-reach-any-child-process",
 	)
+	env = append(env, seeds...)
 
-	cmd := exec.Command("sh", "ci/quality.sh", outdir, configPath)
+	cmd := exec.Command(scriptShell, "ci/quality.sh", outdir, configPath)
 	cmd.Dir = root
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()

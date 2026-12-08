@@ -336,7 +336,13 @@ The `DECK_*` scrub still runs after the selectors are captured and
 before any workload child is spawned -- the default `go list ./...`
 package discovery included -- so a leaked `DECK_GODOG_PATHS` (or any
 other `DECK_*`) from the caller's shell never reaches a child; the
-captured selection is passed per invocation instead. `ci/suitecheck`'s
+captured selection is passed per invocation instead. The scrub covers
+every name shape: digit-leading suffixes (`DECK_9SELECTOR`) and the empty
+suffix (`DECK_`) included, and environment entries whose names are not
+valid shell identifiers (e.g. `DECK_FOO-BAR`, plantable only through
+`env(1)`) are dropped by a one-shot `env -u` re-exec, since the shell's
+`unset` cannot remove them. `ci/merge.sh` and `ci/quality.sh` scrub with
+the same mechanism. `ci/suitecheck`'s
 selection tests (`selection_test.go`, against
 `testdata/selectfixture/`) pin all of this: the unit-only and features-only
 artifact sets, a narrowed features run executing only the named files,
@@ -346,7 +352,11 @@ workload-child scrub tests (`scrubdiscovery_test.go`, same fixture) put a
 recording `go` wrapper ahead of the real toolchain on `PATH` and pin that
 every `go` invocation -- default package discovery, both gotestsum passes
 and the children underneath them -- sees no inherited `DECK_*`, while an
-explicit selection reaches only its own pass.
+explicit selection reaches only its own pass. The name-shape cases pin the
+widened rule: digit-leading and empty suffixes, other purely numeric
+suffixes, and non-identifier names (the last under `bash`, which keeps the
+entries `dash` drops at import) are scrubbed from every child, and the
+`env -u` re-exec preserves the run's arguments and captured `DECK_CI_OUT`.
 
 ## Controller-side merge (`ci/merge.sh`, R473)
 

@@ -462,3 +462,43 @@ func TestMergeFoldsRetryAndConcatenatesFlakyLists(t *testing.T) {
 		}
 	}
 }
+
+// TestMergeShScrubsEveryDeckNameShape: ci/merge.sh promises the same
+// scrub as ci/suite.sh -- every inherited DECK_* variable, of any name
+// shape, is gone before any workload child (`go tool covdata`,
+// ci/junitflaky, ci/junit2allure). merge.sh sets no per-invocation
+// DECK_* controls of its own, so no recorded `go` child may see any
+// DECK_* at all. The script and the recording wrapper run under bash:
+// dash drops non-identifier environment entries at import, so only
+// bash actually meets them and the env -u drop is genuinely exercised.
+func TestMergeShScrubsEveryDeckNameShape(t *testing.T) {
+	module := setupMergeFixture(t)
+	shard1 := filepath.Join(module, "shard1")
+	shard2 := filepath.Join(module, "shard2")
+	seedCoverageShard(t, module, "a", shard1)
+	seedCoverageShard(t, module, "b", shard2)
+	outdir := filepath.Join(module, "out")
+
+	wrapperDir, recordFile := recordingGoWrapperShell(t, "/bin/bash")
+	env := mergeEnv(
+		"DECK_9LEAK=leaked-digit-leading",
+		"DECK_=leaked-empty-suffix",
+		"DECK_BAD-NAME=leaked-non-identifier",
+		"PATH="+wrapperDir+":"+os.Getenv("PATH"),
+		"SUITECHECK_GO_RECORD="+recordFile,
+	)
+	args := append([]string{filepath.Join(module, "ci", "merge.sh"), outdir}, shard1, shard2)
+	cmd := exec.Command("bash", args...)
+	cmd.Dir = module
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("ci/merge.sh failed: %v\n%s", err, out)
+	}
+	for _, inv := range parseGoRecords(t, recordFile, out) {
+		if len(inv.deckEnv) != 0 {
+			t.Errorf("go %v saw DECK_* environment %v; every inherited DECK_* must be scrubbed before every workload child", inv.args, inv.deckEnv)
+		}
+	}
+	assertPresent(t, filepath.Join(outdir, "coverage-merged.out"), false)
+}

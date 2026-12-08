@@ -66,6 +66,39 @@
 # godogPaths() selector, task 014) — never the package's default `.` path.
 set -eu
 
+# DECK_* environment entries whose names are not valid shell identifiers
+# (e.g. DECK_FOO-BAR, DECK_A.B or "DECK_WITH SPACE", planted through env(1)
+# rather than a shell export) cannot be removed by the `unset` scrub below:
+# the shell refuses the name. Drop them by re-execing this script once
+# through `env -u`, before any setting is captured or any child spawned.
+# CI_SCRUB_REEXEC is the one-shot loop guard -- a non-DECK_* name, unset
+# again immediately on the re-exec'd pass so no workload child ever sees
+# it. The original arguments ride along unchanged; names are read one per
+# line so a name containing spaces survives intact.
+if [ -n "${CI_SCRUB_REEXEC:-}" ]; then
+    unset CI_SCRUB_REEXEC
+else
+    deck_invalid_names=$(mktemp "${TMPDIR:-/tmp}/deck-scrub.XXXXXX")
+    env | sed -n 's/^\(DECK_[^=]*\)=.*/\1/p' | sort -u \
+        | grep '[^A-Za-z0-9_]' > "$deck_invalid_names" || true
+    if [ -s "$deck_invalid_names" ]; then
+        deck_argc=$#
+        while IFS= read -r deck_name; do
+            set -- "$@" -u "$deck_name"
+        done < "$deck_invalid_names"
+        rm -f "$deck_invalid_names"
+        set -- "$@" CI_SCRUB_REEXEC=1 sh "$0"
+        while [ "$deck_argc" -gt 0 ]; do
+            deck_head=$1
+            shift
+            set -- "$@" "$deck_head"
+            deck_argc=$((deck_argc - 1))
+        done
+        exec env "$@"
+    fi
+    rm -f "$deck_invalid_names"
+fi
+
 GOTESTSUM_VERSION=${GOTESTSUM_VERSION:-v1.13.0}
 gotestsum_pkg="gotest.tools/gotestsum@${GOTESTSUM_VERSION}"
 
@@ -199,8 +232,11 @@ unit_test_timeout=${DECK_CI_UNIT_TEST_TIMEOUT:-15m}
 # below are set per invocation through `env NAME=value ...`, which adds a
 # variable to that one child's environment regardless of what this
 # process has unset, so this scrub cannot remove the few DECK_GODOG_*
-# values the script sets on purpose.
-for deck_var in $(env | sed -n 's/^\(DECK_[A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u); do
+# values the script sets on purpose. The pattern covers EVERY valid shell
+# identifier with the DECK_ prefix -- digit-leading suffixes (DECK_9SELECTOR)
+# and the empty suffix (DECK_) included; entries whose names are not valid
+# identifiers were already dropped by the env -u re-exec at the top.
+for deck_var in $(env | sed -n 's/^\(DECK_[A-Za-z0-9_]*\)=.*/\1/p' | sort -u); do
     unset "$deck_var"
 done
 
