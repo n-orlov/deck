@@ -8,7 +8,12 @@
 // SPEC.md or the lint scripts' own headers, and fail if the lane/gate
 // distinction is dropped. Declaration order in the fixed stage view ("shards
 // in plan order, then Lint") is NOT an execution ordering claim and must not
-// fire the detector.
+// fire the detector. The same contract forbids attributing suite-shard work
+// (a ci/suite.sh selection or a result stash) to the lanes: only shardBranch
+// selects and stashes; lintBranch runs ci/lint.sh and allureSmokeBranch its
+// fixture, neither invoking the suite nor stashing. Prose saying "each
+// branch ... ci/suite.sh selection and result stash" (the pre-cure SPEC
+// 13.2) assigned that work to Lint and Allure smoke too, and fails.
 package repocheck
 
 import (
@@ -134,6 +139,144 @@ func TestLintDocsDistinguishLaneFromMergeGate(t *testing.T) {
 	} {
 		if !strings.Contains(spec, want) {
 			t.Errorf("SPEC.md no longer states the Lint lane/gate contract: missing %q", want)
+		}
+	}
+}
+
+// laneShardWorkREs match prose that attributes suite-shard work -- a
+// ci/suite.sh selection/invocation or a result stash -- to the Lint or
+// Allure smoke lanes, or to "each/every branch" of the map (which includes
+// the lanes). The capture group is the span between the subject and the
+// work word: a negation inside that span ("neither lane invokes ci/suite.sh
+// or stashes results") makes the clause a denial, not an attribution, and
+// must not fire.
+var laneShardWorkREs = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b(?:each|every) branch\b([^.!?]{0,200}?)\b(?:suite\.sh|stash(?:es|ed|ing)?)\b`),
+	regexp.MustCompile("(?i)\\b(?:lint|allure smoke)\\b([^.!?]{0,80}?)\\b(?:runs?|invokes?|executes?)\\s+`?ci/suite\\.sh\\b"),
+	regexp.MustCompile(`(?i)\b(?:lint|allure smoke)\b([^.!?]{0,80}?)\bstash(?:es|ed|ing)?\b`),
+}
+
+var laneWorkNegationRE = regexp.MustCompile(`(?i)\b(?:neither|never|not|no|without|nor)\b`)
+
+// laneShardWorkClaims returns the shard-work attributions in text, with
+// line wrapping normalized so a claim split across two lines is still one
+// sentence.
+func laneShardWorkClaims(text string) []string {
+	joined := strings.Join(strings.Fields(text), " ")
+	var claims []string
+	for _, re := range laneShardWorkREs {
+		for _, m := range re.FindAllStringSubmatch(joined, -1) {
+			if laneWorkNegationRE.MatchString(m[1]) {
+				continue
+			}
+			claims = append(claims, m[0])
+		}
+	}
+	return claims
+}
+
+// TestLintDocsClaimNoShardWork: no live CI doc/spec passage (or lint script
+// header) assigns the suite shards' ci/suite.sh selection or result stash
+// to the Lint or Allure smoke lanes. Fails at the pre-cure SPEC 13.2, whose
+// parallel-map sentence gave "each branch" -- explicitly including the
+// lanes -- a "ci/suite.sh selection and result stash in finally".
+func TestLintDocsClaimNoShardWork(t *testing.T) {
+	for _, rel := range [][]string{
+		{"docs", "ci.md"},
+		{"SPEC.md"},
+		{"ci", "lint.sh"},
+		{"ci", "golangci.sh"},
+	} {
+		text := readRepoFile(t, rel...)
+		if claims := laneShardWorkClaims(text); len(claims) > 0 {
+			t.Errorf("%s attributes suite-shard work (ci/suite.sh selection or result stash) to the Lint/Allure smoke lanes; only the suite shards select and stash: %q",
+				strings.Join(rel, "/"), claims)
+		}
+	}
+}
+
+// TestLaneShardWorkDetector proves the detector itself: the finding's own
+// SPEC passage plus attribution shapes it did not list (a direct Lint
+// invocation, a Lint stash, an Allure smoke invocation, a reworded
+// every-branch claim), and the prose shapes that must NOT fire (the
+// corrected SPEC sentence with its explicit denial, shard-scoped prose,
+// and a bare denial).
+func TestLaneShardWorkDetector(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{
+			name: "finding's own SPEC passage, wrapped across lines",
+			text: "beside every `unit-NN`/`features-NN` shard the plan names and the `Lint` and `Allure smoke` lanes,\n  each branch self-contained on its own\n  `pmos && docker` node -- its own checkout, `git clean -ffdxq`, image build, `ci/suite.sh`\n  selection and result stash in `finally`",
+			want: true,
+		},
+		{
+			name: "direct Lint invocation of the suite",
+			text: "The Lint lane runs ci/suite.sh with a lint-only package selection.",
+			want: true,
+		},
+		{
+			name: "Lint stashing results",
+			text: "Lint stashes its ci-results in finally like every suite shard.",
+			want: true,
+		},
+		{
+			name: "Allure smoke invoking the suite",
+			text: "Allure smoke invokes ci/suite.sh for its fixture pass.",
+			want: true,
+		},
+		{
+			name: "reworded every-branch attribution",
+			text: "Every branch runs its ci/suite.sh selection and stashes ci-results.",
+			want: true,
+		},
+		{
+			name: "corrected SPEC sentence: shard-scoped work plus explicit denial",
+			text: "each branch on its own `pmos && docker` node with its own checkout, `git clean -ffdxq` and image build. The suite shards additionally run their `ci/suite.sh` selection and stash their results in `finally`; the `Lint` lane runs `ci/lint.sh` and the `Allure smoke` lane its formatter fixture -- neither lane invokes `ci/suite.sh` or stashes results",
+			want: false,
+		},
+		{
+			name: "shard-scoped prose without a lane subject",
+			text: "Each suite shard runs its ci/suite.sh selection and stashes ci-results/** in finally.",
+			want: false,
+		},
+		{
+			name: "bare denial",
+			text: "The lane runs no ci/suite.sh selection and stashes no results -- those belong to the suite shards.",
+			want: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := laneShardWorkClaims(tc.text)
+			if tc.want && len(got) == 0 {
+				t.Errorf("detector missed a shard-work attribution in %q", tc.text)
+			}
+			if !tc.want && len(got) > 0 {
+				t.Errorf("detector fired on non-attribution prose %q: %q", tc.text, got)
+			}
+		})
+	}
+}
+
+// TestLintDocsStateLaneHasNoShardWork: both living CI documents say
+// explicitly that the lanes run no suite selection and stash no results --
+// the positive half of the contract, so the denial cannot simply be
+// deleted to silence the detector.
+func TestLintDocsStateLaneHasNoShardWork(t *testing.T) {
+	spec := strings.Join(strings.Fields(readRepoFile(t, "SPEC.md")), " ")
+	if !strings.Contains(spec, "neither lane invokes `ci/suite.sh` or stashes results") {
+		t.Errorf("SPEC.md no longer states that the Lint and Allure smoke lanes invoke no ci/suite.sh and stash no results")
+	}
+	doc := strings.Join(strings.Fields(readRepoFile(t, "docs", "ci.md")), " ")
+	for _, want := range []string{
+		"The lane runs no `ci/suite.sh` selection and stashes no results",
+		"Like Lint, it runs no `ci/suite.sh` and stashes no results",
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("docs/ci.md no longer states the lane's no-suite/no-stash contract: missing %q", want)
 		}
 	}
 }

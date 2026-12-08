@@ -5437,10 +5437,12 @@ in the help view.
   (nightly only) three `Stability` runs at its head -- the map's first entries, with no
   dependency on the gate -- beside every
   `unit-NN`/`features-NN` shard the plan names and the `Lint` and `Allure smoke` lanes,
-  each branch self-contained on its own
-  `pmos && docker` node -- its own checkout, `git clean -ffdxq`, image build, `ci/suite.sh`
-  selection and result stash in `finally` -- so the build finishes near its slowest shard
-  plus a short merge, not the summed sequential suite; then **Merge + Quality** unstashes
+  each branch on its own `pmos && docker` node with its own checkout, `git clean -ffdxq`
+  and image build. The suite shards additionally run their `ci/suite.sh` selection and
+  stash their results in `finally`; the `Lint` lane runs `ci/lint.sh` and the `Allure
+  smoke` lane its formatter fixture -- neither lane invokes `ci/suite.sh` or stashes
+  results -- so the build finishes near its slowest shard plus a short merge, not the
+  summed sequential suite; then **Merge + Quality** unstashes
   every shard's results, unions them with `ci/merge.sh`, prints `N/M shards passed` and runs
   `ci/quality.sh` on the merged union. Both scripts' exits are captured without setting a
   build result (`sh` `returnStatus`): the attempt's available diagnostics are stashed under

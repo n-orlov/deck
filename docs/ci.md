@@ -52,10 +52,13 @@ The lanes inside the map:
   drift, then golangci-lint (R188), on its own node like every branch, in
   parallel with the suite shards -- no ordering dependency between them. A
   red lint fails the build; separately, the `golangci` gate in Merge +
-  Quality re-runs the same golangci invocation on the merged union.
+  Quality re-runs the same golangci invocation on the merged union. The
+  lane runs no `ci/suite.sh` selection and stashes no results -- those
+  belong to the suite shards.
 - **Allure smoke** -- runs the Godog Allure formatter fixture in the CI image
   and `ci/allure-smoke.sh` over it (R196): the pinned Allure CLI must still
-  render its steps and `@gh-61` link. 15 minutes.
+  render its steps and `@gh-61` link. Like Lint, it runs no `ci/suite.sh`
+  and stashes no results. 15 minutes.
 - **Stability run 1..3** (extended only) -- three clean-state repetitions
   (R145), the FIRST entries of the map (R478: at the head of the fixed
   order, started with no dependency on the gate; skipped with a reason when
