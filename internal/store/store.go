@@ -1023,6 +1023,7 @@ var statusVetoes = []func(in StatusUpdateInput, cur statusRow) bool{
 	vetoDisallowedCurrentStatus,
 	vetoHookOnStopped,
 	vetoTmuxStopOverStopped,
+	vetoTmuxStopOverCrash,
 	vetoHookRunningAfterCrash,
 	vetoFreshHookOverProbe,
 	vetoProbeOlderThanRow,
@@ -1073,6 +1074,20 @@ func vetoHookOnStopped(in StatusUpdateInput, cur statusRow) bool {
 // must not replace the higher-precedence verdict either.
 func vetoTmuxStopOverStopped(in StatusUpdateInput, cur statusRow) bool {
 	return in.Source == "tmux" && in.Status == "stopped" && cur.status == "stopped" && cur.source != "tmux"
+}
+
+// vetoTmuxStopOverCrash: a stored crash verdict is terminal, and collection
+// deliberately removes the crashed tmux session. A racing reconcile pass
+// that read the row before the crash write landed and lists tmux after the
+// collection kill sees the session absent; its "tmux session disappeared"
+// stop describes that collection, not a clean exit, and must not turn the
+// error into a clean stop (SPEC §10.4's unleased, first-writer collection).
+// The artifact columns already survive such a write; this veto keeps the
+// verdict itself. The live-pane repair clears the crash verdict explicitly
+// (ClearCrashVerdict) before any later clean stop, so a repaired row is
+// unaffected.
+func vetoTmuxStopOverCrash(in StatusUpdateInput, cur statusRow) bool {
+	return in.Source == "tmux" && in.Status == "stopped" && cur.paneExitStatus.Valid
 }
 
 // vetoHookRunningAfterCrash: an error carrying a pane exit status is a terminal process-crash verdict,

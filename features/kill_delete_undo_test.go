@@ -23,6 +23,7 @@ import (
 // grace-window/reap scenarios.
 func registerKillDeleteUndoSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^deck client "([^"]+)" is started with a short undo window$`, clientStartedWithShortUndoWindow)
+	sc.Step(`^deck client "([^"]+)" is started with a (\d+) millisecond undo window$`, clientStartedWithUndoMS)
 	sc.Step(`^deck client "([^"]+)" is started with a short delete grace window$`, clientStartedWithShortDeleteGraceWindow)
 	sc.Step(`^deck client "([^"]+)" is started with a (\d+) millisecond delete grace window$`, clientStartedWithDeleteGraceMS)
 	sc.Step(`^deck client "([^"]+)" is started with the clock frozen at "([^"]+)" and short undo and delete windows$`, clientStartedWithFrozenClockAndShortUndoAndDeleteWindows)
@@ -408,11 +409,24 @@ func clientStartedWithFrozenClockAndShortUndoAndDeleteWindows(ctx context.Contex
 // internal/tui.Model's sessionKilled/undoExpired handling) without the
 // scenario itself taking anywhere near the real 10s default.
 func clientStartedWithShortUndoWindow(ctx context.Context, name string) error {
+	return clientStartedWithUndoMS(ctx, name, 200)
+}
+
+// clientStartedWithUndoMS starts a client with an explicit DECK_UNDO_MS.
+// The window is scheduled via a real tea.Tick, not the frozen DECK_CLOCK
+// (see internal/tui.Model's sessionKilled/undoExpired handling), so a
+// scenario waits it out in real wall-clock time. A scenario that only waits
+// for the expiry can use a very short window; a scenario that must OBSERVE
+// the kill's effects and press u before the expiry needs a window longer
+// than its own observation latency, or the expiry wins the race on a slow
+// host. Every assertion is unchanged either way -- the window length is a
+// fixture, not a bound the scenario asserts on.
+func clientStartedWithUndoMS(ctx context.Context, name string, ms int) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
 	}
-	client, err := h.StartNamedClient(ctx, name, "DECK_UNDO_MS=200")
+	client, err := h.StartNamedClient(ctx, name, fmt.Sprintf("DECK_UNDO_MS=%d", ms))
 	if err != nil {
 		return err
 	}
