@@ -55,7 +55,8 @@
 // sibling through deleteDir() file operations once that step has completed
 // (a running sh step whose workspace disappears mid-step fails), on pass,
 // failure and abort alike -- including the post nodes (reports, release
-// candidate, Telegram, retry record), the controller nodes of the build. It never deletes
+// candidate, Telegram, retry record, summary publish), the controller nodes
+// of the build. It never deletes
 // $WORKSPACE@2: on a shared agent that sibling is another concurrent block's
 // live workspace. The per-agent caches are never removed: the
 // deck-go-cache-jenkins Docker volume and ~/.cache/deck-allure live outside
@@ -64,13 +65,18 @@
 //
 // Telegram: notifyTelegram from the homelab shared library
 // (github.com/n-orlov/jenkins-library), in post { cleanup }. The build's LAST
-// node block is 'retry record', after Telegram, in the SAME script's
-// finally: it publishes the complete retried-stages record (R475) once every
-// other node block -- including the post nodes and itself -- has finished,
-// so the published CI summary and the archived record carry every recovery
-// that belongs to the build. The finally runs even when Telegram fails on
-// both tries (a thrown error would otherwise skip the rest of cleanup);
-// Telegram's failure still propagates afterwards and reds the build.
+// node blocks are 'retry record' then 'summary publish', after Telegram, in
+// the SAME script's nested finallys (R475): 'retry record' rewrites and
+// archives the complete retried-stages record once every other node block
+// -- including the post nodes and itself -- has finished; 'summary publish'
+// then publishes the CI summary from the SETTLED record, after the retry
+// record's own outcome is known (a failed retry's provisional entry is
+// already removed), with publishHTML as its last step -- so no publication
+// ever carries a provisional recovery, and a persistent archive failure in
+// 'retry record' still leaves the summary published. The finallys run even
+// when Telegram or the retry record fails on both tries (a thrown error
+// would otherwise skip the rest of cleanup); the failure still propagates
+// afterwards and reds the build.
 @Library('homelab') _
 
 import groovy.transform.Field
@@ -462,19 +468,26 @@ pipeline {
     // runs after success {}, so the message carries the final result. It
     // needs a node (curl) and a checkout for the commit subject.
     cleanup {
-      // ONE script: the retry record's FINAL publication (R475) sits in the
-      // Telegram try's finally. The reports node writes its summary before
-      // the later post nodes run, so that summary cannot carry their
-      // recoveries; this node runs after EVERY other node block of the build
-      // -- reports, release candidate, Telegram -- so every record that
-      // belongs to the build is known, including its own (the recovery is
-      // recorded when a second try acquires its node, before the body). It
-      // rewrites the archived retried-stages.txt, refreshes the published CI
-      // summary's Retried stages section and re-archives both. The finally
-      // is what makes that true even when Telegram fails on BOTH tries: a
-      // throw from a separate earlier script block would skip the rest of
-      // cleanup and the recovery record would never be published. Telegram's
-      // failure still propagates after the finally -- the build goes red.
+      // ONE script, nested finallys (R475): the retry record's FINAL
+      // publication happens after every record that belongs to the build is
+      // known -- including the outcome of the publishing nodes themselves.
+      // The reports node writes its summary before the later post nodes run,
+      // so that summary cannot carry their recoveries. 'retry record' runs
+      // after EVERY other node block -- reports, release candidate, Telegram
+      // -- rewrites retried-stages.txt, refreshes the summary's Retried
+      // stages section, re-stashes and re-archives both; its archive is its
+      // LAST step and it never calls publishHTML, so a persistent archive
+      // failure cannot publish its own provisional recovery row. 'summary
+      // publish' sits in the retry record's finally and publishes AFTER that
+      // block settles: it re-renders the record from the settled retriedStages
+      // (twoTries has already removed a failed retry's provisional entry),
+      // refreshes the stashed summary again and calls publishHTML as its LAST
+      // step -- its own recovery reaches the published summary only when the
+      // publication itself succeeds. The finallys are what make that true
+      // even when Telegram or the retry record fails on BOTH tries: a throw
+      // from a separate earlier script block would skip the rest of cleanup
+      // and the recoveries would never be published. The failure still
+      // propagates after the finallys -- the build goes red.
       script {
         try {
           twoTries('Telegram') {
@@ -488,19 +501,34 @@ pipeline {
                            extra: env.CI_NIGHTLY == 'true' ? 'nightly (extended lane)' : null)
           }
         } finally {
-          twoTries('retry record') {
-            checkout scm
-            sh 'git clean -ffdxq'
-            try {
-              unstash 'ci-summary'
-            } catch (err) {
-              echo "no CI summary to refresh (${err.message})"
+          try {
+            twoTries('retry record') {
+              checkout scm
+              sh 'git clean -ffdxq'
+              try {
+                unstash 'ci-summary'
+              } catch (err) {
+                echo "no CI summary to refresh (${err.message})"
+              }
+              writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
+              sh 'ci/retried-refresh.sh ci-summary ci-results/retried-stages.txt'
+              stash name: 'ci-summary', includes: 'ci-summary/**', allowEmpty: true
+              archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**', allowEmptyArchive: true
             }
-            writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
-            sh 'ci/retried-refresh.sh ci-summary ci-results/retried-stages.txt'
-            publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
-                         keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
-            archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**', allowEmptyArchive: true
+          } finally {
+            twoTries('summary publish') {
+              checkout scm
+              sh 'git clean -ffdxq'
+              try {
+                unstash 'ci-summary'
+              } catch (err) {
+                echo "no CI summary to publish (${err.message})"
+              }
+              writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
+              sh 'ci/retried-refresh.sh ci-summary ci-results/retried-stages.txt'
+              publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
+                           keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
+            }
           }
         }
       }
@@ -704,10 +732,10 @@ def firstLine(err) {
 // try is recorded (stage, failed node, passed node, first error line) in
 // retriedStages, echoed to the console and added to the build page. The record
 // is appended WHEN the second try acquires its node, BEFORE its body runs, and
-// removed again if that try fails or is aborted: a node that publishes the
-// record (reports, and the final 'retry record' post node) then sees its OWN
-// recovery while its body runs, and a failed retry never leaves a false
-// recovery behind. The build stays green.
+// removed again if that try fails or is aborted: a node that writes the
+// record (reports, and the final 'retry record' / 'summary publish' post
+// nodes) then sees its OWN recovery while its body runs, and a failed retry
+// never leaves a false recovery behind. The build stays green.
 def twoTries(String name, Closure body) {
   def attempt = 0
   def failedNode = ''
@@ -784,8 +812,9 @@ def twoTries(String name, Closure body) {
                     claimed = true
                     acquired = true
                     passedNode = env.NODE_NAME
-                    // Record the recovery BEFORE the body: a publishing node
-                    // (reports, retry record) must see its own recovery in
+                    // Record the recovery BEFORE the body: a node that writes
+                    // the record (reports, retry record, summary publish) must
+                    // see its own recovery in
                     // retriedStagesText() while its body runs. The catch below
                     // removes it again if this try fails -- only a try that
                     // passes is a recovery.

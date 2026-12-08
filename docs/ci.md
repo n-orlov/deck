@@ -87,7 +87,7 @@ never cut the retry's own queue window and execution bound short.
 
 **One retry on another phone (R475):** every node block of the build --
 Prepare, each shard and lane, each stability run, Merge + Quality and the
-four `post` nodes -- runs through the one `twoTries` helper: at most two
+five `post` nodes -- runs through the one `twoTries` helper: at most two
 tries, and a try that acquired a node and failed runs the block once more on
 a DIFFERENT phone (the second try's label is `(pmos && docker) && !"<first
 try's node>"`, built by `nodeLabel`, which for a stability run also excludes
@@ -144,18 +144,30 @@ recovery while its body runs, and a failed retry never leaves a false
 recovery behind. The CI summary's "Retried stages" section has one renderer,
 `ci/retried-stages.sh` (it reads `ci-results/retried-stages.txt`), embedded
 by `ci/jenkins-report.sh`. The reports node writes that summary before the
-later post nodes run, so the build's LAST node block -- `twoTries('retry
-record')` in `post { cleanup }`, after Telegram, in the finally of the try
-wrapping Telegram's `twoTries` -- publishes the complete
-record once every other node block (including the post nodes and itself) has
-finished: it rewrites the archived `ci-results/retried-stages.txt`, refreshes
-the published summary's section from the reports node's stashed `ci-summary`
-(`ci/retried-refresh.sh`) and re-archives both. The finally runs even when
-Telegram fails on both tries (a throw from an earlier separate script block
-would skip the rest of cleanup); Telegram's failure still propagates
-afterwards and reds the build. The published CI summary and
-the archived record therefore carry every recovery that belongs to the
-build, including the post nodes' own. A recovery itself never reds the build.
+later post nodes run, so the build's LAST node blocks -- `twoTries('retry
+record')` then `twoTries('summary publish')` in `post { cleanup }`, after
+Telegram, in nested finallys of the try wrapping Telegram's `twoTries` --
+publish the complete record once every other node block (including the post
+nodes and themselves) has finished. `retry record` rewrites the archived
+`ci-results/retried-stages.txt`, refreshes the summary's section from the
+reports node's stashed `ci-summary` (`ci/retried-refresh.sh`), re-stashes and
+re-archives both; its archive is its LAST step and it never calls
+`publishHTML`, so a persistent archive failure removes its provisional
+recovery (twoTries) without ever having published a false row. `summary
+publish`, in the retry record's own finally, publishes AFTER that block
+settles: it re-renders the record from the settled `retriedStages` (a failed
+retry's provisional entry already removed), refreshes the stashed summary
+and calls `publishHTML` as its LAST step -- its own recovery reaches the
+published summary only when the publication itself succeeds. The finallys
+run even when Telegram or the retry record fails on both tries (a throw from
+an earlier separate script block would skip the rest of cleanup); the
+failure still propagates afterwards and reds the build. When the reports
+node died before producing a summary and the record is nonempty,
+`ci/retried-refresh.sh` CREATES a minimal page carrying the record, so a
+late recovery is still published. The published CI summary and the build
+page therefore carry every recovery that belongs to the build, including
+the post nodes' own, and publication happens after all records that belong
+to the build are known. A recovery itself never reds the build.
 
 **Per-node IO exclusion (R476):** inside the node block, each stage locks its
 node's ephemeral IO slots before it runs. Every node has two slots,
@@ -188,8 +200,8 @@ on a shared agent that sibling is another concurrent node block's live
 workspace. This runs on pass, failure and abort alike, after the body's own
 `finally` has stashed or archived everything the merge and the reports read.
 That covers every node the build allocates: Prepare, each shard and lane,
-each Stability run, Merge + Quality, and the four `post` nodes (reports,
-release candidate, Telegram, retry record) -- the controller nodes of the build, cleaned
+each Stability run, Merge + Quality, and the five `post` nodes (reports,
+release candidate, Telegram, retry record, summary publish) -- the controller nodes of the build, cleaned
 the same way through the same helper. The per-agent caches are never
 removed: the `deck-go-cache-jenkins` Docker volume and `~/.cache/deck-allure`
 live outside the workspace and survive. A cleanup that cannot finish (an

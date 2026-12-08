@@ -4,9 +4,10 @@
 # passed node, first error lines the Jenkinsfile's retriedStagesText writes).
 # One renderer, two callers: ci/jenkins-report.sh embeds it in the summary it
 # builds, and ci/retried-refresh.sh splices it into the already-published
-# summary when the build's LAST node block ('retry record', post cleanup,
-# after Telegram) publishes the complete record -- every recovery of the
-# build, including the post nodes' own, is known by then.
+# summary when the build's LAST node blocks ('retry record' then 'summary
+# publish', post cleanup, after Telegram) publish the complete record --
+# every recovery of the build, including the post nodes' own, is known by
+# then.
 #
 #   ci/retried-stages.sh <retried-stages.txt>
 #

@@ -30,17 +30,18 @@
 // keeps the task-006 pins and adds the exactly-one-twoTries assertion.
 // cure-01-02 (R475) completes the record's publication: the recovery is
 // recorded at the second try's node acquisition (before its body, removed if
-// that try fails), and the build's LAST node block -- twoTries('retry
-// record'), post { cleanup } after Telegram -- republishes the complete
-// record and refreshes the CI summary, so every post node's recovery
-// (including the publisher's own) reaches the published summary and archive:
+// that try fails), and the build's LAST node blocks -- twoTries('retry
+// record') then twoTries('summary publish'), post { cleanup } after Telegram
+// -- rewrite and archive the complete record, then publish the CI summary
+// from the SETTLED record, so every post node's recovery (including the
+// publishers' own) reaches the published summary and archive:
 // TestJenkinsfileRetriedStagesReported is rewritten and
 // TestJenkinsfileRetryRecordPublishedLast added in the same commit. Its
-// retry pins the publication's survival of a persistent Telegram failure:
-// the 'retry record' block sits in the finally of the try wrapping
-// Telegram's twoTries (one script), so a Telegram failure on both tries
-// still publishes the record before propagating --
-// TestJenkinsfileRetryRecordPublishedLast is rewritten for that.
+// retries pin the publication's survival of a persistent post-node failure
+// (nested finallys in one script) and that no publication carries a
+// provisional recovery: 'retry record' never calls publishHTML and archives
+// last; 'summary publish' re-renders the settled record and publishes last
+// -- TestJenkinsfileRetryRecordPublishedLast is rewritten for that.
 // The task-008 cure moves the block's bound INSIDE twoTries, per try, and
 // gives the retry's queue wait its own deadline branch racing the node ask:
 // TestJenkinsfileRetryWaitBoundedWithFallback pins the independent queue
@@ -486,6 +487,7 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 		"twoTries('release candidate')",
 		"twoTries('Telegram')",
 		"twoTries('retry record')",
+		"twoTries('summary publish')",
 	} {
 		if !strings.Contains(jf, caller) {
 			t.Errorf("no %s: that node block does not retry on another node", caller)
@@ -654,11 +656,11 @@ func TestJenkinsfileRetryAbortVsTimeoutByCause(t *testing.T) {
 // page, and written for the CI summary's Retried stages section -- not only
 // a console echo. The record is appended WHEN the second try acquires its
 // node, BEFORE its body runs, and removed again if that try fails: a node
-// that publishes the record (reports, and the final 'retry record' post
-// node) sees its OWN recovery while its body runs, and a failed retry never
-// leaves a false recovery behind. The covering nodes are twoTries'
-// provisional record append/removal and addSummary, the reports writeFile,
-// retriedStagesText, and ci/retried-stages.sh (the one renderer
+// that writes the record (reports, and the final 'retry record' / 'summary
+// publish' post nodes) sees its OWN recovery while its body runs, and a
+// failed retry never leaves a false recovery behind. The covering nodes are
+// twoTries' provisional record append/removal and addSummary, the reports
+// writeFile, retriedStagesText, and ci/retried-stages.sh (the one renderer
 // ci/jenkins-report.sh embeds and ci/retried-refresh.sh splices).
 func TestJenkinsfileRetriedStagesReported(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
@@ -714,25 +716,30 @@ func TestJenkinsfileRetriedStagesReported(t *testing.T) {
 }
 
 // TestJenkinsfileRetryRecordPublishedLast (cure-01-02, R475; rewritten for
-// its retry): the published CI summary and the archived retried-stages
-// record carry EVERY recovered twoTries stage, including the post nodes'
-// own recoveries, so publication happens after all records that belong to
-// the build are known -- EVEN when an earlier post node fails on both tries.
-// The reports node writes its summary before the later post nodes (release
-// candidate, Telegram) run, so it cannot carry their recoveries: the build's
-// LAST node block, twoTries('retry record') in post { cleanup } AFTER
-// Telegram, rewrites the record, refreshes the published summary's Retried
-// stages section from the reports node's stashed ci-summary and re-archives
-// both. That block sits in the FINALLY of the try wrapping Telegram's
-// twoTries, in ONE script: a throw from a separate earlier script block
-// (Telegram failing on both tries) would skip the rest of cleanup and the
-// record would never be published; the finally runs regardless, and
-// Telegram's failure still propagates afterwards to red the build. Its own
-// recovery is visible to it because twoTries appends the record at the
-// second try's node acquisition (TestJenkinsfileRetriedStagesReported).
-// The covering nodes are post { cleanup }'s try/finally around Telegram and
-// the 'retry record' block, the reports node's ci-summary stash, and
-// ci/retried-refresh.sh.
+// its second retry): the published CI summary and the build page carry EVERY
+// recovered twoTries stage, including the post nodes' own recoveries, and
+// publication happens after all records that belong to the build are known
+// -- including the OUTCOME of the publishing nodes themselves. Two blocks in
+// post { cleanup }, in nested finallys of ONE script, after Telegram:
+//   - twoTries('retry record') rewrites retried-stages.txt, refreshes the
+//     summary's Retried stages section, re-stashes ci-summary and archives
+//     both. archiveArtifacts is its LAST step and it NEVER calls publishHTML:
+//     a persistent archive failure removes its provisional recovery (twoTries)
+//     without ever having published a false row.
+//   - twoTries('summary publish'), in the retry record's OWN finally,
+//     publishes AFTER that block settles: it re-renders the record from the
+//     settled retriedStages, refreshes the stashed summary and calls
+//     publishHTML as its LAST step -- its own recovery reaches the published
+//     summary only when the publication itself succeeds, and a persistent
+//     'retry record' failure still leaves the settled record published.
+//
+// The finallys run even when Telegram or the retry record fails on BOTH
+// tries; the failure still propagates afterwards to red the build.
+// ci/retried-refresh.sh CREATES a minimal summary when the reports node died
+// before producing one and the record is nonempty, so a late recovery is
+// still published. The covering nodes are post { cleanup }'s nested
+// try/finallys, the 'retry record' and 'summary publish' blocks, the reports
+// node's ci-summary stash, and ci/retried-refresh.sh.
 func TestJenkinsfileRetryRecordPublishedLast(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	_, post, ok := strings.Cut(jf, "\n  post {")
@@ -751,54 +758,96 @@ func TestJenkinsfileRetryRecordPublishedLast(t *testing.T) {
 	}
 	iTelegram := strings.Index(cleanup, "twoTries('Telegram')")
 	iRecord := strings.Index(cleanup, "twoTries('retry record')")
-	if iTelegram < 0 || iRecord < 0 {
-		t.Fatal("post { cleanup } lacks the Telegram message or the final retry-record node")
+	iPublish := strings.Index(cleanup, "twoTries('summary publish')")
+	if iTelegram < 0 || iRecord < 0 || iPublish < 0 {
+		t.Fatal("post { cleanup } lacks the Telegram message, the retry-record node or the summary-publish node")
 	}
-	if iRecord <= iTelegram {
-		t.Error("the retry-record publication does not run AFTER Telegram: a later post node's recovery would never reach the published record")
+	if iTelegram >= iRecord || iRecord >= iPublish {
+		t.Error("the final publication order is wrong: Telegram, then retry record (archive), then summary publish (publishHTML)")
 	}
-	// The publication must survive Telegram failing on BOTH tries: it sits
-	// in the finally of the try wrapping Telegram, in one script block. A
-	// throw from an earlier separate script block skips the rest of cleanup.
+	// Nested finallys in ONE script: the retry record sits in the finally of
+	// the try wrapping Telegram, and summary publish in the retry record's own
+	// finally. A throw from a separate earlier script block skips the rest of
+	// cleanup; the finallys run regardless.
 	iTry := strings.Index(cleanup, "try {")
 	iFinally := strings.Index(cleanup, "} finally {")
 	if iTry < 0 || iTry >= iTelegram {
-		t.Error("Telegram's twoTries is not wrapped in a try: its persistent failure would skip the retry-record publication")
+		t.Error("Telegram's twoTries is not wrapped in a try: its persistent failure would skip the final publication")
 	}
 	if iFinally < 0 || iFinally <= iTelegram || iFinally >= iRecord {
-		t.Error("the retry-record publication is not in the finally of Telegram's try: Telegram failing on both tries would skip the final publication and the CI summary would omit the build's recoveries")
+		t.Error("the retry record is not in the finally of Telegram's try: Telegram failing on both tries would skip the final publication")
+	}
+	// The retry record is itself wrapped in a try whose finally holds summary
+	// publish, so a persistent retry-record failure still publishes.
+	recordTry := strings.Index(cleanup[iFinally:iRecord], "try {")
+	if recordTry < 0 {
+		t.Error("the retry record is not wrapped in its own try: its persistent failure would skip summary publish")
+	}
+	iFinally2 := strings.Index(cleanup[iRecord:], "} finally {")
+	if iFinally2 < 0 || iRecord+iFinally2 >= iPublish {
+		t.Error("summary publish is not in the finally of the retry record's try: a persistent archive failure would leave the settled record unpublished")
 	}
 	if strings.Contains(cleanup, "catchError") {
-		t.Error("post { cleanup } swallows a post node's failure with catchError: a persistent Telegram failure must still propagate and red the build after the record is published")
+		t.Error("post { cleanup } swallows a post node's failure with catchError: a persistent failure must still propagate and red the build after publication")
 	}
-	_, record, ok := strings.Cut(cleanup, "twoTries('retry record')")
-	if !ok {
-		t.Fatal("post { cleanup } has no retry-record node")
+	// The retry-record block: archives, never publishes.
+	record := cleanup[iRecord:iPublish]
+	for _, w := range []string{
+		"unstash 'ci-summary'",
+		"writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()",
+		"sh 'ci/retried-refresh.sh ci-summary ci-results/retried-stages.txt'",
+		"stash name: 'ci-summary', includes: 'ci-summary/**'",
+		"archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**'",
+	} {
+		if !strings.Contains(record, w) {
+			t.Errorf("the retry-record node lacks %q: it must rewrite, refresh, re-stash and archive the complete record", w)
+		}
 	}
+	if strings.Contains(record, "publishHTML") {
+		t.Error("the retry-record node calls publishHTML: a persistent archive failure would publish its own provisional recovery row before the archive succeeds")
+	}
+	// The summary-publish block: publishes, never archives; publishHTML last.
+	publish := cleanup[iPublish:]
 	for _, w := range []string{
 		"unstash 'ci-summary'",
 		"writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()",
 		"sh 'ci/retried-refresh.sh ci-summary ci-results/retried-stages.txt'",
 		"reportName: 'CI summary'",
-		"archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**'",
 	} {
-		if !strings.Contains(record, w) {
-			t.Errorf("the retry-record node lacks %q: it must republish the complete record and the refreshed summary", w)
+		if !strings.Contains(publish, w) {
+			t.Errorf("the summary-publish node lacks %q: it must re-render the settled record and publish the summary", w)
 		}
 	}
-	// The reports node stashes the summary the final node refreshes.
+	if strings.Contains(publish, "archiveArtifacts") {
+		t.Error("the summary-publish node archives: a persistent archive failure must not block publication of the settled record")
+	}
+	iHTML := strings.LastIndex(publish, "publishHTML(")
+	if iHTML < 0 {
+		t.Fatal("the summary-publish node has no publishHTML")
+	}
+	tail := publish[iHTML:]
+	for _, w := range []string{"archiveArtifacts", "writeFile", "unstash", "stash ", "sh '", "error("} {
+		if strings.Contains(tail, w) {
+			t.Errorf("a step (%q) runs after the summary-publish node's publishHTML: publication must be its LAST step so its own recovery is only published when the publication succeeds", w)
+		}
+	}
+	// The reports node stashes the summary the final nodes refresh.
 	always, _, ok := strings.Cut(post, "\n    success {")
 	if !ok {
 		t.Fatal("post { always } is not followed by post { success }")
 	}
 	if !strings.Contains(always, "stash name: 'ci-summary', includes: 'ci-summary/**'") {
-		t.Error("the reports node does not stash ci-summary: the final retry-record node would have no published summary to refresh")
+		t.Error("the reports node does not stash ci-summary: the final nodes would have no published summary to refresh")
 	}
 	refresh := readRepoFile(t, "ci", "retried-refresh.sh")
 	for _, w := range []string{"<h2>Retried stages<\\/h2>", "<h2>Quality gates<\\/h2>", `sh "$here/retried-stages.sh" "$record"`} {
 		if !strings.Contains(refresh, w) {
 			t.Errorf("ci/retried-refresh.sh lacks %q: it must splice the one renderer's section between the summary's markers", w)
 		}
+	}
+	// A missing summary with a nonempty record is CREATED, not skipped.
+	if !strings.Contains(refresh, "mkdir -p \"$dir\"") {
+		t.Error("ci/retried-refresh.sh does not create a missing summary dir: a late recovery after the reports node died would never be published")
 	}
 }
 
@@ -976,7 +1025,7 @@ func TestJenkinsfilePerNodeIoSlots(t *testing.T) {
 // calls cleanWorkspace(name), so the cleanup runs on pass, failure and abort
 // alike -- on the first try's node and on the retry's node. That covers
 // every node the build allocates, including the top-level post's controller
-// nodes (reports, release candidate, Telegram, retry record), which run through the same
+// nodes (reports, release candidate, Telegram, retry record, summary publish), which run through the same
 // helper and ask for no node of their own. cleanWorkspace deletes ONLY this
 // block's own allocation: $WORKSPACE is exactly the workspace Jenkins leased
 // to it (the base name, or @2/@3 when a concurrent block on the same agent
@@ -1101,7 +1150,7 @@ func TestJenkinsfileWorkspaceCleanup(t *testing.T) {
 		t.Fatal("the post block has no closing brace")
 	}
 	post := jf[iPost:end]
-	for _, caller := range []string{"twoTries('reports')", "twoTries('release candidate')", "twoTries('Telegram')", "twoTries('retry record')"} {
+	for _, caller := range []string{"twoTries('reports')", "twoTries('release candidate')", "twoTries('Telegram')", "twoTries('retry record')", "twoTries('summary publish')"} {
 		if !strings.Contains(post, caller) {
 			t.Errorf("the top-level post lacks %s: that controller node does not carry the workspace cleanup", caller)
 		}

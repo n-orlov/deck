@@ -5485,16 +5485,25 @@ in the help view.
   fails or is aborted -- a node that publishes the record sees its own recovery, and a
   failed retry never leaves a false recovery behind. The CI summary's "Retried stages"
   section has one renderer (`ci/retried-stages.sh`, reading `ci-results/retried-stages.txt`),
-  embedded by `ci/jenkins-report.sh`; the build's last node block (`twoTries('retry record')`,
-  `post { cleanup }` after Telegram, in the finally of the try wrapping Telegram's `twoTries`)
-  publishes the complete record once every other node
-  block -- including the post nodes and itself -- has finished: it rewrites the archived
-  `ci-results/retried-stages.txt`, refreshes the published summary's section from the reports
-  node's stashed `ci-summary` (`ci/retried-refresh.sh`) and re-archives both, so the published
-  summary carries every recovery that belongs to the build, including the post nodes' own.
-  The finally runs even when Telegram fails on both tries -- a throw from an earlier separate
-  script block would skip the rest of cleanup -- and Telegram's failure still propagates
-  afterwards to red the build.
+  embedded by `ci/jenkins-report.sh`; the build's last node blocks (`twoTries('retry record')`
+  then `twoTries('summary publish')`, `post { cleanup }` after Telegram, in nested finallys of
+  the try wrapping Telegram's `twoTries`) publish the complete record once every other node
+  block -- including the post nodes and themselves -- has finished. `retry record` rewrites the
+  archived `ci-results/retried-stages.txt`, refreshes the summary's section from the reports
+  node's stashed `ci-summary` (`ci/retried-refresh.sh`), re-stashes and re-archives both; its
+  archive is its last step and it never calls `publishHTML`, so a persistent archive failure
+  removes its provisional recovery without ever publishing a false row. `summary publish`, in
+  the retry record's own finally, then publishes AFTER that block settles: it re-renders the
+  record from the settled `retriedStages` (a failed retry's provisional entry already removed),
+  refreshes the stashed summary and calls `publishHTML` as its last step, so its own recovery
+  reaches the published summary only when the publication itself succeeds. The published
+  summary therefore carries every recovery that belongs to the build, including the post
+  nodes' own, and publication happens after all records that belong to the build are known.
+  When the reports node died before producing a summary and the record is nonempty,
+  `ci/retried-refresh.sh` CREATES a minimal page carrying the record, so a late recovery is
+  still published. The finallys run even when Telegram or the retry record fails on both
+  tries -- a throw from an earlier separate script block would skip the rest of cleanup --
+  and the failure still propagates afterwards to red the build.
   Inside the node block each stage locks its node's ephemeral IO slots (R476): two per
   node, `deck-io-<NODE_NAME>-0` and `deck-io-<NODE_NAME>-1`, named by `NODE_NAME` and never
   build-wide, shared across builds and jobs alike. A `features-NN` shard and each Stability
@@ -5516,7 +5525,7 @@ in the help view.
   workspace disappears mid-step). It never deletes `$WORKSPACE@2` or `$WORKSPACE@2@tmp`: on a
   shared agent that sibling is another concurrent node block's live workspace. This runs on
   pass, failure and abort alike, after the body's own `finally` has stashed or archived its
-  results, including the `post` nodes (reports, release candidate, Telegram, retry record), the controller
+  results, including the `post` nodes (reports, release candidate, Telegram, retry record, summary publish), the controller
   nodes of the build, cleaned the same way through the same helper. The per-agent caches are
   never removed: the `deck-go-cache-jenkins` Docker volume and `~/.cache/deck-allure` live
   outside the workspace and survive. A cleanup that cannot finish says so on the console and
