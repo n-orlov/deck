@@ -5457,9 +5457,14 @@ in the help view.
   (`twoTries`, R475): a try that acquired a node and failed runs once more on a different
   phone -- the second try's label excludes the first try's node -- while a user abort, or a
   first try that never acquired a node, is never retried. Jenkins raises
-  `FlowInterruptedException` for both a user abort and a step timeout, so the helper tells
-  them apart by the interruption's cause: a timeout (`TimeoutStepExecution.ExceededTimeout`)
-  is retried, a user abort passes through. The second try's wait for a node has its own
+  `FlowInterruptedException` for a user abort, a step timeout and a lost agent alike, so the
+  helper tells them apart by the interruption's cause: a timeout
+  (`TimeoutStepExecution.ExceededTimeout`) and a lost agent
+  (`ExecutorStepExecution.RemovedNodeCause`) are retried, a user abort passes through.
+  `getCauses()` is not whitelisted in the default Groovy sandbox, so the cause is read
+  through `getMessage()` -- which `FlowInterruptedException` overrides to join its causes'
+  short descriptions -- matching the retryable causes' fixed descriptions; the first error
+  line is recorded before the abort decision, so a lost-agent retry still carries it. The second try's wait for a node has its own
   deadline: a queue-deadline branch races the node ask (`parallel`, `failFast`), so
   `RETRY_AGENT_MINUTES` = 20 bounds the queue wait alone, independent of the block's
   execution bound, which applies to the body once a node is acquired; if the exclusion

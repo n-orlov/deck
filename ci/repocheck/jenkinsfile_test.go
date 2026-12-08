@@ -493,13 +493,24 @@ func TestJenkinsfileRetryWaitBoundedWithFallback(t *testing.T) {
 }
 
 // TestJenkinsfileRetryAbortVsTimeoutByCause (task 008, R475): Jenkins raises
-// FlowInterruptedException for both a user abort and a step timeout, so the
-// helper tells them apart by the interruption's cause -- a timeout
-// (TimeoutStepExecution.ExceededTimeout) is retried, a user abort passes
-// through unretried on both tries. The covering nodes are isTimeoutInterruption,
+// FlowInterruptedException for a user abort, a step timeout AND a lost
+// agent, so the helper tells them apart by the interruption's cause -- a
+// timeout (TimeoutStepExecution.ExceededTimeout) and a lost agent
+// (ExecutorStepExecution.RemovedNodeCause) are retried, a user abort passes
+// through unretried on both tries. getCauses() is not whitelisted in the
+// default Groovy sandbox (RejectedAccessException), so the cause is read
+// through getMessage(), which FlowInterruptedException overrides to join its
+// causes' short descriptions (Throwable.getMessage IS whitelisted): the
+// retryable causes' descriptions are fixed strings in the workflow plugins.
+// The first error line is recorded BEFORE the abort decision, so a
+// lost-agent interruption still lands in the retried-stages record. The
+// covering nodes are retryableInterruption, isTimeoutInterruption,
 // isUserAbort and the twoTries catch paths.
 func TestJenkinsfileRetryAbortVsTimeoutByCause(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
+	if strings.Contains(jf, ".getCauses()") {
+		t.Error("the Jenkinsfile calls getCauses(): not whitelisted in the default Groovy sandbox (RejectedAccessException); read the cause through getMessage()")
+	}
 	body, ok := groovyFunc(jf, "twoTries")
 	if !ok {
 		t.Fatal("the Jenkinsfile has no twoTries helper")
@@ -507,25 +518,43 @@ func TestJenkinsfileRetryAbortVsTimeoutByCause(t *testing.T) {
 	if n := strings.Count(body, "if (isUserAbort(err)) {"); n < 2 {
 		t.Errorf("twoTries rethrows a user abort on %d tries, want both", n)
 	}
-	if !strings.Contains(body, "error(name + ': its first try timed out (' + firstError + ')')") {
-		t.Error("twoTries does not convert a first-try timeout into a retryable failure")
+	if !strings.Contains(body, "error(name + ': its first try was interrupted (' + firstError + ')')") {
+		t.Error("twoTries does not convert a first-try interruption (timeout or lost agent) into a retryable failure")
+	}
+	// The first error is recorded before the abort decision: rethrowing a
+	// lost-agent interruption first would leave the record's firstError empty.
+	iFirst := strings.Index(body, "firstError = firstLine(err)")
+	iAbort := strings.Index(body, "if (isUserAbort(err)) {")
+	if iFirst < 0 || iAbort < 0 || iFirst >= iAbort {
+		t.Error("twoTries decides the abort before recording firstError: a lost-agent retry would reach the record with an empty first error")
+	}
+	ri, ok := groovyFunc(jf, "retryableInterruption")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no retryableInterruption helper")
+	}
+	for _, w := range []string{
+		"org.jenkinsci.plugins.workflow.steps.FlowInterruptedException",
+		"err.getMessage()",
+		"'Timeout has been exceeded'",
+		"'Agent was removed'",
+		"'Timeout waiting for agent to come back'",
+	} {
+		if !strings.Contains(ri, w) {
+			t.Errorf("retryableInterruption lacks %q: it must read the cause sandbox-safe and retry a timeout and a lost agent", w)
+		}
 	}
 	to, ok := groovyFunc(jf, "isTimeoutInterruption")
 	if !ok {
 		t.Fatal("the Jenkinsfile has no isTimeoutInterruption helper")
 	}
-	for _, w := range []string{
-		"org.jenkinsci.plugins.workflow.steps.FlowInterruptedException",
-		"err.getCauses()",
-		"org.jenkinsci.plugins.workflow.steps.TimeoutStepExecution.ExceededTimeout",
-	} {
+	for _, w := range []string{"err.getMessage()", "'Timeout has been exceeded'"} {
 		if !strings.Contains(to, w) {
-			t.Errorf("isTimeoutInterruption lacks %q: it must tell a timeout from an abort by cause", w)
+			t.Errorf("isTimeoutInterruption lacks %q: only an ExceededTimeout schedule timeout falls back to the plain label", w)
 		}
 	}
 	ua, ok := groovyFunc(jf, "isUserAbort")
-	if !ok || !strings.Contains(ua, "!isTimeoutInterruption(err)") {
-		t.Error("isUserAbort does not treat a non-timeout interruption as a user abort")
+	if !ok || !strings.Contains(ua, "!retryableInterruption(err)") {
+		t.Error("isUserAbort does not pass through only interruptions with no retryable cause")
 	}
 }
 

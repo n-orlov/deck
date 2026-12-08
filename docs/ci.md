@@ -79,10 +79,17 @@ a DIFFERENT phone (the second try's label is `(pmos && docker) && !"<first
 try's node>"`), so one phone with a broken network or a lost agent cannot
 fail the same block twice. A user abort is never retried, and a first try
 that never acquired a node fails without a second try. Jenkins raises
-`FlowInterruptedException` for both a user abort and a step timeout, so the
-helper tells them apart by the interruption's cause: a timeout
-(`TimeoutStepExecution.ExceededTimeout`) is retried, a user abort passes
-through unretried.
+`FlowInterruptedException` for a user abort, a step timeout and a lost agent
+alike, so the helper tells them apart by the interruption's cause: a timeout
+(`TimeoutStepExecution.ExceededTimeout`) and a lost agent
+(`ExecutorStepExecution.RemovedNodeCause`) are retried, a user abort passes
+through unretried. `getCauses()` is not whitelisted in the default Groovy
+sandbox, so the cause is read through `getMessage()` -- which
+`FlowInterruptedException` overrides to join its causes' short descriptions
+-- matching the retryable causes' fixed descriptions ("Timeout has been
+exceeded", "Agent was removed", "Timeout waiting for agent to come back").
+The first error line is recorded before the abort decision, so a lost-agent
+retry still carries it into the record.
 
 The second try's wait for a node has its own deadline: `RETRY_AGENT_MINUTES`
 = 20 of queue wait, independent of the block's execution bound. A

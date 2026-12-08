@@ -515,10 +515,14 @@ def firstLine(err) {
 // node and failed runs the block once more on a DIFFERENT node -- the second
 // try's label excludes the first try's node, so one phone with a broken
 // network or a lost agent cannot fail the same block twice. A user abort is
-// never retried; a timeout (TimeoutStepExecution.ExceededTimeout) is, because
-// Jenkins raises FlowInterruptedException for both and only the cause tells
-// them apart. A first try that never acquired a node fails without a second
-// try: a label nothing can schedule does not change by asking again.
+// never retried; a timeout (TimeoutStepExecution.ExceededTimeout) and a lost
+// agent (ExecutorStepExecution.RemovedNodeCause) are, because Jenkins raises
+// FlowInterruptedException for all three and only the cause tells them
+// apart -- read sandbox-safe through getMessage(), never getCauses(). The
+// first error line is recorded BEFORE the abort decision, so an interrupted
+// first try still carries its error into the retried-stages record. A first
+// try that never acquired a node fails without a second try: a label nothing
+// can schedule does not change by asking again.
 //
 // The block's own bound (blockBoundMinutes) lives HERE and applies to each
 // try separately -- no stage timeout encloses the helper, so nothing outside
@@ -558,15 +562,18 @@ def twoTries(String name, Closure body) {
           }
         }
       } catch (err) {
+        // Record the first error BEFORE the abort decision: a lost agent
+        // raises an interruption too, and its retry record must carry it.
+        firstError = firstLine(err)
         if (isUserAbort(err)) {
           throw err
         }
-        firstError = firstLine(err)
         echo 'deck retry: ' + name + ' failed on ' + (failedNode ?: 'no node') + ' (' + firstError + ')'
         if (err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) {
-          // A timeout, not a script failure: retry() lets interruptions
-          // through, so raise a normal failure to earn the second try.
-          error(name + ': its first try timed out (' + firstError + ')')
+          // An interruption (a timeout or a lost agent), not a script
+          // failure: retry() lets interruptions through, so raise a normal
+          // failure to earn the second try.
+          error(name + ': its first try was interrupted (' + firstError + ')')
         }
         throw err
       }
@@ -639,26 +646,40 @@ def blockBoundMinutes(String name) {
   return 30
 }
 
-// Whether an interruption is a step timeout (TimeoutStepExecution's
-// ExceededTimeout cause) rather than a user abort: Jenkins raises
-// FlowInterruptedException for both, and only the cause tells them apart.
+// Whether an interruption carries a cause the retry policy treats as
+// retryable: a step timeout (TimeoutStepExecution.ExceededTimeout, "Timeout
+// has been exceeded"), a lost agent (ExecutorStepExecution.RemovedNodeCause,
+// "Agent was removed") or its wait-timeout sibling ("Timeout waiting for
+// agent to come back"). getCauses() is NOT whitelisted in the default Groovy
+// sandbox (RejectedAccessException), but Throwable.getMessage is -- and
+// FlowInterruptedException overrides getMessage() to join its causes' short
+// descriptions, so the cause is read through the message. Those three
+// descriptions are fixed strings in the workflow plugins; a user abort
+// (CauseOfInterruption.UserInterruption, "Aborted by ...") carries none.
+def retryableInterruption(err) {
+  if (!(err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException)) {
+    return false
+  }
+  def msg = err.getMessage() ?: ''
+  return msg.contains('Timeout has been exceeded') ||
+         msg.contains('Agent was removed') ||
+         msg.contains('Timeout waiting for agent to come back')
+}
+
+// Whether an interruption is a step timeout (ExceededTimeout cause) rather
+// than a user abort or a lost agent: only a schedule timeout falls back to
+// the plain label on the second try.
 def isTimeoutInterruption(err) {
   if (!(err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException)) {
     return false
   }
-  def causes = err.getCauses()
-  for (int i = 0; i < causes.size(); i++) {
-    if (causes[i] instanceof org.jenkinsci.plugins.workflow.steps.TimeoutStepExecution.ExceededTimeout) {
-      return true
-    }
-  }
-  return false
+  return (err.getMessage() ?: '').contains('Timeout has been exceeded')
 }
 
-// A user abort (a FlowInterruptedException that is not a timeout): it passes
-// through unretried.
+// A user abort (a FlowInterruptedException with no retryable cause): it
+// passes through unretried.
 def isUserAbort(err) {
-  return (err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) && !isTimeoutInterruption(err)
+  return (err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) && !retryableInterruption(err)
 }
 
 // The retried-stages record as tab-separated lines (stage, failed node,
