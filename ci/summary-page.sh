@@ -5,8 +5,8 @@
 # LAST node block ('CI summary', post { cleanup } after Telegram) runs it
 # once every other node block of the build has finished, archives the record
 # and publishes the page -- so the page's "Retried stages" section carries
-# every recovery settled before it is rendered, including the post nodes'
-# own.
+# every recovery of the build, including the rendering block's own second-try
+# recovery (the record the block writes carries it beside the settled list).
 #
 #   ci/summary-page.sh <ci/suite.sh output dir> <ci-summary dir>
 #

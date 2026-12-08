@@ -645,9 +645,13 @@ func TestJenkinsfileRetryAbortVsTimeoutByCause(t *testing.T) {
 // its second try is recorded ONCE, when that try succeeds (stage, failed
 // node, passed node, first error line), added to the build page, and written
 // for the CI summary's Retried stages section -- not only a console echo.
-// The covering nodes are twoTries' record append and addSummary, the post
-// nodes' writeFile, retriedStagesText, and ci/retried-stages.sh (the one
-// renderer ci/summary-page.sh embeds).
+// The second try's body receives that recovery as its argument, so the
+// build's last node block ('CI summary'), which renders and archives the
+// record inside its body, writes its OWN recovery into the record it
+// publishes (retriedStagesText(ownRetry)). The covering nodes are twoTries'
+// record append, body argument and addSummary, the post nodes' writeFile,
+// retriedStagesText, and ci/retried-stages.sh (the one renderer
+// ci/summary-page.sh embeds).
 func TestJenkinsfileRetriedStagesReported(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	if !strings.Contains(jf, "@Field def retriedStages = []") {
@@ -662,10 +666,20 @@ func TestJenkinsfileRetriedStagesReported(t *testing.T) {
 	}
 	// The append sits AFTER the second try's body succeeds: only a try that
 	// passes is a recovery, and it is recorded once.
-	iBody := strings.LastIndex(body, "ioExclusion(name) { body() }")
+	iBody := strings.LastIndex(body, "ioExclusion(name) { body([stage: name")
 	iAppend := strings.Index(body, "retriedStages << [stage: name")
 	if iBody < 0 || iAppend < 0 || iAppend <= iBody {
 		t.Error("twoTries does not append the recovery after the second try's body succeeds: a failed retry would leave a false recovery")
+	}
+	// The second try's body receives the recovery as its argument (the first
+	// try's receives null): the 'CI summary' node renders and archives the
+	// record inside its body, so its own recovery reaches the published page
+	// and the archived record through that argument, not a second pass.
+	if !strings.Contains(body, "ioExclusion(name) { body([stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError]) }") {
+		t.Error("twoTries does not hand the second try's body its own recovery (stage, failed node, passed node, first error): the publishing block's recovery would never reach the page it renders")
+	}
+	if !strings.Contains(body, "ioExclusion(name) { body(null) }") {
+		t.Error("twoTries does not pass null to the first try's body: a first try is no recovery")
 	}
 	if strings.Contains(body, "retriedStages.remove") {
 		t.Error("twoTries retracts a recorded recovery: the record is appended once, when the try succeeds")
@@ -687,6 +701,9 @@ func TestJenkinsfileRetriedStagesReported(t *testing.T) {
 	if !strings.Contains(txt, "r.stage + '\\t' + r.failedNode + '\\t' + r.passedNode + '\\t' + r.firstError") {
 		t.Error("retriedStagesText does not emit stage/failed/passed/first-error fields")
 	}
+	if !strings.Contains(jf, "def retriedStagesText(Map ownRetry = null)") || !strings.Contains(txt, "retriedStages + [ownRetry]") {
+		t.Error("retriedStagesText does not emit the calling block's own second-try recovery beside the settled list: the publishing block's recovery would be missing from the record it renders and archives")
+	}
 	renderer := readRepoFile(t, "ci", "retried-stages.sh")
 	for _, w := range []string{"<h2>Retried stages</h2>", "(none: every stage passed on its first try)"} {
 		if !strings.Contains(renderer, w) {
@@ -703,10 +720,11 @@ func TestJenkinsfileRetriedStagesReported(t *testing.T) {
 // page is generated ONCE, from the settled retried-stages record, by the
 // build's LAST node block -- twoTries('CI summary') in post { cleanup },
 // after Telegram -- which unstashes the merged results and the reports
-// node's ci-summary inputs, writes the settled record, renders the page
-// (ci/summary-page.sh), archives the record and publishes the page. The
-// reports node builds the inputs and archives the record as it stands at
-// reports time; it never publishes the CI summary. There is no
+// node's ci-summary inputs, writes the settled record plus its own
+// second-try recovery (the ownRetry argument twoTries hands the body),
+// renders the page (ci/summary-page.sh), archives the record and publishes
+// the page. The reports node builds the inputs and archives the record as it
+// stands at reports time; it never publishes the CI summary. There is no
 // publish-then-refresh second pass. The covering nodes are post { cleanup }'s
 // 'CI summary' block, the reports node's writeFile and stash, and
 // ci/summary-page.sh.
@@ -755,15 +773,16 @@ func TestJenkinsfileSummaryPublishedOnceFromSettledRecord(t *testing.T) {
 	}
 	summary := cleanup[iSummary:]
 	for _, w := range []string{
+		"twoTries('CI summary') { ownRetry ->",
 		"unstash 'merged'",
 		"unstash 'ci-summary'",
-		"writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()",
+		"writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText(ownRetry)",
 		`sh 'ci/summary-page.sh "$DECK_CI_OUT" ci-summary'`,
 		"archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**'",
 		"reportName: 'CI summary'",
 	} {
 		if !strings.Contains(summary, w) {
-			t.Errorf("the CI-summary node lacks %q: it must render the page once from the settled record, archive the record and publish", w)
+			t.Errorf("the CI-summary node lacks %q: it must render the page once from the settled record plus its own recovery, archive the record and publish", w)
 		}
 	}
 	report := readRepoFile(t, "ci", "jenkins-report.sh")
@@ -932,7 +951,7 @@ func TestJenkinsfilePerNodeIoSlots(t *testing.T) {
 	if !ok {
 		t.Fatal("the Jenkinsfile has no twoTries helper")
 	}
-	if n := strings.Count(two, "ioExclusion(name) { body() }"); n != 2 {
+	if n := strings.Count(two, "ioExclusion(name) { body("); n != 2 {
 		t.Errorf("twoTries wraps the body in ioExclusion on %d tries, want both: the lock is taken inside the node block", n)
 	}
 	if !strings.Contains(excl, "env.NODE_NAME") {
@@ -1039,7 +1058,7 @@ func TestJenkinsfileWorkspaceCleanup(t *testing.T) {
 	}
 	// The cleanup follows the stage body (ioExclusion) on each try, so a
 	// shard's stash / the reports' archives happen before the deletion.
-	bodies := regexp.MustCompile(`ioExclusion\(name\) \{ body\(\) \}`).FindAllStringIndex(two, -1)
+	bodies := regexp.MustCompile(`ioExclusion\(name\) \{ body\(`).FindAllStringIndex(two, -1)
 	if len(bodies) != 2 || bodies[0][1] >= fis[0][0] || bodies[1][1] >= fis[1][0] || bodies[1][0] <= iSecondNode {
 		t.Error("a node body does not run ioExclusion before its finally cleanWorkspace: the cleanup must follow the body")
 	}
@@ -1611,7 +1630,7 @@ func TestJenkinsfileStabilityDistinctPhones(t *testing.T) {
 	// re-ask when a sibling already claimed the allocated phone.
 	iAsk := strings.Index(two, "node(nodeLabel(name, ''))")
 	iClaim := strings.Index(two, "if (claimPhone(name))")
-	iBody := strings.Index(two, "ioExclusion(name) { body() }")
+	iBody := strings.Index(two, "ioExclusion(name) { body(null) }")
 	if iAsk < 0 || iClaim < iAsk || iBody < iClaim {
 		t.Error("the first try does not ask through nodeLabel and claim the phone before running the body")
 	}

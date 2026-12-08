@@ -5491,11 +5491,13 @@ in the help view.
   block (`twoTries('CI summary')`, `post { cleanup }` after Telegram) renders the CI summary
   page once from the settled record -- every other node block, including the post nodes, has
   finished by then -- archives the settled record and publishes the page with `publishHTML`.
-  The published summary therefore carries every recovery settled before it is rendered,
-  including the post nodes' own; a recovery of the publishing block itself is on the build
-  page. When the publishing machinery fails on both tries, the build page and the reports
-  node's archived record still carry the recoveries; the CI summary may lack them, and the
-  failure reds the build.
+  The published summary carries every recovery of the build, including the publishing block's
+  own: `twoTries` hands the second try's body that recovery (stage, failed node, passed node,
+  first error) as its argument, and the CI summary node writes it into the record it renders
+  and archives (`retriedStagesText(ownRetry)`); the record list itself is appended once, when
+  the try succeeds. When the publishing machinery fails on both tries, the build page and the
+  reports node's archived record still carry the recoveries; the CI summary may lack them, and
+  the failure reds the build.
   Inside the node block each stage locks its node's ephemeral IO slots (R476): two per
   node, `deck-io-<NODE_NAME>-0` and `deck-io-<NODE_NAME>-1`, named by `NODE_NAME` and never
   build-wide, shared across builds and jobs alike. A `features-NN` shard and each Stability

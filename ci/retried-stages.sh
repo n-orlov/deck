@@ -5,7 +5,7 @@
 # One renderer, one caller: ci/summary-page.sh embeds it in the CI summary
 # page the build's LAST node block ('CI summary', post cleanup, after
 # Telegram) renders once from the settled record -- every recovery of the
-# build settled before that render, including the post nodes' own, is in it.
+# build is in it, including the rendering block's own second-try recovery.
 #
 #   ci/retried-stages.sh <retried-stages.txt>
 #

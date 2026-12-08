@@ -152,9 +152,11 @@ block -- `twoTries('CI summary')` in `post { cleanup }`, after Telegram --
 renders the CI summary page once from the settled record (every other node
 block, including the post nodes, has finished by then), archives the settled
 record and publishes the page with `publishHTML`. The published CI summary
-therefore carries every recovery settled before it is rendered, including
-the post nodes' own; a recovery of the publishing block itself is on the
-build page. When the publishing machinery fails on both tries, the build
+carries every recovery of the build, including the publishing block's own:
+`twoTries` hands the second try's body that recovery as its argument, and the
+CI summary node writes it into the record it renders and archives
+(`retriedStagesText(ownRetry)`); the record list itself is appended once, when
+the try succeeds. When the publishing machinery fails on both tries, the build
 page and the reports node's archived record still carry the recoveries; the
 CI summary may lack them, and the failure reds the build. A recovery itself
 never reds the build.
@@ -406,7 +408,9 @@ node block (`post { cleanup }`, after Telegram) from those inputs:
   quality gate report,
   rendered as HTML by `ci/summary-page.sh` -- once, in the build's last node
   block (`twoTries('CI summary')`, `post { cleanup }` after Telegram), from
-  `ci/jenkins-report.sh`'s inputs and the settled retried-stages record:
+  `ci/jenkins-report.sh`'s inputs and the settled retried-stages record
+  (which carries that block's own second-try recovery too, the argument
+  `twoTries` hands its body):
   headline tiles, tables, and one
   collapsible section per gate (open when it failed). The counts read only
   the merged JUnit union (`junit-merged/`, what the unstash brings): the raw

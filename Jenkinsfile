@@ -71,10 +71,14 @@
 // node block is 'CI summary', after Telegram in the same script (R475): it
 // renders the CI summary page ONCE from the settled retried-stages record --
 // every other node block, including the post nodes, has finished by then --
-// archives the record and publishes the page. The reports node archives the
-// record as it stands at reports time, so the build carries an archived retry
-// record even when a later publishing node fails on both tries; the build
-// page carries every recovery regardless.
+// archives the record and publishes the page. The record it writes carries
+// the block's OWN second-try recovery too: twoTries hands the second try's
+// body that recovery as its argument, and retriedStagesText(ownRetry) emits
+// it beside the settled list (which twoTries appends to once the try
+// succeeds). The reports node archives the record as it stands at reports
+// time, so the build carries an archived retry record even when a later
+// publishing node fails on both tries; the build page carries every recovery
+// regardless.
 @Library('homelab') _
 
 import groovy.transform.Field
@@ -482,7 +486,7 @@ pipeline {
           notifyTelegram(notifyOn: 'ALL', silent: watched ? null : true,
                          extra: env.CI_NIGHTLY == 'true' ? 'nightly (extended lane)' : null)
         }
-        twoTries('CI summary') {
+        twoTries('CI summary') { ownRetry ->
           checkout scm
           sh 'git clean -ffdxq'
           try {
@@ -495,7 +499,7 @@ pipeline {
           } catch (err) {
             echo "no report inputs to unstash (${err.message})"
           }
-          writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText()
+          writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText(ownRetry)
           sh 'ci/summary-page.sh "$DECK_CI_OUT" ci-summary'
           archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**', allowEmptyArchive: true
           publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
@@ -701,7 +705,11 @@ def firstLine(err) {
 // Quality reads the last try's results. A stage that passes only on its second
 // try is recorded ONCE, when that try succeeds (stage, failed node, passed
 // node, first error line) in retriedStages, echoed to the console and added to
-// the build page. The build stays green.
+// the build page. The build stays green. The body receives that recovery as
+// its argument on the second try (null on the first): the build's last node
+// block ('CI summary') renders and archives the retry record inside its body,
+// so it writes its own recovery into the record it publishes -- the list
+// append below still happens only when the try succeeds.
 def twoTries(String name, Closure body) {
   def attempt = 0
   def failedNode = ''
@@ -727,7 +735,7 @@ def twoTries(String name, Closure body) {
                 claimed = true
                 failedNode = env.NODE_NAME
                 try {
-                  ioExclusion(name) { body() }
+                  ioExclusion(name) { body(null) }
                 } finally {
                   cleanWorkspace(name)
                 }
@@ -779,7 +787,7 @@ def twoTries(String name, Closure body) {
                     passedNode = env.NODE_NAME
                     try {
                       timeout(time: bound, unit: 'MINUTES') {
-                        ioExclusion(name) { body() }
+                        ioExclusion(name) { body([stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError]) }
                       }
                     } finally {
                       cleanWorkspace(name)
@@ -963,10 +971,14 @@ def isUserAbort(err) {
 
 // The retried-stages record as tab-separated lines (stage, failed node,
 // passed node, first error line) for ci/summary-page.sh's CI summary page.
-def retriedStagesText() {
+// ownRetry is the calling block's own second-try recovery (the argument
+// twoTries hands its body): the 'CI summary' node passes it so the record it
+// renders and archives carries that recovery beside the settled list.
+def retriedStagesText(Map ownRetry = null) {
+  def entries = ownRetry == null ? retriedStages : retriedStages + [ownRetry]
   def lines = []
-  for (int i = 0; i < retriedStages.size(); i++) {
-    def r = retriedStages[i]
+  for (int i = 0; i < entries.size(); i++) {
+    def r = entries[i]
     lines << r.stage + '\t' + r.failedNode + '\t' + r.passedNode + '\t' + r.firstError
   }
   return lines.isEmpty() ? '' : lines.join('\n') + '\n'
