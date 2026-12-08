@@ -1,6 +1,6 @@
 // lintgate_test.go is task 028's probe (R188): golangci-lint is a gate,
-// not an advisory. It fails the moment the Lint stage stops running the
-// linter before the suite, the two entry points (ci/lint.sh and
+// not an advisory. It fails the moment the Lint lane stops running the
+// linter, the two entry points (ci/lint.sh and
 // ci/quality.sh) stop sharing one invocation, the quality gate is
 // switched off, or gofmt/go vet/go mod tidy turn up in a second place.
 package repocheck

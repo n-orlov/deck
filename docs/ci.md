@@ -49,9 +49,10 @@ The pipeline is `agent none`: three top-level stages, then the reports in
 The lanes inside the map:
 
 - **Lint** -- `ci/run.sh ci/lint.sh`: `gofmt -l`, `go vet ./...`, `go mod tidy`
-  drift, then golangci-lint (R188), on its own node like every branch. A red
-  lint fails the build, and the merged quality gate re-runs the same golangci
-  invocation.
+  drift, then golangci-lint (R188), on its own node like every branch, in
+  parallel with the suite shards -- no ordering dependency between them. A
+  red lint fails the build; separately, the `golangci` gate in Merge +
+  Quality re-runs the same golangci invocation on the merged union.
 - **Allure smoke** -- runs the Godog Allure formatter fixture in the CI image
   and `ci/allure-smoke.sh` over it (R196): the pinned Allure CLI must still
   render its steps and `@gh-61` link. 15 minutes.
@@ -467,12 +468,16 @@ file; production code has none, and golangci's default skip of files with a
 error (also under a generated-file header), a `//nolint` without a linter name or
 a reason, and an empty package list each fail. It is a required gate at zero
 findings: `ci/golangci.sh` is the one invocation (`golangci-lint run ./...`
-from the repository root, tests included), run by `ci/lint.sh` (the Lint stage,
-before the suite) and by `ci/quality.sh`'s `golangci` gate, so the two cannot
+from the repository root, tests included), run by `ci/lint.sh` (the Lint lane
+of the Gate's parallel map, alongside the suite shards with no ordering
+dependency) and by `ci/quality.sh`'s `golangci` gate in Merge + Quality on the
+merged union -- two distinct gates sharing one invocation, so they cannot
 disagree. `gofmt`, `go vet` and `go mod tidy` stay only in `ci/lint.sh`
 (golangci's formatters are off). `ci/repocheck/lintgate_test.go` fails if
 the Lint stage stops reaching the linter, the quality gate is off, or those three
-checks appear in a second place; `ci/repocheck/jenkinsfile_test.go` pins the
+checks appear in a second place; `ci/repocheck/lintdocs_test.go` fails if any
+of these passages reintroduces a Lint-vs-suite ordering claim or drops the
+lane/gate distinction; `ci/repocheck/jenkinsfile_test.go` pins the
 stage order, the extended lane, the quality gates, the reports, the release
 candidate and `Jenkinsfile.release`'s rules.
 

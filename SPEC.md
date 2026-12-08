@@ -5530,8 +5530,9 @@ in the help view.
   never removed: the `deck-go-cache-jenkins` Docker volume and `~/.cache/deck-allure` live
   outside the workspace and survive. A cleanup that cannot finish says so on the console and
   never fails the build.
-  Lint is a lane of the same map, and a red lint
-  fails the build -- its own and again through the merged quality gate, which re-runs the
+  Lint is a lane of the same map, running alongside the suite shards with no ordering
+  dependency, and a red lint fails the build -- its own lane and again through the
+  `golangci` gate of Merge + Quality, a distinct gate on the merged union that re-runs the
   same golangci-lint invocation. A failing test is retried once,
   and a pass on the retry is green but recorded as **flaky**, never hidden.
   `ci/suite.sh` accepts additive shard selectors: `DECK_CI_GO_PACKAGES=none` skips the unit

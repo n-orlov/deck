@@ -2,9 +2,11 @@
 # ci/golangci.sh -- the ONE golangci-lint invocation (R188): the whole tree,
 # tests included, under the checked-in .golangci.yml, which golangci-lint
 # finds from the repository root. Both gate entry points run exactly this:
-# ci/lint.sh (the `lint` job, before the suite) and ci/quality.sh (through
-# ci/qualitycheck's golangci gate). It takes no arguments and has no
-# threshold: any finding is a failure, and so is a run that lints nothing.
+# ci/lint.sh (the Lint lane of the Gate's parallel map, alongside the suite
+# shards with no ordering dependency) and ci/quality.sh (through
+# ci/qualitycheck's golangci gate in Merge + Quality). It takes no arguments
+# and has no threshold: any finding is a failure, and so is a run that lints
+# nothing.
 set -eu
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
