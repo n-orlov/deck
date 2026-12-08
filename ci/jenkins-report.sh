@@ -190,15 +190,25 @@ EOF
     echo '<h2>Suite</h2>'
     # summary.sh's own title is replaced by the page's.
     grep -v '^### CI suite summary$' "$summary" | markdown_html
+    # The three nightly Stability runs (R478): Merge + Quality unstashed
+    # each run's ci-results/stability/ logs here (one deck-stability.* dir
+    # per run). One table lists the three verdicts, and ONE `stability:
+    # N/3 passed` line is counted from the PASS verdict lines across every
+    # unstashed summary.log -- never one line per run.
+    stab_seen=0
     for s in "$outdir"/stability/*/summary.log; do
         [ -f "$s" ] || continue
+        stab_seen=1
+    done
+    if [ "$stab_seen" -eq 1 ]; then
         echo '<h2>Nightly stability (three parallel ci/stability.sh runs)</h2><table><thead><tr><th>run</th><th>result</th></tr></thead><tbody>'
-        grep -E '^=== RUN [0-9]+: (PASS|FAIL)' "$s" | sed -E \
+        cat "$outdir"/stability/*/summary.log | grep -E '^=== RUN [0-9]+: (PASS|FAIL)' | sort -t' ' -k3,3n | sed -E \
             -e 's|^=== RUN ([0-9]+): PASS (.*) ===$|<tr><td class="num">\1</td><td><span class="badge ok">PASS</span> \2</td></tr>|' \
             -e 's|^=== RUN ([0-9]+): FAIL (.*) ===$|<tr><td class="num">\1</td><td><span class="badge bad">FAIL</span> \2</td></tr>|' || true
         echo '</tbody></table>'
-        printf '<p>%s</p>\n' "$(tail -n 1 "$s" | html_escape)"
-    done
+        stab_pass=$(cat "$outdir"/stability/*/summary.log | grep -cE '^=== RUN [0-9]+: PASS' || true)
+        printf '<p>stability: %s/3 passed</p>\n' "$stab_pass"
+    fi
     echo '<h2>Retried stages</h2>'
     if [ -s "$outdir/retried-stages.txt" ]; then
         echo '<p>These stages passed only on their second try, on a different phone (R475); the build stays green.</p>'

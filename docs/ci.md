@@ -43,8 +43,8 @@ The pipeline is `agent none`: three top-level stages, then the reports in
 | stage | what it does |
 |---|---|
 | Prepare | One `pmos && docker` phone (through `twoTries`, below): `checkout scm`, `git clean -ffdxq`, then runs `ci/jenkins-image.sh` FIRST (`docker build -t deck-ci:local -f ci/Dockerfile ci`, then makes sure the Go cache volume `deck-go-cache-jenkins` belongs to the agent's uid; the image owns `/go-cache` as 1000:1000, the volume is chowned once) -- the plan reader below runs through `ci/run.sh`, which exits 1 without the image, so a fresh agent must build it before anything else. Then reads `ci/shard-plan.json` through `ci/run.sh go run ./ci/shardplan -print ci/shard-plan.json` (one TSV line per shard: id, kind, comma-separated members -- the CI image carries no JSON parser), validates `ONLY_STAGES` (below) and makes the nightly/`EXTENDED` decision. A Prepare that fails before the plan read still leaves Gate every shard name: Gate falls back to the checked-in plan on the controller (`trustedPlanIds`, no node needed). 30 minutes. |
-| Gate | ONE `parallel` map with a **fixed stage view**: every stage any build can run is declared in one order on every build -- the plan's `unit-NN` and `features-NN` shards in plan order, then `Lint`, `Allure smoke`, then `Stability run 1`..`3` -- whether or not this build runs it. A stage outside this build's scope (Prepare failed, the extended lane off, `ONLY_STAGES`) still appears, its body echoing why it was skipped (`skipped: not in this build's scope (<reason>)`). `stage()` is every branch's first step, before it asks for a node, so the view never reorders with agent availability. Each running shard branch is self-contained: its own `pmos && docker` node (through `twoTries`, below), `checkout scm`, `git clean -ffdxq`, `ci/jenkins-image.sh`, its `ci/run.sh ci/suite.sh` selection (below) and a `stash` of `ci-results/**` in `finally`, passed or failed. The suite fans out, so the build finishes near its slowest shard plus a short merge instead of the summed sequential runtime. 30 minutes per shard and per lane. |
-| Merge + Quality | Its own phone (through `twoTries`, below): unstashes every shard's stash into `shards/<id>/`, unions them with `ci/run.sh ci/merge.sh ci-results <shard dirs...>` (R473), prints `N/M shards passed`, and runs `ci/run.sh ci/quality.sh ci-results` on the merged union (R187; every gate in `ci/quality.json` is on). A shard that never stashed contributes nothing and its packages fail the coverage gate. Extended only: unstashes the three stability logs and prints `stability: N/3 passed`, and drops the cached trivy and govulncheck databases before the gates (R190). Skipped with a reason, before asking for a node, when Prepare failed or `ONLY_STAGES` selects a partial build -- the gates read the union of every shard, so a partial build never merges or gates. 30 minutes. |
+| Gate | ONE `parallel` map with a **fixed stage view**: every stage any build can run is declared in one order on every build -- `Stability run 1`..`3` at the head (R478: the first entries, started with no dependency on the gate), then the plan's `unit-NN` and `features-NN` shards in plan order, then `Lint`, `Allure smoke` -- whether or not this build runs it. A stage outside this build's scope (Prepare failed, the extended lane off, `ONLY_STAGES`) still appears, its body echoing why it was skipped (`skipped: not in this build's scope (<reason>)`). `stage()` is every branch's first step, before it asks for a node, so the view never reorders with agent availability. Each running shard branch is self-contained: its own `pmos && docker` node (through `twoTries`, below), `checkout scm`, `git clean -ffdxq`, `ci/jenkins-image.sh`, its `ci/run.sh ci/suite.sh` selection (below) and a `stash` of `ci-results/**` in `finally`, passed or failed. The suite fans out, so the build finishes near its slowest shard plus a short merge instead of the summed sequential runtime. 30 minutes per shard and per lane. |
+| Merge + Quality | Its own phone (through `twoTries`, below): unstashes every shard's stash into `shards/<id>/`, unions them with `ci/run.sh ci/merge.sh ci-results <shard dirs...>` (R473), prints `N/M shards passed`, and runs `ci/run.sh ci/quality.sh ci-results` on the merged union (R187; every gate in `ci/quality.json` is on). A shard that never stashed contributes nothing and its packages fail the coverage gate. Extended only: unstashes the three stability logs and prints `stability: N/3 passed` (the CI summary lists the three verdicts and the same one N/3 line from those logs), and drops the cached trivy and govulncheck databases before the gates (R190). Skipped with a reason, before asking for a node, when Prepare failed or `ONLY_STAGES` selects a partial build -- the gates read the union of every shard, so a partial build never merges or gates. 30 minutes. |
 
 The lanes inside the map:
 
@@ -56,12 +56,15 @@ The lanes inside the map:
   and `ci/allure-smoke.sh` over it (R196): the pinned Allure CLI must still
   render its steps and `@gh-61` link. 15 minutes.
 - **Stability run 1..3** (extended only) -- three clean-state repetitions
-  (R145), each its own declared stage of the map's fixed order (skipped with
-  a reason when the extended lane is off), each `ci/stability.sh 1` numbered
-  by `DECK_STABILITY_FIRST_RUN`, each on its own `pmos && docker` node with
-  its own checkout, clean and CI image, stashing `ci-results/stability/`
-  back in `finally`. Merge + Quality unstashes all three and prints
-  `N/3 passed`; a failed run makes the build red. On the agent itself
+  (R145), the FIRST entries of the map (R478: at the head of the fixed
+  order, started with no dependency on the gate; skipped with a reason when
+  the extended lane is off), each `ci/stability.sh 1` numbered
+  by `DECK_STABILITY_FIRST_RUN`, each on its own `pmos && docker` node
+  (never Prepare's) with its own checkout, clean and CI image, stashing
+  `ci-results/stability/` back in `finally`. Merge + Quality unstashes all
+  three and prints `stability: N/3 passed`; the CI summary lists the three
+  verdicts and one `stability: N/3 passed` line computed from the unstashed
+  logs; a failed run makes the build red. On the agent itself
   because the script starts its own `ci/run.sh` siblings. 120 minutes each.
 
 Stage bounds are infrastructure: they cap the harness, never a test's
@@ -336,7 +339,9 @@ build has them too:
   archive in `~/.cache/deck-allure` on the agent (`ALLURE_CACHE_DIR`), re-verified
   before every use.
 - **CI summary**: `ci/summary.sh`'s counts, flaky tests, slowest packages and
-  coverage table, the nightly stability verdicts and the quality gate report,
+  coverage table, the nightly stability verdicts (three runs, one
+  `stability: N/3 passed` line counted from the unstashed logs) and the
+  quality gate report,
   rendered as HTML by `ci/jenkins-report.sh`: headline tiles, tables, and one
   collapsible section per gate (open when it failed).
 - **Build page summary line** (badge plugin `addSummary`): pass/fail/skip/flaky

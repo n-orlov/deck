@@ -47,6 +47,16 @@
 // another block's @2 lease on a shared agent, and never the
 // deck-go-cache-jenkins volume or ~/.cache/deck-allure; a cleanup that cannot
 // finish echoes that and never fails the build).
+// Task 011 (R478) moves the three nightly Stability runs to the HEAD of the
+// parallel map: the covering node is TestJenkinsfileStabilityAtHeadOfMap
+// (runs 1-3 are the map's first entries, before the plan's unit-NN/features-NN
+// branches; each run owns its node, checkout, image and stash; a failed run
+// marks the build FAILURE; Merge + Quality unstashes all three and the CI
+// summary lists three verdicts and ONE `stability: N/3 passed` line counted
+// from the unstashed ci-results/stability logs). TestJenkinsfileFixedStageView
+// is rewritten in the same commit for the new declaration order (its covering
+// node is the Gate map's declaration loop: Stability runs 1-3, then the plan's
+// shards, Lint, Allure smoke).
 // Plain text matching; both files are small and declarative.
 package repocheck
 
@@ -936,14 +946,16 @@ func TestJenkinsfileFixedStageView(t *testing.T) {
 	if !ok {
 		t.Fatal("the Jenkinsfile has no Gate stage")
 	}
-	// One fixed declaration order: the plan's shards, then Lint, then Allure
-	// smoke, then the three Stability runs -- never reordered by scope.
+	// One fixed declaration order (task 011, R478): the three Stability runs
+	// at the head, then the plan's shards, then Lint, then Allure smoke --
+	// never reordered by scope. The covering node is the Gate map's
+	// declaration loop.
 	shards := strings.Index(gate, "for (int i = 0; i < declared.size(); i++)")
 	lint := strings.Index(gate, "branches['Lint'] =")
 	smoke := strings.Index(gate, "branches['Allure smoke'] =")
 	stab := strings.Index(gate, "for (int n = 1; n <= 3; n++)")
-	if shards < 0 || lint < 0 || smoke < 0 || stab < 0 || shards >= lint || lint >= smoke || smoke >= stab {
-		t.Errorf("the Gate map does not declare shards, Lint, Allure smoke, Stability runs 1-3 in that fixed order (indices %d %d %d %d)", shards, lint, smoke, stab)
+	if shards < 0 || lint < 0 || smoke < 0 || stab < 0 || stab >= shards || shards >= lint || lint >= smoke {
+		t.Errorf("the Gate map does not declare Stability runs 1-3, shards, Lint, Allure smoke in that fixed order (indices %d %d %d %d)", stab, shards, lint, smoke)
 	}
 	// Every lane and run is declared unconditionally: scope decides only
 	// whether the branch runs or skips, never whether it is declared.
@@ -1227,6 +1239,143 @@ func TestJenkinsfileNightlyLane(t *testing.T) {
 	}
 	if !strings.Contains(jf, "DECK_STABILITY_FIRST_RUN=${n} TMPDIR=\"\\$PWD/\\$DECK_CI_OUT/stability\" ci/stability.sh 1") {
 		t.Error("stabilityRun does not run one numbered ci/stability.sh run into $DECK_CI_OUT/stability")
+	}
+}
+
+// TestJenkinsfileStabilityAtHeadOfMap (task 011, R478): the three nightly
+// Stability runs are the FIRST entries of the Gate parallel map -- declared
+// before the plan's unit-NN/features-NN gate branches (the plan is parsed
+// from ci/shard-plan.json) and before Lint and Allure smoke, so they start
+// at the head with no dependency on the gate. Run 1 never reuses Prepare's
+// node: each run goes through twoTries (whose node ask is 'pmos && docker')
+// with its own checkout scm, git clean, ci/jenkins-image.sh, ONE numbered
+// ci/stability.sh 1 run (DECK_STABILITY_FIRST_RUN, a whole suite, never
+// sharded) and a stash of ci-results/stability/** in finally; catchError
+// marks a failed run's build FAILURE. Merge + Quality unstashes all three
+// stashes, and the CI summary (ci/jenkins-report.sh) lists the three verdicts
+// and ONE `stability: N/3 passed` line counted from the unstashed
+// ci-results/stability logs -- never one line per run. The covering nodes are
+// the Gate map's declaration order, stabilityRunBranch/stabilityRun, the
+// Merge unstash loop and jenkins-report.sh's stability section.
+func TestJenkinsfileStabilityAtHeadOfMap(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	gate, ok := jenkinsStage(jf, "Gate")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no Gate stage")
+	}
+	// The gate branches the runs must precede come from the checked-in plan.
+	var plan struct {
+		Shards []struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+		} `json:"shards"`
+	}
+	if err := json.Unmarshal([]byte(readRepoFile(t, "ci", "shard-plan.json")), &plan); err != nil {
+		t.Fatalf("parse ci/shard-plan.json: %v", err)
+	}
+	nUnit, nFeat := 0, 0
+	for _, s := range plan.Shards {
+		switch s.Kind {
+		case "unit":
+			nUnit++
+		case "features":
+			nFeat++
+		}
+	}
+	if nUnit == 0 || nFeat == 0 {
+		t.Fatalf("ci/shard-plan.json names %d unit and %d features shards: both classes must be present", nUnit, nFeat)
+	}
+	if !strings.Contains(gate, "def declared = shardPlan") || !strings.Contains(gate, "branches[declared[i].id]") {
+		t.Fatal("the Gate map does not key its shard branches by the plan's own ids")
+	}
+	// Head placement: the FIRST branches[ assignment in the map is the
+	// Stability declaration, before the plan-driven shard loop and the lanes.
+	stab := strings.Index(gate, `branches["Stability run ${n}".toString()]`)
+	shards := strings.Index(gate, "branches[declared[i].id]")
+	lint := strings.Index(gate, "branches['Lint'] =")
+	smoke := strings.Index(gate, "branches['Allure smoke'] =")
+	first := strings.Index(gate, "branches[")
+	if stab < 0 || shards < 0 || lint < 0 || smoke < 0 {
+		t.Fatalf("the Gate map lacks a branch assignment (indices %d %d %d %d)", stab, shards, lint, smoke)
+	}
+	if first != stab {
+		t.Error("the Stability runs are not the first entries of the parallel map: the first branch assigned is not a Stability run")
+	}
+	if stab >= shards || shards >= lint || lint >= smoke {
+		t.Errorf("the Gate map does not declare Stability runs 1-3 before the plan's unit-NN/features-NN branches, Lint and Allure smoke (indices %d %d %d %d)", stab, shards, lint, smoke)
+	}
+	// Each run owns its node: twoTries asks 'pmos && docker', the branch
+	// never asks a node itself and never relies on Prepare's workspace.
+	stability, ok := groovyFunc(jf, "stabilityRunBranch")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no stabilityRunBranch factory")
+	}
+	for _, w := range []string{
+		`twoTries("stability run ${run}")`,
+		"checkout scm",
+		"sh 'git clean -ffdxq'",
+		"sh 'ci/jenkins-image.sh'",
+		"stabilityRun(run)",
+		`stash name: "stability-${run}", includes: 'ci-results/stability/**'`,
+	} {
+		if !strings.Contains(stability, w) {
+			t.Errorf("the Stability run branch lacks %q: each run owns its node, checkout, image and stash", w)
+		}
+	}
+	if strings.Contains(stability, "node(") {
+		t.Error("stabilityRunBranch asks for a node itself; twoTries owns the node ask")
+	}
+	two, ok := groovyFunc(jf, "twoTries")
+	if !ok || !strings.Contains(two, "node('pmos && docker')") {
+		t.Error("twoTries does not ask for a 'pmos && docker' node: each Stability run must get its own phone")
+	}
+	fi, si := strings.Index(stability, "finally {"), strings.Index(stability, "stash name:")
+	if fi < 0 || si < fi {
+		t.Error("a Stability run does not stash its logs in finally")
+	}
+	// A failed run makes the build FAILURE: catchError wraps the whole
+	// twoTries block, so both tries failing marks the build red.
+	ce := strings.Index(stability, "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')")
+	tt := strings.Index(stability, `twoTries("stability run ${run}")`)
+	if ce < 0 || tt < ce {
+		t.Error("a failed Stability run does not mark the build FAILURE (catchError must wrap twoTries)")
+	}
+	// One whole numbered ci/stability.sh run, never sharded.
+	run, ok := groovyFunc(jf, "stabilityRun")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no stabilityRun helper")
+	}
+	if !strings.Contains(run, "DECK_STABILITY_FIRST_RUN=${n}") || !strings.Contains(run, "ci/stability.sh 1") {
+		t.Error("stabilityRun does not run one ci/stability.sh 1 run numbered by DECK_STABILITY_FIRST_RUN")
+	}
+	for _, w := range []string{"ci/suite.sh", "DECK_CI_GO_PACKAGES", "DECK_CI_FEATURES_PATHS"} {
+		if strings.Contains(stability, w) || strings.Contains(run, w) {
+			t.Errorf("a Stability run names %q: each run is a whole suite, never sharded", w)
+		}
+	}
+	// Merge + Quality unstashes all three stashes and echoes N/3 from the
+	// unstashed logs.
+	merge, _ := jenkinsStage(jf, "Merge + Quality")
+	if !strings.Contains(merge, `unstash "stability-${n}"`) {
+		t.Error("Merge + Quality does not unstash the three stability stashes")
+	}
+	if !strings.Contains(merge, `"$DECK_CI_OUT"/stability/*/summary.log`) || !strings.Contains(merge, "/3 passed") {
+		t.Error("Merge + Quality does not count the N/3 verdict from the unstashed ci-results/stability logs")
+	}
+	// The CI summary lists the three verdicts and ONE N/3 line computed from
+	// the same unstashed logs (the merged stash carries ci-results/stability).
+	report := readRepoFile(t, "ci", "jenkins-report.sh")
+	if !strings.Contains(report, `"$outdir"/stability/*/summary.log`) {
+		t.Error("ci/jenkins-report.sh does not read the unstashed ci-results/stability logs")
+	}
+	if !strings.Contains(report, `grep -E '^=== RUN [0-9]+: (PASS|FAIL)'`) {
+		t.Error("ci/jenkins-report.sh does not list the per-run PASS/FAIL verdicts from the stability logs")
+	}
+	if n := strings.Count(report, "stability: %s/3 passed"); n != 1 {
+		t.Errorf("ci/jenkins-report.sh prints the `stability: N/3 passed` line %d times, want exactly one computed from the logs", n)
+	}
+	if !strings.Contains(report, `grep -cE '^=== RUN [0-9]+: PASS'`) {
+		t.Error("ci/jenkins-report.sh does not count the N of N/3 from the PASS verdict lines of the unstashed logs")
 	}
 }
 

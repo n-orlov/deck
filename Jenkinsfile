@@ -3,14 +3,14 @@
 // agent none: Prepare on one phone builds the CI image and reads
 // ci/shard-plan.json, then ONE parallel map fans the suite out into the plan's unit-NN and
 // features-NN shards beside the Lint and Allure smoke lanes (and, nightly,
-// three Stability runs), each branch on its own node with its own checkout,
+// three Stability runs at its head), each branch on its own node with its own checkout,
 // clean, image build and result stash. Merge + Quality unstashes every
 // shard's results, unions them with ci/merge.sh and gates the union with
 // ci/quality.sh, so the build finishes near its slowest shard plus a short
 // merge instead of the summed sequential suite.
 //
-// The stage view is fixed: every stage any build can run -- Prepare, each
-// plan shard, Lint, Allure smoke, Stability runs 1-3, Merge + Quality -- is
+// The stage view is fixed: every stage any build can run -- Prepare,
+// Stability runs 1-3, each plan shard, Lint, Allure smoke, Merge + Quality -- is
 // declared in one order on every build, stage() its branch's first step
 // before it asks for a node. A stage outside this build's scope (Prepare
 // failed, the extended lane off, ONLY_STAGES) still appears, its body
@@ -186,8 +186,10 @@ pipeline {
 
     // ONE parallel map: every plan shard plus the fixed lanes, all started
     // together. Every stage any build can run is declared here in one fixed
-    // order -- the plan's shards, Lint, Allure smoke, Stability runs 1-3 --
-    // whether or not this build runs it: a stage out of scope (outOfScope,
+    // order -- the nightly Stability runs 1-3 at the head (R478: the first
+    // entries, no dependency on the gate), then the plan's shards, Lint
+    // and Allure smoke -- whether or not this build runs it: a stage out of
+    // scope (outOfScope,
     // skippedBranch) still appears with a body saying why. Each running
     // branch is self-contained (shardBranch/lintBranch/allureSmokeBranch/
     // stabilityRunBranch below), stage() its first step before the node ask.
@@ -209,14 +211,10 @@ pipeline {
             echo 'Prepare failed: every stage of the map is declared and skipped'
           }
           def branches = [:]
-          for (int i = 0; i < declared.size(); i++) {
-            def why = outOfScope([declared[i].id, declared[i].kind, 'gate'], false)
-            branches[declared[i].id] = why ? skippedBranch(declared[i].id, why) : shardBranch(declared[i])
-          }
-          def whyLint = outOfScope(['lint', 'gate'], false)
-          branches['Lint'] = whyLint ? skippedBranch('Lint', whyLint) : lintBranch()
-          def whySmoke = outOfScope(['allure-smoke', 'gate'], false)
-          branches['Allure smoke'] = whySmoke ? skippedBranch('Allure smoke', whySmoke) : allureSmokeBranch()
+          // R478: the three Stability runs are the map's FIRST entries --
+          // inserted before the plan's shard branches and the lanes, so
+          // they start at the head of the map with no dependency on the
+          // gate (each asks its own exclusive node right away).
           for (int n = 1; n <= 3; n++) {
             // .toString(): the selectors are plain Strings, and Groovy's
             // List.contains uses String.equals, which never matches an
@@ -225,6 +223,14 @@ pipeline {
             def whyRun = outOfScope(["stability-${n}".toString(), 'stability', 'extended'], true)
             branches["Stability run ${n}".toString()] = whyRun ? skippedBranch("Stability run ${n}".toString(), whyRun) : stabilityRunBranch(n)
           }
+          for (int i = 0; i < declared.size(); i++) {
+            def why = outOfScope([declared[i].id, declared[i].kind, 'gate'], false)
+            branches[declared[i].id] = why ? skippedBranch(declared[i].id, why) : shardBranch(declared[i])
+          }
+          def whyLint = outOfScope(['lint', 'gate'], false)
+          branches['Lint'] = whyLint ? skippedBranch('Lint', whyLint) : lintBranch()
+          def whySmoke = outOfScope(['allure-smoke', 'gate'], false)
+          branches['Allure smoke'] = whySmoke ? skippedBranch('Allure smoke', whySmoke) : allureSmokeBranch()
           parallel branches
         }
       }
@@ -895,14 +901,16 @@ def allureSmokeBranch() {
   }
 }
 
-// Nightly only: three clean-state runs (R145), each its own stage of the
-// map's fixed order -- declared on every build, skipped with a reason when
-// the extended lane is off or ONLY_STAGES leaves it out -- each on its own
-// node with its own checkout, clean and image, stashing
-// ci-results/stability/ back in `finally`. Merge + Quality unstashes all
-// three and prints `N/3 passed`; a failed run makes the build red. Each is
-// `ci/stability.sh 1` on the agent itself (not in ci/run.sh: the script
-// starts its own ci/run.sh siblings).
+// Nightly only: three clean-state runs (R145), the map's FIRST entries
+// (R478: at the head, no dependency on the gate) -- declared on every
+// build, skipped with a reason when the extended lane is off or
+// ONLY_STAGES leaves it out -- each on its own node (never Prepare's) with
+// its own checkout, clean and image, stashing ci-results/stability/ back
+// in `finally`. Merge + Quality unstashes all three and prints `N/3
+// passed`; the CI summary lists the three verdicts and one `stability:
+// N/3 passed` line from the same logs; a failed run makes the build red.
+// Each is `ci/stability.sh 1` on the agent itself (not in ci/run.sh: the
+// script starts its own ci/run.sh siblings).
 def stabilityRunBranch(int run) {
   return {
     stage("Stability run ${run}") {

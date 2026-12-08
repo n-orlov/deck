@@ -5433,15 +5433,17 @@ in the help view.
   builds the CI image first (the plan reader runs through `ci/run.sh`, which needs it), reads
   the checked-in `ci/shard-plan.json` (through `ci/shardplan -print`) and decides
   nightly/`EXTENDED`; a Prepare that fails before the plan read still leaves every shard stage
-  declared, from the checked-in plan on the controller; then **one parallel map** runs every
-  `unit-NN`/`features-NN` shard the plan names beside the `Lint` and `Allure smoke` lanes and
-  (nightly only) three `Stability` runs, each branch self-contained on its own
+  declared, from the checked-in plan on the controller; then **one parallel map** starts
+  (nightly only) three `Stability` runs at its head -- the map's first entries, with no
+  dependency on the gate -- beside every
+  `unit-NN`/`features-NN` shard the plan names and the `Lint` and `Allure smoke` lanes,
+  each branch self-contained on its own
   `pmos && docker` node -- its own checkout, `git clean -ffdxq`, image build, `ci/suite.sh`
   selection and result stash in `finally` -- so the build finishes near its slowest shard
   plus a short merge, not the summed sequential suite; then **Merge + Quality** unstashes
   every shard's results, unions them with `ci/merge.sh`, prints `N/M shards passed` and runs
   `ci/quality.sh` on the merged union. The stage view is fixed: every stage any build can
-  run -- Prepare, each plan shard, Lint, Allure smoke, Stability runs 1-3, Merge + Quality --
+  run -- Prepare, Stability runs 1-3, each plan shard, Lint, Allure smoke, Merge + Quality --
   is declared in one order on every build, `stage()` its branch's first step before the node
   ask, and a stage outside this build's scope (Prepare failed, the extended lane off,
   `ONLY_STAGES`) still appears with a body echoing why it was skipped. The `ONLY_STAGES`
@@ -5522,7 +5524,12 @@ in the help view.
   the operator one Telegram message with the result and the build link; only a red build of
   `main`, or a red nightly, sends it with sound. `main`
   is also built nightly in the extended lane (`-race`, fresh vulnerability databases and three
-  clean-state stability runs; the `EXTENDED` parameter, or an `ONLY_STAGES` naming `extended`
+  clean-state stability runs -- `ci/stability.sh 1` numbered by `DECK_STABILITY_FIRST_RUN`
+  1/2/3, each a whole `-p=1` suite, never sharded, each on its own exclusive node at the head
+  of the parallel map; Merge + Quality unstashes all three runs' `ci-results/stability/` logs
+  and the CI summary lists three verdicts and one `stability: N/3 passed` line computed from
+  them; a failed run makes the build red; the `EXTENDED` parameter, or an `ONLY_STAGES` naming
+  `extended`
   or a stability run, asks for it on demand); a wall-clock
   budget (such as `_hook`'s 20 ms, §3.1) is asserted on normal builds only, never on the
   `-race` build. Every build keeps its reports on its own Jenkins page: the JUnit results, an
