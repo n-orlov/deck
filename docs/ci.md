@@ -332,7 +332,10 @@ never a shard's own partial profile.
 
 ## Reports
 
-Everything is on the Jenkins build page, built in `post { always }` so a red
+Everything is on the Jenkins build page, built in `post { always }` on the
+reports node (through `twoTries`) from the unstashed merged results
+(`unstash 'merged'` -- what Merge + Quality stashed; a build that never
+merged has no such stash, and the unstash's absence is tolerated), so a red
 build has them too:
 
 - **Test Result**: the merged JUnit (`ci-results/junit-merged/*.xml`), with
@@ -353,7 +356,10 @@ build has them too:
   run that left no log is a FAIL, no-results verdict) and the
   quality gate report,
   rendered as HTML by `ci/jenkins-report.sh`: headline tiles, tables, and one
-  collapsible section per gate (open when it failed).
+  collapsible section per gate (open when it failed). The counts read only
+  the merged JUnit union (`junit-merged/`, what the unstash brings): the raw
+  per-pass JUnit files are one pass's (one shard's) partial results and are
+  never counted -- no merged union means no JUnit counts.
 - **Build page summary line** (badge plugin `addSummary`): pass/fail/skip/flaky
   counts and unit coverage, linking to both reports.
 - **README badges** (`embeddable-build-status`): `build` (the plugin's own),

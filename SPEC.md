@@ -5520,7 +5520,8 @@ in the help view.
   merged union profile, never a shard's partial one, so a dropped shard leaves its packages at 0%
   and fails the gate naming them rather than passing silently. The reports are built in
   `post { always }` on a controller node of their own from the unstashed merged results, so
-  a red build has them too. Every build sends
+  a red build has them too; the CI summary and badge counts read only the merged JUnit union
+  (`junit-merged/`), never the raw per-pass files, which are one shard's partial results. Every build sends
   the operator one Telegram message with the result and the build link; only a red build of
   `main`, or a red nightly, sends it with sound. `main`
   is also built nightly in the extended lane (`-race`, fresh vulnerability databases and three

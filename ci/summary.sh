@@ -6,9 +6,10 @@
 #   ci/summary.sh <ci/suite.sh output dir> > summary.md
 #
 # Reads exactly the files ci/suite.sh already writes:
-#   junit-merged/junit-go.xml, junit-merged/junit-features.xml (or, in a
-#   results dir written before junit-merged/ existed, the top-level
-#   junit-go.xml, junit-features.xml)
+#   junit-merged/junit-go.xml, junit-merged/junit-features.xml — the merged
+#   union is the ONLY JUnit source (R479): the raw top-level junit-go.xml /
+#   junit-features.xml are per-pass files, shard-local partial results in a
+#   sharded build, never the suite, and are never counted.
 #                                       — every <testcase> for the pass/fail/
 #                                         skip counts, one test per distinct
 #                                         test with its last attempt's
@@ -41,8 +42,11 @@ total_failures=0
 total_skipped=0
 flaky_count=0
 
+# R479: the reports read the unstashed merged results only. The pre-sharding
+# fallback to the raw top-level per-pass JUnit is gone: those files are one
+# pass's (one shard's) partial results, and counting them would report a part
+# as the whole suite. No junit-merged/ means no JUnit counts.
 junit_dir="$outdir/junit-merged"
-[ -d "$junit_dir" ] || junit_dir=$outdir
 
 # count_junit prints "<passed> <failed> <skipped>" for one JUnit file,
 # counting the way Allure does: one test per (testsuite name, testcase

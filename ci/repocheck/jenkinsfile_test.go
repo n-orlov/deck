@@ -12,8 +12,7 @@
 // checkout return map, never the unset env.GIT_COMMIT) and
 // the rewritten TestJenkinsfileNightlyLane; TestJenkinsfileNeverReleases is
 // rewritten for the same sha source (its covering node is post { success },
-// the release candidate); the report, badge and Telegram nodes below are
-// unchanged and still cover post {}.
+// the release candidate).
 // Task 007 (R474 part 2) adds the fixed stage view and ONLY_STAGES: the
 // covering nodes are TestJenkinsfileFixedStageView (every stage declared in
 // one order, stage() first, skipped bodies naming their reason -- the Gate
@@ -62,6 +61,18 @@
 // is rewritten in the same commit for the new declaration order (its covering
 // node is the Gate map's declaration loop: Stability runs 1-3, then the plan's
 // shards, Lint, Allure smoke).
+// Task 012 (R479) pins the unchanged reports/badges/release-candidate/Telegram
+// contracts on the new shape, naming their covering nodes: the rewritten
+// TestJenkinsfilePublishesReports (the reports node, twoTries('reports'),
+// building from the unstashed merged results), TestJenkinsfileNeverReleases
+// (post { success }, the release-candidate node: a SUCCESS main build with no
+// ONLY_STAGES), TestJenkinsfileDeclaresTheReadmeBadges (the badges declared on
+// the reports node) and TestJenkinsfilesNotifyTelegram (exactly one
+// notifyTelegram call, in post { cleanup }, sound only for a non-SUCCESS main
+// or nightly build). reportsmerged_test.go adds the merged-source pins:
+// TestJenkinsfileReportsReadTheUnstashedMergedResults (the unstash -> JUnit ->
+// report script -> badges chain) and the ci/summary.sh tests (the merged
+// union is the only JUnit source the counts read).
 // Plain text matching; both files are small and declarative.
 package repocheck
 
@@ -1531,8 +1542,11 @@ func TestJenkinsfileRunsTheQualityGates(t *testing.T) {
 
 // TestJenkinsfileNeverReleases: deck/ci builds branches only; releasing is
 // deck/release's job. A main build that ends SUCCESS (post success {}, which
-// runs after always {}, so an UNSTABLE build never qualifies) archives the
-// release candidate, and deck/release may copy it.
+// runs after always {}, so an UNSTABLE build never qualifies) with no
+// ONLY_STAGES archives the release candidate, and deck/release may copy it.
+// Rewritten for task 012 (R479): the covering node is post { success }'s
+// release-candidate block (twoTries('release candidate')), and a partial
+// (ONLY_STAGES) build never qualifies, however green it ends.
 func TestJenkinsfileNeverReleases(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	for _, l := range jenkinsfileLines(jf) {
@@ -1552,6 +1566,8 @@ func TestJenkinsfileNeverReleases(t *testing.T) {
 	}
 	for _, want := range []string{
 		"env.BRANCH_NAME == 'main'",
+		"onlyStages().isEmpty()",
+		"twoTries('release candidate')",
 		"writeFile file: 'ci-results/release-candidate.json'",
 		`'{"commit": "' + env.DECK_CI_SHA`,
 		`"build_url": "' + env.BUILD_URL`,
@@ -1684,14 +1700,23 @@ func TestJenkinsfileReleasePublishesTheCandidate(t *testing.T) {
 	}
 }
 
-// TestJenkinsfilePublishesReports: test results, the Allure report and the
-// CI summary are on every build's page, red or green, built in post { always }
-// from the unstashed merged results.
+// TestJenkinsfilePublishesReports (rewritten for task 012, R479): test
+// results, the Allure report and the CI summary are on every build's page,
+// red or green, built in post { always } from the unstashed merged results.
+// The covering node is the reports block, twoTries('reports') -- a node of
+// its own, no stage relies on another's workspace.
 func TestJenkinsfilePublishesReports(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	_, post, ok := strings.Cut(jf, "\n  post {")
 	if !ok {
 		t.Fatal("Jenkinsfile has no pipeline-level post { } block")
+	}
+	always, _, ok := strings.Cut(post, "\n    success {")
+	if !ok {
+		t.Fatal("post { always } is not followed by post { success }")
+	}
+	if !strings.Contains(always, "twoTries('reports')") {
+		t.Error("the reports do not run on their own node through twoTries('reports')")
 	}
 	for _, want := range []string{
 		"junit testResults: 'ci-results/junit-merged/*.xml'",
@@ -1700,7 +1725,7 @@ func TestJenkinsfilePublishesReports(t *testing.T) {
 		"reportName: 'CI summary'",
 		"addSummary(",
 	} {
-		if !strings.Contains(post, want) {
+		if !strings.Contains(always, want) {
 			t.Errorf("post { always } lacks %q", want)
 		}
 	}
@@ -1709,7 +1734,9 @@ func TestJenkinsfilePublishesReports(t *testing.T) {
 // TestJenkinsfileDeclaresTheReadmeBadges: every badge the README shows from
 // the public badge proxy is the plugin's "build" or declared by the
 // Jenkinsfile, so none of them renders as "not run" forever, and each links
-// to the run or report behind it.
+// to the run or report behind it. Rewritten for task 012 (R479): the covering
+// node is the reports block (twoTries('reports')) -- the badges are declared
+// there, from the unstashed merged results' counts, on every build.
 func TestJenkinsfileDeclaresTheReadmeBadges(t *testing.T) {
 	const prefix = "https://int21h.mooo.com/jenkins-static/deck/ci/main/"
 	// Links open the run or report; they work on the tailnet only.
@@ -1718,6 +1745,18 @@ func TestJenkinsfileDeclaresTheReadmeBadges(t *testing.T) {
 	readme := readRepoFile(t, "README.md")
 	jf := readRepoFile(t, "Jenkinsfile")
 	seen := 0
+	_, post, ok := strings.Cut(jf, "\n  post {")
+	if !ok {
+		t.Fatal("Jenkinsfile has no pipeline-level post { } block")
+	}
+	reports, _, ok := strings.Cut(post, "\n    success {")
+	if !ok {
+		t.Fatal("post { always } is not followed by post { success }")
+	}
+	_, reports, ok = strings.Cut(reports, "twoTries('reports')")
+	if !ok {
+		t.Fatal("post { always } has no reports node (twoTries('reports'))")
+	}
 	for _, l := range strings.Split(readme, "\n") {
 		_, rest, ok := strings.Cut(l, "("+prefix)
 		if !ok {
@@ -1735,8 +1774,8 @@ func TestJenkinsfileDeclaresTheReadmeBadges(t *testing.T) {
 		if id == "build" {
 			continue
 		}
-		if !strings.Contains(jf, "addEmbeddableBadgeConfiguration(id: '"+id+"'") {
-			t.Errorf("README shows badge %q but the Jenkinsfile never declares it", id)
+		if !strings.Contains(reports, "addEmbeddableBadgeConfiguration(id: '"+id+"'") {
+			t.Errorf("README shows badge %q but the reports node never declares it", id)
 		}
 	}
 	if seen == 0 {
@@ -1744,9 +1783,14 @@ func TestJenkinsfileDeclaresTheReadmeBadges(t *testing.T) {
 	}
 }
 
-// TestJenkinsfilesNotifyTelegram: both jobs load the homelab shared library
-// and post their result to Telegram from post { cleanup }, which runs after
-// every other post condition, so the message carries the final result.
+// TestJenkinsfilesNotifyTelegram (rewritten for task 012, R479): both jobs
+// load the homelab shared library and post EXACTLY ONE notifyTelegram message
+// from post { cleanup }, which runs after every other post condition, so the
+// message carries the final result. deck/ci's covering node is the Telegram
+// block (twoTries('Telegram')); its sound policy is `silent: watched ? null :
+// true` with watched = main or nightly -- an unwatched build is always silent,
+// and a watched one leaves the sound to the library, which sounds only a
+// non-SUCCESS result. deck/release posts every result with sound.
 func TestJenkinsfilesNotifyTelegram(t *testing.T) {
 	for _, name := range []string{"Jenkinsfile", "Jenkinsfile.release"} {
 		jf := readRepoFile(t, name)
@@ -1754,14 +1798,35 @@ func TestJenkinsfilesNotifyTelegram(t *testing.T) {
 		if lib < 0 || lib > strings.Index(jf, "\npipeline {") {
 			t.Errorf("%s does not load @Library('homelab') before the pipeline", name)
 		}
+		if n := strings.Count(jf, "notifyTelegram("); n != 1 {
+			t.Errorf("%s calls notifyTelegram %d times, want exactly one message per build", name, n)
+		}
 		_, post, ok := strings.Cut(jf, "\n  post {")
 		if !ok {
 			t.Errorf("%s has no pipeline-level post { } block", name)
 			continue
 		}
-		_, cleanup, ok := strings.Cut(post, "\n    cleanup {")
+		before, cleanup, ok := strings.Cut(post, "\n    cleanup {")
 		if !ok || !strings.Contains(cleanup, "notifyTelegram(notifyOn: 'ALL'") {
 			t.Errorf("%s does not call notifyTelegram(notifyOn: 'ALL', ...) in post { cleanup }", name)
+		}
+		if strings.Contains(before, "notifyTelegram(") {
+			t.Errorf("%s calls notifyTelegram outside post { cleanup }: the message must carry the final result", name)
+		}
+		if name == "Jenkinsfile" {
+			if !strings.Contains(cleanup, "twoTries('Telegram')") {
+				t.Error("the Telegram message does not run on its own node through twoTries('Telegram')")
+			}
+			for _, want := range []string{
+				"def watched = env.BRANCH_NAME == 'main' || env.CI_NIGHTLY == 'true'",
+				"silent: watched ? null : true",
+			} {
+				if !strings.Contains(cleanup, want) {
+					t.Errorf("post { cleanup } lacks %q: only a non-SUCCESS main or nightly build may make a sound", want)
+				}
+			}
+		} else if !strings.Contains(cleanup, "silent: false") {
+			t.Error("deck/release no longer posts every result with sound")
 		}
 		if strings.Contains(jf, "100.71.162.65") {
 			t.Errorf("%s still talks to the notifier itself; notifyTelegram owns that", name)
