@@ -45,6 +45,16 @@
 // names), so two shared stages still share a phone. The slots are named by
 // NODE_NAME, never build-wide, and are shared across builds and jobs alike.
 //
+// Per-node workspace cleanup (R477, deck-37): every node block leaves no
+// workspace behind. Both twoTries node bodies wrap the stage body in
+// try/finally, and the finally calls cleanWorkspace: the job workspace and
+// its @tmp/@2 siblings are removed from outside the tree on pass, failure
+// and abort alike -- including the post nodes (reports, release candidate,
+// Telegram), the controller nodes of the build. The per-agent caches are
+// never removed: the deck-go-cache-jenkins Docker volume and
+// ~/.cache/deck-allure live outside the workspace and survive. A cleanup
+// that cannot finish says so and never fails the build.
+//
 // Telegram: notifyTelegram from the homelab shared library
 // (github.com/n-orlov/jenkins-library), last, in post { cleanup }.
 @Library('homelab') _
@@ -288,6 +298,8 @@ pipeline {
     always {
       // The controller: a node of its own (no stage relies on another's
       // workspace). It unstashes the merged results and builds the reports.
+      // Like every node block it runs through twoTries, whose finally
+      // cleans this node's workspace and its @tmp/@2 siblings (R477).
       script {
         twoTries('reports') {
           checkout scm
@@ -568,7 +580,11 @@ def twoTries(String name, Closure body) {
         timeout(time: bound, unit: 'MINUTES') {
           node('pmos && docker') {
             failedNode = env.NODE_NAME
-            ioExclusion(name) { body() }
+            try {
+              ioExclusion(name) { body() }
+            } finally {
+              cleanWorkspace(name)
+            }
           }
         }
       } catch (err) {
@@ -603,8 +619,12 @@ def twoTries(String name, Closure body) {
               node(label) {
                 acquired = true
                 passedNode = env.NODE_NAME
-                timeout(time: bound, unit: 'MINUTES') {
-                  ioExclusion(name) { body() }
+                try {
+                  timeout(time: bound, unit: 'MINUTES') {
+                    ioExclusion(name) { body() }
+                  }
+                } finally {
+                  cleanWorkspace(name)
                 }
               }
             },
@@ -697,6 +717,34 @@ def ioExclusion(String name, Closure body) {
   } else {
     lock(resource: slot + (((env.EXECUTOR_NUMBER ?: '0') as int) % IO_SLOTS)) {
       body()
+    }
+  }
+}
+
+// R477 (deck-37): leave no workspace behind. Called in `finally` inside
+// both twoTries node bodies, so it runs on pass, failure and abort alike,
+// after the body's own finally has stashed/archived everything the merge
+// and the reports read. The job workspace and its siblings -- @tmp (the
+// durable-task scripts), @2 and @2@tmp (a second workspace of the same job
+// on this node), @libs (the shared-library checkout) -- are removed from
+// OUTSIDE the tree (cd / first), so no deleted directory is ever the cwd.
+// The per-agent caches are never touched: deck-go-cache-jenkins is a Docker
+// volume and ~/.cache/deck-allure lives in the agent's home, both outside
+// every path below. A cleanup that cannot finish (an abort interrupts even
+// this step) says so and never fails the build.
+def cleanWorkspace(String name) {
+  try {
+    sh '''
+      cd /
+      rm -rf "$WORKSPACE" "$WORKSPACE@tmp" "$WORKSPACE@2" "$WORKSPACE@2@tmp" "$WORKSPACE@libs"
+      echo "deck cleanup: removed $WORKSPACE and its @tmp/@2 siblings"
+    '''
+  } catch (err) {
+    try {
+      echo 'deck cleanup: ' + name + ' could not clean its workspace (' + firstLine(err) + '); the build is not failed'
+    } catch (ignored) {
+      // An abort interrupts even the echo; the cleanup still never fails
+      // the build.
     }
   }
 }

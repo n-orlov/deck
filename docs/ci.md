@@ -129,6 +129,23 @@ Merge + Quality and the `post` nodes take no slot. The lock is taken inside
 `twoTries`' node body on both tries (`ioExclusion`), so a retry re-locks on the
 new phone.
 
+**Per-node workspace cleanup (R477, deck-37):** every node block leaves no
+workspace behind. Both `twoTries` node bodies wrap the stage body in
+`try`/`finally`, and the `finally` calls `cleanWorkspace`, which removes the
+job workspace and its siblings -- `$WORKSPACE`, `$WORKSPACE@tmp`,
+`$WORKSPACE@2`, `$WORKSPACE@2@tmp` and `$WORKSPACE@libs` -- from outside the
+tree (`cd /` first), on pass, failure and abort alike, after the body's own
+`finally` has stashed or archived everything the merge and the reports read.
+That covers every node the build allocates: Prepare, each shard and lane,
+each Stability run, Merge + Quality, and the three `post` nodes (reports,
+release candidate, Telegram) -- the controller nodes of the build, cleaned
+the same way through the same helper. The per-agent caches are never
+removed: the `deck-go-cache-jenkins` Docker volume and `~/.cache/deck-allure`
+live outside the workspace and survive. A cleanup that cannot finish (an
+abort interrupts even the cleanup step) echoes `deck cleanup: <name> could
+not clean its workspace (...)` and never fails the build; a successful one
+echoes `deck cleanup: removed <workspace> and its @tmp/@2 siblings`.
+
 **Extended lane (nightly):** `main` is built every day at 03:17 (`cron`, on
 `main` only) in the extended lane, and any build started with the `EXTENDED`
 parameter (off by default) -- or an `ONLY_STAGES` naming `extended` or a

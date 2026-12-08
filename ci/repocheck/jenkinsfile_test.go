@@ -39,6 +39,13 @@
 // exclusive features/stability class holding both in one lock step, the shared
 // unit/Lint/Allure-smoke class holding one executor-named slot, the lock taken
 // inside the node block on both twoTries tries).
+// Task 010 (R477, deck-37) adds the per-node workspace cleanup: the covering
+// node is TestJenkinsfileWorkspaceCleanup (both twoTries node bodies carry a
+// finally cleanWorkspace -- so every node block, including the top-level
+// post's controller nodes, cleans on pass, failure and abort; the deleted
+// paths are the workspace and its @tmp/@2 siblings, never the
+// deck-go-cache-jenkins volume or ~/.cache/deck-allure; a cleanup that cannot
+// finish echoes that and never fails the build).
 // Plain text matching; both files are small and declarative.
 package repocheck
 
@@ -771,6 +778,114 @@ func TestJenkinsfilePerNodeIoSlots(t *testing.T) {
 	}
 	if !strings.Contains(excl, "env.NODE_NAME") {
 		t.Error("ioExclusion does not read NODE_NAME: the lock must be taken inside the node block")
+	}
+}
+
+// TestJenkinsfileWorkspaceCleanup (task 010, R477, deck-37): every node
+// block leaves no workspace behind. Both twoTries node bodies wrap the stage
+// body in try/finally and the finally calls cleanWorkspace(name), so the
+// cleanup runs on pass, failure and abort alike -- on the first try's node
+// and on the retry's node. That covers every node the build allocates,
+// including the top-level post's controller nodes (reports, release
+// candidate, Telegram), which run through the same helper and ask for no
+// node of their own. cleanWorkspace removes the job workspace and its
+// @tmp/@2 siblings from outside the tree, never the per-agent caches (the
+// deck-go-cache-jenkins Docker volume, ~/.cache/deck-allure), and a cleanup
+// that cannot finish echoes that and never fails the build. The covering
+// nodes are cleanWorkspace and the twoTries node bodies' finally.
+func TestJenkinsfileWorkspaceCleanup(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	clean, ok := groovyFunc(jf, "cleanWorkspace")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no cleanWorkspace helper: no node block cleans its workspace")
+	}
+	// The deleted paths are the workspace and its siblings, removed from
+	// outside the tree (cd / first, so no deleted directory is the cwd).
+	for _, w := range []string{
+		"cd /",
+		`rm -rf "$WORKSPACE" "$WORKSPACE@tmp" "$WORKSPACE@2"`,
+	} {
+		if !strings.Contains(clean, w) {
+			t.Errorf("cleanWorkspace lacks %q: it must remove the workspace and its @tmp/@2 siblings", w)
+		}
+	}
+	// Every rm target is workspace-derived: no cache, home or absolute path
+	// is ever deleted.
+	for _, m := range regexp.MustCompile(`rm -rf ([^\n]+)`).FindAllStringSubmatch(clean, -1) {
+		for _, f := range strings.Fields(m[1]) {
+			if !strings.HasPrefix(f, `"$WORKSPACE`) {
+				t.Errorf("cleanWorkspace deletes %q: only the workspace and its siblings may be removed", f)
+			}
+		}
+	}
+	// The per-agent caches live outside the workspace and survive: the
+	// cleanup never names the Go cache volume or the Allure cache.
+	for _, bad := range []string{"deck-go-cache-jenkins", ".cache/deck-allure", "docker volume"} {
+		if strings.Contains(clean, bad) {
+			t.Errorf("cleanWorkspace mentions %q: the per-agent caches are never removed", bad)
+		}
+	}
+	// A cleanup that cannot finish says so and never fails the build.
+	if !strings.Contains(clean, "} catch (err) {") || !strings.Contains(clean, "could not clean its workspace") {
+		t.Error("cleanWorkspace does not catch its failure and echo it: a cleanup that cannot finish must never fail the build")
+	}
+	// Both twoTries node bodies carry the cleanup in finally, after the body:
+	// the first try's node and the retry's node, pass, fail or abort.
+	two, ok := groovyFunc(jf, "twoTries")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no twoTries helper")
+	}
+	fiRE := regexp.MustCompile(`finally \{\s*cleanWorkspace\(name\)\s*\}`)
+	fis := fiRE.FindAllStringIndex(two, -1)
+	if len(fis) != 2 {
+		t.Fatalf("twoTries carries %d finally cleanWorkspace blocks, want both node bodies (first try and retry)", len(fis))
+	}
+	iFirstNode := strings.Index(two, "node('pmos && docker') {")
+	iSecondNode := strings.Index(two, "node(label) {")
+	if iFirstNode < 0 || iSecondNode < 0 || iFirstNode >= fis[0][0] || fis[0][1] >= iSecondNode || iSecondNode >= fis[1][0] {
+		t.Error("the finally cleanWorkspace blocks are not inside the two node bodies: each node block must clean its own workspace")
+	}
+	// The cleanup follows the stage body (ioExclusion) on each try, so a
+	// shard's stash / the reports' archives happen before the deletion.
+	bodies := regexp.MustCompile(`ioExclusion\(name\) \{ body\(\) \}`).FindAllStringIndex(two, -1)
+	if len(bodies) != 2 || bodies[0][1] >= fis[0][0] || bodies[1][1] >= fis[1][0] || bodies[1][0] <= iSecondNode {
+		t.Error("a node body does not run ioExclusion before its finally cleanWorkspace: the cleanup must follow the body")
+	}
+	// The top-level post's controller nodes carry the same cleanup: they run
+	// through twoTries (whose finally cleans) and ask for no node of their own.
+	// Brace-match the post block itself: the helpers below the pipeline
+	// (twoTries) own node() calls that are not post's.
+	iPost := strings.Index(jf, "\n  post {")
+	if iPost < 0 {
+		t.Fatal("Jenkinsfile has no pipeline-level post { } block")
+	}
+	depth := 0
+	end := -1
+	for j := iPost + len("\n  post "); j < len(jf); j++ {
+		switch jf[j] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				end = j
+			}
+		}
+		if end >= 0 {
+			break
+		}
+	}
+	if end < 0 {
+		t.Fatal("the post block has no closing brace")
+	}
+	post := jf[iPost:end]
+	for _, caller := range []string{"twoTries('reports')", "twoTries('release candidate')", "twoTries('Telegram')"} {
+		if !strings.Contains(post, caller) {
+			t.Errorf("the top-level post lacks %s: that controller node does not carry the workspace cleanup", caller)
+		}
+	}
+	if strings.Contains(post, "node(") {
+		t.Error("a post node bypasses twoTries: it would not carry the finally cleanup")
 	}
 }
 
