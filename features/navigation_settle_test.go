@@ -147,6 +147,39 @@ var navKeySettleWindow = 300 * time.Millisecond
 // its status glyph, pin marker and badge run stripped) to its own prior
 // value has no such false-positive surface, and no repaint of the
 // still-selected row's own status can change it either (task 012, M2).
+// navKeyAcknowledged decides which changes count as the keystroke's own
+// consequence for each key: a "g" is acknowledged only by the marker
+// disappearing onto the group header, so a harness-title adoption
+// renaming the still-selected row cannot acknowledge a queued "g".
+// navKeyAcknowledged reports whether the change from before to after in
+// selectedSidebarLine is an observable consequence of key itself.
+//
+// "g" jumps to the list's first visual stop, always a group header
+// (internal/tui's keyFirstRow takes visibleSessionIndices()[0], and
+// visualOrder leads with the first group's header, which no collapse
+// hides). A selected header renders in reverse video with no "> "
+// gutter, so "g" has landed exactly when the selected-row marker
+// disappears (after == ""). A repaint that renames the still-selected
+// row -- deck adopting a harness-written title on its own tick --
+// changes the identity while the marker stays on the row, and must not
+// acknowledge a "g" deck has not read yet: the caller would send its
+// follow-up key while the queued "g" still moves the selection to the
+// group header.
+//
+// A down arrow moves the selection one visible stop down; its
+// consequence is the selected row's identity changing, which also
+// covers a scrolled sidebar keeping the marker on the same screen line
+// while the row under it changes.
+func navKeyAcknowledged(key, before, after string) bool {
+	if after == before {
+		return false
+	}
+	if key == "g" {
+		return after == ""
+	}
+	return true
+}
+
 func sendNavKeySettled(ctx context.Context, client *ScreenDriver, key string) error {
 	before := selectedSidebarLine(client.Frame(false))
 	if err := client.Send(key); err != nil {
@@ -155,7 +188,7 @@ func sendNavKeySettled(ctx context.Context, client *ScreenDriver, key string) er
 	waitCtx, cancel := context.WithTimeout(ctx, navKeySettleWindow)
 	defer cancel()
 	for {
-		if selectedSidebarLine(client.Frame(false)) != before {
+		if navKeyAcknowledged(key, before, selectedSidebarLine(client.Frame(false))) {
 			return nil
 		}
 		select {
