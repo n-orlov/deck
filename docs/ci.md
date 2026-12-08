@@ -127,6 +127,13 @@ Quality reads the last try's results. Merge + Quality's own scripts
 captured with `sh` `returnStatus` -- no inner `catchError` swallows a failure
 or sets a build result on the first attempt -- the attempt's diagnostics are
 stashed, and a nonzero exit is raised to the helper as a normal failure.
+The reports node's `ci/jenkins-report.sh` is retryable the same way: its exit
+is captured with `sh` `returnStatus` -- no inner `catchError` sets a build
+result on the first attempt -- the attempt's HTML reports, badges and
+archives are produced before a nonzero exit is raised to the helper, so a
+transient report failure retries on another phone and an otherwise-green
+build stays successful, while a persistent one is exposed only after the
+retry with the final attempt's diagnostics archived.
 A stage that passes only on its second
 try is recorded (stage, failed node, passed node, first error line), echoed
 to the console (`deck retry: <name> passed on its second try on <node> after

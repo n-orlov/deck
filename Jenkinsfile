@@ -357,9 +357,18 @@ pipeline {
                 skipMarkingBuildUnstable: true, skipPublishingChecks: true
           copyArtifacts projectName: env.JOB_NAME, selector: lastCompleted(), filter: 'allure-history/**',
                         target: 'previous', optional: true, fingerprintArtifacts: false
-          catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
-            sh 'ALLURE_CACHE_DIR="$HOME/.cache/deck-allure" ci/jenkins-report.sh "$DECK_CI_OUT" previous/allure-history'
-          }
+          // R475: the report command's exit is captured WITHOUT setting a
+          // build result -- an inner catchError would swallow the failure
+          // and mark the build unstable before twoTries ever saw it. The
+          // HTML reports, badges and archives below still run, so the
+          // attempt's available diagnostics are retained, and a nonzero
+          // exit is then raised as a normal failure so the existing
+          // twoTries retries once on another phone. A failure that persists
+          // leaves the build red with the final attempt's diagnostics
+          // archived. Aborts and timeouts still interrupt
+          // sh(returnStatus: true) and reach the helper's cause
+          // classification unchanged.
+          def reportStatus = sh(script: 'ALLURE_CACHE_DIR="$HOME/.cache/deck-allure" ci/jenkins-report.sh "$DECK_CI_OUT" previous/allure-history', returnStatus: true)
           publishHTML([reportName: 'Allure', reportDir: 'allure-report', reportFiles: 'index.html',
                        keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
           publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
@@ -408,6 +417,9 @@ pipeline {
           // the only full record of a stability failure (the console has an excerpt).
           archiveArtifacts artifacts: 'ci-results/**/*.txt, ci-results/**/*.xml, ci-results/**/*.out, ci-results/stability/**/*.log, ci-summary/**, allure-history/**',
                            allowEmptyArchive: true
+          if (reportStatus != 0) {
+            error('reports: ci/jenkins-report.sh exited ' + reportStatus)
+          }
         }
       }
     }

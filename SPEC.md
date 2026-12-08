@@ -5526,7 +5526,13 @@ in the help view.
   and fails the gate naming them rather than passing silently. The reports are built in
   `post { always }` on a controller node of their own from the unstashed merged results, so
   a red build has them too; the CI summary and badge counts read only the merged JUnit union
-  (`junit-merged/`), never the raw per-pass files, which are one shard's partial results. Every build sends
+  (`junit-merged/`), never the raw per-pass files, which are one shard's partial results.
+  The report command's (`ci/jenkins-report.sh`) exit is captured without setting a build
+  result (`sh` `returnStatus`): the attempt's HTML reports, badges and archives are produced
+  first, and a nonzero exit is raised to `twoTries` as a normal failure, so a transient report
+  failure retries on another phone and an otherwise-green build stays successful, while a
+  persistent one is exposed only after the retry with the final attempt's diagnostics
+  archived; aborts and timeouts keep their cause classification. Every build sends
   the operator one Telegram message with the result and the build link; only a red build of
   `main`, or a red nightly, sends it with sound. `main`
   is also built nightly in the extended lane (`-race`, fresh vulnerability databases and three

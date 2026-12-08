@@ -85,6 +85,12 @@
 // excludes it on the first try, the retry and the retry's plain-label
 // fallback; claimPhone rejects it even after allocation; the sibling claims,
 // both IO slots and the time bounds are unchanged).
+// The cure-01-01-3 review cure makes the reports node's report command
+// retryable the same way: the covering node is
+// TestJenkinsfileReportExitReachesTwoTries (no inner catchError in the
+// reports body; ci/jenkins-report.sh's exit captured with returnStatus, the
+// reports/badges/archives retained before the failure signal inside the
+// twoTries body).
 // Plain text matching; both files are small and declarative.
 package repocheck
 
@@ -1686,6 +1692,59 @@ func TestJenkinsfileMergeQualityScriptExitsReachTwoTries(t *testing.T) {
 	}
 	if !strings.Contains(merge, "env.QUALITY_RESULT = 'failing'") || !strings.Contains(merge, "if (qualityStatus == 0) {\nenv.QUALITY_RESULT = 'passing'\n}") {
 		t.Error("QUALITY_RESULT must read 'passing' only when ci/quality.sh exited 0")
+	}
+}
+
+// TestJenkinsfileReportExitReachesTwoTries (cure-01-01-3 review cure,
+// R475): a nonzero exit from the reports node's ci/jenkins-report.sh
+// reaches the existing twoTries without setting a build result on the first
+// attempt. The covering node is the reports twoTries body: the report
+// command runs under sh(returnStatus: true), the attempt's available
+// diagnostics (HTML reports, badges, archives) are produced BEFORE the
+// failure is signalled, and the signal is a plain error() inside the
+// helper's body -- so a transient failure retries once on another phone
+// (an otherwise-green build stays successful) and a persistent failure is
+// exposed only after the retry, with the final attempt's diagnostics
+// archived. Abort and timeout handling is untouched: no catchError
+// swallows an interruption, and sh(returnStatus: true) still raises
+// FlowInterruptedException for the helper's cause classification.
+// Fails at the parent commit, whose inner catchError(buildResult:
+// 'UNSTABLE') swallowed the report exit and marked the build unstable on
+// the first attempt, with one checkout, one report call and no retry.
+func TestJenkinsfileReportExitReachesTwoTries(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	_, post, ok := strings.Cut(jf, "\n  post {")
+	if !ok {
+		t.Fatal("Jenkinsfile has no pipeline-level post { } block")
+	}
+	always, _, ok := strings.Cut(post, "\n    success {")
+	if !ok {
+		t.Fatal("post { always } is not followed by post { success }")
+	}
+	_, reports, ok := strings.Cut(always, "twoTries('reports')")
+	if !ok {
+		t.Fatal("post { always } has no reports node (twoTries('reports'))")
+	}
+	reports = strings.Join(jenkinsfileLines(reports), "\n")
+	if strings.Contains(reports, "catchError") {
+		t.Error("the reports node still contains catchError: the report command's exit never reaches twoTries and a build result is set on the first attempt")
+	}
+	const capture = `def reportStatus = sh(script: 'ALLURE_CACHE_DIR="$HOME/.cache/deck-allure" ci/jenkins-report.sh "$DECK_CI_OUT" previous/allure-history', returnStatus: true)`
+	if !strings.Contains(reports, capture) {
+		t.Errorf("the reports node lacks %q: the report command's exit must be captured without setting a build result", capture)
+	}
+	iCapture := strings.Index(reports, "def reportStatus =")
+	iHTML := strings.Index(reports, "publishHTML(")
+	iArchive := strings.Index(reports, "archiveArtifacts artifacts:")
+	iSignal := strings.Index(reports, "if (reportStatus != 0) {")
+	if iCapture < 0 || iHTML < 0 || iArchive < 0 || iSignal < 0 {
+		t.Fatal("the reports node lacks the captured report exit, the HTML reports, the archives or the failure signal")
+	}
+	if iCapture >= iHTML || iHTML >= iArchive || iArchive >= iSignal {
+		t.Error("the failure signal must sit inside twoTries AFTER the reports, badges and archives: the attempt's available diagnostics are retained before the retry can replace them, and a persistent failure publishes the final attempt's")
+	}
+	if !strings.Contains(reports, "error('reports: ci/jenkins-report.sh exited ' + reportStatus)") {
+		t.Error("a nonzero report exit is not raised to twoTries naming the script and its exit")
 	}
 }
 
