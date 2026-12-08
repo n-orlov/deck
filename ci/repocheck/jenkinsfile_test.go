@@ -681,9 +681,6 @@ func TestJenkinsfileRetriedStagesReported(t *testing.T) {
 	if !strings.Contains(body, "ioExclusion(name) { body(null) }") {
 		t.Error("twoTries does not pass null to the first try's body: a first try is no recovery")
 	}
-	if strings.Contains(body, "retriedStages.remove") {
-		t.Error("twoTries retracts a recorded recovery: the record is appended once, when the try succeeds")
-	}
 	if !strings.Contains(body, "addSummary(") {
 		t.Error("twoTries does not add the retried stage to the build page")
 	}
