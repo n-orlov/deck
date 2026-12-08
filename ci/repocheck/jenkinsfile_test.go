@@ -1277,9 +1277,11 @@ func TestJenkinsfileNightlyLane(t *testing.T) {
 // ci/stability.sh 1 run (DECK_STABILITY_FIRST_RUN, a whole suite, never
 // sharded) and a stash of ci-results/stability/** in finally; catchError
 // marks a failed run's build FAILURE. Merge + Quality unstashes all three
-// stashes, and the CI summary (ci/jenkins-report.sh) lists the three verdicts
-// and ONE `stability: N/3 passed` line counted from the unstashed
-// ci-results/stability logs -- never one line per run. The covering nodes are
+// stashes, and the CI summary (ci/jenkins-report.sh) lists a verdict for
+// EACH of the three expected runs -- a run that wrote no summary.log gets a
+// FAIL (no results) row -- and ONE `stability: N/3 passed` line counted per
+// run from the unstashed ci-results/stability logs -- never one line per
+// run. The covering nodes are
 // the Gate map's declaration order, stabilityRunBranch/stabilityRun, the
 // Merge unstash loop and jenkins-report.sh's stability section.
 func TestJenkinsfileStabilityAtHeadOfMap(t *testing.T) {
@@ -1387,20 +1389,31 @@ func TestJenkinsfileStabilityAtHeadOfMap(t *testing.T) {
 	if !strings.Contains(merge, `"$DECK_CI_OUT"/stability/*/summary.log`) || !strings.Contains(merge, "/3 passed") {
 		t.Error("Merge + Quality does not count the N/3 verdict from the unstashed ci-results/stability logs")
 	}
-	// The CI summary lists the three verdicts and ONE N/3 line computed from
-	// the same unstashed logs (the merged stash carries ci-results/stability).
+	// The CI summary lists a verdict for EACH of the three expected runs and
+	// ONE N/3 line computed per run from the same unstashed logs (the merged
+	// stash carries ci-results/stability). A nightly build (CI_NIGHTLY true,
+	// ONLY_STAGES empty) expects runs 1, 2 and 3 even when no log survived:
+	// a run that wrote no summary.log gets a FAIL (no results) row and counts
+	// against N/3 -- the table never silently shrinks to the runs with logs.
+	// Behaviour pinned by ci/repocheck/stabilityreport_test.go, which runs
+	// the real script over fixture logs.
 	report := readRepoFile(t, "ci", "jenkins-report.sh")
 	if !strings.Contains(report, `"$outdir"/stability/*/summary.log`) {
 		t.Error("ci/jenkins-report.sh does not read the unstashed ci-results/stability logs")
 	}
-	if !strings.Contains(report, `grep -E '^=== RUN [0-9]+: (PASS|FAIL)'`) {
-		t.Error("ci/jenkins-report.sh does not list the per-run PASS/FAIL verdicts from the stability logs")
+	for _, w := range []string{
+		`if [ "${CI_NIGHTLY:-false}" = "true" ] && [ -z "${ONLY_STAGES:-}" ]; then`,
+		"for n in 1 2 3; do",
+		`grep -E "^=== RUN $n: (PASS|FAIL)"`,
+		"(no results: run %s wrote no summary.log)",
+		"stab_pass=$((stab_pass + 1))",
+	} {
+		if !strings.Contains(report, w) {
+			t.Errorf("ci/jenkins-report.sh's stability section lacks %q: three verdicts (a missing log is a FAIL, no-results verdict) and one per-run PASS count", w)
+		}
 	}
 	if n := strings.Count(report, "stability: %s/3 passed"); n != 1 {
 		t.Errorf("ci/jenkins-report.sh prints the `stability: N/3 passed` line %d times, want exactly one computed from the logs", n)
-	}
-	if !strings.Contains(report, `grep -cE '^=== RUN [0-9]+: PASS'`) {
-		t.Error("ci/jenkins-report.sh does not count the N of N/3 from the PASS verdict lines of the unstashed logs")
 	}
 }
 

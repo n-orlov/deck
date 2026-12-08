@@ -192,21 +192,44 @@ EOF
     grep -v '^### CI suite summary$' "$summary" | markdown_html
     # The three nightly Stability runs (R478): Merge + Quality unstashed
     # each run's ci-results/stability/ logs here (one deck-stability.* dir
-    # per run). One table lists the three verdicts, and ONE `stability:
-    # N/3 passed` line is counted from the PASS verdict lines across every
-    # unstashed summary.log -- never one line per run.
+    # per run). A nightly build expects runs 1, 2 and 3 (CI_NIGHTLY, set by
+    # Prepare; a partial ONLY_STAGES build never merges, so it makes no
+    # claim): the table always lists all three verdicts, and ONE
+    # `stability: N/3 passed` line counts the runs whose verdict is PASS --
+    # never one line per run. A run that exhausted both tries before
+    # ci/stability.sh wrote a summary.log still gets a verdict row -- FAIL,
+    # no results -- and counts against N/3; a missing log never silently
+    # shrinks the table or the count.
     stab_seen=0
     for s in "$outdir"/stability/*/summary.log; do
         [ -f "$s" ] || continue
         stab_seen=1
     done
-    if [ "$stab_seen" -eq 1 ]; then
+    stab_expected=0
+    if [ "${CI_NIGHTLY:-false}" = "true" ] && [ -z "${ONLY_STAGES:-}" ]; then
+        stab_expected=1
+    fi
+    if [ "$stab_seen" -eq 1 ] || [ "$stab_expected" -eq 1 ]; then
         echo '<h2>Nightly stability (three parallel ci/stability.sh runs)</h2><table><thead><tr><th>run</th><th>result</th></tr></thead><tbody>'
-        cat "$outdir"/stability/*/summary.log | grep -E '^=== RUN [0-9]+: (PASS|FAIL)' | sort -t' ' -k3,3n | sed -E \
-            -e 's|^=== RUN ([0-9]+): PASS (.*) ===$|<tr><td class="num">\1</td><td><span class="badge ok">PASS</span> \2</td></tr>|' \
-            -e 's|^=== RUN ([0-9]+): FAIL (.*) ===$|<tr><td class="num">\1</td><td><span class="badge bad">FAIL</span> \2</td></tr>|' || true
+        stab_pass=0
+        for n in 1 2 3; do
+            verdict=$(cat "$outdir"/stability/*/summary.log 2>/dev/null | grep -E "^=== RUN $n: (PASS|FAIL)" | head -n 1 || true)
+            case "$verdict" in
+            "=== RUN $n: PASS "*)
+                msg=$(printf '%s\n' "$verdict" | sed -E 's/^=== RUN [0-9]+: PASS (.*) ===$/\1/' | html_escape)
+                printf '<tr><td class="num">%s</td><td><span class="badge ok">PASS</span> %s</td></tr>\n' "$n" "$msg"
+                stab_pass=$((stab_pass + 1))
+                ;;
+            "=== RUN $n: FAIL "*)
+                msg=$(printf '%s\n' "$verdict" | sed -E 's/^=== RUN [0-9]+: FAIL (.*) ===$/\1/' | html_escape)
+                printf '<tr><td class="num">%s</td><td><span class="badge bad">FAIL</span> %s</td></tr>\n' "$n" "$msg"
+                ;;
+            *)
+                printf '<tr><td class="num">%s</td><td><span class="badge bad">FAIL</span> (no results: run %s wrote no summary.log)</td></tr>\n' "$n" "$n"
+                ;;
+            esac
+        done
         echo '</tbody></table>'
-        stab_pass=$(cat "$outdir"/stability/*/summary.log | grep -cE '^=== RUN [0-9]+: PASS' || true)
         printf '<p>stability: %s/3 passed</p>\n' "$stab_pass"
     fi
     echo '<h2>Retried stages</h2>'

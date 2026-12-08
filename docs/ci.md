@@ -66,9 +66,12 @@ The lanes inside the map:
   phones -- an ask that still lands on a claimed phone releases it and
   re-asks) with its own checkout, clean and CI image, stashing
   `ci-results/stability/` back in `finally`. Merge + Quality unstashes all
-  three and prints `stability: N/3 passed`; the CI summary lists the three
-  verdicts and one `stability: N/3 passed` line computed from the unstashed
-  logs; a failed run makes the build red. On the agent itself
+  three and prints `stability: N/3 passed`; the CI summary lists a verdict
+  for each of the three runs and one `stability: N/3 passed` line computed
+  per run from the unstashed logs -- a run that exhausted both tries before
+  writing a log still gets a FAIL (no results) verdict and counts against
+  N/3, so a nightly summary always shows three verdicts even when no log
+  survived; a failed run makes the build red. On the agent itself
   because the script starts its own `ci/run.sh` siblings. 120 minutes each.
 
 Stage bounds are infrastructure: they cap the harness, never a test's
@@ -346,7 +349,8 @@ build has them too:
   before every use.
 - **CI summary**: `ci/summary.sh`'s counts, flaky tests, slowest packages and
   coverage table, the nightly stability verdicts (three runs, one
-  `stability: N/3 passed` line counted from the unstashed logs) and the
+  `stability: N/3 passed` line counted per run from the unstashed logs; a
+  run that left no log is a FAIL, no-results verdict) and the
   quality gate report,
   rendered as HTML by `ci/jenkins-report.sh`: headline tiles, tables, and one
   collapsible section per gate (open when it failed).

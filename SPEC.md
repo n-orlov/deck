@@ -5529,8 +5529,10 @@ in the help view.
   of the parallel map -- a distinct phone per run: each run claims its phone at allocation
   for the whole build and every stability node ask excludes the claimed phones, so two runs
   never share one phone; Merge + Quality unstashes all three runs' `ci-results/stability/` logs
-  and the CI summary lists three verdicts and one `stability: N/3 passed` line computed from
-  them; a failed run makes the build red; the `EXTENDED` parameter, or an `ONLY_STAGES` naming
+  and the CI summary lists a verdict for each of the three runs and one `stability: N/3 passed`
+  line computed per run from them -- a run that left no log is listed as a FAIL (no results)
+  verdict and counts against N/3, so a nightly summary always shows three verdicts;
+  a failed run makes the build red; the `EXTENDED` parameter, or an `ONLY_STAGES` naming
   `extended`
   or a stability run, asks for it on demand); a wall-clock
   budget (such as `_hook`'s 20 ms, §3.1) is asserted on normal builds only, never on the
