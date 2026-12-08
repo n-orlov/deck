@@ -247,6 +247,8 @@ pipeline {
     // own directory, merge them into the whole-suite artifact set, print the
     // shard verdict count and gate the merged profile. A shard that never
     // stashed contributes nothing and its packages fail the coverage gate.
+    // A nonzero script exit is retryable: it reaches twoTries (below) with
+    // the attempt's diagnostics stashed, never a premature build result.
     stage('Merge + Quality') {
       steps {
         script {
@@ -280,9 +282,17 @@ pipeline {
                 }
               }
               echo "${passed}/${shardPlan.size()} shards passed"
-              catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-                sh 'ci/run.sh ci/merge.sh "$DECK_CI_OUT" ' + dirs.join(' ')
-              }
+              // R475: each script's exit is captured WITHOUT setting a build
+              // result -- an inner catchError would swallow the failure and
+              // mark the build red before twoTries ever saw it. Both scripts
+              // run, the attempt's available diagnostics are stashed, and any
+              // nonzero exit is then raised as a normal failure so the
+              // existing twoTries retries once on another phone. The retry's
+              // stash replaces this one's; a failure that persists leaves the
+              // build red with the final attempt's diagnostics stashed.
+              // Aborts and timeouts still interrupt sh(returnStatus: true)
+              // and reach the helper's cause classification unchanged.
+              def mergeStatus = sh(script: 'ci/run.sh ci/merge.sh "$DECK_CI_OUT" ' + dirs.join(' '), returnStatus: true)
               if (env.CI_NIGHTLY == 'true') {
                 // The three stability runs' logs join the summary (they are
                 // not shards and never join the merge args).
@@ -299,14 +309,15 @@ pipeline {
                 // Nightly vulnerability rescan (R190): drop the cached databases.
                 sh "ci/run.sh sh -c 'rm -rf /go-cache/trivy/db /go-cache/trivy/java-db /go-cache/xdg-cache/govulncheck'"
               }
-              catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-                script {
-                  env.QUALITY_RESULT = 'failing'
-                  sh 'ci/run.sh ci/quality.sh "$DECK_CI_OUT"'
-                  env.QUALITY_RESULT = 'passing'
-                }
+              env.QUALITY_RESULT = 'failing'
+              def qualityStatus = sh(script: 'ci/run.sh ci/quality.sh "$DECK_CI_OUT"', returnStatus: true)
+              if (qualityStatus == 0) {
+                env.QUALITY_RESULT = 'passing'
               }
               stash name: 'merged', includes: 'ci-results/**', allowEmpty: true
+              if (mergeStatus != 0 || qualityStatus != 0) {
+                error('Merge + Quality scripts failed: ci/merge.sh exited ' + mergeStatus + ', ci/quality.sh exited ' + qualityStatus)
+              }
             }
           }
         }

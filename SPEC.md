@@ -5442,7 +5442,12 @@ in the help view.
   selection and result stash in `finally` -- so the build finishes near its slowest shard
   plus a short merge, not the summed sequential suite; then **Merge + Quality** unstashes
   every shard's results, unions them with `ci/merge.sh`, prints `N/M shards passed` and runs
-  `ci/quality.sh` on the merged union. The stage view is fixed: every stage any build can
+  `ci/quality.sh` on the merged union. Both scripts' exits are captured without setting a
+  build result (`sh` `returnStatus`): the attempt's available diagnostics are stashed under
+  `merged` and any nonzero exit is raised to `twoTries` as a normal failure, so a transient
+  script failure retries on another phone and a failure that persists leaves the build red
+  with the final attempt's diagnostics; aborts and timeouts keep their cause classification.
+  The stage view is fixed: every stage any build can
   run -- Prepare, Stability runs 1-3, each plan shard, Lint, Allure smoke, Merge + Quality --
   is declared in one order on every build, `stage()` its branch's first step before the node
   ask, and a stage outside this build's scope (Prepare failed, the extended lane off,

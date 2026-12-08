@@ -73,6 +73,12 @@
 // TestJenkinsfileReportsReadTheUnstashedMergedResults (the unstash -> JUnit ->
 // report script -> badges chain) and the ci/summary.sh tests (the merged
 // union is the only JUnit source the counts read).
+// The task-008 review cure makes the Merge + Quality script exits retryable:
+// the covering nodes are the rewritten TestJenkinsfileRunsTheQualityGates
+// (no inner catchError; the quality exit captured with returnStatus and
+// raised to twoTries) and TestJenkinsfileMergeQualityScriptExitsReachTwoTries
+// (both scripts' exits captured without a build result, the merged stash
+// before the failure signal inside the twoTries body).
 // Plain text matching; both files are small and declarative.
 package repocheck
 
@@ -1526,7 +1532,13 @@ func TestJenkinsfileStabilityDistinctPhones(t *testing.T) {
 
 // TestJenkinsfileRunsTheQualityGates: the gates run on the merged union in
 // Merge + Quality (the covering node of the former Quality stage), and a
-// failed gate still fails the build.
+// failed gate still fails the build -- through twoTries, never an inner
+// catchError. Rewritten for the task-008 review cure: the covering node is
+// the Merge + Quality twoTries body, whose script exits are captured with
+// returnStatus (no build result set on the first attempt) and signalled to
+// the helper AFTER the merged stash, so a transient script failure retries
+// on another phone and a persistent one leaves the build red with the final
+// attempt's diagnostics.
 func TestJenkinsfileRunsTheQualityGates(t *testing.T) {
 	quality, ok := jenkinsStage(readRepoFile(t, "Jenkinsfile"), "Merge + Quality")
 	if !ok {
@@ -1535,8 +1547,61 @@ func TestJenkinsfileRunsTheQualityGates(t *testing.T) {
 	if !strings.Contains(quality, `ci/run.sh ci/quality.sh "$DECK_CI_OUT"`) {
 		t.Error(`Merge + Quality does not run ci/run.sh ci/quality.sh "$DECK_CI_OUT"`)
 	}
-	if !strings.Contains(quality, "catchError(buildResult: 'FAILURE'") {
-		t.Error("a failed quality gate no longer fails the build")
+	code := strings.Join(jenkinsfileLines(quality), "\n")
+	if strings.Contains(code, "catchError") {
+		t.Error("Merge + Quality wraps its scripts in catchError: a script failure is swallowed and marks the build red before twoTries can retry it")
+	}
+	if !strings.Contains(code, `sh(script: 'ci/run.sh ci/quality.sh "$DECK_CI_OUT"', returnStatus: true)`) {
+		t.Error("ci/quality.sh's exit is not captured without setting a build result (sh returnStatus)")
+	}
+	if !strings.Contains(code, "error('Merge + Quality scripts failed: ci/merge.sh exited ' + mergeStatus + ', ci/quality.sh exited ' + qualityStatus)") {
+		t.Error("a nonzero script exit is not raised to twoTries naming both scripts and their exits")
+	}
+}
+
+// TestJenkinsfileMergeQualityScriptExitsReachTwoTries (task-008 review cure,
+// R475): a nonzero exit from EITHER Merge + Quality script reaches the
+// existing twoTries without setting a terminal build result on the first
+// attempt. The covering node is the Merge + Quality twoTries body: both
+// scripts run under sh(returnStatus: true), the attempt's available
+// diagnostics are stashed under 'merged' BEFORE the failure is signalled, and
+// the signal is a plain error() inside the helper's body -- so a transient
+// failure retries once on another phone (the retry's stash replaces the
+// first's) and a persistent failure leaves the build red with the final
+// attempt's diagnostics. Abort and timeout handling is untouched: no
+// catchError swallows an interruption, and sh(returnStatus: true) still
+// raises FlowInterruptedException for the helper's cause classification.
+// Fails at the parent commit, whose inner catchError steps swallowed both
+// scripts' exits and marked the build FAILURE on the first attempt.
+func TestJenkinsfileMergeQualityScriptExitsReachTwoTries(t *testing.T) {
+	merge, ok := jenkinsStage(readRepoFile(t, "Jenkinsfile"), "Merge + Quality")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no Merge + Quality stage")
+	}
+	merge = strings.Join(jenkinsfileLines(merge), "\n")
+	if strings.Contains(merge, "catchError") {
+		t.Error("the Merge + Quality stage still contains catchError: a script exit never reaches twoTries and the build result is set on the first attempt")
+	}
+	for _, want := range []string{
+		`def mergeStatus = sh(script: 'ci/run.sh ci/merge.sh "$DECK_CI_OUT" ' + dirs.join(' '), returnStatus: true)`,
+		`def qualityStatus = sh(script: 'ci/run.sh ci/quality.sh "$DECK_CI_OUT"', returnStatus: true)`,
+	} {
+		if !strings.Contains(merge, want) {
+			t.Errorf("Merge + Quality lacks %q: the script's exit must be captured without setting a build result", want)
+		}
+	}
+	iTwoTries := strings.Index(merge, "twoTries('Merge + Quality')")
+	iMerge := strings.Index(merge, "def mergeStatus =")
+	iStash := strings.Index(merge, "stash name: 'merged'")
+	iSignal := strings.Index(merge, "if (mergeStatus != 0 || qualityStatus != 0) {")
+	if iTwoTries < 0 || iMerge < 0 || iStash < 0 || iSignal < 0 {
+		t.Fatal("Merge + Quality lacks the twoTries body, the captured script exits, the merged stash or the failure signal")
+	}
+	if iTwoTries >= iMerge || iMerge >= iStash || iStash >= iSignal {
+		t.Error("the failure signal must sit inside twoTries AFTER the merged stash: the attempt's diagnostics are stashed before the retry can replace them, and a persistent failure publishes the final attempt's")
+	}
+	if !strings.Contains(merge, "env.QUALITY_RESULT = 'failing'") || !strings.Contains(merge, "if (qualityStatus == 0) {\nenv.QUALITY_RESULT = 'passing'\n}") {
+		t.Error("QUALITY_RESULT must read 'passing' only when ci/quality.sh exited 0")
 	}
 }
 
