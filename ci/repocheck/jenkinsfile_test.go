@@ -79,6 +79,12 @@
 // raised to twoTries) and TestJenkinsfileMergeQualityScriptExitsReachTwoTries
 // (both scripts' exits captured without a build result, the merged stash
 // before the failure signal inside the twoTries body).
+// The task-011 review cure reserves Prepare's phone from every stability
+// run: the covering node is TestJenkinsfileStabilityNeverTakesPreparePhone
+// (the successful Prepare attempt records env.PREPARE_NODE; nodeLabel
+// excludes it on the first try, the retry and the retry's plain-label
+// fallback; claimPhone rejects it even after allocation; the sibling claims,
+// both IO slots and the time bounds are unchanged).
 // Plain text matching; both files are small and declarative.
 package repocheck
 
@@ -1527,6 +1533,84 @@ func TestJenkinsfileStabilityDistinctPhones(t *testing.T) {
 	stability, ok := groovyFunc(jf, "stabilityRunBranch")
 	if !ok || !strings.Contains(stability, `twoTries("stability run ${run}")`) || strings.Contains(stability, "node(") {
 		t.Error("stabilityRunBranch does not run through twoTries alone: the claim must live in the one helper every node block uses")
+	}
+}
+
+// TestJenkinsfileStabilityNeverTakesPreparePhone (task-011 review cure,
+// R478): Prepare's phone is reserved for the build -- no stability run may
+// land on it. The covering nodes are the Prepare twoTries body (the
+// successful attempt records its physical node as env.PREPARE_NODE),
+// nodeLabel (every stability ask -- first try, retry and the retry's
+// plain-label fallback, all built by this one helper -- excludes that node)
+// and claimPhone (an allocation that lands on Prepare's phone anyway is
+// rejected after allocation and re-asked). The sibling claims, both IO slots
+// and the time bounds stay as they were: this test pins the reservation
+// beside them, never instead of them.
+func TestJenkinsfileStabilityNeverTakesPreparePhone(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	prepare, ok := jenkinsStage(jf, "Prepare")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no Prepare stage")
+	}
+	iTwo := strings.Index(prepare, "twoTries('Prepare')")
+	iRecord := strings.Index(prepare, "env.PREPARE_NODE = env.NODE_NAME")
+	if iTwo < 0 || iRecord < iTwo {
+		t.Error("the successful Prepare attempt does not record its physical node (env.PREPARE_NODE = env.NODE_NAME inside the twoTries body): the build has no Prepare phone to exclude")
+	}
+	label, ok := groovyFunc(jf, "nodeLabel")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no nodeLabel helper")
+	}
+	iStab := strings.Index(label, "/stability run [0-9]+/")
+	iPrep := strings.Index(label, "quotedLabelAtom(env.PREPARE_NODE)")
+	if iStab < 0 || iPrep < iStab {
+		t.Error("nodeLabel does not exclude Prepare's phone from a stability ask: the first try, the retry and the plain-label fallback could all schedule there")
+	}
+	if !strings.Contains(label, "if (env.PREPARE_NODE)") {
+		t.Error("nodeLabel's Prepare exclusion is not guarded by the recorded node: an unset record must leave the label alone")
+	}
+	claim, ok := groovyFunc(jf, "claimPhone")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no claimPhone helper")
+	}
+	iReject := strings.Index(claim, "env.NODE_NAME == env.PREPARE_NODE")
+	iAppend := strings.Index(claim, "stabilityNodes << env.NODE_NAME")
+	if iReject < 0 || iAppend < iReject {
+		t.Error("claimPhone does not reject Prepare's phone after allocation: a stability body could run on the Prepare node")
+	}
+	// The rejection is a false return BEFORE the claim append, and no pipeline
+	// step sits between the sibling check and the append (the claim stays
+	// atomic against the sibling branches).
+	if iReject >= 0 {
+		iFalse := strings.Index(claim[iReject:], "return false")
+		if iFalse < 0 || iReject+iFalse > iAppend {
+			t.Error("the Prepare rejection does not return false before the claim append")
+		}
+	}
+	// Both second-try labels go through nodeLabel, so the retry AND its
+	// fallback carry the Prepare exclusion; a collision re-asks through it too.
+	two, ok := groovyFunc(jf, "twoTries")
+	if !ok {
+		t.Fatal("the Jenkinsfile has no twoTries helper")
+	}
+	if !strings.Contains(two, "def labels = [nodeLabel(name, quotedLabelAtom(failedNode)), nodeLabel(name, '')]") {
+		t.Error("the retry and its fallback labels are not both built by nodeLabel: one of them could drop the Prepare exclusion")
+	}
+	if !strings.Contains(two, "label = nodeLabel(name, li == 0 ? quotedLabelAtom(failedNode) : '')") {
+		t.Error("a claim collision on the retry does not re-ask through nodeLabel: the re-ask could drop the Prepare exclusion")
+	}
+	// The reservation changes no bound and no slot: stability keeps its 120
+	// minutes and BOTH IO slots, and the retry keeps its own queue window.
+	bound, ok := groovyFunc(jf, "blockBoundMinutes")
+	if !ok || !strings.Contains(bound, "return 120") {
+		t.Error("the stability execution bound is no longer 120 minutes")
+	}
+	if !strings.Contains(jf, "RETRY_AGENT_MINUTES = 20") {
+		t.Error("the retry queue window is no longer RETRY_AGENT_MINUTES = 20")
+	}
+	slots, ok := groovyFunc(jf, "ioSlotCount")
+	if !ok || !strings.Contains(slots, "name ==~ /stability run [0-9]+/") || !strings.Contains(slots, "return IO_SLOTS") {
+		t.Error("a stability run no longer holds both IO slots")
 	}
 }
 

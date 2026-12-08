@@ -5532,9 +5532,12 @@ in the help view.
   is also built nightly in the extended lane (`-race`, fresh vulnerability databases and three
   clean-state stability runs -- `ci/stability.sh 1` numbered by `DECK_STABILITY_FIRST_RUN`
   1/2/3, each a whole `-p=1` suite, never sharded, each on its own exclusive node at the head
-  of the parallel map -- a distinct phone per run: each run claims its phone at allocation
-  for the whole build and every stability node ask excludes the claimed phones, so two runs
-  never share one phone; Merge + Quality unstashes all three runs' `ci-results/stability/` logs
+  of the parallel map -- a distinct phone per run, never Prepare's: the successful Prepare
+  attempt records its physical node (`env.PREPARE_NODE`), each run claims its phone at allocation
+  for the whole build and every stability node ask -- first try, retry and the retry's plain-label
+  fallback -- excludes the claimed phones and Prepare's, so two runs
+  never share one phone and no run lands on Prepare's; an allocation that lands on a claimed
+  phone or Prepare's anyway is rejected and re-asked; Merge + Quality unstashes all three runs' `ci-results/stability/` logs
   and the CI summary lists a verdict for each of the three runs and one `stability: N/3 passed`
   line computed per run from them -- a run that left no log is listed as a FAIL (no results)
   verdict and counts against N/3, so a nightly summary always shows three verdicts;
