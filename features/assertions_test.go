@@ -55,6 +55,7 @@ func registerBlackBoxAssertionSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the state database has mode "([0-7]+)"$`, stateDatabaseMode)
 	sc.Step(`^deck client "([^"]+)" creates shell session "([^"]+)"$`, clientCreatesShellSession)
 	sc.Step(`^the private tmux session "([^"]+)" does not exist$`, privateSessionDoesNotExist)
+	sc.Step(`^the private tmux sessions "([^"]+)" and "([^"]+)" do not exist$`, privateSessionsDoNotExist)
 	sc.Step(`^the default tmux socket does not have session "([^"]+)"$`, defaultSessionDoesNotExist)
 	sc.Step(`^deck client "([^"]+)" attempts shell session "([^"]+)"$`, clientAttemptsShellSession)
 	sc.Step(`^deck client "([^"]+)" closes the create modal$`, clientClosesCreateModal)
@@ -353,6 +354,49 @@ func privateSessionDoesNotExist(ctx context.Context, name string) error {
 		lastOutput = strings.TrimSpace(string(output))
 		if time.Now().After(deadline) {
 			return fmt.Errorf("private tmux session %q still existed after waiting %s: %s", name, wait, lastOutput)
+		}
+		time.Sleep(observationPoll)
+	}
+}
+
+// privateSessionsDoNotExist is privateSessionDoesNotExist for several
+// sessions behind one tmux process per poll. A scenario that checks a batch
+// kill inside the live undo window pays for one tmux spawn instead of one per
+// session.
+func privateSessionsDoNotExist(ctx context.Context, first, second string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	return waitForPrivateSessionsGone(ctx, h.Socket, 3*time.Second, first, second)
+}
+
+// waitForPrivateSessionsGone polls list-sessions on the private socket until
+// none of names is listed. A socket with no server has no sessions.
+func waitForPrivateSessionsGone(ctx context.Context, socket string, wait time.Duration, names ...string) error {
+	deadline := time.Now().Add(wait)
+	for {
+		commandCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		output, err := exec.CommandContext(commandCtx, "tmux", "-L", socket, "list-sessions", "-F", "#{session_name}").CombinedOutput()
+		cancel()
+		listing := strings.TrimSpace(string(output))
+		if err != nil {
+			if !strings.Contains(listing, "no server running") && !strings.Contains(listing, "error connecting") {
+				return fmt.Errorf("tmux -L %s list-sessions: %w: %s", socket, err, listing)
+			}
+			return nil
+		}
+		var present []string
+		for _, listed := range strings.Split(listing, "\n") {
+			if slices.Contains(names, listed) {
+				present = append(present, listed)
+			}
+		}
+		if len(present) == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("private tmux sessions %q still existed after waiting %s", present, wait)
 		}
 		time.Sleep(observationPoll)
 	}

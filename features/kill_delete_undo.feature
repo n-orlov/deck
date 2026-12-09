@@ -635,11 +635,14 @@ Feature: Undo toast after x, and the dd delete/tombstone chord
     And deck client "A" screen contains "batch-gamma running"
     And deck client "A" row "batch-gamma" is marked
     When deck client "A" sends "x"
-    Then the private tmux session "deck_batch-beta" does not exist
-    And the private tmux session "deck_batch-gamma" does not exist
-    And the state database contains session "batch-alpha" with status "stopped"
+    # Everything from here to the u below runs inside the live undo window, so
+    # it spends as little as it can: the state database polls (no process
+    # spawn) absorb the kill's own duration, then one tmux spawn checks both
+    # sessions.
+    Then the state database contains session "batch-alpha" with status "stopped"
     And the state database contains session "batch-beta" with status "stopped"
     And the state database contains session "batch-gamma" with status "stopped"
+    And the private tmux sessions "deck_batch-beta" and "deck_batch-gamma" do not exist
     And deck client "A" screen contains "Killed 2 sessions"
     # The toast can paint one frame before the rows reload (the bulk-kill
     # result sets the note, then a session load repaints the rows), so that
