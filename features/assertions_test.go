@@ -371,25 +371,19 @@ func privateSessionsDoNotExist(ctx context.Context, first, second string) error 
 	return waitForPrivateSessionsGone(ctx, h.Socket, 3*time.Second, first, second)
 }
 
-// waitForPrivateSessionsGone polls list-sessions on the private socket until
+// waitForPrivateSessionsGone polls the private socket's session list until
 // none of names is listed. A socket with no server has no sessions.
 func waitForPrivateSessionsGone(ctx context.Context, socket string, wait time.Duration, names ...string) error {
 	deadline := time.Now().Add(wait)
 	for {
-		commandCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		output, err := exec.CommandContext(commandCtx, "tmux", "-L", socket, "list-sessions", "-F", "#{session_name}").CombinedOutput()
-		cancel()
-		listing := strings.TrimSpace(string(output))
+		listed, err := listPrivateSessionNames(ctx, socket, privateListSettle)
 		if err != nil {
-			if !strings.Contains(listing, "no server running") && !strings.Contains(listing, "error connecting") {
-				return fmt.Errorf("tmux -L %s list-sessions: %w: %s", socket, err, listing)
-			}
-			return nil
+			return err
 		}
 		var present []string
-		for _, listed := range strings.Split(listing, "\n") {
-			if slices.Contains(names, listed) {
-				present = append(present, listed)
+		for _, name := range listed {
+			if slices.Contains(names, name) {
+				present = append(present, name)
 			}
 		}
 		if len(present) == 0 {
@@ -397,6 +391,36 @@ func waitForPrivateSessionsGone(ctx context.Context, socket string, wait time.Du
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("private tmux sessions %q still existed after waiting %s", present, wait)
+		}
+		time.Sleep(observationPoll)
+	}
+}
+
+// privateListSettle bounds how long listPrivateSessionNames waits for a
+// shutting-down tmux server to finish going away.
+const privateListSettle = 5 * time.Second
+
+// listPrivateSessionNames returns the session names on the private socket; a
+// socket with no server (or no socket file) has none. A client that connects while the server is
+// exiting (its last session just ended, or kill-server) is told the server
+// "exited unexpectedly": that server is going away, so the list is retried
+// until it answers "no server running" or settle runs out.
+func listPrivateSessionNames(ctx context.Context, socket string, settle time.Duration) ([]string, error) {
+	deadline := time.Now().Add(settle)
+	for {
+		commandCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		output, err := exec.CommandContext(commandCtx, "tmux", "-L", socket, "list-sessions", "-F", "#{session_name}").CombinedOutput()
+		cancel()
+		listing := strings.TrimSpace(string(output))
+		if err == nil {
+			return strings.Fields(listing), nil
+		}
+		if strings.Contains(listing, "no server running") || strings.Contains(listing, "no sessions") ||
+			strings.Contains(listing, "error connecting to") && strings.Contains(listing, "No such file or directory") {
+			return nil, nil
+		}
+		if !strings.Contains(listing, "server exited unexpectedly") || time.Now().After(deadline) {
+			return nil, fmt.Errorf("tmux -L %s list-sessions: %w: %s", socket, err, listing)
 		}
 		time.Sleep(observationPoll)
 	}

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1568,21 +1567,13 @@ func exactlyNPrivateSessionsMatchSlug(ctx context.Context, want int, slug string
 	if err != nil {
 		return err
 	}
-	commandCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	output, err := exec.CommandContext(commandCtx, "tmux", "-L", h.Socket, "list-sessions", "-F", "#{session_name}").CombinedOutput()
+	names, err := listPrivateSessionNames(ctx, h.Socket, privateListSettle)
 	if err != nil {
-		if strings.Contains(string(output), "no server running") || strings.Contains(string(output), "no sessions") {
-			if want != 0 {
-				return fmt.Errorf("private tmux server has no sessions, want %d matching slug %q", want, slug)
-			}
-			return nil
-		}
-		return fmt.Errorf("tmux -L %s list-sessions: %w: %s", h.Socket, err, strings.TrimSpace(string(output)))
+		return err
 	}
 	got := 0
-	for _, line := range strings.Fields(string(output)) {
-		if line == slug {
+	for _, name := range names {
+		if name == slug {
 			got++
 		}
 	}
@@ -1601,16 +1592,10 @@ func noPrivateTMuxSessionExists(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	commandCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	output, err := exec.CommandContext(commandCtx, "tmux", "-L", h.Socket, "list-sessions", "-F", "#{session_name}").CombinedOutput()
+	names, err := listPrivateSessionNames(ctx, h.Socket, privateListSettle)
 	if err != nil {
-		if strings.Contains(string(output), "no server running") || strings.Contains(string(output), "no sessions") {
-			return nil
-		}
-		return fmt.Errorf("tmux -L %s list-sessions: %w: %s", h.Socket, err, strings.TrimSpace(string(output)))
+		return err
 	}
-	names := strings.Fields(string(output))
 	if len(names) != 0 {
 		return fmt.Errorf("private tmux server has %d live session(s), want none: %v", len(names), names)
 	}

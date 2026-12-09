@@ -3,7 +3,10 @@ package features
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,5 +49,77 @@ func TestWaitForPrivateSessionsGone(t *testing.T) {
 	}()
 	if err := waitForPrivateSessionsGone(ctx, socket, 3*time.Second, "a", "b"); err != nil {
 		t.Fatalf("b killed while waiting: %v", err)
+	}
+}
+
+// fakeTmuxAnswering puts a tmux on PATH whose n-th list-sessions call prints
+// and exits per answers[n-1] ("<exit> <text>"); calls past the last answer
+// repeat it.
+func fakeTmuxAnswering(t *testing.T, answers ...string) {
+	t.Helper()
+	dir := t.TempDir()
+	var script strings.Builder
+	script.WriteString("#!/bin/sh\ncount=$(cat \"$0.count\" 2>/dev/null || echo 0)\ncount=$((count + 1))\necho $count > \"$0.count\"\ncase $count in\n")
+	for i, answer := range answers {
+		status, text, _ := strings.Cut(answer, " ")
+		pattern := fmt.Sprintf("%d)", i+1)
+		if i == len(answers)-1 {
+			pattern = "*)"
+		}
+		fmt.Fprintf(&script, "%s printf '%%b' '%s' ; exit %s ;;\n", pattern, text, status)
+	}
+	script.WriteString("esac\n")
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script.String()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestListPrivateSessionNamesRetriesAServerThatIsExiting pins the settle rule:
+// "server exited unexpectedly" is a server going away and is listed again,
+// the other answers are taken as they come, and a server that never finishes
+// exiting is an error once settle runs out.
+func TestListPrivateSessionNamesRetriesAServerThatIsExiting(t *testing.T) {
+	ctx := context.Background()
+	const exiting = "1 server exited unexpectedly"
+
+	fakeTmuxAnswering(t, exiting, exiting, "0 a\\nb\\n")
+	if got, err := listPrivateSessionNames(ctx, "s", time.Second); err != nil || !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatalf("exiting twice then listing: got %v, %v; want [a b]", got, err)
+	}
+
+	fakeTmuxAnswering(t, exiting, "1 no server running on /tmp/tmux-1000/s")
+	if got, err := listPrivateSessionNames(ctx, "s", time.Second); err != nil || len(got) != 0 {
+		t.Fatalf("exiting then gone: got %v, %v; want none", got, err)
+	}
+
+	fakeTmuxAnswering(t, "1 error connecting to /tmp/tmux-1000/s (No such file or directory)")
+	if got, err := listPrivateSessionNames(ctx, "s", time.Second); err != nil || len(got) != 0 {
+		t.Fatalf("no socket file: got %v, %v; want none", got, err)
+	}
+
+	fakeTmuxAnswering(t, "1 no sessions")
+	if got, err := listPrivateSessionNames(ctx, "s", time.Second); err != nil || len(got) != 0 {
+		t.Fatalf("no sessions: got %v, %v; want none", got, err)
+	}
+
+	fakeTmuxAnswering(t, "1 protocol version mismatch")
+	if _, err := listPrivateSessionNames(ctx, "s", time.Second); err == nil || !strings.Contains(err.Error(), "protocol version mismatch") {
+		t.Fatalf("an unrelated failure: err = %v, want it returned", err)
+	}
+
+	fakeTmuxAnswering(t, exiting)
+	if _, err := listPrivateSessionNames(ctx, "s", 50*time.Millisecond); err == nil || !strings.Contains(err.Error(), "server exited unexpectedly") {
+		t.Fatalf("a server that never goes away: err = %v, want the exit reported", err)
+	}
+}
+
+// TestWaitForPrivateSessionsGoneSettlesAnExitingServer is the batch step over
+// the same race: the server answering "exited unexpectedly" and then being
+// gone means the named sessions are gone.
+func TestWaitForPrivateSessionsGoneSettlesAnExitingServer(t *testing.T) {
+	fakeTmuxAnswering(t, "1 server exited unexpectedly", "1 no server running on /tmp/tmux-1000/s")
+	if err := waitForPrivateSessionsGone(context.Background(), "s", time.Second, "a", "b"); err != nil {
+		t.Fatal(err)
 	}
 }
