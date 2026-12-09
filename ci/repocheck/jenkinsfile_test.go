@@ -604,6 +604,16 @@ func TestJenkinsfileRetryAbortVsTimeoutByCause(t *testing.T) {
 	if !strings.Contains(body, "error(name + ': its first try was interrupted (' + firstError + ')')") {
 		t.Error("twoTries does not convert a first-try interruption (timeout or lost agent) into a retryable failure")
 	}
+	// A spent-try interruption (the second try's execution timeout or a lost
+	// agent) becomes a normal block failure too: retry() and the final
+	// reporting nodes' catchError(catchInterruptions: false) let a raw
+	// interruption through, which would abort the build AFTER the Telegram
+	// notification and the release candidate already reflect the green result.
+	iSpent := strings.Index(body, "if (acquired || !isTimeoutInterruption(err)) {")
+	iConv := strings.Index(body, "error(name + ': its second try was interrupted (' + firstLine(err) + ')')")
+	if iSpent < 0 || iConv < 0 || iConv < iSpent {
+		t.Error("twoTries does not convert a spent second-try interruption (execution timeout or lost agent) into a normal block failure inside the acquired/no-fallback branch: it would abort the build past the final reporting nodes' catchError")
+	}
 	// The first error is recorded before the abort decision: rethrowing a
 	// lost-agent interruption first would leave the record's firstError empty.
 	iFirst := strings.Index(body, "firstError = firstLine(err)")
@@ -797,7 +807,10 @@ func TestJenkinsfileSummaryPublishedOnceFromSettledRecord(t *testing.T) {
 // catchInterruptions: false) so a failure of either is reported but can never
 // worsen the result -- nothing after post { success } changes it, so the
 // candidate's eligibility and the notification both reflect the final result.
-// A user abort still passes through (catchInterruptions: false). The settled
+// An execution timeout or lost agent on a spent try reaches these wrappers as
+// a normal block failure (twoTries converts it, see
+// TestJenkinsfileRetryAbortVsTimeoutByCause), so catchInterruptions: false
+// lets only a user abort through. The settled
 // order (Telegram before CI summary) is preserved so the summary still renders
 // once from the settled record. The covering nodes are post { success }'s
 // release candidate and post { cleanup }'s twoTries('Telegram') and

@@ -123,7 +123,10 @@ naming the stage and both labels -- no second-try node wait is unbounded.
 Once a node is acquired the body runs under the block's own bound
 (`blockBoundMinutes`), on top of the queue window. An `acquired` flag tells
 a schedule timeout (the try never got a node) from a body that ran past the
-bound, so only the former falls back.
+bound, so only the former falls back. An interruption whose tries are spent
+(the second try's body running past its bound, or a lost agent) becomes a
+normal block failure like the first try's conversion: it fails that block,
+never aborts the build; only a user abort passes through as an interruption.
 
 The second try's stash replaces the first's under the same name, so Merge +
 Quality reads the last try's results. Merge + Quality's own scripts
@@ -163,7 +166,9 @@ CI summary may lack them. A recovery itself never reds the build.
 **Final result, notification and release candidate agree (R479).** The Telegram
 message and the CI summary are the build's final reporting nodes, in
 `post { cleanup }` after the release candidate's `post { success }`. A failure
-of either is reported on the console and the build page but never changes the
+of either -- a script failure, or an execution timeout or lost agent on a
+spent try, which `twoTries` raises as a normal block failure, never an
+interruption -- is reported on the console and the build page but never changes the
 build result (`catchError` with `buildResult: 'SUCCESS'`; a user abort still
 passes through). Nothing after `post { success }` can worsen the result, so the
 result is final before the candidate's eligibility is decided and before the

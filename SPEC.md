@@ -5479,7 +5479,10 @@ in the help view.
   execution bound, which applies to the body once a node is acquired; if the exclusion
   label cannot be scheduled in that window the helper falls back once to the plain label,
   and if that cannot be scheduled either it fails naming the stage and both labels -- no
-  second-try node wait is unbounded. The second try's stash replaces the first's under the
+  second-try node wait is unbounded. An interruption whose tries are spent (the second
+  try's body running past its bound, or a lost agent) becomes a normal block failure like
+  the first try's conversion: it fails that block, never aborts the build; only a user
+  abort passes through as an interruption. The second try's stash replaces the first's under the
   same name, so the merge reads the last try's results. A stage that passes only on its
   second try is recorded once, when that try succeeds (stage, failed node, passed node,
   first error line), echoed to the console and added to the build page; the build stays
@@ -5498,8 +5501,10 @@ in the help view.
   the try succeeds. When the publishing machinery fails on both tries, the build page and the
   reports node's archived record still carry the recoveries; the CI summary may lack them.
   The Telegram message and the CI summary are the build's final reporting nodes
-  (`post { cleanup }`, after the release candidate's `post { success }`): a failure of either
-  is reported on the console and the build page but never changes the build result
+  (`post { cleanup }`, after the release candidate's `post { success }`): a failure of
+  either -- a script failure, or an execution timeout or lost agent on a spent try, which
+  `twoTries` raises as a normal block failure, never an interruption -- is reported on the
+  console and the build page but never changes the build result
   (`catchError` with `buildResult: 'SUCCESS'`; a user abort still passes through). Nothing
   after `post { success }` can worsen the result, so the one Telegram notification always
   carries the final result and a release candidate is archived only for a build whose final

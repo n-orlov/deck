@@ -697,7 +697,10 @@ def firstLine(err) {
 // first error line is recorded BEFORE the abort decision, so an interrupted
 // first try still carries its error into the retried-stages record. A first
 // try that never acquired a node fails without a second try: a label nothing
-// can schedule does not change by asking again.
+// can schedule does not change by asking again. An interruption whose tries
+// are spent (the second try's execution timeout or a lost agent) becomes a
+// normal failure like the first try's conversion: it fails the block, never
+// aborts the build; only a user abort passes through as an interruption.
 //
 // The block's own bound (blockBoundMinutes) lives HERE and applies to each
 // try separately -- no stage timeout encloses the helper, so nothing outside
@@ -827,6 +830,14 @@ def twoTries(String name, Closure body) {
           }
           if (acquired || !isTimeoutInterruption(err)) {
             // The body itself failed (or ran past the bound): no third try.
+            // An interruption here (an execution timeout or a lost agent)
+            // becomes a normal failure, as on the first try: the tries are
+            // spent, so it fails this block, never aborts the build -- the
+            // final reporting nodes' catchError keeps the result final even
+            // when their work runs past the bound.
+            if (err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) {
+              error(name + ': its second try was interrupted (' + firstLine(err) + ')')
+            }
             throw err
           }
           if (li + 1 < labels.size()) {
