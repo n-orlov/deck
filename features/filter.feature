@@ -150,12 +150,7 @@ Feature: The / list filter: by name, group and cwd, and the route back to an arc
     # ever clearing archived_at -- proven here through the real keystrokes,
     # the internal/store/tombstone_test.go store test exercises this same
     # round trip directly against the store API.
-    # This scenario OBSERVES the tombstone and undoes it before the reap, so
-    # the grace window must outlast those observations (two frame settles plus
-    # a database read) even on a slow host; the 200ms reap-only window would
-    # let the reap win that race. The window is a fixture, not an asserted
-    # bound: the tombstone/undo/reap assertions below are unchanged.
-    Given deck client "A" is started with a 2000 millisecond delete grace window
+    Given deck client "A" is started with a short delete grace window
     And deck client "A" creates shell session "filter-dd-archived"
     And deck client "A" archives its selected session "filter-dd-archived"
     Then the state database session "filter-dd-archived" is archived
@@ -174,7 +169,7 @@ Feature: The / list filter: by name, group and cwd, and the route back to an arc
     And the state database session "filter-dd-archived" is archived
     When deck client "A" presses dd
     And deck client "A" submits the open dialog
-    And 2500 milliseconds pass
+    And 400 milliseconds pass
     Then the state database session "filter-dd-archived" is reaped
     And deck client "A" exits cleanly
 

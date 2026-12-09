@@ -94,6 +94,11 @@ type ScenarioHarness struct {
 	// clock). Steps set it before starting any client.
 	clientEnv []string
 
+	// observer is the long-lived state-database connection that
+	// observedDatabase hands to the polling assertions racing a live undo or
+	// delete grace window; Close releases it.
+	observer *observedConnection
+
 	// windowGeometrySnapshots and sizeLogSnapshots back task 022's preview.
 	// feature invariant checks (requirement 21/27): a step captures a
 	// private tmux window's own #{window_width}x#{window_height} (or a fake
@@ -613,6 +618,11 @@ func (h *ScenarioHarness) Close() error {
 		if responds {
 			problems = append(problems, fmt.Errorf("extra private tmux socket %q still responds after teardown", socket))
 		}
+	}
+
+	if h.observer != nil {
+		_ = h.observer.db.Close()
+		h.observer = nil
 	}
 
 	removeHome := os.RemoveAll

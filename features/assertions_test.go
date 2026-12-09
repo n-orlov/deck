@@ -354,7 +354,7 @@ func privateSessionDoesNotExist(ctx context.Context, name string) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("private tmux session %q still existed after waiting %s: %s", name, wait, lastOutput)
 		}
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(observationPoll)
 	}
 }
 
@@ -483,6 +483,50 @@ func openObservedDatabase(h *ScenarioHarness) (*sql.DB, error) {
 	}
 	return db, nil
 }
+
+// observedConnection is a state-database connection together with the file it
+// was opened on.
+type observedConnection struct {
+	db   *sql.DB
+	file os.FileInfo
+}
+
+// observedDatabase returns the harness's long-lived read connection to the
+// state database, reopening it when the file at that path is a different one
+// (a scenario that replaces state.db). The caller must not close it.
+//
+// A step that polls the database inside a live undo or delete grace window
+// (200ms, real wall clock) spends that window on every observation, and
+// opening a database per poll is the largest share of an observation.
+// Querying an open connection keeps the observation chain between a kill or
+// delete and the u that undoes it a small fraction of the window.
+func (h *ScenarioHarness) observedDatabase() (*sql.DB, error) {
+	path := filepath.Join(h.Home, "state.db")
+	info, err := os.Stat(path)
+	if err == nil && h.observer != nil && os.SameFile(info, h.observer.file) {
+		return h.observer.db, nil
+	}
+	if h.observer != nil {
+		_ = h.observer.db.Close()
+		h.observer = nil
+	}
+	db, err := openObservedDatabase(h)
+	if err != nil {
+		return nil, err
+	}
+	// The pragma in openObservedDatabase opened the file, so it exists now.
+	info, err = os.Stat(path)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	h.observer = &observedConnection{db: db, file: info}
+	return db, nil
+}
+
+// observationPoll is the gap between two polls of a state or tmux assertion
+// that can race a live undo or delete grace window.
+const observationPoll = 5 * time.Millisecond
 
 func databaseSchemaVersion(ctx context.Context, want int) error {
 	h, err := assertionHarness(ctx)
@@ -711,11 +755,10 @@ func databaseSessionStatus(ctx context.Context, name, want string) error {
 	if err != nil {
 		return err
 	}
-	db, err := openObservedDatabase(h)
+	db, err := h.observedDatabase()
 	if err != nil {
 		return err
 	}
-	defer db.Close()
 	// Poll rather than reading once: a session that just finished launching
 	// (e.g. an agent fixture exiting on its own into "stopped") settles on
 	// its own schedule, and this step is also used to observe several
@@ -732,7 +775,7 @@ func databaseSessionStatus(ctx context.Context, name, want string) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("session %q status = %q, want %q", name, got, want)
 		}
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(observationPoll)
 	}
 }
 

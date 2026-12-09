@@ -382,7 +382,7 @@ Feature: Undo toast after x, and the dd delete/tombstone chord
 
   @requirement-29-batch-undo
   Scenario: undoing a bulk kill leaves both adversarially-seeded cwd fingerprints unchanged
-    Given deck client "A" is started with a 2000 millisecond undo window
+    Given deck client "A" is started with a short undo window
     And a scratch directory "fp-bu-1/cwd" is seeded with:
       | path         | kind | content             | mode |
       | state.db     | file | fake-database-bytes |      |
@@ -605,15 +605,11 @@ Feature: Undo toast after x, and the dd delete/tombstone chord
 
   @requirement-28-mark-bulk-actions
   Scenario: m marks a batch by session id, x kills every marked non-stopped session, and one u undoes the whole batch
-    # u is pressed only after the stopped rows have been observed, so the
-    # undo window outlasts that observation on a slow host, and the expiry
-    # wait outlasts the window. Both lengths are fixtures, not asserted
-    # bounds.
-    Given deck client "A" is started with a 2000 millisecond undo window
+    Given deck client "A" is started with a short undo window
     And deck client "A" creates shell session "batch-alpha"
     When deck client "A" kills its selected session
     Then the private tmux session "deck_batch-alpha" does not exist
-    And 2500 milliseconds pass
+    And 300 milliseconds pass
     And deck client "A" screen does not contain "press u to undo"
     And deck client "A" creates shell session "batch-beta"
     And deck client "A" creates shell session "batch-gamma"

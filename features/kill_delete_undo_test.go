@@ -23,9 +23,7 @@ import (
 // grace-window/reap scenarios.
 func registerKillDeleteUndoSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^deck client "([^"]+)" is started with a short undo window$`, clientStartedWithShortUndoWindow)
-	sc.Step(`^deck client "([^"]+)" is started with a (\d+) millisecond undo window$`, clientStartedWithUndoMS)
 	sc.Step(`^deck client "([^"]+)" is started with a short delete grace window$`, clientStartedWithShortDeleteGraceWindow)
-	sc.Step(`^deck client "([^"]+)" is started with a (\d+) millisecond delete grace window$`, clientStartedWithDeleteGraceMS)
 	sc.Step(`^deck client "([^"]+)" is started with the clock frozen at "([^"]+)" and short undo and delete windows$`, clientStartedWithFrozenClockAndShortUndoAndDeleteWindows)
 	sc.Step(`^deck client "([^"]+)" presses u$`, clientPressesUndo)
 	sc.Step(`^(\d+) milliseconds pass$`, millisecondsPass)
@@ -359,28 +357,18 @@ func auditLogStillContainsEarlierEventForReapedSession(ctx context.Context, sess
 // tea.Tick, not the frozen DECK_CLOCK (see internal/tui.Model's
 // sessionDeleted/deleteGraceExpired handling).
 func clientStartedWithShortDeleteGraceWindow(ctx context.Context, name string) error {
-	return clientStartedWithDeleteGraceMS(ctx, name, 200)
-}
-
-// clientStartedWithDeleteGraceMS starts a client with an explicit
-// DECK_DELETE_GRACE_MS. The window is scheduled via a real tea.Tick, not the
-// frozen DECK_CLOCK (see internal/tui.Model's sessionDeleted/
-// deleteGraceExpired handling), so a scenario waits it out in real wall-clock
-// time. A scenario that only waits for the reap can use a very short window;
-// a scenario that must OBSERVE the tombstone and undo it before the reap
-// needs a window longer than its own observation latency, or the reap wins
-// the race on a slow host. Every assertion is unchanged either way -- the
-// window length is a fixture, not a bound the scenario asserts on.
-func clientStartedWithDeleteGraceMS(ctx context.Context, name string, ms int) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
 	}
-	client, err := h.StartNamedClient(ctx, name, fmt.Sprintf("DECK_DELETE_GRACE_MS=%d", ms))
+	client, err := h.StartNamedClient(ctx, name, "DECK_DELETE_GRACE_MS=200")
 	if err != nil {
 		return err
 	}
-	return client.WaitForFrame(ctx, false, "deck - sessions")
+	if err := client.WaitForFrame(ctx, false, "deck - sessions"); err != nil {
+		return err
+	}
+	return connectObserver(ctx, h)
 }
 
 // clientStartedWithFrozenClockAndShortUndoAndDeleteWindows backs
@@ -409,28 +397,34 @@ func clientStartedWithFrozenClockAndShortUndoAndDeleteWindows(ctx context.Contex
 // internal/tui.Model's sessionKilled/undoExpired handling) without the
 // scenario itself taking anywhere near the real 10s default.
 func clientStartedWithShortUndoWindow(ctx context.Context, name string) error {
-	return clientStartedWithUndoMS(ctx, name, 200)
-}
-
-// clientStartedWithUndoMS starts a client with an explicit DECK_UNDO_MS.
-// The window is scheduled via a real tea.Tick, not the frozen DECK_CLOCK
-// (see internal/tui.Model's sessionKilled/undoExpired handling), so a
-// scenario waits it out in real wall-clock time. A scenario that only waits
-// for the expiry can use a very short window; a scenario that must OBSERVE
-// the kill's effects and press u before the expiry needs a window longer
-// than its own observation latency, or the expiry wins the race on a slow
-// host. Every assertion is unchanged either way -- the window length is a
-// fixture, not a bound the scenario asserts on.
-func clientStartedWithUndoMS(ctx context.Context, name string, ms int) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
 	}
-	client, err := h.StartNamedClient(ctx, name, fmt.Sprintf("DECK_UNDO_MS=%d", ms))
+	client, err := h.StartNamedClient(ctx, name, "DECK_UNDO_MS=200")
 	if err != nil {
 		return err
 	}
-	return client.WaitForFrame(ctx, false, "deck - sessions")
+	if err := client.WaitForFrame(ctx, false, "deck - sessions"); err != nil {
+		return err
+	}
+	return connectObserver(ctx, h)
+}
+
+// connectObserver opens h's long-lived state-database connection and runs one
+// query on it, so the connection and its first statement are already paid for
+// when a scenario's own database assertions poll inside the window this client
+// was started with.
+func connectObserver(ctx context.Context, h *ScenarioHarness) error {
+	db, err := h.observedDatabase()
+	if err != nil {
+		return err
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions`).Scan(&count); err != nil {
+		return fmt.Errorf("connect the state database observer: %w", err)
+	}
+	return nil
 }
 
 // clientPressesUndo sends u -- requirement 22's undo key, which always
@@ -546,11 +540,10 @@ func sessionDeletedAt(ctx context.Context, name string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	db, err := openObservedDatabase(h)
+	db, err := h.observedDatabase()
 	if err != nil {
 		return 0, err
 	}
-	defer db.Close()
 	var deletedAt sql.NullInt64
 	if err := db.QueryRowContext(ctx, `SELECT deleted_at FROM sessions WHERE name = ?`, name).Scan(&deletedAt); err != nil {
 		return 0, fmt.Errorf("observe session %q deleted_at: %w", name, err)
@@ -591,7 +584,7 @@ func waitForSessionColumnState(ctx context.Context, name, column string, timeout
 		if time.Now().After(deadline) {
 			return fmt.Errorf("session %q still has %s=%d after %s, want %s", name, column, value, timeout, want)
 		}
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(observationPoll)
 	}
 }
 
