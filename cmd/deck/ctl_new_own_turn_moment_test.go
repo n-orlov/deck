@@ -206,3 +206,38 @@ func TestNewWaitTurnsOwnStopOutranksALatePrePromptProbeRow(t *testing.T) {
 		})
 	}
 }
+
+// SPEC §3.4: `new --wait` reports the row beside the outcome it ended with. The
+// outcome is judged after the pass read the row, so a Stop that commits
+// between the two ends the wait idle while the pass's row still reads the turn
+// running; the row reported is the one read once the outcome is final.
+func TestNewWaitReportsTheRowAfterTheEventThatEndedTheTurn(t *testing.T) {
+	cases := []struct {
+		name       string
+		late       lateWrite
+		wantStatus string
+	}{
+		{"a Stop committed after the pass ends the turn idle and reports the row idle", lateHook(4000, stopHook), "idle"},
+		{"a StopFailure committed after the pass reports the row error", lateHook(4000, stopFailureHook), "error"},
+		{"a question committed after the pass reports the row waiting", lateHook(4000, permissionHook), "waiting"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCaptureRig(t)
+			r.hookAt(3000, promptHook)
+			passRow, done := r.pass(3500, 0, codexWorkingPane)
+			if done || passRow.Status != "running" {
+				t.Fatalf("pass = %q done=%v, want the turn running", passRow.Status, done)
+			}
+			tc.late(r)
+			outcome, done, err := r.waiter.turnOutcome(r.ctx, passRow)
+			if err != nil || !done {
+				t.Fatalf("turnOutcome = (%q, %v, %v), want the turn ended by the late event", outcome, done, err)
+			}
+			row, gotOutcome, err := r.waiter.rowAtOutcome(r.ctx, passRow, outcome)
+			if err != nil || gotOutcome != outcome || row.Status != tc.wantStatus {
+				t.Fatalf("rowAtOutcome = (%q, %q, %v), want row %q with outcome %q", row.Status, gotOutcome, err, tc.wantStatus, outcome)
+			}
+		})
+	}
+}

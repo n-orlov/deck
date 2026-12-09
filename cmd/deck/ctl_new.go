@@ -469,7 +469,7 @@ func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string,
 			return row, "", err
 		}
 		if done {
-			return row, outcome, nil
+			return w.rowAtOutcome(ctx, row, outcome)
 		}
 		pause, expired := w.pause()
 		if expired {
@@ -477,6 +477,22 @@ func (w *ctlWaiter) untilTurnEnds(session store.Session) (store.Session, string,
 		}
 		time.Sleep(pause)
 	}
+}
+
+// rowAtOutcome returns the row a finished wait reports with its outcome. The
+// outcome is judged from the turn's events after the pass read the row, so an
+// event committed between the two (the turn's Stop, with its status write in
+// the same transaction) would leave the row older than the outcome it is
+// printed beside; the row is read again once the outcome is final.
+func (w *ctlWaiter) rowAtOutcome(ctx context.Context, row store.Session, outcome string) (store.Session, string, error) {
+	latest, err := w.watch.Service.Store.GetSession(ctx, row.ID)
+	if w.expired(ctx) {
+		return row, "timeout", nil
+	}
+	if err != nil {
+		return row, "", err
+	}
+	return latest, outcome, nil
 }
 
 // turnOutcome is ctlWaitOutcome with the own-turn rule: an agent's `idle` row
