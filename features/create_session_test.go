@@ -475,10 +475,19 @@ func cycleCreateModalGroupFieldTo(ctx context.Context, client *ScreenDriver, wan
 		return nil
 	}
 	for attempt := 0; attempt < 8; attempt++ {
+		before := dewrapCreateModalGroupRow(client.Frame(false))
 		if err := client.Send("\x1b[D"); err != nil { // left arrow
 			return err
 		}
-		time.Sleep(25 * time.Millisecond)
+		// Wait for the Group row to reflect this press before reading its
+		// value: a fixed pause reads a stale row under the nightly -race
+		// fleet load, and the next press then overshoots into the new-group
+		// name input, where the marker can never match.
+		if _, err := client.WaitForFrameFunc(ctx, false, func(frame string) bool {
+			return dewrapCreateModalGroupRow(frame) != before
+		}); err != nil {
+			return fmt.Errorf("cycle the create modal's Group field to %q: %w", want, err)
+		}
 		if matchesMarker(client.Frame(false)) {
 			break
 		}

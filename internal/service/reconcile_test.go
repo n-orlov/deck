@@ -775,8 +775,10 @@ func snapshotRecorder(t *testing.T, slug string) (binary string, snapshots func(
 	t.Helper()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "snapshots")
+	atPath := filepath.Join(dir, "at")
+	outPath := filepath.Join(dir, "out")
 	binary = filepath.Join(dir, "tmux-recorder")
-	script := strings.NewReplacer("@LOG@", logPath, "@SLUG@", slug).Replace(`#!/bin/sh
+	script := strings.NewReplacer("@LOG@", logPath, "@SLUG@", slug, "@AT@", atPath, "@OUT@", outPath).Replace(`#!/bin/sh
 listing=0
 for arg in "$@"; do
 	[ "$arg" = list-panes ] && listing=1
@@ -784,15 +786,20 @@ done
 if [ "$listing" = 0 ]; then
 	exec tmux "$@"
 fi
-at=$(date +%s%N)
-out=$(tmux "$@")
+# One fork each for the clock, tmux and a single awk pass that echoes the
+# output, decides presence and appends the record -- no command-substitution
+# subshells, so the wrapper stays inside the client's command budget under
+# the nightly -race fleet load.
+date +%s%N > '@AT@'
+tmux "$@" > '@OUT@'
 rc=$?
-case "$out" in
-*'@SLUG@'*) seen=present ;;
-*) seen=absent ;;
-esac
-printf '%s %s\n' "$at" "$seen" >> '@LOG@'
-[ -n "$out" ] && printf '%s\n' "$out"
+read -r at < '@AT@'
+awk -v at="$at" -v slug='@SLUG@' -v rec='@LOG@' '
+	BEGIN { seen = "absent" }
+	index($0, slug) { seen = "present" }
+	{ print }
+	END { printf "%s %s\n", at, seen >> rec }
+' '@OUT@'
 exit $rc
 `)
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
