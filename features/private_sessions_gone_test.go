@@ -123,3 +123,80 @@ func TestWaitForPrivateSessionsGoneSettlesAnExitingServer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// fakeTmuxSlow puts a tmux on PATH whose list-sessions waits delay (seconds,
+// fractions allowed) and then prints text and exits status.
+func fakeTmuxSlow(t *testing.T, delay string, status int, text string) {
+	t.Helper()
+	dir := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nsleep %s\nprintf '%%b' '%s'\nexit %d\n", delay, text, status)
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestPrivateSessionListingKeepsItsObservationBudget pins that a session
+// listing is observed within the budget its caller was given: the listing
+// subprocess and every retry wait are spent from that one budget, and an
+// answer that arrives after it expired is an error, not an observation.
+func TestPrivateSessionListingKeepsItsObservationBudget(t *testing.T) {
+	ctx := context.Background()
+	const budget = 200 * time.Millisecond
+
+	t.Run("a listing that succeeds only after the budget is an error", func(t *testing.T) {
+		fakeTmuxSlow(t, "0.4", 0, "a\\n")
+		start := time.Now()
+		got, err := listPrivateSessionNames(ctx, "s", budget)
+		if err == nil {
+			t.Fatalf("listing answered after the budget: got %v, want an error", got)
+		}
+		if elapsed := time.Since(start); elapsed > 350*time.Millisecond {
+			t.Fatalf("listing ran %s past a %s budget", elapsed, budget)
+		}
+	})
+
+	t.Run("an empty answer after the budget does not pass the no-session assertion", func(t *testing.T) {
+		fakeTmuxSlow(t, "0.4", 1, "no server running on /tmp/tmux-1000/s")
+		if got, err := listPrivateSessionNames(ctx, "s", budget); err == nil {
+			t.Fatalf("a late no-server answer was taken as no sessions: got %v", got)
+		}
+	})
+
+	t.Run("a server that keeps exiting is abandoned at the budget, not after it", func(t *testing.T) {
+		fakeTmuxSlow(t, "0.05", 1, "server exited unexpectedly")
+		start := time.Now()
+		if _, err := listPrivateSessionNames(ctx, "s", budget); err == nil {
+			t.Fatal("a server that never settles was accepted")
+		}
+		if elapsed := time.Since(start); elapsed > 350*time.Millisecond {
+			t.Fatalf("retries ran %s past a %s budget", elapsed, budget)
+		}
+	})
+
+	t.Run("a transient exit that settles within the budget still succeeds", func(t *testing.T) {
+		fakeTmuxAnswering(t, "1 server exited unexpectedly", "1 server exited unexpectedly", "0 a\\n")
+		if got, err := listPrivateSessionNames(ctx, "s", time.Second); err != nil || !slices.Equal(got, []string{"a"}) {
+			t.Fatalf("got %v, %v; want [a]", got, err)
+		}
+	})
+
+	t.Run("the batch wait spends one budget across its polls", func(t *testing.T) {
+		fakeTmuxSlow(t, "0.4", 0, "a\\n")
+		if err := waitForPrivateSessionsGone(ctx, "s", budget, "b"); err == nil {
+			t.Fatal("a listing that finished after the wait expired satisfied the assertion")
+		}
+	})
+
+	t.Run("the batch wait reports sessions still present at the budget", func(t *testing.T) {
+		fakeTmuxSlow(t, "0.02", 0, "a\\n")
+		start := time.Now()
+		err := waitForPrivateSessionsGone(ctx, "s", budget, "a")
+		if err == nil || !strings.Contains(err.Error(), `"a"`) {
+			t.Fatalf("err = %v, want one naming a", err)
+		}
+		if elapsed := time.Since(start); elapsed > 350*time.Millisecond {
+			t.Fatalf("wait ran %s past a %s budget", elapsed, budget)
+		}
+	})
+}

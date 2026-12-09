@@ -372,15 +372,24 @@ func privateSessionsDoNotExist(ctx context.Context, first, second string) error 
 }
 
 // waitForPrivateSessionsGone polls the private socket's session list until
-// none of names is listed. A socket with no server has no sessions.
+// none of names is listed. A socket with no server has no sessions. wait is
+// the whole observation budget: every listing and every pause between polls
+// is spent from it.
 func waitForPrivateSessionsGone(ctx context.Context, socket string, wait time.Duration, names ...string) error {
 	deadline := time.Now().Add(wait)
-	for {
-		listed, err := listPrivateSessionNames(ctx, socket, privateListSettle)
+	var present []string
+	for first := true; ; first = false {
+		if !first && !time.Now().Before(deadline) {
+			return fmt.Errorf("private tmux sessions %q still existed after waiting %s", present, wait)
+		}
+		listed, err := listPrivateSessionNamesBefore(ctx, socket, deadline)
+		if errors.Is(err, errListingDeadline) && len(present) != 0 {
+			return fmt.Errorf("private tmux sessions %q still existed after waiting %s", present, wait)
+		}
 		if err != nil {
 			return err
 		}
-		var present []string
+		present = nil
 		for _, name := range listed {
 			if slices.Contains(names, name) {
 				present = append(present, name)
@@ -389,41 +398,63 @@ func waitForPrivateSessionsGone(ctx context.Context, socket string, wait time.Du
 		if len(present) == 0 {
 			return nil
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("private tmux sessions %q still existed after waiting %s", present, wait)
-		}
-		time.Sleep(observationPoll)
+		pauseBefore(deadline, observationPoll)
 	}
 }
 
-// privateListSettle bounds how long listPrivateSessionNames waits for a
-// shutting-down tmux server to finish going away.
+// privateListSettle is the whole budget of a one-shot session listing: the
+// listing subprocess and any wait for a shutting-down tmux server to finish
+// going away are spent from it together.
 const privateListSettle = 5 * time.Second
 
-// listPrivateSessionNames returns the session names on the private socket; a
-// socket with no server (or no socket file) has none. A client that connects while the server is
-// exiting (its last session just ended, or kill-server) is told the server
-// "exited unexpectedly": that server is going away, so the list is retried
-// until it answers "no server running" or settle runs out.
+// listPrivateSessionNames is listPrivateSessionNamesBefore with settle as the
+// budget from now.
 func listPrivateSessionNames(ctx context.Context, socket string, settle time.Duration) ([]string, error) {
-	deadline := time.Now().Add(settle)
-	for {
-		commandCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		output, err := exec.CommandContext(commandCtx, "tmux", "-L", socket, "list-sessions", "-F", "#{session_name}").CombinedOutput()
-		cancel()
-		listing := strings.TrimSpace(string(output))
-		if err == nil {
-			return strings.Fields(listing), nil
+	return listPrivateSessionNamesBefore(ctx, socket, time.Now().Add(settle))
+}
+
+// errListingDeadline marks a listing that did not answer within its budget.
+var errListingDeadline = errors.New("list-sessions did not answer before its deadline")
+
+// listPrivateSessionNamesBefore returns the session names on the private
+// socket; a socket with no server (or no socket file) has none. A client that
+// connects while the server is exiting (its last session just ended, or
+// kill-server) is told the server "exited unexpectedly": that server is going
+// away, so the list is retried until it answers "no server running" or
+// deadline passes. Each listing subprocess runs under deadline, and an answer
+// that arrives after it is an error, not an observation.
+func listPrivateSessionNamesBefore(ctx context.Context, socket string, deadline time.Time) ([]string, error) {
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	var last string
+	for first := true; ; first = false {
+		if !first && !time.Now().Before(deadline) {
+			return nil, fmt.Errorf("tmux -L %s %w: %s", socket, errListingDeadline, last)
 		}
-		if strings.Contains(listing, "no server running") || strings.Contains(listing, "no sessions") ||
-			strings.Contains(listing, "error connecting to") && strings.Contains(listing, "No such file or directory") {
+		cmd := exec.CommandContext(ctx, "tmux", "-L", socket, "list-sessions", "-F", "#{session_name}")
+		cmd.WaitDelay = 50 * time.Millisecond
+		output, err := cmd.CombinedOutput()
+		last = strings.TrimSpace(string(output))
+		if !time.Now().Before(deadline) {
+			return nil, fmt.Errorf("tmux -L %s %w: %s", socket, errListingDeadline, last)
+		}
+		if err == nil {
+			return strings.Fields(last), nil
+		}
+		if strings.Contains(last, "no server running") || strings.Contains(last, "no sessions") ||
+			strings.Contains(last, "error connecting to") && strings.Contains(last, "No such file or directory") {
 			return nil, nil
 		}
-		if !strings.Contains(listing, "server exited unexpectedly") || time.Now().After(deadline) {
-			return nil, fmt.Errorf("tmux -L %s list-sessions: %w: %s", socket, err, listing)
+		if !strings.Contains(last, "server exited unexpectedly") {
+			return nil, fmt.Errorf("tmux -L %s list-sessions: %w: %s", socket, err, last)
 		}
-		time.Sleep(observationPoll)
+		pauseBefore(deadline, observationPoll)
 	}
+}
+
+// pauseBefore sleeps for d, or until deadline if that comes first.
+func pauseBefore(deadline time.Time, d time.Duration) {
+	time.Sleep(min(d, time.Until(deadline)))
 }
 
 func privateSessionExists(ctx context.Context, name string) error {
