@@ -604,7 +604,7 @@ Feature: Undo toast after x, and the dd delete/tombstone chord
     When deck client "A" exits cleanly
 
   @requirement-28-mark-bulk-actions
-  Scenario: m marks a batch by session id, x kills every marked non-stopped session, and one u undoes the whole batch
+  Scenario: m marks a batch by session id and x kills every marked non-stopped session
     Given deck client "A" is started with a short undo window
     And deck client "A" creates shell session "batch-alpha"
     When deck client "A" kills its selected session
@@ -635,15 +635,44 @@ Feature: Undo toast after x, and the dd delete/tombstone chord
     And deck client "A" screen contains "batch-gamma running"
     And deck client "A" row "batch-gamma" is marked
     When deck client "A" sends "x"
-    # Everything from here to the u below runs inside the live undo window, so
-    # it spends as little as it can: the state database polls (no process
-    # spawn) absorb the kill's own duration, then one tmux spawn checks both
-    # sessions.
     Then the state database contains session "batch-alpha" with status "stopped"
     And the state database contains session "batch-beta" with status "stopped"
     And the state database contains session "batch-gamma" with status "stopped"
     And the private tmux sessions "deck_batch-beta" and "deck_batch-gamma" do not exist
     And deck client "A" screen contains "Killed 2 sessions"
+    And deck client "A" screen contains "batch-beta stopped"
+    And deck client "A" screen contains "batch-gamma stopped"
+    When deck client "A" exits cleanly
+
+  @requirement-28-mark-bulk-actions
+  Scenario: one u undoes a whole batch x killed
+    Given deck client "A" is started with a short undo window
+    And deck client "A" creates shell session "batch-alpha"
+    When deck client "A" kills its selected session
+    Then the private tmux session "deck_batch-alpha" does not exist
+    And 300 milliseconds pass
+    And deck client "A" screen does not contain "press u to undo"
+    And deck client "A" creates shell session "batch-beta"
+    And deck client "A" creates shell session "batch-gamma"
+    # Rows are selected by name, not by counting keystrokes against the stop list.
+    And deck client "A" selects session "batch-beta"
+    And 100 milliseconds pass
+    And deck client "A" sends "m"
+    And 100 milliseconds pass
+    And deck client "A" sends "j"
+    And 100 milliseconds pass
+    And deck client "A" sends "m"
+    Then deck client "A" screen contains "batch-beta running"
+    And deck client "A" row "batch-beta" is marked
+    And deck client "A" screen contains "batch-gamma running"
+    And deck client "A" row "batch-gamma" is marked
+    When deck client "A" sends "x"
+    # Everything from here to the u below runs inside the live undo window, so
+    # it spends nothing on a process spawn: the state database polls absorb the
+    # kill's own duration. The scenario above checks the kill's tmux sessions.
+    Then the state database contains session "batch-alpha" with status "stopped"
+    And the state database contains session "batch-beta" with status "stopped"
+    And the state database contains session "batch-gamma" with status "stopped"
     # The toast can paint one frame before the rows reload (the bulk-kill
     # result sets the note, then a session load repaints the rows), so that
     # frame still shows both rows `running`. Wait for both rows to read

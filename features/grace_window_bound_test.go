@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -130,4 +132,71 @@ func TestObservedDatabaseFollowsTheStateFile(t *testing.T) {
 	if got := read(); got != "second" {
 		t.Fatalf("observer read %q after state.db was replaced, want %q", got, "second")
 	}
+}
+
+// TestNoProcessSpawnBetweenAKillAndItsUndo pins that no scenario running with
+// the short undo window spends a tmux spawn between the step that kills and
+// the u that undoes it: the window is a real wall-clock bound, a spawn under
+// load can outlast it, and the kill's tmux effect is asserted in a scenario
+// that does not press u.
+func TestNoProcessSpawnBetweenAKillAndItsUndo(t *testing.T) {
+	kill := regexp.MustCompile(`sends "x"$|kills its selected session$`)
+	undo := regexp.MustCompile(`presses u$`)
+	spawn := regexp.MustCompile(`tmux sessions? `)
+	checked := 0
+	for name, steps := range shortUndoScenarios(t) {
+		killedAt := -1
+		for i, step := range steps {
+			switch {
+			case kill.MatchString(step):
+				killedAt = i
+			case undo.MatchString(step) && killedAt >= 0:
+				checked++
+				for _, between := range steps[killedAt+1 : i] {
+					if spawn.MatchString(between) {
+						t.Errorf("%s: tmux spawn between a kill and its u: %s", name, between)
+					}
+				}
+				killedAt = -1
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("found no kill followed by u in a short-undo-window scenario")
+	}
+}
+
+// shortUndoScenarios returns the steps of every scenario that starts its
+// client with the short undo window, keyed by file and scenario name.
+func shortUndoScenarios(t *testing.T) map[string][]string {
+	t.Helper()
+	paths, err := filepath.Glob("*.feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scenarios := map[string][]string{}
+	for _, path := range paths {
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := ""
+		for _, line := range strings.Split(string(source), "\n") {
+			line = strings.TrimSpace(line)
+			if title, ok := strings.CutPrefix(line, "Scenario:"); ok {
+				name = path + ": " + strings.TrimSpace(title)
+				scenarios[name] = nil
+				continue
+			}
+			if name != "" && line != "" && !strings.HasPrefix(line, "#") {
+				scenarios[name] = append(scenarios[name], line)
+			}
+		}
+	}
+	for name, steps := range scenarios {
+		if !slices.ContainsFunc(steps, func(step string) bool { return strings.HasSuffix(step, "is started with a short undo window") }) {
+			delete(scenarios, name)
+		}
+	}
+	return scenarios
 }
