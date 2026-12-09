@@ -788,6 +788,75 @@ func TestJenkinsfileSummaryPublishedOnceFromSettledRecord(t *testing.T) {
 	}
 }
 
+// TestJenkinsfileFinalReportingNodesKeepTheResultFinal (R479/R480, cure-01-02-2):
+// the one Telegram notification and the release candidate must agree with the
+// FINAL build result, even when the final summary work cannot run or complete.
+// The release candidate is decided in post { success }; the Telegram message
+// and the CI summary are the build's final reporting nodes in post { cleanup },
+// after it. Each is wrapped in catchError(buildResult: 'SUCCESS',
+// catchInterruptions: false) so a failure of either is reported but can never
+// worsen the result -- nothing after post { success } changes it, so the
+// candidate's eligibility and the notification both reflect the final result.
+// A user abort still passes through (catchInterruptions: false). The settled
+// order (Telegram before CI summary) is preserved so the summary still renders
+// once from the settled record. The covering nodes are post { success }'s
+// release candidate and post { cleanup }'s twoTries('Telegram') and
+// twoTries('CI summary') catchError wrappers.
+func TestJenkinsfileFinalReportingNodesKeepTheResultFinal(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile")
+	_, post, ok := strings.Cut(jf, "\n  post {")
+	if !ok {
+		t.Fatal("Jenkinsfile has no pipeline-level post { } block")
+	}
+	// The release-candidate decision sits in post { success }, before cleanup.
+	_, afterSuccess, ok := strings.Cut(post, "\n    success {")
+	if !ok {
+		t.Fatal("post { always } is not followed by post { success }")
+	}
+	successBlock, _, ok := strings.Cut(afterSuccess, "\n    cleanup {")
+	if !ok {
+		t.Fatal("post { success } is not followed by post { cleanup }")
+	}
+	if !strings.Contains(successBlock, "twoTries('release candidate')") {
+		t.Error("the release candidate is not decided in post { success }: its eligibility must be fixed before the final reporting nodes run")
+	}
+	_, cleanup, ok := strings.Cut(post, "\n    cleanup {")
+	if !ok {
+		t.Fatal("Jenkinsfile has no post { cleanup } block")
+	}
+	cleanup, _, ok = strings.Cut(cleanup, "\n    }\n  }\n}")
+	if !ok {
+		t.Fatal("post { cleanup } is not closed before the pipeline's end")
+	}
+	// Each final reporting node is wrapped in a catchError that cannot worsen
+	// the result and lets a user abort through.
+	for _, node := range []string{"twoTries('Telegram')", "twoTries('CI summary')"} {
+		i := strings.Index(cleanup, node)
+		if i < 0 {
+			t.Fatalf("post { cleanup } lacks %s", node)
+		}
+		j := strings.LastIndex(cleanup[:i], "catchError(")
+		if j < 0 {
+			t.Errorf("%s is not wrapped in catchError: its failure could change the final result after the release candidate was decided and the notification sent", node)
+			continue
+		}
+		wrap := cleanup[j:i]
+		if !strings.Contains(wrap, "buildResult: 'SUCCESS'") {
+			t.Errorf("%s's catchError does not keep buildResult SUCCESS: a failure of the final reporting node could worsen the result the notification and candidate already reflect", node)
+		}
+		if !strings.Contains(wrap, "catchInterruptions: false") {
+			t.Errorf("%s's catchError does not set catchInterruptions: false: a user abort must pass through, not be swallowed into a green result", node)
+		}
+	}
+	// The settled order is preserved: Telegram before the CI summary, so the
+	// summary still renders once from the settled record.
+	iT := strings.Index(cleanup, "twoTries('Telegram')")
+	iS := strings.Index(cleanup, "twoTries('CI summary')")
+	if iT >= iS {
+		t.Error("the CI summary node must still run after Telegram: the record is settled only once every other node block finishes")
+	}
+}
+
 // TestJenkinsfileStageBounds: infrastructure bounds cap the harness, never a
 // test's assertion -- at most 30 min per gate shard and per Lint / Allure
 // smoke lane, 30 on Prepare and Merge + Quality, 120 on Stability, and the

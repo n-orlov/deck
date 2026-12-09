@@ -471,39 +471,50 @@ pipeline {
       // Telegram, then the build's LAST node block (R475): 'CI summary'
       // renders the CI summary page once from the settled retried-stages
       // record -- every other node block, including the post nodes, has
-      // finished by then -- archives the record and publishes the page. A
-      // persistent failure of either node reds the build; the reports node's
-      // archive still carries the retry record as it stands at reports time,
-      // and the build page carries every recovery.
+      // finished by then -- archives the record and publishes the page.
+      // These two are the build's final reporting nodes: a failure of either
+      // is reported (console and build page) but never changes the build
+      // result (catchError buildResult SUCCESS, aborts still pass through).
+      // Nothing after post { success } can worsen the result, so the release
+      // candidate's eligibility and the one Telegram message both reflect the
+      // final result -- even when the summary work cannot run or complete.
+      // The reports node's archive still carries the retry record as it
+      // stands at reports time, and the build page carries every recovery.
       script {
-        twoTries('Telegram') {
-          try {
-            checkout scm
-          } catch (err) {
-            echo "no checkout for the Telegram message (${err})"
+        catchError(buildResult: 'SUCCESS', catchInterruptions: false,
+                   message: 'Telegram notification failed; the build result is unchanged, so it agrees with the release candidate and the final result') {
+          twoTries('Telegram') {
+            try {
+              checkout scm
+            } catch (err) {
+              echo "no checkout for the Telegram message (${err})"
+            }
+            def watched = env.BRANCH_NAME == 'main' || env.CI_NIGHTLY == 'true'
+            notifyTelegram(notifyOn: 'ALL', silent: watched ? null : true,
+                           extra: env.CI_NIGHTLY == 'true' ? 'nightly (extended lane)' : null)
           }
-          def watched = env.BRANCH_NAME == 'main' || env.CI_NIGHTLY == 'true'
-          notifyTelegram(notifyOn: 'ALL', silent: watched ? null : true,
-                         extra: env.CI_NIGHTLY == 'true' ? 'nightly (extended lane)' : null)
         }
-        twoTries('CI summary') { ownRetry ->
-          checkout scm
-          sh 'git clean -ffdxq'
-          try {
-            unstash 'merged'
-          } catch (err) {
-            echo "no merged results for the CI summary (${err.message})"
+        catchError(buildResult: 'SUCCESS', catchInterruptions: false,
+                   message: 'CI summary publication failed; the build result is unchanged, so the Telegram notification and the release candidate agree with the final result') {
+          twoTries('CI summary') { ownRetry ->
+            checkout scm
+            sh 'git clean -ffdxq'
+            try {
+              unstash 'merged'
+            } catch (err) {
+              echo "no merged results for the CI summary (${err.message})"
+            }
+            try {
+              unstash 'ci-summary'
+            } catch (err) {
+              echo "no report inputs to unstash (${err.message})"
+            }
+            writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText(ownRetry)
+            sh 'ci/summary-page.sh "$DECK_CI_OUT" ci-summary'
+            archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**', allowEmptyArchive: true
+            publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
+                         keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
           }
-          try {
-            unstash 'ci-summary'
-          } catch (err) {
-            echo "no report inputs to unstash (${err.message})"
-          }
-          writeFile file: 'ci-results/retried-stages.txt', text: retriedStagesText(ownRetry)
-          sh 'ci/summary-page.sh "$DECK_CI_OUT" ci-summary'
-          archiveArtifacts artifacts: 'ci-results/retried-stages.txt, ci-summary/**', allowEmptyArchive: true
-          publishHTML([reportName: 'CI summary', reportDir: 'ci-summary', reportFiles: 'index.html',
-                       keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
         }
       }
     }

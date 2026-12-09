@@ -158,8 +158,20 @@ CI summary node writes it into the record it renders and archives
 (`retriedStagesText(ownRetry)`); the record list itself is appended once, when
 the try succeeds. When the publishing machinery fails on both tries, the build
 page and the reports node's archived record still carry the recoveries; the
-CI summary may lack them, and the failure reds the build. A recovery itself
-never reds the build.
+CI summary may lack them. A recovery itself never reds the build.
+
+**Final result, notification and release candidate agree (R479).** The Telegram
+message and the CI summary are the build's final reporting nodes, in
+`post { cleanup }` after the release candidate's `post { success }`. A failure
+of either is reported on the console and the build page but never changes the
+build result (`catchError` with `buildResult: 'SUCCESS'`; a user abort still
+passes through). Nothing after `post { success }` can worsen the result, so the
+result is final before the candidate's eligibility is decided and before the
+Telegram message is sent: the one notification always carries the final result,
+and a release candidate is archived only for a build whose final result is fully
+green -- even when the summary work cannot run or complete. The reports node
+(`post { always }`) and the release-candidate node still red the build on a
+persistent failure, but both run before that final result is fixed.
 
 **Per-node IO exclusion (R476):** inside the node block, each stage locks its
 node's ephemeral IO slots before it runs. Every node has two slots,
@@ -233,8 +245,9 @@ gates read the union of every shard) and never writes
 failed) with `ONLY_STAGES` empty writes and archives
 `ci-results/release-candidate.json` --
 `{"commit": …, "build_url": …, "build_number": …}` -- in `post { success }`,
-which runs after the reports, so nothing can turn the build unstable after
-the file is written. Only `deck/release` reads it (`copyArtifactPermission`
+which runs after the reports; the final reporting nodes (Telegram, CI summary)
+never change the build result, so nothing can turn the build unstable or red
+after the file is written. Only `deck/release` reads it (`copyArtifactPermission`
 allows `/deck/release`, and `/deck/ci/*` for the Allure history).
 
 **Telegram:** every build posts one message to the homelab notifier
