@@ -290,6 +290,10 @@ Feature: The preview capture engine and its visible behaviour
     Given deck client "solo" is started
     And deck client "solo" creates shell session "alpha"
     And within one configured reconcile interval deck client "solo" row "alpha" contains "running"
+    # The first passive fit settles the new pane away from tmux's 80x24
+    # default and drops the crop line; capturing before it would compare
+    # the unfitted frame against the fitted one.
+    And deck client "solo" screen stops containing "of 80x24"
     And deck client "solo" captures its frame as "before-preview-gesture"
     When deck client "solo" scrolls the wheel up at column 70 row 15
     And deck client "solo" scrolls the wheel down at column 70 row 15
