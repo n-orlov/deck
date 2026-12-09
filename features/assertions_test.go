@@ -426,6 +426,23 @@ var errListingDeadline = errors.New("list-sessions did not answer before its dea
 // deadline before it printed anything leaves the previous answer as the one
 // the deadline error reports.
 func listPrivateSessionNamesBefore(ctx context.Context, socket string, deadline time.Time) ([]string, error) {
+	return listPrivateSessionNamesWith(ctx, socket, deadline, tmuxListSessions)
+}
+
+// listSessionsRun is one list-sessions invocation: its combined output and its
+// error.
+type listSessionsRun func(ctx context.Context, socket string) ([]byte, error)
+
+// tmuxListSessions runs the real tmux client on the private socket.
+func tmuxListSessions(ctx context.Context, socket string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "tmux", "-L", socket, "list-sessions", "-F", "#{session_name}")
+	cmd.WaitDelay = 50 * time.Millisecond
+	return cmd.CombinedOutput()
+}
+
+// listPrivateSessionNamesWith is listPrivateSessionNamesBefore with the
+// list-sessions invocation supplied by run.
+func listPrivateSessionNamesWith(ctx context.Context, socket string, deadline time.Time, run listSessionsRun) ([]string, error) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	var last string
@@ -433,9 +450,7 @@ func listPrivateSessionNamesBefore(ctx context.Context, socket string, deadline 
 		if !first && !time.Now().Before(deadline) {
 			return nil, fmt.Errorf("tmux -L %s %w: %s", socket, errListingDeadline, last)
 		}
-		cmd := exec.CommandContext(ctx, "tmux", "-L", socket, "list-sessions", "-F", "#{session_name}")
-		cmd.WaitDelay = 50 * time.Millisecond
-		output, err := cmd.CombinedOutput()
+		output, err := run(ctx, socket)
 		if answer := strings.TrimSpace(string(output)); answer != "" || ctx.Err() == nil {
 			last = answer
 		}

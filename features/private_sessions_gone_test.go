@@ -2,6 +2,7 @@ package features
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -108,10 +109,73 @@ func TestListPrivateSessionNamesRetriesAServerThatIsExiting(t *testing.T) {
 		t.Fatalf("an unrelated failure: err = %v, want it returned", err)
 	}
 
-	fakeTmuxAnswering(t, exiting)
-	if _, err := listPrivateSessionNames(ctx, "s", 50*time.Millisecond); err == nil || !strings.Contains(err.Error(), "server exited unexpectedly") {
+	// The settle's own case runs the retry loop on one observed shutdown
+	// response, so the 50ms is spent on the listing rule and not on how
+	// quickly the OS forks a subprocess.
+	exitingRun := func(context.Context, string) ([]byte, error) {
+		return []byte("server exited unexpectedly\n"), errors.New("exit status 1")
+	}
+	if _, err := listPrivateSessionNamesWith(ctx, "s", time.Now().Add(50*time.Millisecond), exitingRun); err == nil || !strings.Contains(err.Error(), "server exited unexpectedly") {
 		t.Fatalf("a server that never goes away: err = %v, want the exit reported", err)
 	}
+}
+
+// TestListPrivateSessionNamesReportsWhatWasObserved pins what a listing that
+// runs out of budget reports: the last answer it observed, whether or not the
+// attempts after it were cut off silent, and nothing when it observed none.
+func TestListPrivateSessionNamesReportsWhatWasObserved(t *testing.T) {
+	ctx := context.Background()
+	const settle = 50 * time.Millisecond
+	cutOff := func(ctx context.Context, _ string) ([]byte, error) {
+		<-ctx.Done()
+		return nil, errors.New("signal: killed")
+	}
+	answering := func(answers ...string) listSessionsRun {
+		calls := 0
+		return func(ctx context.Context, socket string) ([]byte, error) {
+			calls++
+			if calls > len(answers) {
+				return cutOff(ctx, socket)
+			}
+			return []byte(answers[calls-1]), errors.New("exit status 1")
+		}
+	}
+
+	t.Run("an exit followed by attempts cut off silent is reported as the exit", func(t *testing.T) {
+		_, err := listPrivateSessionNamesWith(ctx, "s", time.Now().Add(settle), answering("server exited unexpectedly"))
+		if !errors.Is(err, errListingDeadline) || !strings.Contains(err.Error(), "server exited unexpectedly") {
+			t.Fatalf("err = %v, want the deadline error carrying the exit", err)
+		}
+	})
+
+	t.Run("a listing that never answered reports no answer", func(t *testing.T) {
+		_, err := listPrivateSessionNamesWith(ctx, "s", time.Now().Add(settle), cutOff)
+		if !errors.Is(err, errListingDeadline) || strings.Contains(err.Error(), "server exited unexpectedly") {
+			t.Fatalf("err = %v, want the deadline error with no invented answer", err)
+		}
+	})
+
+	t.Run("a later observed answer replaces the earlier one", func(t *testing.T) {
+		_, err := listPrivateSessionNamesWith(ctx, "s", time.Now().Add(time.Second), answering("server exited unexpectedly", "protocol version mismatch"))
+		if err == nil || !strings.Contains(err.Error(), "protocol version mismatch") || strings.Contains(err.Error(), "server exited unexpectedly") {
+			t.Fatalf("err = %v, want the later answer", err)
+		}
+	})
+
+	t.Run("an exit that settles into a list is taken", func(t *testing.T) {
+		calls := 0
+		run := func(context.Context, string) ([]byte, error) {
+			calls++
+			if calls == 1 {
+				return []byte("server exited unexpectedly"), errors.New("exit status 1")
+			}
+			return []byte("a\nb\n"), nil
+		}
+		got, err := listPrivateSessionNamesWith(ctx, "s", time.Now().Add(time.Second), run)
+		if err != nil || !slices.Equal(got, []string{"a", "b"}) {
+			t.Fatalf("got %v, %v; want [a b]", got, err)
+		}
+	})
 }
 
 // TestWaitForPrivateSessionsGoneSettlesAnExitingServer is the batch step over
