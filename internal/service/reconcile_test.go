@@ -564,16 +564,22 @@ func TestReconcilerCapturesAndCollectsCrashFirstWriterOnly(t *testing.T) {
 	// still retained, so the race is over crash capture / first-write (what
 	// this test names), never over a snapshot taken after the other's
 	// collection kill. A tmux wrapper holds kill-session until both racing
-	// list-panes calls have landed; every other command passes straight
-	// through to real tmux, so capture, kill and the retained corpse are all
-	// genuine.
+	// list-panes snapshots are taken -- each is counted only after tmux returns
+	// it, so the kill cannot precede either snapshot -- and every other command
+	// passes straight through to real tmux, so capture, kill and the retained
+	// corpse are all genuine.
 	barrier := t.TempDir()
 	lists := filepath.Join(barrier, "lists")
 	wrapper := filepath.Join(barrier, "tmux")
 	script := strings.ReplaceAll(`#!/bin/sh
 lists='__LISTS__'
 case "$3" in
-  list-panes) printf 'x\n' >> "$lists" ;;
+  list-panes)
+    out=$(tmux "$@")
+    rc=$?
+    printf 'x\n' >> "$lists"
+    [ -n "$out" ] && printf '%s\n' "$out"
+    exit $rc ;;
   kill-session)
     i=0
     while :; do
