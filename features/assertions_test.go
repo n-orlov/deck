@@ -422,7 +422,9 @@ var errListingDeadline = errors.New("list-sessions did not answer before its dea
 // kill-server) is told the server "exited unexpectedly": that server is going
 // away, so the list is retried until it answers "no server running" or
 // deadline passes. Each listing subprocess runs under deadline, and an answer
-// that arrives after it is an error, not an observation.
+// that arrives after it is an error, not an observation. A listing cut off by
+// deadline before it printed anything leaves the previous answer as the one
+// the deadline error reports.
 func listPrivateSessionNamesBefore(ctx context.Context, socket string, deadline time.Time) ([]string, error) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
@@ -434,7 +436,9 @@ func listPrivateSessionNamesBefore(ctx context.Context, socket string, deadline 
 		cmd := exec.CommandContext(ctx, "tmux", "-L", socket, "list-sessions", "-F", "#{session_name}")
 		cmd.WaitDelay = 50 * time.Millisecond
 		output, err := cmd.CombinedOutput()
-		last = strings.TrimSpace(string(output))
+		if answer := strings.TrimSpace(string(output)); answer != "" || ctx.Err() == nil {
+			last = answer
+		}
 		if !time.Now().Before(deadline) {
 			return nil, fmt.Errorf("tmux -L %s %w: %s", socket, errListingDeadline, last)
 		}
