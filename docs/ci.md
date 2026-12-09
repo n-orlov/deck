@@ -168,9 +168,11 @@ message and the CI summary are the build's final reporting nodes, in
 `post { cleanup }` after the release candidate's `post { success }`. A failure
 of either -- a script failure, or an execution timeout or lost agent on a
 spent try, which `twoTries` raises as a normal block failure, never an
-interruption -- is reported on the console and the build page but never changes the
-build result (`catchError` with `buildResult: 'SUCCESS'`; a user abort still
-passes through). Nothing after `post { success }` can worsen the result, so the
+interruption -- is reported on the console only (the `catchError` message) and
+never changes the build result (`catchError` with `buildResult: 'SUCCESS'`; a
+user abort still passes through). The build page carries a successful retry's
+recovery (stage, failed node, passed node, first error line), never a failure
+of these two nodes. Nothing after `post { success }` can worsen the result, so the
 result is final before the candidate's eligibility is decided and before the
 Telegram message is sent: the one notification always carries the final result,
 and a release candidate is archived only for a build whose final result is fully

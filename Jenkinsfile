@@ -473,7 +473,7 @@ pipeline {
       // record -- every other node block, including the post nodes, has
       // finished by then -- archives the record and publishes the page.
       // These two are the build's final reporting nodes: a failure of either
-      // is reported (console and build page) but never changes the build
+      // is reported on the console only and never changes the build
       // result (catchError buildResult SUCCESS, aborts still pass through).
       // Nothing after post { success } can worsen the result, so the release
       // candidate's eligibility and the one Telegram message both reflect the
