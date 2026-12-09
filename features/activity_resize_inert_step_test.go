@@ -45,3 +45,26 @@ func TestNewestSessionFittedIsSetByTheHighestSessionID(t *testing.T) {
 		}
 	}
 }
+
+func TestStartsEarlyInBucketAllowsOnlyTheHeadOfTheBucket(t *testing.T) {
+	cases := []struct {
+		name          string
+		unixMS        int64
+		bucketSeconds int
+		want          bool
+	}{
+		{"first millisecond of a 2s bucket", 1796820334000, 2, true},
+		{"last millisecond of the headroom", 1796820334499, 2, true},
+		{"first millisecond past the headroom", 1796820334500, 2, false},
+		{"the odd second ending a 2s bucket", 1796820335999, 2, false},
+		{"first millisecond of the next 2s bucket", 1796820336000, 2, true},
+		{"1s bucket head", 1796820333200, 1, true},
+		{"1s bucket tail", 1796820333800, 1, false},
+		{"5s bucket middle", 1796820337000, 5, false},
+	}
+	for _, c := range cases {
+		if got := startsEarlyInBucket(time.UnixMilli(c.unixMS), c.bucketSeconds); got != c.want {
+			t.Errorf("%s: startsEarlyInBucket(%d ms, %ds) = %v, want %v", c.name, c.unixMS, c.bucketSeconds, got, c.want)
+		}
+	}
+}

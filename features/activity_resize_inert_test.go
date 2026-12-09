@@ -290,8 +290,24 @@ func windowActivity(ctx context.Context, h *ScenarioHarness, target string) (int
 	return strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
 }
 
+// drawHeadroom is how far into an output bucket a pane draw may start. The
+// output clock counts a transcript once per bucket and ignores a later change
+// to the footer, so a draw that starts at the end of a bucket and finishes in
+// the next leaves window_activity one bucket ahead of anything the clock will
+// count. Starting early leaves the whole draw (two tmux spawns and a shell
+// program) inside the bucket.
+const drawHeadroom = 500 * time.Millisecond
+
+// startsEarlyInBucket reports whether now is within drawHeadroom of the start
+// of its output bucket.
+func startsEarlyInBucket(now time.Time, bucketSeconds int) bool {
+	into := time.Duration(now.UnixMilli()%(int64(bucketSeconds)*1000)) * time.Millisecond
+	return into < drawHeadroom
+}
+
 // waitForLaterOutputBucket blocks until the wall clock is in a bucket later
-// than the newest window_activity on the private server.
+// than the newest window_activity on the private server, and early enough in
+// it for a draw to finish there (startsEarlyInBucket).
 func waitForLaterOutputBucket(ctx context.Context, h *ScenarioHarness, bucketSeconds int) error {
 	width := int64(bucketSeconds)
 	return pollUntil(time.Duration(bucketSeconds)*3*time.Second, func() error {
@@ -309,8 +325,12 @@ func waitForLaterOutputBucket(ctx context.Context, h *ScenarioHarness, bucketSec
 				newest = at
 			}
 		}
-		if now := time.Now().Unix(); now/width <= newest/width {
-			return fmt.Errorf("still in output bucket %d (newest window_activity %d)", now/width, newest)
+		now := time.Now()
+		if bucket := now.Unix() / width; bucket <= newest/width {
+			return fmt.Errorf("still in output bucket %d (newest window_activity %d)", bucket, newest)
+		}
+		if !startsEarlyInBucket(now, bucketSeconds) {
+			return fmt.Errorf("past the first %s of output bucket %d", drawHeadroom, now.Unix()/width)
 		}
 		return nil
 	})

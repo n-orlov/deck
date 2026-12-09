@@ -39,6 +39,9 @@ Feature: Every pane carries its own session's DECK_SESSION_* context (R104, SPEC
     And the live pane process environment for session "launch kind target" key "DECK_SESSION_LAUNCH_KIND" is "create"
     When deck client "A" kills session "launch kind target"
     Then the state database session "launch kind target" is "stopped" from "user" with killed_by_user=1
+    # The database reads stopped before the client has reloaded its rows, and
+    # r on a row the client still shows running resumes nothing.
+    And deck client "A" screen contains "launch kind target stopped"
     When deck client "A" presses r on session "launch kind target"
     Then the audit log records session "launch kind target" entering starting 2 times
     And the live pane process environment for session "launch kind target" key "DECK_SESSION_LAUNCH_KIND" is "resume"
