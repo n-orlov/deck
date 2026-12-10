@@ -1181,14 +1181,11 @@ func clientAttachesAndDetaches(ctx context.Context, name string) error {
 		return err
 	}
 	// a is the full-attach key (task 061, PRD Part II §11.9: Enter now
-	// enters interactive mode instead).
-	if err := client.Send("a"); err != nil {
+	// enters interactive mode instead). Pane input is meaningful only once
+	// tmux itself reports the attach client, not after a wall-clock guess.
+	if err := sendAttachKeyAndWaitForTmuxClient(ctx, h, client); err != nil {
 		return err
 	}
-	// Bubble Tea must first hand the terminal to tmux before pane input is
-	// meaningful; sending both batches together can deliver the command to the
-	// departing TUI instead of the attached shell.
-	time.Sleep(250 * time.Millisecond)
 	if err := client.Send("echo walking-skeleton-attached\r"); err != nil {
 		return err
 	}
@@ -1204,6 +1201,63 @@ func clientAttachesAndDetaches(ctx context.Context, name string) error {
 	return client.WaitForFrame(wait, false, "deck - sessions")
 }
 
+// attachedTmuxClientBudget bounds how long an attach step waits for tmux to
+// report the attach client: the same 5s every other wait in the attach steps
+// spends.
+const attachedTmuxClientBudget = 5 * time.Second
+
+// attachedTmuxClientCount is how many clients are attached to a session on the
+// scenario's private tmux server (list-clients lists only attached clients).
+func attachedTmuxClientCount(ctx context.Context, h *ScenarioHarness) (int, error) {
+	out, err := tmuxOutput(ctx, h, "list-clients", "-F", "#{client_pid}")
+	if err != nil {
+		return 0, err
+	}
+	return len(strings.Fields(string(out))), nil
+}
+
+// waitForAttachedTmuxClientBeyond waits until the private tmux server lists
+// more attached clients than before: the client deck's attach started is
+// attached, so the terminal deck proxies keys to is the tmux client's own and
+// no longer deck's own cooked-mode terminal. It waits on tmux's answer, never
+// on elapsed time, and gives up only when ctx or the budget ends.
+func waitForAttachedTmuxClientBeyond(ctx context.Context, h *ScenarioHarness, before int) error {
+	ctx, cancel := context.WithTimeout(ctx, attachedTmuxClientBudget)
+	defer cancel()
+	var last int
+	var lastErr error
+	for {
+		last, lastErr = attachedTmuxClientCount(ctx, h)
+		if lastErr == nil && last > before {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			if lastErr != nil {
+				return fmt.Errorf("no tmux client attached on the private server (clients before %d): %w", before, lastErr)
+			}
+			return fmt.Errorf("no tmux client attached on the private server (clients before %d, now %d): %w", before, last, ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// sendAttachKeyAndWaitForTmuxClient presses the full-attach key and returns
+// once tmux lists the client it started. Until then deck's terminal is not
+// yet the tmux client's: Bubble Tea has released it but deck has not yet put
+// it in raw mode and started the client, and a chord sent in that window is
+// echoed by the terminal and lost, so a detach never reaches tmux.
+func sendAttachKeyAndWaitForTmuxClient(ctx context.Context, h *ScenarioHarness, client *ScreenDriver) error {
+	before, err := attachedTmuxClientCount(ctx, h)
+	if err != nil {
+		return err
+	}
+	if err := client.Send("a"); err != nil {
+		return err
+	}
+	return waitForAttachedTmuxClientBeyond(ctx, h, before)
+}
+
 func clientAttachesToSelectedAgentAndDetaches(ctx context.Context, name string) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
@@ -1214,13 +1268,12 @@ func clientAttachesToSelectedAgentAndDetaches(ctx context.Context, name string) 
 		return err
 	}
 	// a is the full-attach key (task 061, PRD Part II §11.9: Enter now
-	// enters interactive mode instead).
-	if err := client.Send("a"); err != nil {
+	// enters interactive mode instead). tmux's detach binding is sent only
+	// once tmux reports the attach client. The durable transition itself is
+	// asserted separately.
+	if err := sendAttachKeyAndWaitForTmuxClient(ctx, h, client); err != nil {
 		return err
 	}
-	// Wait until Bubble Tea has yielded the PTY to tmux before sending tmux's
-	// detach binding. The durable transition itself is asserted separately.
-	time.Sleep(250 * time.Millisecond)
 	if err := client.Send("\x02d"); err != nil {
 		return err
 	}
