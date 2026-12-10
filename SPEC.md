@@ -1887,7 +1887,10 @@ Rules:
   A stored crash verdict is terminal against a tmux absence stop too: a pass that read its row before the
   collection's write and listed tmux after the collection's kill sees the session absent, and its
   `tmux.session_gone` event is recorded but its `stopped` does not replace the `error`, its exit status or its tail.
-  Only the live-pane repair above, which clears the crash verdict, lets a row take a later clean stop.
+  The veto is scoped to a tmux absence stop on the existing pane: within reconciliation of that pane only the
+  live-pane repair above, which clears the crash verdict, lets the row take a later clean stop. An explicit
+  stop is not a tmux absence stop and is not vetoed, and an explicit resume (§9.1) clears the crash verdict
+  with the pane it replaces, so the resumed session's later clean exit lands as `stopped`.
 
   **A terminal row that denies a live pane is an invariant violation, and the same pass
   repairs it.** A `stopped` row — whatever wrote it — and an `error` row that carries a

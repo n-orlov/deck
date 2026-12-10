@@ -1082,9 +1082,11 @@ func vetoTmuxStopOverStopped(in StatusUpdateInput, cur statusRow) bool {
 // collection kill sees the session absent; its "tmux session disappeared" stop
 // describes that collection, not a clean exit, and must not turn the error into
 // a clean stop (SPEC §7, first-writer collection). The event is still
-// recorded. The live-pane repair clears the crash verdict explicitly
-// (ClearCrashVerdict) before any later clean stop, so a repaired row is
-// unaffected.
+// recorded. The veto is scoped to tmux-sourced stops: an explicit (user)
+// stop is not vetoed, the live-pane repair clears the crash verdict
+// explicitly (ClearCrashVerdict), and an explicit resume clears it when it
+// takes the launch lease (SPEC §9.1), so a repaired or resumed row still
+// takes a later clean stop.
 func vetoTmuxStopOverCrash(in StatusUpdateInput, cur statusRow) bool {
 	return in.Source == "tmux" && in.Status == "stopped" && cur.paneExitStatus.Valid
 }
