@@ -171,6 +171,10 @@ Feature: Forced entry into interactive mode leaves a waiting row untouched
   # stays "running" from "tmux", and attach is inert (R320), so seen
   # state, notify_epoch and the attached-event count never move for this
   # session at any point in the scenario) must read back identical to its pre-steal value.
+  # A shell row is "starting" until the first reconcile pass promotes it
+  # (promoteLiveShell), so the scenario waits for the durable "running" row
+  # before the first sample instead of reading it once the instant B's list
+  # shows the row.
   Scenario: the lost-attach dialog swallows j, dd and x
     Given deck client "A" is started
     And deck client "B" is started
@@ -178,6 +182,7 @@ Feature: Forced entry into interactive mode leaves a waiting row untouched
     Then within one configured reconcile interval deck client "B" screen contains "swallowed"
     And deck client "A" selects session "swallowed"
     And deck client "B" selects session "swallowed"
+    And the state database session "swallowed" has status "running" from "tmux"
     And the state database session "swallowed" is "running" from "tmux" and is seen, with notify_epoch=0, and 0 attached events
     When deck client "A" enters interactive mode
     Then deck client "A" screen contains "Ctrl+Q"
