@@ -121,8 +121,16 @@ func (h *harness) captured(t *testing.T) []capturedHook {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A hook's shell creates the capture file before it writes the line, and a
+	// poll can land in between: only newline-terminated lines are captured
+	// calls, and the line still being written is not yet one.
+	whole := string(data)
+	whole = whole[:strings.LastIndex(whole, "\n")+1]
+	if whole == "" {
+		return nil
+	}
 	var calls []capturedHook
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for _, line := range strings.Split(strings.TrimSuffix(whole, "\n"), "\n") {
 		name, body, found := strings.Cut(line, "\t")
 		if !found {
 			t.Fatalf("capture line %q has no tab", line)

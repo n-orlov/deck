@@ -91,7 +91,9 @@ func TestSessionStartFiresAtTheFirstPromptOnly(t *testing.T) {
 	cmd, stdin := h.startProcess(t, "--session-id", testSessionID, "--plugin-dir", plugin)
 	waitFor(t, "workspace.yaml", func() bool { return h.exists(h.sessionDir(testSessionID), "workspace.yaml") })
 	time.Sleep(200 * time.Millisecond)
-	if events := h.capturedEvents(t); len(events) != 0 {
+	// The capture file exists as soon as any hook's shell has started, before
+	// its line is complete, so its existence alone means a hook fired.
+	if events := h.capturedEvents(t); len(events) != 0 || h.exists(h.capture) {
 		t.Fatalf("hooks fired at launch, before any prompt: %v", events)
 	}
 	for _, text := range []string{"one", "two"} {
@@ -113,6 +115,29 @@ func TestSessionStartFiresAtTheFirstPromptOnly(t *testing.T) {
 	want := []string{"userPromptSubmitted", "sessionStart", "agentStop", "userPromptSubmitted", "agentStop"}
 	if events := h.capturedEvents(t); !equal(events, want) {
 		t.Fatalf("hook events = %v, want %v", events, want)
+	}
+}
+
+// The capture file is created by the hook's shell before the hook's line is
+// written; a poll in between must read no call, not fail on an empty line.
+func TestCapturedReadsOnlyWholeLinesOfAHookStillWriting(t *testing.T) {
+	h := newHarness(t)
+	for name, content := range map[string]string{
+		"created, nothing written": "",
+		"line half written":        "agentStop\t{\"ses",
+	} {
+		write(t, h.capture, content)
+		if events := h.capturedEvents(t); len(events) != 0 {
+			t.Errorf("%s: events = %v, want none", name, events)
+		}
+	}
+	write(t, h.capture, "userPromptSubmitted\t{}\nsessionStart\t{\"sou")
+	if events := h.capturedEvents(t); !equal(events, []string{"userPromptSubmitted"}) {
+		t.Errorf("one whole line and one half-written: events = %v, want only the whole one", events)
+	}
+	write(t, h.capture, "userPromptSubmitted\t{}\nsessionStart\t{}\n")
+	if events := h.capturedEvents(t); !equal(events, []string{"userPromptSubmitted", "sessionStart"}) {
+		t.Errorf("two whole lines: events = %v", events)
 	}
 }
 
