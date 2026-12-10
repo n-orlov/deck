@@ -19,9 +19,10 @@ import (
 // bound only when the pass's deadline has passed AND the error is
 // timeout-shaped: context.DeadlineExceeded, the bounded store begin's SQLite
 // busy answer, the `signal: killed` of a tmux child the deadline killed, or the
-// `WaitDelay expired` of a child whose output pipe a descendant still holds.
-// Any other error that lands at the deadline is still a failure: exit 1 and no
-// "skipped" line.
+// `WaitDelay expired` of a child whose own wait succeeded but whose output pipe
+// a descendant still holds. The child's own wait outcome comes first, so a held
+// pipe never turns a killed or failed child into WaitDelay. Any other error
+// that lands at the deadline is still a failure: exit 1 and no "skipped" line.
 
 type livenessFixture struct {
 	settings config.Settings
@@ -153,8 +154,9 @@ func TestHookLivenessSuccessfulTmuxChildWhoseDescendantHoldsTheOutputPipeExitsZe
 func TestHookLivenessSkippedLineNeverCarriesWhatTheTmuxChildPrinted(t *testing.T) {
 	const canary = "PANE-TEXT-CANARY"
 	for name, script := range map[string]string{
-		"held output pipe": "printf '" + canary + "\\n'\n/bin/sleep 30 &\nexit 0\n",
-		"killed child":     "printf '" + canary + "\\n'\nexec /bin/sleep 10\n",
+		"held output pipe":        "printf '" + canary + "\\n'\n/bin/sleep 30 &\nexit 0\n",
+		"killed child":            "printf '" + canary + "\\n'\nexec /bin/sleep 10\n",
+		"killed child, held pipe": "printf '" + canary + "\\n'\n/bin/sleep 30 &\nexec /bin/sleep 10\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newLivenessFixture(t, 100*time.Millisecond)
@@ -194,4 +196,48 @@ func TestHookLivenessTmuxExitingNonzeroBeforeTheDeadlineStillFailsTheHook(t *tes
 	if code != 1 || strings.Contains(stderr, "skipped") {
 		t.Fatalf("exit = %d, stderr %q; want 1 and no skipped line", code, stderr)
 	}
+}
+
+// The tmux child's own wait outcome comes before the held pipe (SPEC §3.1): a
+// child the deadline killed reports `signal: killed` even while a descendant
+// it left behind also holds the output pipe past the grace, never WaitDelay.
+func TestHookLivenessKilledTmuxChildWhoseDescendantHoldsThePipeReportsSignalKilled(t *testing.T) {
+	f := newLivenessFixture(t, 250*time.Millisecond)
+	defer f.db.Close()
+	fakeTmux(t, "/bin/sleep 30 &\nexec /bin/sleep 10\n")
+	code, stderr := f.run()
+	requireSkipped(t, code, stderr, "signal: killed")
+	if strings.Contains(stderr, "WaitDelay") {
+		t.Fatalf("stderr %q: a killed child reports its own death, not the held pipe", stderr)
+	}
+}
+
+// heldPipeFailure runs a tmux child that fails by itself before the deadline
+// while a descendant holds the output pipe, so the failure lands only after the
+// deadline; it must still fail the hook: exit 1, no skipped line, no WaitDelay.
+func heldPipeFailure(t *testing.T, script, want string) {
+	t.Helper()
+	const budget = 250 * time.Millisecond
+	f := newLivenessFixture(t, budget)
+	defer f.db.Close()
+	fakeTmux(t, "/bin/sleep 30 &\n"+script)
+	begun := time.Now()
+	code, stderr := f.run()
+	if elapsed := time.Since(begun); elapsed < budget {
+		t.Fatalf("the pass ended after %s, before its %s deadline: the held pipe did not delay the error", elapsed, budget)
+	}
+	if code != 1 || strings.Contains(stderr, "skipped") || strings.Contains(stderr, "WaitDelay") {
+		t.Fatalf("exit = %d, stderr %q; want 1, no skipped line and no WaitDelay", code, stderr)
+	}
+	if !strings.Contains(stderr, want) {
+		t.Fatalf("stderr %q; want the child's own failure %q", stderr, want)
+	}
+}
+
+func TestHookLivenessNonzeroTmuxChildWhoseDescendantHoldsThePipeStillFailsTheHook(t *testing.T) {
+	heldPipeFailure(t, "exit 47\n", "exit status 47")
+}
+
+func TestHookLivenessTmuxChildDyingOfAnotherSignalWhileItsDescendantHoldsThePipeFailsTheHook(t *testing.T) {
+	heldPipeFailure(t, "kill -TERM $$\n", "signal: terminated")
 }
