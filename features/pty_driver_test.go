@@ -31,7 +31,12 @@ type ScreenDriver struct {
 	// synthetic prompts it minted), rewrites every failure message this
 	// driver builds from the screen or the raw stream, so a diagnostic never
 	// quotes a prompt the pane rendered.
-	scrub    func(string) string
+	scrub func(string) string
+	// paneText, when the scenario harness tracks this driver, is its
+	// ledger: every frame and raw stream read is recorded there once the
+	// scenario's panes carry conversation text, and from then on this
+	// driver's own failures quote neither (diagFrame, diagRaw).
+	paneText *paneTextLedger
 	terminal *os.File
 	cmd      *exec.Cmd
 	screen   vt.Terminal
@@ -286,10 +291,10 @@ func (d *ScreenDriver) ResizeAndAwaitRender(ctx context.Context, cols, rows uint
 		}
 		select {
 		case <-d.done:
-			return d.errorf("deck exited before re-rendering after resize to %dx%d: %w\nframe:\n%s\nraw: %q", cols, rows, d.processError(), d.Frame(false), d.Raw())
+			return d.errorf("deck exited before re-rendering after resize to %dx%d: %w\nframe:\n%s\nraw: %q", cols, rows, d.processError(), d.diagFrame(false), d.diagRaw())
 		case <-d.updated:
 		case <-waitCtx.Done():
-			return d.errorf("timed out waiting for deck to re-render after resize to %dx%d: %w\nframe:\n%s\nraw: %q", cols, rows, waitCtx.Err(), d.Frame(false), d.Raw())
+			return d.errorf("timed out waiting for deck to re-render after resize to %dx%d: %w\nframe:\n%s\nraw: %q", cols, rows, waitCtx.Err(), d.diagFrame(false), d.diagRaw())
 		}
 	}
 }
@@ -361,7 +366,7 @@ func (d *ScreenDriver) FindText(text string) (row, col int, err error) {
 	if found {
 		return row, col, nil
 	}
-	return 0, 0, d.errorf("text %q not found in frame:\n%s", text, d.Frame(false))
+	return 0, 0, d.errorf("text %q not found in frame:\n%s", text, d.diagFrame(false))
 }
 
 // findTextLocked is FindText's grid scan; the caller holds d.mu.
@@ -596,13 +601,46 @@ func (d *ScreenDriver) Frame(clockFrozen bool) string {
 	}
 	frame := d.screen.String()
 	d.mu.Unlock()
-	return NormalizeFrame(frame, clockFrozen)
+	normalized := NormalizeFrame(frame, clockFrozen)
+	d.paneText.record(normalized)
+	return normalized
 }
 
 func (d *ScreenDriver) Raw() string {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.raw.String()
+	raw := d.raw.String()
+	d.mu.Unlock()
+	d.paneText.record(raw)
+	return raw
+}
+
+// diagFrame is the frame a failure message quotes: the frame itself, or, in
+// a scenario whose panes carry conversation text (the deck preview renders
+// the pane), its size only.
+func (d *ScreenDriver) diagFrame(clockFrozen bool) string {
+	frame := d.Frame(clockFrozen)
+	if d.paneText.isPrivate() {
+		return withheldScreen("frame", frame)
+	}
+	return frame
+}
+
+// diagRaw is diagFrame for the raw PTY stream.
+func (d *ScreenDriver) diagRaw() string {
+	raw := d.Raw()
+	if d.paneText.isPrivate() {
+		return withheldScreen("raw stream", raw)
+	}
+	return raw
+}
+
+// diagSent is diagFrame for the input timeline, whose keys a pane may echo.
+func (d *ScreenDriver) diagSent() string {
+	sent := d.sentLog()
+	if d.paneText.isPrivate() {
+		return withheldScreen("input timeline", sent) + "\n"
+	}
+	return sent
 }
 
 // FrameAndRawLen returns the current frame and the number of raw bytes
@@ -629,7 +667,9 @@ func (d *ScreenDriver) FrameAndRawLen(clockFrozen bool) (string, int) {
 	}
 	frame := d.screen.String()
 	d.mu.Unlock()
-	return NormalizeFrame(frame, clockFrozen), rawLen
+	normalized := NormalizeFrame(frame, clockFrozen)
+	d.paneText.record(normalized)
+	return normalized, rawLen
 }
 
 func (d *ScreenDriver) processError() error {
@@ -681,10 +721,10 @@ func (d *ScreenDriver) WaitForFrame(ctx context.Context, clockFrozen bool, want 
 		}
 		select {
 		case <-d.done:
-			return d.errorf("deck exited before frame %q: %w\nframe:\n%s\nraw: %q", want, d.processError(), d.Frame(clockFrozen), d.Raw())
+			return d.errorf("deck exited before frame %q: %w\nframe:\n%s\nraw: %q", want, d.processError(), d.diagFrame(clockFrozen), d.diagRaw())
 		case <-d.updated:
 		case <-ctx.Done():
-			return d.errorf("timed out waiting for frame %q: %w\nframe:\n%s\nraw: %q", want, ctx.Err(), d.Frame(clockFrozen), d.Raw())
+			return d.errorf("timed out waiting for frame %q: %w\nframe:\n%s\nraw: %q", want, ctx.Err(), d.diagFrame(clockFrozen), d.diagRaw())
 		}
 	}
 }
@@ -707,7 +747,7 @@ func (d *ScreenDriver) WaitForFrameFunc(ctx context.Context, clockFrozen bool, p
 		}
 		select {
 		case <-d.done:
-			return frame, d.errorf("deck exited before frame predicate matched: %w\nraw: %q", d.processError(), d.Raw())
+			return frame, d.errorf("deck exited before frame predicate matched: %w\nraw: %q", d.processError(), d.diagRaw())
 		case <-d.updated:
 		case <-ctx.Done():
 			return frame, fmt.Errorf("timed out waiting for frame predicate: %w", ctx.Err())
@@ -730,10 +770,10 @@ func (d *ScreenDriver) WaitForFrameGone(ctx context.Context, clockFrozen bool, u
 		}
 		select {
 		case <-d.done:
-			return d.errorf("deck exited while frame still showed %q: %w\nframe:\n%s\nraw: %q", unwanted, d.processError(), d.Frame(clockFrozen), d.Raw())
+			return d.errorf("deck exited while frame still showed %q: %w\nframe:\n%s\nraw: %q", unwanted, d.processError(), d.diagFrame(clockFrozen), d.diagRaw())
 		case <-d.updated:
 		case <-ctx.Done():
-			return d.errorf("timed out waiting for frame to stop showing %q: %w\nframe:\n%s\nraw: %q", unwanted, ctx.Err(), d.Frame(clockFrozen), d.Raw())
+			return d.errorf("timed out waiting for frame to stop showing %q: %w\nframe:\n%s\nraw: %q", unwanted, ctx.Err(), d.diagFrame(clockFrozen), d.diagRaw())
 		}
 	}
 }
@@ -767,7 +807,7 @@ func (d *ScreenDriver) WaitForQuiescence(ctx context.Context, clockFrozen bool, 
 	for {
 		select {
 		case <-d.done:
-			return frame, d.errorf("deck exited while waiting for a quiet frame: %w\nframe:\n%s\nraw: %q", d.processError(), d.Frame(clockFrozen), d.Raw())
+			return frame, d.errorf("deck exited while waiting for a quiet frame: %w\nframe:\n%s\nraw: %q", d.processError(), d.diagFrame(clockFrozen), d.diagRaw())
 		case <-d.updated:
 			frame = d.Frame(clockFrozen)
 			if !timer.Stop() {
@@ -777,7 +817,7 @@ func (d *ScreenDriver) WaitForQuiescence(ctx context.Context, clockFrozen bool, 
 		case <-timer.C:
 			return frame, nil
 		case <-ctx.Done():
-			return frame, d.errorf("timed out waiting for a quiet frame: %w\nframe:\n%s\nraw: %q", ctx.Err(), d.Frame(clockFrozen), d.Raw())
+			return frame, d.errorf("timed out waiting for a quiet frame: %w\nframe:\n%s\nraw: %q", ctx.Err(), d.diagFrame(clockFrozen), d.diagRaw())
 		}
 	}
 }
@@ -834,7 +874,7 @@ func (d *ScreenDriver) Stop(timeout time.Duration) error {
 			_ = d.terminal.Close()
 		}
 		d.Close()
-		return d.errorf("hung deck client killed after %s\nsent (input timeline):\n%sframe:\n%s\nraw (includes a SIGQUIT goroutine dump if the runtime managed to print one before the follow-up SIGKILL): %q", timeout, d.sentLog(), d.Frame(false), d.Raw())
+		return d.errorf("hung deck client killed after %s\nsent (input timeline):\n%sframe:\n%s\nraw (includes a SIGQUIT goroutine dump if the runtime managed to print one before the follow-up SIGKILL): %q", timeout, d.diagSent(), d.diagFrame(false), d.diagRaw())
 	}
 }
 

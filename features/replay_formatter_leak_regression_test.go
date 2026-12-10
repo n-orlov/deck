@@ -22,6 +22,9 @@ type replayLeakRun struct {
 	pretty  string
 	outputs map[string]string // formatter file (relative) -> content
 	values  []string
+	// secrets are the secret turns the injection steps saved as a
+	// session's latest turn: pane text no first-prompt withholding covers.
+	secrets []string
 }
 
 // runReplayFeatureThroughCIFormatters runs feature (a replay scenario's text)
@@ -41,12 +44,19 @@ func runReplayFeatureThroughCIFormatters(t *testing.T, name, feature string) rep
 		defer mu.Unlock()
 		values = append(values, value)
 	}
-	t.Cleanup(func() { promptResolved = nil })
+	var secrets []string
+	paneSecretMinted = func(value string) {
+		mu.Lock()
+		defer mu.Unlock()
+		secrets = append(secrets, value)
+	}
+	t.Cleanup(func() { promptResolved, paneSecretMinted = nil, nil })
 	var pretty bytes.Buffer
 	suite := godog.TestSuite{
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			initializeScenario(sc)
 			registerAuditInjectionSteps(sc)
+			registerPaneSecretSteps(sc)
 		},
 		Options: &godog.Options{
 			Format:          godogFormat(),
@@ -73,6 +83,7 @@ func runReplayFeatureThroughCIFormatters(t *testing.T, name, feature string) rep
 	}
 	mu.Lock()
 	run.values = append(run.values, values...)
+	run.secrets = append(run.secrets, secrets...)
 	mu.Unlock()
 	return run
 }
@@ -88,6 +99,14 @@ func (r replayLeakRun) leaks() []string {
 		for i, value := range r.values {
 			if strings.Contains(text, value) {
 				found = append(found, where+" holds minted prompt value #"+strconv.Itoa(i))
+			}
+		}
+		if strings.Contains(text, paneSecretPrefix) {
+			found = append(found, where+" holds the secret turn marker")
+		}
+		for i, value := range r.secrets {
+			if strings.Contains(text, value) {
+				found = append(found, where+" holds saved secret turn #"+strconv.Itoa(i))
 			}
 		}
 	}
@@ -151,6 +170,33 @@ func TestReplayScenariosDiscloseNoPromptToTheCIFormatters(t *testing.T) {
 	)
 	sameDirectory := readFeatureFile(t, "same_directory.feature")
 
+	// beta's latest turn before its resume is a secret saved by the
+	// injection step, not a first prompt, so only withholding pane text
+	// itself keeps it out. beta's resume replays it into the pane, deck's
+	// preview renders it, and a step checks it really did, before each
+	// variant fails while deck client B is still running, so the teardown
+	// kills B too.
+	const (
+		bStatusStep = `And the state database contains session "gamma" with status "stopped"
+    # The history beta's resume must replay, read before the resume starts.`
+		resumePress = `When deck client "B" presses r on session "beta"`
+		exitB       = `When deck client "B" exits cleanly`
+	)
+	secretTurn := func(failure string) string {
+		if !strings.Contains(durable, bStatusStep) || !strings.Contains(durable, resumePress) || !strings.Contains(durable, exitB) {
+			t.Fatal("durable_identity.feature no longer holds the steps the secret-turn variants change")
+		}
+		feature := strings.Replace(durable, bStatusStep, `And the state database contains session "gamma" with status "stopped"
+    And session "beta" saves a secret turn as its latest
+    # The history beta's resume must replay, read before the resume starts.`, 1)
+		feature = strings.Replace(feature, resumePress, resumePress+`
+    And deck client "B" has rendered session "beta"'s secret turn`, 1)
+		if failure == "" {
+			return feature
+		}
+		return strings.Replace(feature, exitB, failure+"\n    "+exitB, 1)
+	}
+
 	for _, tc := range []struct {
 		name, feature string
 		wantFail      bool
@@ -177,6 +223,17 @@ func TestReplayScenariosDiscloseNoPromptToTheCIFormatters(t *testing.T) {
 		{"failing durable_identity own id argv", inject(durable, ownIDStep, `the audit log gains a launch line for session "beta" with argv "claude --resume" and the first prompt of alias "gamma"`), true, "own conversation id", 3},
 		// same_directory's second session is covered by its absence check too.
 		{"failing same_directory two absence", inject(sameDirectory, sameAbsence, `the audit log gains a line holding the first prompt of alias "two"`), true, `first prompt of alias "two"`, 2},
+		// The secret turn is replayed and judged like any saved turn.
+		{"passing durable_identity secret turn", secretTurn(""), false, "", 3},
+		// A neutral failure just before B's clean exit: only the teardown,
+		// which kills the still-running B, quotes its screen.
+		{"failing durable_identity secret turn teardown", secretTurn(`And the scenario fails here on purpose`), true, "deliberate neutral failure", 3},
+		// B's frame wait times out with the preview having shown the turn.
+		{"failing durable_identity secret turn frame wait", secretTurn(`And deck client "B" screen contains "text-no-screen-ever-shows"`), true, "timed out waiting for frame", 3},
+		// A step quotes a frame it read earlier, the one showing the turn.
+		{"failing durable_identity secret turn quoted frame", secretTurn(`And a step fails quoting the deck frame that showed session "beta"'s secret turn`), true, "deliberate failure quoting the frame", 3},
+		// A step quotes B's whole raw stream, %q-escaped, which holds it.
+		{"failing durable_identity secret turn quoted raw", secretTurn(`And a step fails quoting deck client "B"'s raw stream`), true, "deliberate failure quoting the raw stream", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := runReplayFeatureThroughCIFormatters(t, strings.ReplaceAll(tc.name, " ", "_")+".feature", tc.feature)
@@ -198,6 +255,16 @@ func TestReplayScenariosDiscloseNoPromptToTheCIFormatters(t *testing.T) {
 			// pane's rendered prompt, are what a failed scenario's teardown quotes.
 			if tc.wantFail && !strings.Contains(run.pretty, "surviving deck client") {
 				t.Fatalf("the failing run's teardown quoted no surviving client, so it proves nothing about screen text")
+			}
+			// A secret-turn variant must really have saved the turn and
+			// had its screen read withheld, so its scan is not vacuous.
+			if strings.Contains(tc.name, "secret turn") {
+				if len(run.secrets) != 1 {
+					t.Fatalf("the injection step saved %d secret turns, want 1", len(run.secrets))
+				}
+				if tc.wantFail && !strings.Contains(run.pretty, "bytes withheld") && !strings.Contains(run.pretty, "conversation text>") {
+					t.Fatalf("the failing run withheld nothing, so it proves nothing about the screen it quoted")
+				}
 			}
 			if !strings.Contains(run.pretty, `first prompt alias "`) || len(run.outputs) < 2 {
 				t.Fatalf("the formatters did not report the scenario's steps (%d files)", len(run.outputs))

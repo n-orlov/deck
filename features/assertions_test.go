@@ -236,6 +236,11 @@ func tmuxOutput(ctx context.Context, h *ScenarioHarness, args ...string) ([]byte
 	if err != nil {
 		return output, fmt.Errorf("tmux -L %s %s: %w: %s", h.Socket, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 	}
+	if len(args) > 0 && args[0] == "capture-pane" {
+		// A pane capture is pane text: a private scenario withholds it
+		// from any message that quotes it.
+		h.paneText.record(string(output))
+	}
 	return output, nil
 }
 

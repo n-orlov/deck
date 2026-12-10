@@ -46,6 +46,12 @@ type ScenarioHarness struct {
 	// promptAliases maps a scenario's alias for a synthetic first prompt to
 	// the value promptValue minted, so the scenario file never holds it.
 	promptAliases map[string]string
+	// paneText is what the scenario's screens handed out once its panes
+	// carried conversation text, and savedTurns every turn its
+	// conversations saved (pane_text_withholding_test.go): the scrub
+	// withholds both from every failure message.
+	paneText   *paneTextLedger
+	savedTurns map[string]struct{}
 	// sessionNameAliases maps a scenario's label for an unnamed session to the
 	// row id deck gave it (clientCreatesUnnamedAgentSession).
 	sessionNameAliases map[string]string
@@ -392,7 +398,7 @@ func (h *ScenarioHarness) StartClientWithSize(ctx context.Context, cols, rows ui
 		return nil, err
 	}
 	h.clients = append(h.clients, client)
-	client.scrub = h.withholdPrompts
+	h.trackScreen(client)
 	return client, nil
 }
 
@@ -446,7 +452,7 @@ func (h *ScenarioHarness) StartNamedClientForNewProfile(ctx context.Context, nam
 	// server running.
 	h.registerSocketAlias("deck-" + profile)
 	h.clients = append(h.clients, client)
-	client.scrub = h.withholdPrompts
+	h.trackScreen(client)
 	h.namedClients[name] = client
 	return client, nil
 }
@@ -465,7 +471,7 @@ func (h *ScenarioHarness) StartClientInDir(ctx context.Context, dir string, extr
 		return nil, err
 	}
 	h.clients = append(h.clients, client)
-	client.scrub = h.withholdPrompts
+	h.trackScreen(client)
 	return client, nil
 }
 
@@ -551,7 +557,7 @@ func (h *ScenarioHarness) StartFakeAgentWithSize(ctx context.Context, binary str
 		return nil, err
 	}
 	h.clients = append(h.clients, driver)
-	driver.scrub = h.withholdPrompts
+	h.trackScreen(driver)
 	return driver, nil
 }
 
@@ -591,6 +597,11 @@ func removeHomeSettling(remove func(string) error, home string, window time.Dura
 // that no client, responding socket, or scenario directory survived cleanup.
 func (h *ScenarioHarness) Close() error {
 	var problems []error
+	if h.paneTextPrivate() {
+		// The transcripts go with DECK_HOME; their turns must still be
+		// withheld from what this teardown reports.
+		h.rememberConversationTurns()
+	}
 	for _, client := range h.clients {
 		if err := client.Stop(time.Second); err != nil {
 			problems = append(problems, fmt.Errorf("surviving deck client: %w", err))
@@ -651,11 +662,12 @@ func (h *ScenarioHarness) Close() error {
 		}
 	}
 	joined := errors.Join(problems...)
-	if joined == nil || len(h.promptAliases) == 0 {
+	if joined == nil || (len(h.promptAliases) == 0 && !h.paneTextPrivate()) {
 		return joined
 	}
-	// A client that outlived its scenario is killed with its screen and raw
-	// stream quoted; the pane may be showing a synthetic prompt.
+	// A client that outlived its scenario is killed; in a scenario whose
+	// panes carry conversation text its driver quotes no screen, and
+	// anything else a problem quotes is withheld here.
 	return scrubbedError{message: h.withholdPrompts(joined.Error()), err: joined}
 }
 

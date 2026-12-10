@@ -40,6 +40,7 @@ func (h *ScenarioHarness) promptValue(alias string) string {
 	if value, ok := h.promptAliases[alias]; ok {
 		return value
 	}
+	h.markPaneTextPrivate()
 	sum := sha256.Sum256([]byte(h.Home + "\x00" + alias))
 	value := syntheticPromptPrefix + hex.EncodeToString(sum[:6])
 	if h.promptAliases == nil {
@@ -54,8 +55,10 @@ func (h *ScenarioHarness) promptValue(alias string) string {
 
 // withholdPrompts is s with every resolved prompt value replaced by a size
 // marker, for diagnostics that would otherwise quote a command line or deck's
-// output.
+// output, and, in a scenario whose panes carry conversation text, with every
+// noted or saved turn and every screen read withheld too (withholdPaneText).
 func (h *ScenarioHarness) withholdPrompts(s string) string {
+	s = h.withholdPaneText(s)
 	for _, value := range h.promptAliases {
 		s = withoutText(s, value)
 	}
@@ -168,6 +171,7 @@ func noteLastSavedTurnsBeforeResume(ctx context.Context, first, second string) (
 	if err != nil {
 		return err
 	}
+	h.markPaneTextPrivate()
 	if h.notedTurns == nil {
 		h.notedTurns = map[string]string{}
 	}
