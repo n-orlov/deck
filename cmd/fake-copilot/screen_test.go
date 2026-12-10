@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/creack/pty"
@@ -457,5 +458,87 @@ func TestDialogsDefaultTheirDetailLine(t *testing.T) {
 	s.partial = "half a line"
 	if pane := strings.Join(s.frame(100, 30), "\n"); !strings.Contains(pane, "half a line") {
 		t.Errorf("an unfinished progress line is not drawn:\n%s", pane)
+	}
+}
+
+// signalRegistry stands in for os/signal.Notify: deliver sends a signal to every
+// channel registered for it with the same non-blocking send the runtime uses, so
+// a signal that finds its channel full is dropped, never queued.
+type signalRegistry struct {
+	mu    sync.Mutex
+	slots []registeredSignals
+}
+
+type registeredSignals struct {
+	channel chan<- os.Signal
+	signals []os.Signal
+}
+
+func (r *signalRegistry) register(channel chan<- os.Signal, signals ...os.Signal) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.slots = append(r.slots, registeredSignals{channel: channel, signals: signals})
+}
+
+func (r *signalRegistry) deliver(sig os.Signal) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, slot := range r.slots {
+		for _, registered := range slot.signals {
+			if registered != sig {
+				continue
+			}
+			select {
+			case slot.channel <- sig:
+			default:
+			}
+		}
+	}
+}
+
+// A Ctrl-C that arrives while the serve loop is still busy with a prompt and a
+// resize is already waiting must still reach the loop: the build #226 failure was
+// the aborted-turn scenario whose SIGINT was dropped behind the client's SIGWINCH,
+// so the turn stayed open and the probe kept reading the working footer.
+func TestCtrlCBehindAPendingResizeStillReachesTheServeLoop(t *testing.T) {
+	var registry signalRegistry
+	signals := collectSignals(registry.register)
+
+	// The loop is busy and reads nothing: a resize arrives, then the Ctrl-C.
+	registry.deliver(syscall.SIGWINCH)
+	registry.deliver(syscall.SIGINT)
+
+	// The loop is free again: it must be handed the Ctrl-C, whichever order the
+	// two come out in.
+	deadline := time.After(10 * time.Second)
+	var seen []os.Signal
+	for {
+		select {
+		case sig := <-signals:
+			seen = append(seen, sig)
+			if sig == syscall.SIGINT {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("the serve loop was handed %v, never the Ctrl-C (SIGINT) that arrived behind a pending SIGWINCH", seen)
+		}
+	}
+}
+
+// Every signal the fixture reacts to is registered, and a repeat of one kind
+// while the loop is busy coalesces instead of blocking the delivery of another.
+func TestCollectSignalsRegistersTheFixturesSignals(t *testing.T) {
+	var registry signalRegistry
+	signals := collectSignals(registry.register)
+	for _, sig := range []os.Signal{syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGWINCH} {
+		registry.deliver(sig)
+		select {
+		case got := <-signals:
+			if got != sig {
+				t.Errorf("delivered %v, the loop saw %v", sig, got)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%v was registered but never reached the loop", sig)
+		}
 	}
 }

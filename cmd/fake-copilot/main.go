@@ -56,9 +56,29 @@ type options struct {
 }
 
 func main() {
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGWINCH)
-	os.Exit(runWithIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv, os.Getwd, signals))
+	os.Exit(runWithIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv, os.Getwd, collectSignals(signal.Notify)))
+}
+
+// collectSignals registers the signals the fixture reacts to and returns them
+// for the serve loop. os/signal delivers with a non-blocking send, so a signal
+// that finds its channel full is dropped; one shared channel would let a pending
+// SIGWINCH (the client resizing the pane) swallow a Ctrl-C that arrives while
+// the loop is still busy with a prompt, and the turn would never abort. Each
+// kind therefore gets its own one-slot channel, where a repeat of the same
+// signal coalesces harmlessly, and a forwarder hands them to the loop.
+func collectSignals(register func(chan<- os.Signal, ...os.Signal)) <-chan os.Signal {
+	kinds := [][]os.Signal{{syscall.SIGINT}, {syscall.SIGWINCH}, {syscall.SIGHUP, syscall.SIGTERM}}
+	merged := make(chan os.Signal)
+	for _, kind := range kinds {
+		slot := make(chan os.Signal, 1)
+		register(slot, kind...)
+		go func() {
+			for sig := range slot {
+				merged <- sig
+			}
+		}()
+	}
+	return merged
 }
 
 // isHelpRequest reports whether args is exactly one --help or -h.
