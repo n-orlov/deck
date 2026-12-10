@@ -18,7 +18,8 @@ import (
 // R466 (#136): `deck _hook` treats a liveness pass as having run out of its
 // bound only when the pass's deadline has passed AND the error is
 // timeout-shaped: context.DeadlineExceeded, the bounded store begin's SQLite
-// busy answer, or the `signal: killed` of a tmux child the deadline killed.
+// busy answer, the `signal: killed` of a tmux child the deadline killed, or the
+// `WaitDelay expired` of a child whose output pipe a descendant still holds.
 // Any other error that lands at the deadline is still a failure: exit 1 and no
 // "skipped" line.
 
@@ -124,4 +125,73 @@ func TestHookLivenessBusyBoundedBeginAtTheDeadlineExitsZero(t *testing.T) {
 	}
 	code, stderr := f.run()
 	requireSkipped(t, code, stderr, "database is locked")
+}
+
+// An otherwise successful tmux child (exit 0, its own output already printed)
+// whose descendant keeps the output pipe open past the deadline is the other
+// timeout shape: the child is not killed, the call ends with exec.ErrWaitDelay
+// a short grace after the deadline, and the hook treats it as the pass
+// running out of its bound (SPEC §3.1), never waiting for the descendant.
+func TestHookLivenessSuccessfulTmuxChildWhoseDescendantHoldsTheOutputPipeExitsZero(t *testing.T) {
+	f := newLivenessFixture(t, 100*time.Millisecond)
+	defer f.db.Close()
+	fakeTmux(t, "/bin/sleep 30 &\nexit 0\n")
+	begun := time.Now()
+	code, stderr := f.run()
+	requireSkipped(t, code, stderr, "WaitDelay expired")
+	if strings.Contains(stderr, "signal: killed") {
+		t.Fatalf("stderr %q: the child exited by itself, it was not killed", stderr)
+	}
+	// Only a guard against waiting for the descendant's 30 s.
+	if elapsed := time.Since(begun); elapsed > 10*time.Second {
+		t.Fatalf("the hook was held %s by a descendant holding the pipe", elapsed)
+	}
+}
+
+// Whatever the held-pipe child printed is pane text: the skipped line names the
+// call that ran out and never any of that output, for either timeout shape.
+func TestHookLivenessSkippedLineNeverCarriesWhatTheTmuxChildPrinted(t *testing.T) {
+	const canary = "PANE-TEXT-CANARY"
+	for name, script := range map[string]string{
+		"held output pipe": "printf '" + canary + "\\n'\n/bin/sleep 30 &\nexit 0\n",
+		"killed child":     "printf '" + canary + "\\n'\nexec /bin/sleep 10\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLivenessFixture(t, 100*time.Millisecond)
+			defer f.db.Close()
+			fakeTmux(t, script)
+			code, stderr := f.run()
+			requireSkipped(t, code, stderr, "list-panes")
+			if strings.Contains(stderr, canary) {
+				t.Fatalf("the skipped line carries the child's output: %q", stderr)
+			}
+			if lines := strings.Count(strings.TrimRight(stderr, "\n"), "\n") + 1; lines != 1 {
+				t.Fatalf("stderr %q has %d lines, want exactly one", stderr, lines)
+			}
+		})
+	}
+}
+
+// A descendant that lets go of the pipe within the bound is not running out of
+// anything: the pass completes, the hook exits 0 and writes no skipped line.
+func TestHookLivenessDescendantReleasingThePipeWithinTheBoundIsNotSkipped(t *testing.T) {
+	f := newLivenessFixture(t, 5*time.Second)
+	defer f.db.Close()
+	fakeTmux(t, "/bin/sleep 0.3 &\nexit 0\n")
+	code, stderr := f.run()
+	if code != 0 || strings.Contains(stderr, "skipped") {
+		t.Fatalf("exit = %d, stderr %q; want 0 and no skipped line", code, stderr)
+	}
+}
+
+// A tmux that fails outright (not a timeout shape) within its bound still
+// fails the hook: exit 1 and no skipped line.
+func TestHookLivenessTmuxExitingNonzeroBeforeTheDeadlineStillFailsTheHook(t *testing.T) {
+	f := newLivenessFixture(t, 5*time.Second)
+	defer f.db.Close()
+	fakeTmux(t, "echo boom >&2\nexit 3\n")
+	code, stderr := f.run()
+	if code != 1 || strings.Contains(stderr, "skipped") {
+		t.Fatalf("exit = %d, stderr %q; want 1 and no skipped line", code, stderr)
+	}
 }
