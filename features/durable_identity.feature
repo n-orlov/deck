@@ -42,6 +42,5 @@ Feature: Durable conversation identity survives a tmux-server kill
     And the audit log's most recent launch argv for session "beta" contains session "beta"'s conversation id
     And the audit log's most recent launch argv for session "beta" does not contain "--continue"
     And session "beta" replays its own last message, not session "alpha"'s
-    And the state database and the audit log never contain the prompt of alias "beta"
-    And the state database and the audit log never contain the prompt of alias "alpha"
+    And the state database and the audit log never contain any of the 3 first prompts this scenario sent
     When deck client "B" exits cleanly

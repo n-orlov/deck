@@ -22,5 +22,5 @@ Feature: Distinct conversation ids in one working directory
     And the audit log's most recent launch argv for session "one" contains session "one"'s conversation id
     And the audit log's most recent launch argv for session "one" does not contain session "two"'s conversation id
     And session "one" replays its own last message, not session "two"'s
-    And the state database and the audit log never contain the prompt of alias "one"
+    And the state database and the audit log never contain any of the 2 first prompts this scenario sent
     When deck client "A" exits cleanly

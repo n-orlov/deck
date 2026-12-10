@@ -158,7 +158,8 @@ func waitForAgentCreateRecorded(ctx context.Context, h *ScenarioHarness, client 
 // starts began was recorded too (CreateAgent/Resume write the launch record
 // before launch.ready), so a following one-shot launch-record assertion
 // reads a settled log. It fails at once if either count overshoots want.
-func auditRecordsSessionEnteringStartingNTimes(ctx context.Context, name string, want int) error {
+func auditRecordsSessionEnteringStartingNTimes(ctx context.Context, name string, want int) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err

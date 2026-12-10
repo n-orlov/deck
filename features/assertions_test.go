@@ -73,7 +73,8 @@ func registerBlackBoxAssertionSteps(sc *godog.ScenarioContext) {
 
 func assertionHarness(ctx context.Context) (*ScenarioHarness, error) { return scenarioHarness(ctx) }
 
-func startNamedClient(ctx context.Context, name string) error {
+func startNamedClient(ctx context.Context, name string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -107,7 +108,8 @@ func sendClientKeys(ctx context.Context, name, keys string) error {
 	return nil
 }
 
-func clientScreenContains(ctx context.Context, name, want string) error {
+func clientScreenContains(ctx context.Context, name, want string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	return clientScreenContainsBefore(ctx, name, want, 5*time.Second)
 }
 
@@ -868,7 +870,8 @@ func databaseContainsSession(ctx context.Context, name string) error {
 	return nil
 }
 
-func databaseSessionStatus(ctx context.Context, name, want string) error {
+func databaseSessionStatus(ctx context.Context, name, want string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -1359,7 +1362,8 @@ func createdSentinelIsUnchanged(ctx context.Context) error {
 	return nil
 }
 
-func clientExitsCleanly(ctx context.Context, name string) error {
+func clientExitsCleanly(ctx context.Context, name string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err

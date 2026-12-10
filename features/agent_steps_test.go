@@ -102,7 +102,8 @@ func registerAgentSessionSteps(sc *godog.ScenarioContext) {
 // clientCreatesAgentSessionWithProfile / startNamedClient for how it is
 // consumed). It must run before the client it is meant to affect is started:
 // a deck client's environment is fixed at process start.
-func fakeClaudeOnPATHForFutureClients(ctx context.Context) error {
+func fakeClaudeOnPATHForFutureClients(ctx context.Context) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	return installFakeClaudeOnPATH(ctx, false)
 }
 
@@ -1033,7 +1034,8 @@ func startNamedClientWithSlowReconcile(ctx context.Context, name string) error {
 // whose name is want (by repeated down-arrows from the top of the list,
 // matching the selection marker rendered by internal/tui.listView) and then
 // sends the `r` resume key.
-func clientPressesResumeOnNamedSession(ctx context.Context, clientName, want string) error {
+func clientPressesResumeOnNamedSession(ctx context.Context, clientName, want string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -1089,7 +1091,8 @@ func sessionConversationID(h *ScenarioHarness, name string) (string, error) {
 	return conversationID.String, nil
 }
 
-func sessionHasNonEmptyConversationID(ctx context.Context, name string) error {
+func sessionHasNonEmptyConversationID(ctx context.Context, name string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -1159,7 +1162,8 @@ func sessionHasCapturedPathMarkedAdvisory(ctx context.Context, name string) erro
 	return sessionHasLoginShellEnabled(ctx, name)
 }
 
-func sessionsHaveDifferentConversationIDs(ctx context.Context, first, second string) error {
+func sessionsHaveDifferentConversationIDs(ctx context.Context, first, second string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -1241,7 +1245,8 @@ func mostRecentLaunchArgvForSession(h *ScenarioHarness, name string) ([]string, 
 // asserted: this still fails hard if --resume never appears. Every OTHER
 // launch-argv assertion in this file runs strictly after this one has
 // already observed the record, so they stay single-shot reads.
-func launchArgvForSessionContains(ctx context.Context, name, want string) error {
+func launchArgvForSessionContains(ctx context.Context, name, want string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -1271,7 +1276,8 @@ func launchArgvForSessionContains(ctx context.Context, name, want string) error 
 // argv's `--resume <id>` is proven to carry the session's own id and not
 // merely the literal `--resume` flag (PRD requirement 22 / operator
 // steering 003).
-func launchArgvForSessionContainsOwnConversationID(ctx context.Context, name, self string) error {
+func launchArgvForSessionContainsOwnConversationID(ctx context.Context, name, self string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -1373,7 +1379,8 @@ func launchArgvContainsRememberedConversationID(ctx context.Context, name string
 // session's most recent launch argv never contains other's conversation id,
 // proving two sessions sharing one cwd cannot leak each other's id into a
 // resume argv (task 024).
-func launchArgvForSessionDoesNotContainOthersConversationID(ctx context.Context, name, other string) error {
+func launchArgvForSessionDoesNotContainOthersConversationID(ctx context.Context, name, other string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -1395,7 +1402,8 @@ func launchArgvForSessionDoesNotContainOthersConversationID(ctx context.Context,
 	return nil
 }
 
-func launchArgvForSessionDoesNotContain(ctx context.Context, name, unwanted string) error {
+func launchArgvForSessionDoesNotContain(ctx context.Context, name, unwanted string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -1601,7 +1609,8 @@ func exactlyNPrivateSessionsMatchSlug(ctx context.Context, want int, slug string
 // no live session at all, the black-box fact SPEC §13.4's T1 scenario names
 // ("no tmux session exists"): after a reboot stand-in (kill-server) and a
 // deck restart, nothing is auto-started.
-func noPrivateTMuxSessionExists(ctx context.Context) error {
+func noPrivateTMuxSessionExists(ctx context.Context) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -1655,7 +1664,8 @@ func sessionSlugByName(h *ScenarioHarness, name string) (string, error) {
 // no file under DECK_HOME/log (deck's audit log, the fixture's receipts) may
 // hold the replayed turn. The receipt and every diagnostic here carry
 // digests, ids and sizes only, never the replayed text or a transcript entry.
-func sessionReplaysOwnMessageNotAnothers(ctx context.Context, name, other string) error {
+func sessionReplaysOwnMessageNotAnothers(ctx context.Context, name, other string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err

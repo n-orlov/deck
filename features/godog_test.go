@@ -148,7 +148,8 @@ func initializeScenario(sc *godog.ScenarioContext) {
 	registerProfileSideBySideSteps(sc)
 	registerProfileDefaultUnchangedSteps(sc)
 	sc.Step(`^the Godog harness is available$`, func() error { return nil })
-	sc.Step(`^the private tmux server is killed$`, func(ctx context.Context) error {
+	sc.Step(`^the private tmux server is killed$`, func(ctx context.Context) (err error) {
+		defer withholdPromptsFrom(ctx, &err)
 		harness, err := scenarioHarness(ctx)
 		if err != nil {
 			return err

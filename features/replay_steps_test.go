@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -15,7 +16,7 @@ import (
 // assertion sessionReplaysOwnMessageNotAnothers.
 func registerReplaySteps(sc *godog.ScenarioContext) {
 	sc.Step(`^deck creates claude session "([^"]+)" in the scenario's working directory with permission profile "([^"]+)" and first prompt alias "([^"]+)"$`, ctlCreatesClaudeSessionWithFirstPrompt)
-	sc.Step(`^the state database and the audit log never contain the prompt of alias "([^"]+)"$`, ctlStateAndAuditLackPromptAlias)
+	sc.Step(`^the state database and the audit log never contain any of the ([0-9]+) first prompts this scenario sent$`, ctlStateAndAuditLackEveryPrompt)
 	sc.Step(`^the last turns sessions "([^"]+)" and "([^"]+)" saved before the resume are noted$`, noteLastSavedTurnsBeforeResume)
 }
 
@@ -76,7 +77,8 @@ func (h *ScenarioHarness) withholdPrompts(s string) string {
 // the conversation's first saved turn, and no audit line or later launch
 // carries it. The run must exit 0; a failure names its exit code and stderr
 // with the prompt withheld.
-func ctlCreatesClaudeSessionWithFirstPrompt(ctx context.Context, name, profile, alias string) error {
+func ctlCreatesClaudeSessionWithFirstPrompt(ctx context.Context, name, profile, alias string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -95,19 +97,54 @@ func ctlCreatesClaudeSessionWithFirstPrompt(ctx context.Context, name, profile, 
 	return nil
 }
 
-// ctlStateAndAuditLackPromptAlias is ctlStateAndAuditLack for the prompt an
-// alias stands for. An alias no step ever resolved fails: the search would
-// prove nothing.
-func ctlStateAndAuditLackPromptAlias(ctx context.Context, alias string) error {
+// ctlStateAndAuditLackEveryPrompt is ctlStateAndAuditLack for every first
+// prompt the scenario sent, so a session the scenario adds is covered without
+// a step of its own. want is how many the scenario sent: a count that does not
+// match what the harness resolved fails, so a check can neither search for
+// nothing nor pass over a prompt nobody listed. A hit names the alias, never
+// the prompt.
+func ctlStateAndAuditLackEveryPrompt(ctx context.Context, want int) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
 	}
-	value, ok := h.promptAliases[alias]
-	if !ok {
-		return fmt.Errorf("prompt alias %q was never sent as a first prompt, so searching for it proves nothing", alias)
+	if len(h.promptAliases) != want || want == 0 {
+		return fmt.Errorf("the scenario sent %d first prompt(s), the step names %d: the search would prove nothing about the rest", len(h.promptAliases), want)
 	}
-	return ctlStateAndAuditLack(ctx, value)
+	aliases := make([]string, 0, len(h.promptAliases))
+	for alias := range h.promptAliases {
+		aliases = append(aliases, alias)
+	}
+	sort.Strings(aliases)
+	for _, alias := range aliases {
+		if err := ctlStateAndAuditLack(ctx, h.promptAliases[alias]); err != nil {
+			return fmt.Errorf("the first prompt of alias %q: %w", alias, err)
+		}
+	}
+	return nil
+}
+
+// withholdPromptsFrom replaces *err, when its message quotes a prompt the
+// scenario's harness resolved (or the marker every such prompt starts with),
+// by the same error with those withheld. Every step a replay scenario uses
+// defers it on its named error result (TestEveryReplayScenarioStepWithholdsPrompts
+// holds them to that), so no failure message any of them builds from the
+// audit log, the state database, a frame or deck's output reaches godog's
+// formatters, its JUnit or Allure output or the test log with a prompt in it.
+// The error still unwraps to the original.
+func withholdPromptsFrom(ctx context.Context, err *error) {
+	if *err == nil {
+		return
+	}
+	h, herr := scenarioHarness(ctx)
+	if herr != nil {
+		return
+	}
+	message := (*err).Error()
+	if withheld := h.withholdPrompts(message); withheld != message {
+		*err = scrubbedError{message: withheld, err: *err}
+	}
 }
 
 // withoutText is s with every occurrence of text replaced by a size marker,
@@ -125,7 +162,8 @@ func withoutText(s, text string) string {
 // only, as the history a later resume of that session must replay. A session
 // whose conversation has saved no turn yet fails here, since nothing could be
 // replayed. Diagnostics name sessions and sizes only.
-func noteLastSavedTurnsBeforeResume(ctx context.Context, first, second string) error {
+func noteLastSavedTurnsBeforeResume(ctx context.Context, first, second string) (err error) {
+	defer withholdPromptsFrom(ctx, &err)
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err

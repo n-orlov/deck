@@ -44,7 +44,10 @@ func runReplayFeatureThroughCIFormatters(t *testing.T, name, feature string) rep
 	t.Cleanup(func() { promptResolved = nil })
 	var pretty bytes.Buffer
 	suite := godog.TestSuite{
-		ScenarioInitializer: initializeScenario,
+		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			initializeScenario(sc)
+			registerAuditInjectionSteps(sc)
+		},
 		Options: &godog.Options{
 			Format:          godogFormat(),
 			FeatureContents: []godog.Feature{{Name: name, Contents: []byte(feature)}},
@@ -131,6 +134,23 @@ func TestReplayScenariosDiscloseNoPromptToTheCIFormatters(t *testing.T) {
 	// the replayed turn.
 	failingFrame := strings.Replace(durable, replayStep, `And deck client "B" screen contains "text-no-screen-ever-shows"`, 1)
 
+	// Audit content that holds a prompt, put where a step after the resume
+	// reads it, so that step's failure message is built from it.
+	inject := func(feature, before, injected string) string {
+		if !strings.Contains(feature, before) {
+			t.Fatalf("the feature no longer holds %q", before)
+		}
+		return strings.Replace(feature, before, "And "+injected+"\n    "+before, 1)
+	}
+	const (
+		noContinueStep = `And the audit log's most recent launch argv for session "beta" does not contain "--continue"`
+		resumeStep     = `And the audit log's most recent launch argv for session "beta" contains "--resume"`
+		ownIDStep      = `And the audit log's most recent launch argv for session "beta" contains session "beta"'s conversation id`
+		absenceStep    = `And the state database and the audit log never contain any of the 3 first prompts this scenario sent`
+		sameAbsence    = `And the state database and the audit log never contain any of the 2 first prompts this scenario sent`
+	)
+	sameDirectory := readFeatureFile(t, "same_directory.feature")
+
 	for _, tc := range []struct {
 		name, feature string
 		wantFail      bool
@@ -143,7 +163,20 @@ func TestReplayScenariosDiscloseNoPromptToTheCIFormatters(t *testing.T) {
 		// A step after the resume fails with the deck screen, whose preview
 		// renders the resumed conversation's replay, quoted in its message.
 		{"failing durable_identity frame", failingFrame, true, "timed out waiting for frame", 3},
-		{"passing same_directory", readFeatureFile(t, "same_directory.feature"), false, "", 2},
+		{"passing same_directory", sameDirectory, false, "", 2},
+		// beta's latest launch line holds --continue and beta's own prompt:
+		// the argv assertion quotes that argv.
+		{"failing durable_identity continue argv", inject(durable, noContinueStep, `the audit log gains a launch line for session "beta" with argv "claude --continue" and the first prompt of alias "beta"`), true, "unexpectedly contains", 3},
+		// gamma is never resumed, yet its prompt in the audit log still fails
+		// the absence check, which names the alias and not the prompt.
+		{"failing durable_identity gamma absence", inject(durable, absenceStep, `the audit log gains a line holding the first prompt of alias "gamma"`), true, `first prompt of alias "gamma"`, 3},
+		// The latest launch line lacks --resume and carries alpha's prompt.
+		{"failing durable_identity resume argv", inject(durable, resumeStep, `the audit log gains a launch line for session "beta" with argv "claude" and the first prompt of alias "alpha"`), true, `does not contain "--resume"`, 3},
+		// The latest launch line resumes with no id of beta's and carries
+		// gamma's prompt.
+		{"failing durable_identity own id argv", inject(durable, ownIDStep, `the audit log gains a launch line for session "beta" with argv "claude --resume" and the first prompt of alias "gamma"`), true, "own conversation id", 3},
+		// same_directory's second session is covered by its absence check too.
+		{"failing same_directory two absence", inject(sameDirectory, sameAbsence, `the audit log gains a line holding the first prompt of alias "two"`), true, `first prompt of alias "two"`, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := runReplayFeatureThroughCIFormatters(t, strings.ReplaceAll(tc.name, " ", "_")+".feature", tc.feature)
@@ -155,6 +188,11 @@ func TestReplayScenariosDiscloseNoPromptToTheCIFormatters(t *testing.T) {
 			}
 			if tc.wantFail && !strings.Contains(run.pretty, tc.failsWith) {
 				t.Fatalf("the failing run did not fail on its expected step")
+			}
+			// A failure built from an injected argv must show the prompt was
+			// really in it, withheld.
+			if strings.Contains(tc.name, "argv") && !strings.Contains(run.pretty, "bytes withheld") {
+				t.Fatalf("the failing run's message withheld nothing, so it proves nothing about the argv it quoted")
 			}
 			// The surviving deck client's screen and raw stream, which hold the
 			// pane's rendered prompt, are what a failed scenario's teardown quotes.
@@ -206,7 +244,11 @@ func TestPromptAliasesResolveInTheHarnessAndAreWithheldFromDiagnostics(t *testin
 	if strings.Contains(got, alpha) || strings.Contains(got, beta) || !strings.Contains(got, "bytes withheld") {
 		t.Fatalf("withholdPrompts kept a prompt: %q", got)
 	}
-	if err := ctlStateAndAuditLackPromptAlias(context.WithValue(context.Background(), scenarioHarnessKey{}, a), "never-sent"); err == nil {
-		t.Fatal("a never-contain check on an alias that was never sent passed")
+	ctx := context.WithValue(context.Background(), scenarioHarnessKey{}, a)
+	if err := ctlStateAndAuditLackEveryPrompt(ctx, 3); err == nil {
+		t.Fatal("a never-contain check naming more prompts than the scenario sent passed")
+	}
+	if err := ctlStateAndAuditLackEveryPrompt(context.WithValue(context.Background(), scenarioHarnessKey{}, &ScenarioHarness{Home: "/tmp/none"}), 0); err == nil {
+		t.Fatal("a never-contain check on a scenario that sent no prompt passed")
 	}
 }

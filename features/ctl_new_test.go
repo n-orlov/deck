@@ -19,7 +19,8 @@ import (
 const ctlNewObserveDeadline = 10 * time.Second
 
 func registerCtlNewSteps(sc *godog.ScenarioContext) {
-	sc.Step(`^the fake "([a-z]+)" agent is on PATH for deck runs$`, func(ctx context.Context, kind string) error {
+	sc.Step(`^the fake "([a-z]+)" agent is on PATH for deck runs$`, func(ctx context.Context, kind string) (err error) {
+		defer withholdPromptsFrom(ctx, &err)
 		return ctlFakeAgentOnPATH(ctx, kind, false)
 	})
 	sc.Step(`^the long-running fake "([a-z]+)" agent is on PATH for deck runs$`, func(ctx context.Context, kind string) error {
