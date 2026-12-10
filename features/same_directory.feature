@@ -8,8 +8,8 @@ Feature: Distinct conversation ids in one working directory
     Given a fake "claude" binary is on PATH for future deck clients
     And the fake "claude" agent is on PATH for deck runs
     And deck client "A" is started
-    When deck creates claude session "one" in the scenario's working directory with permission profile "safe" and first prompt "one's message"
-    And deck creates claude session "two" in the scenario's working directory with permission profile "safe" and first prompt "two's message"
+    When deck creates claude session "one" in the scenario's working directory with permission profile "safe" and first prompt alias "one"
+    And deck creates claude session "two" in the scenario's working directory with permission profile "safe" and first prompt alias "two"
     Then the state database contains session "one" with status "stopped"
     And the state database contains session "two" with status "stopped"
     And the state database session "one" has a non-empty conversation id
@@ -22,5 +22,5 @@ Feature: Distinct conversation ids in one working directory
     And the audit log's most recent launch argv for session "one" contains session "one"'s conversation id
     And the audit log's most recent launch argv for session "one" does not contain session "two"'s conversation id
     And session "one" replays its own last message, not session "two"'s
-    And the state database and the audit log never contain "one's message"
+    And the state database and the audit log never contain the prompt of alias "one"
     When deck client "A" exits cleanly

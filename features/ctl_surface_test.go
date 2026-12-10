@@ -128,10 +128,10 @@ func ctlRunDeckInput(ctx context.Context, argv []string, onTerminal bool, input 
 	case errors.As(runErr, &exitErr):
 		code = exitErr.ExitCode()
 	default:
-		return fmt.Errorf("run deck %v: %w", argv, runErr)
+		return fmt.Errorf("run deck %s: %w", h.withholdPrompts(fmt.Sprint(argv)), runErr)
 	}
 	if runCtx.Err() != nil {
-		return fmt.Errorf("deck %v did not return within %s (stdout %q, stderr %q)", argv, ctlRunDeadline, stdout.String(), stderr.String())
+		return fmt.Errorf("deck %s did not return within %s (stdout %q, stderr %q)", h.withholdPrompts(fmt.Sprint(argv)), ctlRunDeadline, h.withholdPrompts(stdout.String()), h.withholdPrompts(stderr.String()))
 	}
 	h.ctlLast = &ctlRun{args: argv, stdout: stdout.String(), stderr: stderr.String(), exitCode: code}
 	return nil

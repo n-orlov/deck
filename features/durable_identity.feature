@@ -11,9 +11,9 @@ Feature: Durable conversation identity survives a tmux-server kill
     Given a fake "claude" binary is on PATH for future deck clients
     And the fake "claude" agent is on PATH for deck runs
     And deck client "A" is started
-    When deck creates claude session "alpha" in the scenario's working directory with permission profile "safe" and first prompt "alpha distinct message"
-    And deck creates claude session "beta" in the scenario's working directory with permission profile "safe" and first prompt "beta distinct message"
-    And deck creates claude session "gamma" in the scenario's working directory with permission profile "safe" and first prompt "gamma distinct message"
+    When deck creates claude session "alpha" in the scenario's working directory with permission profile "safe" and first prompt alias "alpha"
+    And deck creates claude session "beta" in the scenario's working directory with permission profile "safe" and first prompt alias "beta"
+    And deck creates claude session "gamma" in the scenario's working directory with permission profile "safe" and first prompt alias "gamma"
     Then deck client "A" screen contains "resumable"
     And the state database contains session "alpha" with status "stopped"
     And the state database contains session "beta" with status "stopped"
@@ -42,6 +42,6 @@ Feature: Durable conversation identity survives a tmux-server kill
     And the audit log's most recent launch argv for session "beta" contains session "beta"'s conversation id
     And the audit log's most recent launch argv for session "beta" does not contain "--continue"
     And session "beta" replays its own last message, not session "alpha"'s
-    And the state database and the audit log never contain "beta distinct message"
-    And the state database and the audit log never contain "alpha distinct message"
+    And the state database and the audit log never contain the prompt of alias "beta"
+    And the state database and the audit log never contain the prompt of alias "alpha"
     When deck client "B" exits cleanly

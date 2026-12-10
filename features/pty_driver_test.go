@@ -27,6 +27,11 @@ import (
 // in the feature-test package so feature steps can share it without granting
 // the product any test-only surface.
 type ScreenDriver struct {
+	// scrub, when set (the scenario harness sets it to withhold the
+	// synthetic prompts it minted), rewrites every failure message this
+	// driver builds from the screen or the raw stream, so a diagnostic never
+	// quotes a prompt the pane rendered.
+	scrub    func(string) string
 	terminal *os.File
 	cmd      *exec.Cmd
 	screen   vt.Terminal
@@ -281,10 +286,10 @@ func (d *ScreenDriver) ResizeAndAwaitRender(ctx context.Context, cols, rows uint
 		}
 		select {
 		case <-d.done:
-			return fmt.Errorf("deck exited before re-rendering after resize to %dx%d: %w\nframe:\n%s\nraw: %q", cols, rows, d.processError(), d.Frame(false), d.Raw())
+			return d.errorf("deck exited before re-rendering after resize to %dx%d: %w\nframe:\n%s\nraw: %q", cols, rows, d.processError(), d.Frame(false), d.Raw())
 		case <-d.updated:
 		case <-waitCtx.Done():
-			return fmt.Errorf("timed out waiting for deck to re-render after resize to %dx%d: %w\nframe:\n%s\nraw: %q", cols, rows, waitCtx.Err(), d.Frame(false), d.Raw())
+			return d.errorf("timed out waiting for deck to re-render after resize to %dx%d: %w\nframe:\n%s\nraw: %q", cols, rows, waitCtx.Err(), d.Frame(false), d.Raw())
 		}
 	}
 }
@@ -356,7 +361,7 @@ func (d *ScreenDriver) FindText(text string) (row, col int, err error) {
 	if found {
 		return row, col, nil
 	}
-	return 0, 0, fmt.Errorf("text %q not found in frame:\n%s", text, d.Frame(false))
+	return 0, 0, d.errorf("text %q not found in frame:\n%s", text, d.Frame(false))
 }
 
 // findTextLocked is FindText's grid scan; the caller holds d.mu.
@@ -676,10 +681,10 @@ func (d *ScreenDriver) WaitForFrame(ctx context.Context, clockFrozen bool, want 
 		}
 		select {
 		case <-d.done:
-			return fmt.Errorf("deck exited before frame %q: %w\nframe:\n%s\nraw: %q", want, d.processError(), d.Frame(clockFrozen), d.Raw())
+			return d.errorf("deck exited before frame %q: %w\nframe:\n%s\nraw: %q", want, d.processError(), d.Frame(clockFrozen), d.Raw())
 		case <-d.updated:
 		case <-ctx.Done():
-			return fmt.Errorf("timed out waiting for frame %q: %w\nframe:\n%s\nraw: %q", want, ctx.Err(), d.Frame(clockFrozen), d.Raw())
+			return d.errorf("timed out waiting for frame %q: %w\nframe:\n%s\nraw: %q", want, ctx.Err(), d.Frame(clockFrozen), d.Raw())
 		}
 	}
 }
@@ -702,7 +707,7 @@ func (d *ScreenDriver) WaitForFrameFunc(ctx context.Context, clockFrozen bool, p
 		}
 		select {
 		case <-d.done:
-			return frame, fmt.Errorf("deck exited before frame predicate matched: %w\nraw: %q", d.processError(), d.Raw())
+			return frame, d.errorf("deck exited before frame predicate matched: %w\nraw: %q", d.processError(), d.Raw())
 		case <-d.updated:
 		case <-ctx.Done():
 			return frame, fmt.Errorf("timed out waiting for frame predicate: %w", ctx.Err())
@@ -725,10 +730,10 @@ func (d *ScreenDriver) WaitForFrameGone(ctx context.Context, clockFrozen bool, u
 		}
 		select {
 		case <-d.done:
-			return fmt.Errorf("deck exited while frame still showed %q: %w\nframe:\n%s\nraw: %q", unwanted, d.processError(), d.Frame(clockFrozen), d.Raw())
+			return d.errorf("deck exited while frame still showed %q: %w\nframe:\n%s\nraw: %q", unwanted, d.processError(), d.Frame(clockFrozen), d.Raw())
 		case <-d.updated:
 		case <-ctx.Done():
-			return fmt.Errorf("timed out waiting for frame to stop showing %q: %w\nframe:\n%s\nraw: %q", unwanted, ctx.Err(), d.Frame(clockFrozen), d.Raw())
+			return d.errorf("timed out waiting for frame to stop showing %q: %w\nframe:\n%s\nraw: %q", unwanted, ctx.Err(), d.Frame(clockFrozen), d.Raw())
 		}
 	}
 }
@@ -762,7 +767,7 @@ func (d *ScreenDriver) WaitForQuiescence(ctx context.Context, clockFrozen bool, 
 	for {
 		select {
 		case <-d.done:
-			return frame, fmt.Errorf("deck exited while waiting for a quiet frame: %w\nframe:\n%s\nraw: %q", d.processError(), d.Frame(clockFrozen), d.Raw())
+			return frame, d.errorf("deck exited while waiting for a quiet frame: %w\nframe:\n%s\nraw: %q", d.processError(), d.Frame(clockFrozen), d.Raw())
 		case <-d.updated:
 			frame = d.Frame(clockFrozen)
 			if !timer.Stop() {
@@ -772,7 +777,7 @@ func (d *ScreenDriver) WaitForQuiescence(ctx context.Context, clockFrozen bool, 
 		case <-timer.C:
 			return frame, nil
 		case <-ctx.Done():
-			return frame, fmt.Errorf("timed out waiting for a quiet frame: %w\nframe:\n%s\nraw: %q", ctx.Err(), d.Frame(clockFrozen), d.Raw())
+			return frame, d.errorf("timed out waiting for a quiet frame: %w\nframe:\n%s\nraw: %q", ctx.Err(), d.Frame(clockFrozen), d.Raw())
 		}
 	}
 }
@@ -829,7 +834,7 @@ func (d *ScreenDriver) Stop(timeout time.Duration) error {
 			_ = d.terminal.Close()
 		}
 		d.Close()
-		return fmt.Errorf("hung deck client killed after %s\nsent (input timeline):\n%sframe:\n%s\nraw (includes a SIGQUIT goroutine dump if the runtime managed to print one before the follow-up SIGKILL): %q", timeout, d.sentLog(), d.Frame(false), d.Raw())
+		return d.errorf("hung deck client killed after %s\nsent (input timeline):\n%sframe:\n%s\nraw (includes a SIGQUIT goroutine dump if the runtime managed to print one before the follow-up SIGKILL): %q", timeout, d.sentLog(), d.Frame(false), d.Raw())
 	}
 }
 
@@ -1143,3 +1148,23 @@ func (d *ScreenDriver) SendAwaitingChange(ctx context.Context, keys string, boun
 	}
 	return nil
 }
+
+// errorf is fmt.Errorf with the driver's scrub applied to the message, so the
+// screen and raw stream a failure quotes never hold a withheld prompt. The
+// wrapped error stays reachable for errors.Is and errors.As.
+func (d *ScreenDriver) errorf(format string, args ...any) error {
+	err := fmt.Errorf(format, args...)
+	if d.scrub == nil {
+		return err
+	}
+	return scrubbedError{message: d.scrub(err.Error()), err: err}
+}
+
+// scrubbedError reports a scrubbed message and unwraps to the original error.
+type scrubbedError struct {
+	message string
+	err     error
+}
+
+func (e scrubbedError) Error() string { return e.message }
+func (e scrubbedError) Unwrap() error { return e.err }

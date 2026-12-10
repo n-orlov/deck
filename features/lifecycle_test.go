@@ -43,6 +43,9 @@ type ScenarioHarness struct {
 	// saved when noteLastSavedTurnsBeforeResume ran, the history a later
 	// resume must replay (replay_steps_test.go). Never logged: it is pane text.
 	notedTurns map[string]string
+	// promptAliases maps a scenario's alias for a synthetic first prompt to
+	// the value promptValue minted, so the scenario file never holds it.
+	promptAliases map[string]string
 	// sessionNameAliases maps a scenario's label for an unnamed session to the
 	// row id deck gave it (clientCreatesUnnamedAgentSession).
 	sessionNameAliases map[string]string
@@ -389,6 +392,7 @@ func (h *ScenarioHarness) StartClientWithSize(ctx context.Context, cols, rows ui
 		return nil, err
 	}
 	h.clients = append(h.clients, client)
+	client.scrub = h.withholdPrompts
 	return client, nil
 }
 
@@ -442,6 +446,7 @@ func (h *ScenarioHarness) StartNamedClientForNewProfile(ctx context.Context, nam
 	// server running.
 	h.registerSocketAlias("deck-" + profile)
 	h.clients = append(h.clients, client)
+	client.scrub = h.withholdPrompts
 	h.namedClients[name] = client
 	return client, nil
 }
@@ -460,6 +465,7 @@ func (h *ScenarioHarness) StartClientInDir(ctx context.Context, dir string, extr
 		return nil, err
 	}
 	h.clients = append(h.clients, client)
+	client.scrub = h.withholdPrompts
 	return client, nil
 }
 
@@ -545,6 +551,7 @@ func (h *ScenarioHarness) StartFakeAgentWithSize(ctx context.Context, binary str
 		return nil, err
 	}
 	h.clients = append(h.clients, driver)
+	driver.scrub = h.withholdPrompts
 	return driver, nil
 }
 
@@ -643,7 +650,13 @@ func (h *ScenarioHarness) Close() error {
 			problems = append(problems, fmt.Errorf("inspect scenario DECK_HOME %q: %w", h.Home, err))
 		}
 	}
-	return errors.Join(problems...)
+	joined := errors.Join(problems...)
+	if joined == nil || len(h.promptAliases) == 0 {
+		return joined
+	}
+	// A client that outlived its scenario is killed with its screen and raw
+	// stream quoted; the pane may be showing a synthetic prompt.
+	return scrubbedError{message: h.withholdPrompts(joined.Error()), err: joined}
 }
 
 func (h *ScenarioHarness) tmuxResponds() bool {
