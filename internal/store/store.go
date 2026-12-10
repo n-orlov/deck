@@ -70,6 +70,9 @@ type Store struct {
 	// introducing a separate mock/interface layer over the concrete *Store
 	// type every other tui code path already depends on directly.
 	eventsListCalls int64
+	// quitting is set by CloseWithoutCheckpoint; every pooled connection
+	// (quitConn) reads it when it closes.
+	quitting atomic.Bool
 }
 
 func init() { sqlite.RegisterConnectionHook(persistWAL) }
@@ -166,16 +169,18 @@ func OpenPathContext(ctx context.Context, home, path string) (*Store, error) {
 	// other's umask; it is restored when OpenPath returns, by which point
 	// every file this call creates already exists.
 	defer tightenUmask()()
-	db, err := sql.Open("sqlite", dsn)
+	connector, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open state database: %w", err)
 	}
+	store := &Store{path: path}
+	db := sql.OpenDB(quitConnector{Connector: connector, quitting: &store.quitting})
+	store.db = db
 	// SQLite PRAGMAs such as foreign_keys and busy_timeout are connection-local.
 	// A single pooled connection preserves these required settings for every
 	// Store operation; concurrent clients use independent Store connections.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	store := &Store{db: db, path: path}
 	if err := store.configure(ctx, home); err != nil {
 		return nil, closeAfter(db, err)
 	}

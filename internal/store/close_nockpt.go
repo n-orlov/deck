@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"reflect"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -30,19 +32,23 @@ import (
 // frames over with both of NORMAL's syncs.
 //
 // The pool holds one connection, and a background write a quitting TUI still
-// has in flight (a launch finishing its status row) holds it. The close waits
-// for that statement, for at most closeConnWait, and sets the option on the
-// connection once it is free: a close that skipped the option whenever the
+// has in flight (a launch finishing its status row) holds it. The close
+// therefore never sets the option itself: it marks the store as quitting, and
+// every pooled connection closes through quitConn, which sets the option on
+// its own connection just before closing it once the store is quitting. The
+// close waits for an in-flight statement for at most closeConnWait so the
+// write can finish before deck exits; when that wait runs out, the store
+// closes anyway and the busy connection closes without the checkpoint once its
+// statement releases it. A close that skipped the option whenever the
 // connection was busy ran the checkpointing close exactly when a quit met a
-// launch, and its fsyncs held the exit on a stalled disk. When the wait runs
-// out, or the driver does not expose the handle the option needs,
-// CloseWithoutCheckpoint falls back to Close's checkpointing close rather
-// than failing.
+// launch, and its fsyncs held the exit on a stalled disk. Only a driver that
+// does not expose the handle the option needs keeps SQLite's checkpointing
+// close.
 func (s *Store) CloseWithoutCheckpoint() error {
+	s.quitting.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), closeConnWait)
 	defer cancel()
 	if conn, err := s.db.Conn(ctx); err == nil {
-		_ = conn.Raw(disableCheckpointOnClose)
 		_ = conn.Close()
 	}
 	return s.db.Close()
@@ -52,8 +58,63 @@ func (s *Store) CloseWithoutCheckpoint() error {
 // in-flight statement holds.
 const closeConnWait = time.Second
 
+// pooledConn is the method set database/sql uses on a modernc.org/sqlite
+// connection. quitConn embeds it, so every statement, transaction, session
+// reset and validity check reaches the driver's connection unchanged.
+type pooledConn interface {
+	driver.Conn
+	driver.ConnBeginTx
+	driver.ConnPrepareContext
+	driver.ExecerContext
+	driver.QueryerContext
+	driver.SessionResetter
+	driver.Validator
+	driver.Pinger
+}
+
+// quitConnector opens the store's pooled connections through the driver's own
+// connector and wraps each one in a quitConn bound to the store's quitting
+// flag.
+type quitConnector struct {
+	driver.Connector
+	quitting *atomic.Bool
+}
+
+// Connect opens one driver connection. A connection without the method set
+// database/sql needs is handed back unwrapped, with SQLite's default close.
+func (c quitConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	dc, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pc, ok := dc.(pooledConn)
+	if !ok {
+		return dc, nil
+	}
+	return &quitConn{pooledConn: pc, quitting: c.quitting}, nil
+}
+
+// quitConn is a pooled store connection that closes without SQLite's closing
+// checkpoint once its store is quitting. database/sql closes a connection
+// only while no statement uses it -- at once when it is idle, or when the
+// statement that holds it releases it after DB.Close -- so the option is set
+// on a connection nothing else is using.
+type quitConn struct {
+	pooledConn
+	quitting *atomic.Bool
+}
+
+// Close closes the driver connection, first setting
+// SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE on it when the store is quitting.
+func (c *quitConn) Close() error {
+	if c.quitting.Load() {
+		_ = disableCheckpointOnClose(c.pooledConn)
+	}
+	return c.pooledConn.Close()
+}
+
 // disableCheckpointOnClose sets SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE on one
-// modernc.org/sqlite connection; it is the database/sql Conn.Raw callback.
+// modernc.org/sqlite connection.
 func disableCheckpointOnClose(dc any) error {
 	handle, tls, err := driverHandle(dc)
 	if err != nil {

@@ -3,8 +3,10 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql/driver"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -204,5 +206,98 @@ func TestCloseWithoutCheckpointGivesUpWaitingOnAStuckStatement(t *testing.T) {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("CloseWithoutCheckpoint is still waiting on a stuck statement after 10s")
+	}
+}
+
+// TestCloseWithoutCheckpointSkipsTheCheckpointWhenItsWaitRunsOut: when the
+// in-flight statement outlasts the close's bounded wait, the store still
+// closes, and the busy connection closes later, when its statement releases
+// it. That later close is still the quitting TUI's close: it must skip
+// SQLite's closing checkpoint too, so state.db stays byte-identical and the
+// row stays in the WAL. A close that fell back to the checkpointing close here
+// ran the checkpoint's fsyncs whenever a write outlived the wait.
+func TestCloseWithoutCheckpointSkipsTheCheckpointWhenItsWaitRunsOut(t *testing.T) {
+	const marker = "close-marker-81c4"
+	s, home, path, before := closeFixture(t, marker)
+	held, err := s.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CloseWithoutCheckpoint(); err != nil {
+		t.Fatal(err)
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if open := s.db.Stats().OpenConnections; open != 0 {
+		t.Fatalf("open connections after the held statement released its connection = %d, want 0: the connection never closed", open)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("state.db changed when the statement that outlasted CloseWithoutCheckpoint's wait released its connection: that close ran SQLite's closing checkpoint, whose fsyncs can hold a quitting deck on a stalled disk")
+	}
+	wal, err := os.ReadFile(path + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(wal, []byte(marker)) {
+		t.Fatal("the committed row is not in state.db-wal after the close")
+	}
+	reopened, err := OpenPath(home, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if got, err := reopened.GetSession(context.Background(), "kept"); err != nil || got.Name != marker {
+		t.Fatalf("row committed before the close after reopening = %+v, %v", got, err)
+	}
+}
+
+// TestStoreConnectionsCloseThroughQuitConn: the quitting close reaches a
+// connection only through quitConn, so every connection the store's pool
+// opens must be one; a driver whose connection lacks part of the method set
+// database/sql uses would silently come back unwrapped and keep the
+// checkpointing close.
+func TestStoreConnectionsCloseThroughQuitConn(t *testing.T) {
+	s, _, _, _ := closeFixture(t, "close-marker-c02e")
+	defer s.Close()
+	conn, err := s.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.Raw(func(dc any) error {
+		if _, ok := dc.(*quitConn); !ok {
+			t.Errorf("store connection is %T, want *quitConn", dc)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// bareConn is a driver connection without the optional interfaces quitConn
+// forwards.
+type bareConn struct{ driver.Conn }
+
+type bareConnector struct{ driver.Connector }
+
+func (bareConnector) Connect(context.Context) (driver.Conn, error) { return bareConn{}, nil }
+
+// TestQuitConnectorHandsBackAConnectionItCannotForwardUnwrapped: a connection
+// missing part of the method set is returned as it is, keeping SQLite's
+// default close, rather than wrapped in a quitConn that would hide its
+// methods from database/sql.
+func TestQuitConnectorHandsBackAConnectionItCannotForwardUnwrapped(t *testing.T) {
+	var quitting atomic.Bool
+	dc, err := quitConnector{Connector: bareConnector{}, quitting: &quitting}.Connect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := dc.(bareConn); !ok {
+		t.Fatalf("Connect returned %T, want the bare connection unwrapped", dc)
 	}
 }
