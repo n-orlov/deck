@@ -689,6 +689,46 @@ exec tmux "$@"
 	}
 }
 
+// TestReconcileAbsenceFromAStaleSnapshotKeepsAStoredCrash makes the
+// crash-collection race deterministic. A pass that read its rows before the
+// other client's crash write committed and listed tmux after that client's
+// collection kill holds a stale "running" row and sees no session; its
+// absence stop describes the collection, so the stored crash verdict, tail and
+// exit status must stand.
+func TestReconcileAbsenceFromAStaleSnapshotKeepsAStoredCrash(t *testing.T) {
+	cwd := t.TempDir()
+	svc, db, _, _ := newAgentTestService(t, nil, "stale-absence")
+	session, err := db.CreateSession(context.Background(), store.CreateSessionInput{
+		ID: "00000000-0000-4000-8000-000000000024", Name: "crasher", CWD: cwd,
+		Agent: "claude", CapturedPath: "/bin", Status: "running", StatusSource: "hook", StatusAt: 1, CreatedAt: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := db.GetSession(context.Background(), session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The other client's collection: crash verdict stored, session killed.
+	exit := 23
+	if err := db.UpdateSessionStatus(context.Background(), store.StatusUpdateInput{
+		SessionID: session.ID, Status: "error", Reason: "tmux pane exited with status 23", Source: "tmux",
+		At: svc.Clock.Now().UnixMilli(), EventKind: "tmux.pane_dead", PaneExitStatus: &exit, CrashTail: "line-1\nline-2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.reconcileRow(context.Background(), stale, map[string]tmux.Session{}, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetSession(context.Background(), session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "error" || got.StatusSource != "tmux" || got.PaneExitStatus == nil || *got.PaneExitStatus != 23 || got.CrashTail != "line-1\nline-2" {
+		t.Fatalf("stale absence pass changed the stored crash verdict: %#v", got)
+	}
+}
+
 func TestReconcileWithinBoundsAStalledTmuxCommand(t *testing.T) {
 	home := t.TempDir()
 	clock, err := config.NewClock("2025-01-02T03:04:05Z", "")

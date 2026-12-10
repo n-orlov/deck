@@ -1884,6 +1884,10 @@ Rules:
   no-op, not an error, so N clients seeing one corpse need no lease between them — and with
   no TUI and no `-ctl wait` running nothing collects at all, which is the unattended gap stated below rather
   than a new one. A `-ctl wait` collects the one corpse of the session it waits on (§3.4) and no other.
+  A stored crash verdict is terminal against a tmux absence stop too: a pass that read its row before the
+  collection's write and listed tmux after the collection's kill sees the session absent, and its
+  `tmux.session_gone` event is recorded but its `stopped` does not replace the `error`, its exit status or its tail.
+  Only the live-pane repair above, which clears the crash verdict, lets a row take a later clean stop.
 
   **A terminal row that denies a live pane is an invariant violation, and the same pass
   repairs it.** A `stopped` row — whatever wrote it — and an `error` row that carries a
