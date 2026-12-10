@@ -1619,19 +1619,20 @@ func sessionSlugByName(h *ScenarioHarness, name string) (string, error) {
 	return slug, nil
 }
 
-// sessionReplaysOwnMessageNotAnothers polls the resumed session's own live
-// tmux pane (fixture wrapper lingers ~0.5s after the fixture's own exit, see
-// fakeClaudeOnPATHForFutureClients) for the fixture's "fake-claude replay: "
-// banner, and asserts it carries this session's own last recorded message,
-// never other's. It must run promptly after a resume/press-r step, before
-// the pane exits and deck's private server (remain-on-exit failed) tears
-// the pane, and with it the session, down.
+// sessionReplaysOwnMessageNotAnothers waits for the fixture's own durable
+// replay record (DECK_HOME/log/fake-claude-replays.log, one "<conversation id>
+// <message>" line per --resume, see cmd/fake-claude's replayLogName) to hold a
+// line for this session's conversation, and asserts it carries this session's
+// own last recorded message, never other's. It reads
+// the record, not the resumed pane: the fixture wrapper's pane lives only
+// ~0.5s after the fixture's own exit (see installFakeClaudeOnPATH), and a
+// loaded host can spend that window before the first capture.
 func sessionReplaysOwnMessageNotAnothers(ctx context.Context, name, other string) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
 	}
-	slug, err := sessionSlugByName(h, name)
+	conversationID, err := sessionConversationID(h, name)
 	if err != nil {
 		return err
 	}
@@ -1646,29 +1647,39 @@ func sessionReplaysOwnMessageNotAnothers(ctx context.Context, name, other string
 	if err != nil {
 		return err
 	}
-	tmuxSession := "deck_" + slug
+	path := filepath.Join(h.Home, "log", "fake-claude-replays.log")
 	deadline := time.Now().Add(3 * time.Second)
-	var text string
 	for {
-		output, captureErr := tmuxOutput(ctx, h, "capture-pane", "-p", "-S", "-", "-t", tmuxSession)
-		if captureErr == nil {
-			text = string(output)
-			if strings.Contains(text, "fake-claude replay: "+ownMessage) {
-				break
+		data, readErr := os.ReadFile(path)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return fmt.Errorf("read replay log %q: %w", path, readErr)
+		}
+		if replayed, found := replayedFor(string(data), conversationID); found {
+			if othersMessage != "" && othersMessage != ownMessage && replayed == othersMessage {
+				return fmt.Errorf("session %q's resume unexpectedly replayed session %q's message %q", name, other, othersMessage)
 			}
+			if replayed != ownMessage {
+				return fmt.Errorf("session %q's resume replayed %q, want its own last message %q", name, replayed, ownMessage)
+			}
+			return nil
 		}
 		if time.Now().After(deadline) {
-			if captureErr != nil {
-				return fmt.Errorf("capture resumed pane %q: %w", tmuxSession, captureErr)
-			}
-			return fmt.Errorf("resumed pane %q never showed replay of session %q's own message %q:\n%s", tmuxSession, name, ownMessage, text)
+			return fmt.Errorf("replay log %q never recorded a replay of session %q's own message %q (%d bytes)", path, name, ownMessage, len(data))
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if othersMessage != "" && strings.Contains(text, "fake-claude replay: "+othersMessage) {
-		return fmt.Errorf("resumed pane %q for session %q unexpectedly replayed session %q's message %q:\n%s", tmuxSession, name, other, othersMessage, text)
+}
+
+// replayedFor returns the message the fixture's replay log records for
+// conversationID, the last one if it was resumed more than once, and whether
+// the log names that conversation at all.
+func replayedFor(log, conversationID string) (message string, found bool) {
+	for _, line := range strings.Split(log, "\n") {
+		if id, text, ok := strings.Cut(line, " "); ok && id == conversationID {
+			message, found = text, true
+		}
 	}
-	return nil
+	return message, found
 }
 
 // sessionLastMessage reads the fake-claude transcript fixture path/format

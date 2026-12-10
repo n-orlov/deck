@@ -264,3 +264,22 @@ func TestPrivateSessionListingKeepsItsObservationBudget(t *testing.T) {
 		}
 	})
 }
+
+// The replay step reads the fixture's replay log, so the resumed pane's short
+// life never matters: a conversation is found by its own id, the last replay
+// of it wins, and another conversation's line is never taken for it.
+func TestReplayedForFindsOnlyTheNamedConversationsReplay(t *testing.T) {
+	const log = "id-alpha hello from alpha\nid-beta first\nid-beta hello from beta\n"
+	if got, found := replayedFor(log, "id-beta"); !found || got != "hello from beta" {
+		t.Fatalf("replayedFor(beta) = %q, %v, want its last replay", got, found)
+	}
+	if got, found := replayedFor(log, "id-alpha"); !found || got != "hello from alpha" {
+		t.Fatalf("replayedFor(alpha) = %q, %v, want its own replay", got, found)
+	}
+	if got, found := replayedFor(log, "id-gamma"); found {
+		t.Fatalf("replayedFor(gamma) = %q, true, want no replay for a conversation never resumed", got)
+	}
+	if _, found := replayedFor("", "id-beta"); found {
+		t.Fatal("replayedFor on an empty log found a replay")
+	}
+}

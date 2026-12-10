@@ -94,3 +94,38 @@ func TestRecordInitialTurnReportsAnUnwritableTranscript(t *testing.T) {
 		t.Fatalf("recordInitialTurn error = %v, want the create-directory failure", err)
 	}
 }
+
+// A resume records the message it replays, keyed by the resumed conversation,
+// in DECK_HOME/log/fake-claude-replays.log, so a scenario can read the replay
+// after the resumed pane is gone.
+func TestResumeRecordsItsReplayInTheReplayLogUnderDeckHome(t *testing.T) {
+	home := t.TempDir()
+	deckHome := t.TempDir()
+	getenv := func(key string) string {
+		if key == "DECK_HOME" {
+			return deckHome
+		}
+		return testGetenv(home)(key)
+	}
+	getwd := testGetwd(t)
+	var out bytes.Buffer
+	for id, message := range map[string]string{firstUUID: "hello from alpha", secondUUID: "hello from beta"} {
+		if _, err := run([]string{"--session-id", id, message}, &out, getenv, getwd); err != nil {
+			t.Fatalf("launch %s: %v", id, err)
+		}
+	}
+	logPath := filepath.Join(deckHome, "log", replayLogName)
+	if _, err := os.Stat(logPath); err == nil {
+		t.Fatalf("replay log exists after launches that resumed nothing")
+	}
+	if _, err := run([]string{"--resume", secondUUID}, &out, getenv, getwd); err != nil {
+		t.Fatalf("resume beta: %v", err)
+	}
+	got, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read replay log: %v", err)
+	}
+	if want := secondUUID + " hello from beta\n"; string(got) != want {
+		t.Fatalf("replay log = %q, want %q", got, want)
+	}
+}
