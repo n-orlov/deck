@@ -290,9 +290,13 @@ Feature: The preview capture engine and its visible behaviour
     Given deck client "solo" is started
     And deck client "solo" creates shell session "alpha"
     And within one configured reconcile interval deck client "solo" row "alpha" contains "running"
-    # The first passive fit settles the new pane away from tmux's 80x24
-    # default and drops the crop line; capturing before it would compare
-    # the unfitted frame against the fitted one.
+    # The preview goes through three frames: blank before its first capture,
+    # then the pane at tmux's 80x24 default under a crop line, then the
+    # passive fit's own box with no crop line and the prompt in the panel's
+    # first row. Waiting only for the crop line to be absent also passes on
+    # the blank first frame, and the capture would then compare that frame
+    # against the fitted one; so wait for the fitted frame itself.
+    And deck client "solo" screen matches the pattern "(?m)^\| socket: [^|]*\| \$ +\|$"
     And deck client "solo" screen stops containing "of 80x24"
     And deck client "solo" captures its frame as "before-preview-gesture"
     When deck client "solo" scrolls the wheel up at column 70 row 15
