@@ -62,10 +62,6 @@ const (
 type Store struct {
 	db   *sql.DB
 	path string
-	// beforeFinalClose is a test seam: Close calls it after the connection is
-	// set up for its final checkpoint and before the pool closes. Nil in
-	// production.
-	beforeFinalClose func()
 	// eventsListCalls is R61's (steer 3e-001 §6.3) own instrumentation: an
 	// atomic counter of every real ListEvents call this *Store instance has
 	// served, read back through ListEventsCallCount. It exists purely so
@@ -90,8 +86,10 @@ var openUmaskMu sync.Mutex
 // at synchronous=NORMAL. That one fsync was nearly the whole of the hook's
 // measured store write (SPEC §3.1's 20 ms budget): about 5 ms on an idle
 // btrfs disk and past 20 ms on a busy CI host, against about 0.1 ms for the
-// transaction itself. The frames left behind are already checkpointed, so
-// state.db alone stays complete. It is a driver-wide connection hook rather
+// transaction itself. After Close the frames left behind are already
+// checkpointed, so state.db alone stays complete; after CloseWithoutCheckpoint
+// (the quitting TUI) they are not, and the WAL is part of the database until
+// the next checkpoint. It is a driver-wide connection hook rather
 // than a step in OpenPath so that every connection gets it, including one the
 // pool reopens and any other connection in the same process (test fixtures
 // included), since any connection that closes without it deletes the WAL.
@@ -276,26 +274,7 @@ func (s *Store) DB() *sql.DB { return s.db }
 func (s *Store) Path() string { return s.path }
 
 // Close closes the underlying database handle.
-//
-// Closing the last connection runs one last WAL checkpoint, which fsyncs the
-// WAL and then state.db. synchronous=NORMAL already leaves every commit made
-// since the previous checkpoint unsynced (the contract is process-crash safety,
-// not power-loss safety), and the WAL stays on disk across the close
-// (persistWAL), so that closing fsync buys nothing the next open's recovery
-// does not give back -- but on a busy disk it stalls a quitting deck for
-// seconds after its screen has already been restored. The one pooled
-// connection is set to synchronous=OFF first, so the checkpoint still copies
-// the frames into state.db and only the fsyncs are skipped. A connection that
-// is busy, or already gone, keeps what it had.
-func (s *Store) Close() error {
-	if s.db.Stats().InUse == 0 {
-		_, _ = s.db.ExecContext(context.Background(), `PRAGMA synchronous=OFF`)
-	}
-	if s.beforeFinalClose != nil {
-		s.beforeFinalClose()
-	}
-	return s.db.Close()
-}
+func (s *Store) Close() error { return s.db.Close() }
 
 // CreateSessionInput is the durable identity supplied when a session is first
 // created. CWD deliberately has no uniqueness constraint: several sessions

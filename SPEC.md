@@ -1303,10 +1303,15 @@ Session `env` values are stored literally in `state.db`. Therefore:
   later checkpoint cycle, so the `0600` mode on `state.db` and its `-wal`/`-shm` siblings is
   the protection for that window. The WAL stays on disk across closes (a reset WAL would bring
   back the fresh-WAL fsync on the hook path), so `journal_size_limit=0` is deliberately not
-  used. Closing the store sets its one connection to `synchronous=OFF` first, so the last
-  close's checkpoint copies the WAL frames into `state.db` without fsyncing: a quitting deck
-  never waits on a stalled disk, and the guarantee stays the one `NORMAL` gives (a process
-  crash loses nothing; a power loss may lose the tail written since the last fsync).
+  used. A quitting TUI closes the store without SQLite's closing checkpoint
+  (`SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`), so its exit never waits on that checkpoint's two
+  fsyncs on a stalled disk. The close writes nothing to `state.db`; every committed
+  transaction stays in `state.db-wal` and is read from there, and `synchronous=NORMAL`'s
+  guarantees are untouched because the barriers are skipped only together with the writes
+  they order. The frames reach `state.db` at the next checkpoint, with both syncs: the WAL
+  autocheckpoint in a later commit, or the closing checkpoint of another deck process (a hook,
+  `-ctl`) that closes the last connection. Until then a zeroed page lives in the WAL and the
+  value it replaced stays in `state.db`, under the same `0600` protection.
 - `pre_launch` exists precisely so secrets need not be stored at all: one shell line run
   in the pane before the agent starts (typically sourcing a file the user already keeps
   outside deck). Recommended in help over putting tokens in `env`.

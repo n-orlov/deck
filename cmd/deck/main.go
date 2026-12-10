@@ -140,7 +140,7 @@ func runTUI(settings config.Settings, stderr io.Writer) int {
 		return 0
 	}
 	defer func() {
-		if closeErr := db.Close(); closeErr != nil {
+		if closeErr := db.CloseWithoutCheckpoint(); closeErr != nil {
 			sayln(stderr, "deck state: close:", closeErr)
 		}
 	}()
