@@ -746,7 +746,7 @@ Feature: Undo toast after x, and the dd delete/tombstone chord
 
   Scenario: settings' group-delete d branch routes through the same dd batch confirm and one u restores the whole batch (R131 part 2)
     Given deck client "A" is started
-    And 200 milliseconds pass
+    Then deck client "A" screen contains "deck - sessions"
     When deck client "A" sends ","
     And deck client "A" sends "j"
     And deck client "A" sends "j"
@@ -756,15 +756,18 @@ Feature: Undo toast after x, and the dd delete/tombstone chord
     And deck client "A" sends "n"
     And deck client "A" sends "batch-group"
     And deck client "A" sends ""
-    And deck client "A" sends ""
-    And deck client "A" creates shell session "groups-delete-dd-one" into group "batch-group" with a fresh working directory labelled "groups-delete-dd-one"
+    Then deck client "A" screen contains "created group batch-group"
+    When deck client "A" sends ""
+    Then deck client "A" screen contains "deck - sessions"
+    When deck client "A" creates shell session "groups-delete-dd-one" into group "batch-group" with a fresh working directory labelled "groups-delete-dd-one"
     And deck client "A" creates shell session "groups-delete-dd-two" into group "batch-group" with a fresh working directory labelled "groups-delete-dd-two"
     And deck client "A" sends ","
     And deck client "A" sends "j"
     And deck client "A" sends "j"
     And deck client "A" sends "j"
     And deck client "A" sends "j"
-    And deck client "A" sends "	"
+    Then deck client "A" screen contains "Groups"
+    When deck client "A" sends "	"
     Then deck client "A" screen contains "batch-group"
     When deck client "A" sends "d"
     Then deck client "A" screen contains "2 session(s)"
