@@ -175,12 +175,30 @@ Feature: Forced entry into interactive mode leaves a waiting row untouched
   # (promoteLiveShell), so the scenario waits for the durable "running" row
   # before the first sample instead of reading it once the instant B's list
   # shows the row.
+  # `j` is only proved swallowed if it had somewhere to go: a second session
+  # "tail" sits directly below "swallowed" (the name order, total and
+  # independent of status and of the random session ids), and the scenario
+  # shows `j` reaching it from "swallowed" before the steal, so a `j` leaking
+  # through the dialog would leave "tail" selected after the dismissal.
   Scenario: the lost-attach dialog swallows j, dd and x
-    Given deck client "A" is started
+    Given the scenario's config.toml is written with:
+      """
+      [ui]
+      sort_order = "name"
+      """
+    And deck client "A" is started
     And deck client "B" is started
     And deck client "A" creates shell session "swallowed"
-    Then within one configured reconcile interval deck client "B" screen contains "swallowed"
-    And deck client "A" selects session "swallowed"
+    And deck client "A" creates shell session "tail"
+    Then within one configured reconcile interval deck client "B" screen contains "tail"
+    And deck client "A" screen shows sessions in this order:
+      | swallowed |
+      | tail      |
+    When deck client "A" selects session "swallowed"
+    And deck client "A" sends "j"
+    Then deck client "A" has session "tail" selected
+    When deck client "A" selects session "swallowed"
+    Then deck client "A" has session "swallowed" selected
     And deck client "B" selects session "swallowed"
     And the state database session "swallowed" has status "running" from "tmux"
     And the state database session "swallowed" is "running" from "tmux" and is seen, with notify_epoch=0, and 0 attached events
