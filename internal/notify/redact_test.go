@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"testing"
@@ -601,6 +602,13 @@ func processCPU(f func()) time.Duration {
 // whole input.
 func requireMaskedLinearly(t errorfer, name, in string, cost func(func()) time.Duration, mask func(string) string) string {
 	quarter := in[:len(in)/4]
+	// A collection cycle is charged to whichever invocation the allocation
+	// crosses the heap goal in. The quarter allocates too little to start one
+	// and the whole input allocates enough to, so the whole input's cost would
+	// carry concurrent mark work (on every idle P) that the quarter's does not,
+	// and the ratio would measure the collector rather than the masker. The
+	// collector is off for both invocations; garbage is collected between them.
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	runtime.GC()
 	small := cost(func() { mask(quarter) })
 	runtime.GC()
@@ -673,5 +681,29 @@ func TestMaskedLinearlyGuardPassesLinearMaskers(t *testing.T) {
 		if len(rec.msgs) != 0 {
 			t.Errorf("%s: reported %q, want no failure", name, rec.msgs)
 		}
+	}
+}
+
+// The guard measures masking with the collector off, so neither invocation
+// is charged a concurrent collection cycle the other one does not start, and
+// it restores the collector's setting afterwards.
+func TestMaskedLinearlyGuardMeasuresWithTheCollectorOffAndRestoresIt(t *testing.T) {
+	before := debug.SetGCPercent(100)
+	defer debug.SetGCPercent(before)
+	var seen []int
+	mask := func(s string) string {
+		// SetGCPercent returns the setting it replaces: -1 when the guard has
+		// the collector off, 100 when it has not.
+		p := debug.SetGCPercent(-1)
+		seen = append(seen, p)
+		return s
+	}
+	cost := func(f func()) time.Duration { f(); return time.Millisecond }
+	requireMaskedLinearly(&errorRecorder{}, "gc probe", strings.Repeat("a=b ", 1<<8), cost, mask)
+	if len(seen) != 2 || seen[0] != -1 || seen[1] != -1 {
+		t.Errorf("collector setting during the two invocations = %v, want [-1 -1]", seen)
+	}
+	if got := debug.SetGCPercent(100); got != 100 {
+		t.Errorf("collector setting after the guard = %d, want the 100 it started with", got)
 	}
 }
