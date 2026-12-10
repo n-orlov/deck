@@ -39,6 +39,10 @@ type ScenarioHarness struct {
 	clients      []*ScreenDriver
 	namedClients map[string]*ScreenDriver
 	workingDir   string
+	// notedTurns maps a session name to the last turn its conversation had
+	// saved when noteLastSavedTurnsBeforeResume ran, the history a later
+	// resume must replay (replay_steps_test.go). Never logged: it is pane text.
+	notedTurns map[string]string
 	// sessionNameAliases maps a scenario's label for an unnamed session to the
 	// row id deck gave it (clientCreatesUnnamedAgentSession).
 	sessionNameAliases map[string]string

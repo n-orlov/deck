@@ -167,17 +167,25 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 
 	announceLaunch(stdout, options, encoded)
 
+	// The replay is what this launch resumed: the conversation's last prompt as
+	// it stood before the launch, read before the launch records a prompt of
+	// its own (a resume argv may carry one, as `claude --resume <id> -- <p>`
+	// does), so a prompt this launch submits is never replayed as the history.
+	replay, replayErr := loadResumeReplay(options, getenv, getwd)
+
 	if err := runNamedSession(options, stdin, stdout, stderr, getenv, getwd); err != nil {
 		return 0, err
 	}
 
-	if err := replayAndRecord(options, getenv, getwd, stdout); err != nil {
+	if replayErr != nil {
 		// Transcript persistence is best-effort scaffolding around the fixture's
 		// real observable contract (the banner, argv record, and exit status);
 		// an unwritable HOME (e.g. no real home directory provisioned for the
 		// caller) must not turn an otherwise-accepted invocation into a fixture
 		// crash.
-		fmt.Fprintln(os.Stderr, "fake-claude: transcript unavailable:", err)
+		fmt.Fprintln(os.Stderr, "fake-claude: transcript unavailable:", replayErr)
+	} else {
+		replay.render(stdout)
 	}
 
 	return configuredExitCode(getenv(exitCodeEnvironment))
@@ -234,27 +242,53 @@ func announceLaunch(stdout io.Writer, options options, encodedArgv []byte) {
 // one JSON object per line. On --resume it prints ("replays") the resumed id's own last
 // recorded prompt.
 func replayAndRecord(options options, getenv func(string) string, getwd func() (string, error), stdout io.Writer) error {
-	conversationID := options.conversationID()
-	if conversationID == "" {
-		return nil
-	}
-
-	path, err := transcriptPath(getenv, getwd, conversationID)
+	replay, err := loadResumeReplay(options, getenv, getwd)
 	if err != nil {
 		return err
 	}
-	if path == "" {
-		return nil
-	}
-
-	if options.resume != "" {
-		receipt := replayReceipt{path: replayReceiptPath(getenv), conversationID: conversationID, launchGeneration: getenv(launchGenerationEnv)}
-		if err := replayLastMessage(stdout, path, receipt); err != nil {
-			return err
-		}
-	}
-
+	replay.render(stdout)
 	return nil
+}
+
+// resumeReplay is the history a --resume launch replays: the resumed
+// conversation's last recorded prompt ("" for none, or for a launch that is
+// not a resume) and the receipt its rendering is attested by.
+type resumeReplay struct {
+	message string
+	receipt replayReceipt
+}
+
+// loadResumeReplay reads, for a --resume launch, the resumed conversation's
+// last recorded prompt as the transcript holds it now. A launch that is not a
+// resume, or has no transcript path, replays nothing.
+func loadResumeReplay(options options, getenv func(string) string, getwd func() (string, error)) (resumeReplay, error) {
+	conversationID := options.conversationID()
+	if conversationID == "" {
+		return resumeReplay{}, nil
+	}
+	path, err := transcriptPath(getenv, getwd, conversationID)
+	if err != nil || path == "" || options.resume == "" {
+		return resumeReplay{}, err
+	}
+	last, err := lastMessage(path)
+	if err != nil {
+		return resumeReplay{}, err
+	}
+	receipt := replayReceipt{path: replayReceiptPath(getenv), conversationID: conversationID, launchGeneration: getenv(launchGenerationEnv)}
+	return resumeReplay{message: last, receipt: receipt}, nil
+}
+
+// render prints ("replays") the loaded message, if any. Once the line was
+// written it also records the receipt; a failed write records none.
+func (r resumeReplay) render(stdout io.Writer) {
+	if r.message == "" {
+		return
+	}
+	line := replayPrefix + r.message + "\n"
+	// Rendering is best-effort like every other say*; no render, no receipt.
+	if _, writeErr := io.WriteString(stdout, line); writeErr == nil {
+		appendReplayReceipt(r.receipt, line)
+	}
 }
 
 // conversationID is the id the transcript is keyed to: --session-id wins over --resume.
@@ -275,24 +309,6 @@ type replayReceipt struct {
 	path             string // "" records nothing
 	conversationID   string
 	launchGeneration string // "" when the launch carries none
-}
-
-// replayLastMessage prints ("replays") the transcript's last recorded message, if any.
-// Once the line was written it also records the receipt; a failed write records none.
-func replayLastMessage(stdout io.Writer, path string, receipt replayReceipt) error {
-	last, err := lastMessage(path)
-	if err != nil {
-		return err
-	}
-	if last == "" {
-		return nil
-	}
-	line := replayPrefix + last + "\n"
-	// Rendering is best-effort like every other say*; no render, no receipt.
-	if _, writeErr := io.WriteString(stdout, line); writeErr == nil {
-		appendReplayReceipt(receipt, line)
-	}
-	return nil
 }
 
 // replayReceiptPath resolves the replay-receipt path under DECK_HOME, or "" when

@@ -1,6 +1,7 @@
 package features
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -72,6 +73,7 @@ func registerAgentSessionSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^exactly ([0-9]+) private tmux session(?:s)? match(?:es)? slug "([^"]+)"$`, exactlyNPrivateSessionsMatchSlug)
 	sc.Step(`^no private tmux session exists$`, noPrivateTMuxSessionExists)
 	sc.Step(`^session "([^"]+)" replays its own last message, not session "([^"]+)"'s$`, sessionReplaysOwnMessageNotAnothers)
+	registerReplaySteps(sc)
 	sc.Step(`^the state database session "([^"]+)"'s status reason contains "([^"]+)"$`, sessionStatusReasonContains)
 	sc.Step(`^the working directory shared by this scenario's sessions no longer exists$`, workingDirectoryRemoved)
 	sc.Step(`^the state database session "([^"]+)"'s captured_path no longer contains the fake "claude" binary$`, sessionCapturedPathStrippedOfAgent)
@@ -434,6 +436,23 @@ func clientCreatesAgentSessionWithProfileAndOptionalMessage(ctx context.Context,
 	return waitForAgentCreateRecorded(ctx, h, client, name, offsets)
 }
 
+// ensureScenarioWorkingDir creates, once per scenario, the working directory
+// every agent session the scenario creates shares, with its sentinel file.
+func ensureScenarioWorkingDir(h *ScenarioHarness) error {
+	if h.workingDir != "" {
+		return nil
+	}
+	cwd := filepath.Join(h.Home, "agent-session-cwd")
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
+		return fmt.Errorf("create scenario working directory: %w", err)
+	}
+	h.workingDir, h.sentinel = cwd, []byte("deck must not alter user cwd\n")
+	if err := os.WriteFile(filepath.Join(cwd, "sentinel"), h.sentinel, 0o600); err != nil {
+		return fmt.Errorf("write working-directory sentinel: %w", err)
+	}
+	return nil
+}
+
 // typedFieldTail is the suffix of text a scrolling text field still shows
 // once everything is typed: the last 20 runes (well inside the narrowest
 // field a scenario's terminal gives, which leaves room for the "..." clip
@@ -686,15 +705,8 @@ func positionCreateModalOnProfileField(ctx context.Context, clientName, kind, na
 	if err != nil {
 		return nil, nil, err
 	}
-	if h.workingDir == "" {
-		cwd := filepath.Join(h.Home, "agent-session-cwd")
-		if err := os.MkdirAll(cwd, 0o700); err != nil {
-			return nil, nil, fmt.Errorf("create scenario working directory: %w", err)
-		}
-		h.workingDir, h.sentinel = cwd, []byte("deck must not alter user cwd\n")
-		if err := os.WriteFile(filepath.Join(cwd, "sentinel"), h.sentinel, 0o600); err != nil {
-			return nil, nil, fmt.Errorf("write working-directory sentinel: %w", err)
-		}
+	if err := ensureScenarioWorkingDir(h); err != nil {
+		return nil, nil, err
 	}
 	if err := client.Send("n"); err != nil {
 		return nil, nil, err
@@ -1626,17 +1638,23 @@ func sessionSlugByName(h *ScenarioHarness, name string) (string, error) {
 // "<conversation id> <launch generation> <sha256 of the rendered replay line>"
 // line per --resume that rendered its replay, see cmd/fake-claude's
 // replayReceiptName) for THIS session's most recent resume, and asserts its
-// digest is that of the line carrying this session's own last recorded
-// message, never other's. The resume is identified by the launch generation
-// deck minted for it and left on the row (SPEC §9.3: launch_lease_owner keeps
-// "#<generation>" after the lease is released), which deck also exported into
-// the resumed pane as DECK_LAUNCH_GENERATION; an earlier resume of the same
-// conversation carries a different generation, so its receipt never answers
-// for this one. It reads the receipt, not the resumed pane: the fixture
-// wrapper's pane lives only ~0.5s after the fixture's own exit (see
-// installFakeClaudeOnPATH), and a loaded host can spend that window before the
-// first capture. The receipt and every diagnostic here carry digests, ids and
-// sizes only, never the replayed text or a transcript entry.
+// digest is that of the line carrying the last turn this session's
+// conversation had saved before that resume, never other's. Both expected
+// turns are the ones noteLastSavedTurnsBeforeResume read before the resume
+// started, never the transcript as the resume left it: a resume that records
+// a turn of its own and replays it instead of the history it resumed is the
+// wrong replay this step exists to refuse. The resume is identified by the
+// launch generation deck minted for it and left on the row (SPEC §9.3:
+// launch_lease_owner keeps "#<generation>" after the lease is released), which
+// deck also exported into the resumed pane as DECK_LAUNCH_GENERATION; an
+// earlier resume of the same conversation carries a different generation, so
+// its receipt never answers for this one. It reads the receipt, not the
+// resumed pane: the fixture wrapper's pane lives only ~0.5s after the
+// fixture's own exit (see installFakeClaudeOnPATH), and a loaded host can
+// spend that window before the first capture. Once the receipt is accepted,
+// no file under DECK_HOME/log (deck's audit log, the fixture's receipts) may
+// hold the replayed turn. The receipt and every diagnostic here carry
+// digests, ids and sizes only, never the replayed text or a transcript entry.
 func sessionReplaysOwnMessageNotAnothers(ctx context.Context, name, other string) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
@@ -1650,16 +1668,60 @@ func sessionReplaysOwnMessageNotAnothers(ctx context.Context, name, other string
 	if err != nil {
 		return err
 	}
-	ownMessage, err := sessionLastMessage(h, name)
-	if err != nil {
-		return err
+	ownMessage, ok := h.notedTurns[name]
+	if !ok {
+		return fmt.Errorf("session %q's last saved turn was never noted before its resume, so no replay of it can be judged", name)
 	}
-	othersMessage, err := sessionLastMessage(h, other)
-	if err != nil {
-		return err
+	othersMessage, ok := h.notedTurns[other]
+	if !ok {
+		return fmt.Errorf("session %q's last saved turn was never noted before %q's resume", other, name)
 	}
 	resume := replayResume{session: name, other: other, conversationID: conversationID, launchGeneration: generation}
-	return awaitReplayReceipt(filepath.Join(h.Home, "log", "fake-claude-replay-receipts.log"), resume, ownMessage, othersMessage, 3*time.Second)
+	logDir := filepath.Join(h.Home, "log")
+	if err := awaitReplayReceipt(filepath.Join(logDir, "fake-claude-replay-receipts.log"), resume, ownMessage, othersMessage, 3*time.Second); err != nil {
+		return err
+	}
+	return logDirectoryLacks(logDir, map[string]string{name: ownMessage, other: othersMessage})
+}
+
+// logDirectoryLacks fails when any file under dir holds one of the turns,
+// raw or as a JSON string body. It names the file, the session whose turn it
+// holds and the byte offset, never the turn or the bytes around it.
+func logDirectoryLacks(dir string, turns map[string]string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("read log directory %q: %w", dir, err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return fmt.Errorf("read log file %q: %w", entry.Name(), err)
+		}
+		for session, turn := range turns {
+			if turn == "" {
+				continue
+			}
+			if form, at := textFormIndex(data, []byte(turn)); at >= 0 {
+				return fmt.Errorf("log file %q holds session %q's saved turn (%d bytes) %s at byte offset %d", entry.Name(), session, len(turn), form, at)
+			}
+		}
+	}
+	return nil
+}
+
+// textFormIndex finds text in data raw or as a JSON string body, and names
+// the form it found.
+func textFormIndex(data, text []byte) (form string, at int) {
+	if at := bytes.Index(data, text); at >= 0 {
+		return "verbatim", at
+	}
+	if at := bytes.Index(data, jsonEscaped(text)); at >= 0 {
+		return "JSON-escaped", at
+	}
+	return "", -1
 }
 
 // replayResume names the one resume whose rendered replay a receipt must

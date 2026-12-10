@@ -6,18 +6,21 @@ Feature: Distinct conversation ids in one working directory
 
   Scenario: two claude sessions in one cwd keep separate conversation ids
     Given a fake "claude" binary is on PATH for future deck clients
+    And the fake "claude" agent is on PATH for deck runs
     And deck client "A" is started
-    When deck client "A" creates claude session "one" with permission profile "safe" and message "one's message"
-    And deck client "A" creates claude session "two" with permission profile "safe" and message "two's message"
+    When deck creates claude session "one" in the scenario's working directory with permission profile "safe" and first prompt "one's message"
+    And deck creates claude session "two" in the scenario's working directory with permission profile "safe" and first prompt "two's message"
     Then the state database contains session "one" with status "stopped"
     And the state database contains session "two" with status "stopped"
     And the state database session "one" has a non-empty conversation id
     And the state database session "two" has a non-empty conversation id
     And the state database sessions "one" and "two" have different conversation ids
+    And the last turns sessions "one" and "two" saved before the resume are noted
     When deck client "A" presses r on session "one"
     Then the audit log records session "one" entering starting 2 times
     And the audit log's most recent launch argv for session "one" contains "--resume"
     And the audit log's most recent launch argv for session "one" contains session "one"'s conversation id
     And the audit log's most recent launch argv for session "one" does not contain session "two"'s conversation id
     And session "one" replays its own last message, not session "two"'s
+    And the state database and the audit log never contain "one's message"
     When deck client "A" exits cleanly

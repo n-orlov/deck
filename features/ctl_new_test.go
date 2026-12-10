@@ -2,7 +2,6 @@ package features
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -275,10 +274,10 @@ func ctlStateAndAuditLack(ctx context.Context, message string) error {
 			return err
 		}
 		searched++
-		for _, form := range [][]byte{needle, jsonEscaped(needle)} {
-			if at := bytes.Index(data, form); at >= 0 {
-				return fmt.Errorf("%s holds the message text %q, in: %q", rel, needle, data[max(0, at-120):min(len(data), at+len(form)+60)])
-			}
+		// The message is pane-bound text: name where it was found, never it
+		// or the bytes around it.
+		if form, at := textFormIndex(data, needle); at >= 0 {
+			return fmt.Errorf("%s holds the message text (%d bytes) %s at byte offset %d", rel, len(needle), form, at)
 		}
 	}
 	if searched < 2 {

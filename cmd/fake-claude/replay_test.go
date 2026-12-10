@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -286,3 +287,94 @@ func TestResumeReceiptKeepsThreeFieldsForAMalformedGeneration(t *testing.T) {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("closed pane") }
+
+// A resume replays what it resumed: the conversation's latest turn saved
+// before this launch. A prompt the resume carries on its own argv is this
+// launch's new turn, recorded after the replay was read, so it is never the
+// replay and it never stands in for a newer turn saved before the resume.
+func TestResumeReplaysTheLatestTurnSavedBeforeItsOwnPrompt(t *testing.T) {
+	home := t.TempDir()
+	deckHome := t.TempDir()
+	generation := ""
+	getenv := func(key string) string {
+		switch key {
+		case "DECK_HOME":
+			return deckHome
+		case launchGenerationEnv:
+			return generation
+		}
+		return testGetenv(home)(key)
+	}
+	getwd := testGetwd(t)
+	var out bytes.Buffer
+	if _, err := run([]string{"--session-id", firstUUID, "older launch prompt"}, &out, getenv, getwd); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	// A newer turn saved after the launch, before any resume.
+	path, err := transcriptPath(getenv, getwd, firstUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := appendMessage(path, "newer saved turn"); err != nil {
+		t.Fatal(err)
+	}
+	generation = "0000000000000001"
+	out.Reset()
+	if _, err := run([]string{"--resume", firstUUID, "older launch prompt"}, &out, getenv, getwd); err != nil {
+		t.Fatalf("resume carrying the launch prompt again: %v", err)
+	}
+	if !strings.Contains(out.String(), "fake-claude replay: newer saved turn\n") || strings.Contains(out.String(), "fake-claude replay: older launch prompt") {
+		t.Fatalf("resume did not replay the newer saved turn alone: %q", out.String())
+	}
+	generation = "0000000000000002"
+	out.Reset()
+	if _, err := run([]string{"--resume", firstUUID, "a third prompt"}, &out, getenv, getwd); err != nil {
+		t.Fatalf("second resume: %v", err)
+	}
+	// The first resume's own prompt is now the latest saved turn; the second
+	// resume's own prompt is not.
+	if !strings.Contains(out.String(), "fake-claude replay: older launch prompt\n") || strings.Contains(out.String(), "fake-claude replay: a third prompt") {
+		t.Fatalf("second resume did not replay the turn saved before it: %q", out.String())
+	}
+	got, err := os.ReadFile(filepath.Join(deckHome, "log", replayReceiptName))
+	if err != nil {
+		t.Fatalf("read receipts: %v", err)
+	}
+	want := firstUUID + " 0000000000000001 " + replayDigest("fake-claude replay: newer saved turn\n") + "\n" +
+		firstUUID + " 0000000000000002 " + replayDigest("fake-claude replay: older launch prompt\n") + "\n"
+	if string(got) != want {
+		t.Fatalf("receipts = %q, want %q", got, want)
+	}
+}
+
+// A prompt typed into a resumed pane is saved as the conversation's latest
+// turn, so the next resume replays it, while the resume it was typed into
+// still replayed only the history it resumed.
+func TestResumeReplaysAPromptTypedIntoTheResumedPaneOnlyOnTheNextResume(t *testing.T) {
+	home := t.TempDir()
+	getwd := testGetwd(t)
+	getenv := func(key string) string {
+		if key == commandsEnvironment {
+			return "1"
+		}
+		return testGetenv(home)(key)
+	}
+	var out bytes.Buffer
+	if _, err := run([]string{"--session-id", firstUUID, "launch prompt"}, &out, testGetenv(home), getwd); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	out.Reset()
+	if _, err := runWithIO([]string{"--resume", firstUUID}, strings.NewReader("typed after resume\n"), &out, io.Discard, getenv, getwd); err != nil {
+		t.Fatalf("resume with a typed prompt: %v", err)
+	}
+	if !strings.Contains(out.String(), "fake-claude replay: launch prompt\n") || strings.Contains(out.String(), "fake-claude replay: typed after resume") {
+		t.Fatalf("resume replayed something other than the history it resumed: %q", out.String())
+	}
+	out.Reset()
+	if _, err := run([]string{"--resume", firstUUID}, &out, testGetenv(home), getwd); err != nil {
+		t.Fatalf("next resume: %v", err)
+	}
+	if !strings.Contains(out.String(), "fake-claude replay: typed after resume\n") {
+		t.Fatalf("next resume did not replay the typed turn: %q", out.String())
+	}
+}
