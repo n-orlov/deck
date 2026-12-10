@@ -68,6 +68,9 @@ func attachAndDetach(ctx context.Context, driver *ScreenDriver, name string) err
 	return driver.WaitForFrame(waitCtx, false, "deck - sessions")
 }
 
+// detachMarker is the start of tmux's own detach message.
+const detachMarker = "[detached (from session"
+
 // rawAfterDetach returns the raw byte stream from tmux's own detach message
 // onward, so what is asserted is only the traffic bubbletea's RestoreTerminal
 // / attachFinished path emits AFTER control returns to deck -- not the
@@ -79,12 +82,54 @@ func attachAndDetach(ctx context.Context, driver *ScreenDriver, name string) err
 // direction vacuous).
 func rawAfterDetach(driver *ScreenDriver) (string, error) {
 	raw := driver.Raw()
-	const marker = "[detached (from session"
-	idx := strings.LastIndex(raw, marker)
+	idx := strings.LastIndex(raw, detachMarker)
 	if idx < 0 {
 		return "", fmt.Errorf("tmux's own detach message never appeared in the raw stream: %q", raw)
 	}
 	return raw[idx:], nil
+}
+
+// waitForRawAfterDetach waits until the raw stream, from tmux's own detach
+// message onward, holds every sequence in wants, and returns that tail.
+//
+// The frame "deck - sessions" is not the moment deck re-enables mouse
+// reporting: bubbletea's RestoreTerminal repaints the sessions view first,
+// and the EnableMouseCellMotion command attachFinished returns reaches the
+// terminal only after that repaint (tui.go's attachFinished handling), as a
+// separate write. A test that reads Raw() the instant the frame shows can
+// therefore sample the stream between the two writes -- an ordering
+// assumption, not a product defect. This waits on the observable stream
+// itself, for the same 5s bound the attach/detach frame waits use, and
+// still fails when the sequences never arrive. A diagnostic names the
+// missing sequences and the tail's length, never the stream's content.
+func waitForRawAfterDetach(ctx context.Context, driver *ScreenDriver, wants ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for {
+		tail, detached := "", false
+		if raw := driver.Raw(); strings.LastIndex(raw, detachMarker) >= 0 {
+			tail, detached = raw[strings.LastIndex(raw, detachMarker):], true
+		}
+		var missing []string
+		for _, want := range wants {
+			if !strings.Contains(tail, want) {
+				missing = append(missing, fmt.Sprintf("%q", want))
+			}
+		}
+		if detached && len(missing) == 0 {
+			return tail, nil
+		}
+		select {
+		case <-driver.done:
+			return tail, fmt.Errorf("deck exited before the stream after tmux's detach message held %s", strings.Join(missing, ", "))
+		case <-driver.updated:
+		case <-ctx.Done():
+			if !detached {
+				return tail, fmt.Errorf("tmux's own detach message never appeared in the raw stream (%d bytes read)", len(driver.Raw()))
+			}
+			return tail, fmt.Errorf("the stream after tmux's detach message (%d bytes) never held %s: %w", len(tail), strings.Join(missing, ", "), ctx.Err())
+		}
+	}
 }
 
 func TestMouseReportingReenabledAfterAttachDetachCycle(t *testing.T) {
@@ -125,12 +170,8 @@ func TestMouseReportingReenabledAfterAttachDetachCycle(t *testing.T) {
 		t.Fatalf("attach and detach: %v", err)
 	}
 
-	tail, err := rawAfterDetach(driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(tail, sgrMouseEnableSequence) || !strings.Contains(tail, sgrExtModeEnableSequence) {
-		t.Fatalf("deck did not re-enable SGR mouse reporting after a real tmux attach/detach cycle; a click after this point would be a dead no-op: %q", tail)
+	if _, err := waitForRawAfterDetach(ctx, driver, sgrMouseEnableSequence, sgrExtModeEnableSequence); err != nil {
+		t.Fatalf("deck did not re-enable SGR mouse reporting after a real tmux attach/detach cycle; a click after this point would be a dead no-op: %v", err)
 	}
 }
 
