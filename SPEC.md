@@ -1303,7 +1303,10 @@ Session `env` values are stored literally in `state.db`. Therefore:
   later checkpoint cycle, so the `0600` mode on `state.db` and its `-wal`/`-shm` siblings is
   the protection for that window. The WAL stays on disk across closes (a reset WAL would bring
   back the fresh-WAL fsync on the hook path), so `journal_size_limit=0` is deliberately not
-  used.
+  used. Closing the store sets its one connection to `synchronous=OFF` first, so the last
+  close's checkpoint copies the WAL frames into `state.db` without fsyncing: a quitting deck
+  never waits on a stalled disk, and the guarantee stays the one `NORMAL` gives (a process
+  crash loses nothing; a power loss may lose the tail written since the last fsync).
 - `pre_launch` exists precisely so secrets need not be stored at all: one shell line run
   in the pane before the agent starts (typically sourcing a file the user already keeps
   outside deck). Recommended in help over putting tokens in `env`.

@@ -62,6 +62,10 @@ const (
 type Store struct {
 	db   *sql.DB
 	path string
+	// beforeFinalClose is a test seam: Close calls it after the connection is
+	// set up for its final checkpoint and before the pool closes. Nil in
+	// production.
+	beforeFinalClose func()
 	// eventsListCalls is R61's (steer 3e-001 §6.3) own instrumentation: an
 	// atomic counter of every real ListEvents call this *Store instance has
 	// served, read back through ListEventsCallCount. It exists purely so
@@ -272,7 +276,26 @@ func (s *Store) DB() *sql.DB { return s.db }
 func (s *Store) Path() string { return s.path }
 
 // Close closes the underlying database handle.
-func (s *Store) Close() error { return s.db.Close() }
+//
+// Closing the last connection runs one last WAL checkpoint, which fsyncs the
+// WAL and then state.db. synchronous=NORMAL already leaves every commit made
+// since the previous checkpoint unsynced (the contract is process-crash safety,
+// not power-loss safety), and the WAL stays on disk across the close
+// (persistWAL), so that closing fsync buys nothing the next open's recovery
+// does not give back -- but on a busy disk it stalls a quitting deck for
+// seconds after its screen has already been restored. The one pooled
+// connection is set to synchronous=OFF first, so the checkpoint still copies
+// the frames into state.db and only the fsyncs are skipped. A connection that
+// is busy, or already gone, keeps what it had.
+func (s *Store) Close() error {
+	if s.db.Stats().InUse == 0 {
+		_, _ = s.db.ExecContext(context.Background(), `PRAGMA synchronous=OFF`)
+	}
+	if s.beforeFinalClose != nil {
+		s.beforeFinalClose()
+	}
+	return s.db.Close()
+}
 
 // CreateSessionInput is the durable identity supplied when a session is first
 // created. CWD deliberately has no uniqueness constraint: several sessions
