@@ -266,21 +266,179 @@ func TestPrivateSessionListingKeepsItsObservationBudget(t *testing.T) {
 }
 
 // The replay step reads the fixture's replay receipts, so the resumed pane's
-// short life never matters: a conversation is found by its own id, the last
-// receipt of it wins, and another conversation's line is never taken for it.
-func TestReplayReceiptForFindsOnlyTheNamedConversationsReceipt(t *testing.T) {
-	const log = "id-alpha d-alpha\nid-beta d-first\nid-beta d-beta\n"
-	if got, found := replayReceiptFor(log, "id-beta"); !found || got != "d-beta" {
-		t.Fatalf("replayReceiptFor(beta) = %q, %v, want its last receipt", got, found)
+// short life never matters: a receipt is found by its conversation AND the
+// launch generation of the one resume being checked; another conversation's
+// line, an earlier launch's line and a malformed line are never taken for it.
+func TestReplayReceiptForFindsOnlyTheNamedResumesReceipt(t *testing.T) {
+	const log = "id-alpha g2 d-alpha\nid-beta g1 d-first\nid-beta g2 d-beta\nid-beta d-two-field\nid-beta g3 d-x extra\n"
+	if got, found, others := replayReceiptFor(log, "id-beta", "g2"); !found || got != "d-beta" || others != 1 {
+		t.Fatalf("replayReceiptFor(beta, g2) = %q, %v, %d, want its own receipt and one other launch", got, found, others)
 	}
-	if got, found := replayReceiptFor(log, "id-alpha"); !found || got != "d-alpha" {
-		t.Fatalf("replayReceiptFor(alpha) = %q, %v, want its own receipt", got, found)
+	if got, found, _ := replayReceiptFor(log, "id-beta", "g1"); !found || got != "d-first" {
+		t.Fatalf("replayReceiptFor(beta, g1) = %q, %v, want the first launch's receipt", got, found)
 	}
-	if got, found := replayReceiptFor(log, "id-gamma"); found {
+	if got, found, others := replayReceiptFor(log, "id-beta", "g3"); found || others != 2 {
+		t.Fatalf("replayReceiptFor(beta, g3) = %q, %v, %d, want none: earlier launches never answer for a later one", got, found, others)
+	}
+	if got, found, _ := replayReceiptFor(log, "id-gamma", "g2"); found {
 		t.Fatalf("replayReceiptFor(gamma) = %q, true, want none for a conversation never resumed", got)
 	}
-	if _, found := replayReceiptFor("", "id-beta"); found {
+	if _, found, _ := replayReceiptFor("", "id-beta", "g2"); found {
 		t.Fatal("replayReceiptFor on an empty log found a receipt")
+	}
+}
+
+// runFakeClaude runs the real cmd/fake-claude binary the way a deck pane does:
+// in workDir, with the fixture HOME, the scenario DECK_HOME and the launch
+// generation deck exported for this launch, writing its pane output to stdout.
+func runFakeClaude(t *testing.T, binary, workDir, home, deckHome, generation string, stdout *os.File, args ...string) {
+	t.Helper()
+	command := exec.Command(binary, args...)
+	command.Dir = workDir
+	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "DECK_HOME=" + deckHome}
+	if generation != "" {
+		command.Env = append(command.Env, "DECK_LAUNCH_GENERATION="+generation)
+	}
+	command.Stdout = stdout
+	var stderr strings.Builder
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		t.Fatalf("fake-claude %v: %v (%d bytes of stderr)", args[0], err, stderr.Len())
+	}
+}
+
+// The S10 assertion end to end against the real fixture: a resume's rendered
+// replay is acknowledged under its own launch generation; a later resume of
+// the same conversation whose replay never reached the pane is NOT
+// acknowledged by the earlier resume's receipt; another conversation's resume
+// under the same generation is not taken for it; a row with no launch
+// generation is refused rather than matched loosely; and no receipt, log file
+// or diagnostic carries a synthetic value the pane rendered, including a
+// diagnostic about a malformed transcript entry holding that value.
+func TestReplayReceiptAttestsTheSpecificResumeWithoutPaneText(t *testing.T) {
+	root, err := repositoryRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "fake-claude")
+	if output, err := memoGoBuild(context.Background(), root, binary, "./cmd/fake-claude"); err != nil {
+		t.Fatalf("build fake-claude: %v\n%s", err, output)
+	}
+	home, deckHome, workDir := filepath.Join(dir, "home"), filepath.Join(dir, "deck-home"), filepath.Join(dir, "work")
+	for _, d := range []string{home, deckHome, workDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const (
+		alphaID, betaID = "123e4567-e89b-12d3-a456-426614174000", "123e4567-e89b-12d3-a456-426614174001"
+		alphaMarker     = "SYNTHETIC-ALPHA-PANE-MARKER-41c2"
+		betaMarker      = "sk-synthetic-beta-secret-0123456789"
+	)
+	pane := func(name string) *os.File {
+		t.Helper()
+		file, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = file.Close() })
+		return file
+	}
+	runFakeClaude(t, binary, workDir, home, deckHome, "", pane("create-alpha.out"), "--session-id", alphaID, alphaMarker)
+	runFakeClaude(t, binary, workDir, home, deckHome, "", pane("create-beta.out"), "--session-id", betaID, betaMarker)
+	project := strings.ReplaceAll(workDir, string(os.PathSeparator), "-")
+	transcript := func(id string) string { return filepath.Join(home, ".claude", "projects", project, id+".jsonl") }
+	betaOwn, err := transcriptLastMessage(transcript(betaID), "beta")
+	if err != nil || betaOwn != betaMarker {
+		t.Fatalf("beta's transcript last message = %v, %v", betaOwn != "", err)
+	}
+	alphaOwn, err := transcriptLastMessage(transcript(alphaID), "alpha")
+	if err != nil || alphaOwn != alphaMarker {
+		t.Fatalf("alpha's transcript last message = %v, %v", alphaOwn != "", err)
+	}
+	receipts := filepath.Join(deckHome, "log", "fake-claude-replay-receipts.log")
+	beta := func(generation string) replayResume {
+		return replayResume{session: "beta", other: "alpha", conversationID: betaID, launchGeneration: generation}
+	}
+	var diagnostics []string
+	refused := func(what string, err error) {
+		t.Helper()
+		if err == nil {
+			t.Errorf("%s was acknowledged", what)
+			return
+		}
+		diagnostics = append(diagnostics, err.Error())
+	}
+
+	// A rendered resume is acknowledged under its own generation.
+	firstPane := pane("resume-beta-1.out")
+	runFakeClaude(t, binary, workDir, home, deckHome, "1111111111111111", firstPane, "--resume", betaID)
+	if rendered, _ := os.ReadFile(firstPane.Name()); !strings.Contains(string(rendered), betaMarker) {
+		t.Fatal("the resume did not render beta's message to its pane")
+	}
+	if err := awaitReplayReceipt(receipts, beta("1111111111111111"), betaOwn, alphaOwn, time.Second); err != nil {
+		t.Fatalf("a correct replay was refused: %v", err)
+	}
+
+	// A second resume whose replay could not be written to its pane leaves no
+	// receipt of its own, and the first resume's receipt does not answer for it.
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skipf("no /dev/full to stand in for an unwritable pane: %v", err)
+	}
+	t.Cleanup(func() { _ = full.Close() })
+	runFakeClaude(t, binary, workDir, home, deckHome, "2222222222222222", full, "--resume", betaID)
+	refused("an unrendered later resume", awaitReplayReceipt(receipts, beta("2222222222222222"), betaOwn, alphaOwn, 100*time.Millisecond))
+
+	// Alpha's resume under a generation beta's own resume would carry is never
+	// taken for beta's.
+	runFakeClaude(t, binary, workDir, home, deckHome, "3333333333333333", pane("resume-alpha.out"), "--resume", alphaID)
+	refused("another conversation's receipt under the same generation", awaitReplayReceipt(receipts, beta("3333333333333333"), betaOwn, alphaOwn, 100*time.Millisecond))
+
+	// A row with no launch generation cannot name one resume; it is refused.
+	refused("a row with no launch generation", awaitReplayReceipt(receipts, beta(""), betaOwn, alphaOwn, 100*time.Millisecond))
+
+	// A receipt whose digest is alpha's replay is refused as beta's.
+	refused("a receipt of alpha's replay checked as beta's", awaitReplayReceipt(receipts, replayResume{session: "beta", other: "alpha", conversationID: alphaID, launchGeneration: "3333333333333333"}, betaOwn, alphaOwn, 100*time.Millisecond))
+
+	// A malformed transcript entry holding a value the pane rendered is
+	// reported by number and size, never quoted: a syntax error, a type error
+	// (a bare JSON string where an entry object belongs) and a truncated entry.
+	for name, entry := range map[string]string{
+		"syntax":    `{"message": "` + betaMarker + `" garbage}`,
+		"type":      `"` + betaMarker + `"`,
+		"truncated": `{"message": "` + alphaMarker,
+	} {
+		path := filepath.Join(dir, "malformed-"+name+".jsonl")
+		if err := os.WriteFile(path, []byte(`{"message": "fine"}`+"\n"+entry+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := transcriptLastMessage(path, "beta")
+		refused("a malformed "+name+" entry", err)
+	}
+
+	for _, diagnostic := range diagnostics {
+		for _, marker := range []string{alphaMarker, betaMarker} {
+			if strings.Contains(diagnostic, marker) {
+				t.Errorf("diagnostic carries a value the pane rendered: %q", diagnostic)
+			}
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(deckHome, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(deckHome, "log", entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, marker := range []string{alphaMarker, betaMarker} {
+			if strings.Contains(string(data), marker) {
+				t.Errorf("log file %s carries a value the pane rendered", entry.Name())
+			}
+		}
 	}
 }
 

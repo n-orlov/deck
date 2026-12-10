@@ -1623,14 +1623,20 @@ func sessionSlugByName(h *ScenarioHarness, name string) (string, error) {
 
 // sessionReplaysOwnMessageNotAnothers waits for the fixture's own durable
 // replay receipt (DECK_HOME/log/fake-claude-replay-receipts.log, one
-// "<conversation id> <sha256 of the rendered replay line>" line per --resume
-// that rendered its replay, see cmd/fake-claude's replayReceiptName) for this
-// session's conversation, and asserts its digest is that of the line carrying
-// this session's own last recorded message, never other's. It reads the
-// receipt, not the resumed pane: the fixture wrapper's pane lives only ~0.5s
-// after the fixture's own exit (see installFakeClaudeOnPATH), and a loaded
-// host can spend that window before the first capture. The receipt and every
-// diagnostic here carry digests and ids only, never the replayed text.
+// "<conversation id> <launch generation> <sha256 of the rendered replay line>"
+// line per --resume that rendered its replay, see cmd/fake-claude's
+// replayReceiptName) for THIS session's most recent resume, and asserts its
+// digest is that of the line carrying this session's own last recorded
+// message, never other's. The resume is identified by the launch generation
+// deck minted for it and left on the row (SPEC §9.3: launch_lease_owner keeps
+// "#<generation>" after the lease is released), which deck also exported into
+// the resumed pane as DECK_LAUNCH_GENERATION; an earlier resume of the same
+// conversation carries a different generation, so its receipt never answers
+// for this one. It reads the receipt, not the resumed pane: the fixture
+// wrapper's pane lives only ~0.5s after the fixture's own exit (see
+// installFakeClaudeOnPATH), and a loaded host can spend that window before the
+// first capture. The receipt and every diagnostic here carry digests, ids and
+// sizes only, never the replayed text or a transcript entry.
 func sessionReplaysOwnMessageNotAnothers(ctx context.Context, name, other string) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
@@ -1640,32 +1646,80 @@ func sessionReplaysOwnMessageNotAnothers(ctx context.Context, name, other string
 	if err != nil {
 		return err
 	}
-	ownMessage, err := sessionLastMessage(h, name)
+	generation, err := sessionLaunchGeneration(h, name)
 	if err != nil {
 		return err
 	}
-	if ownMessage == "" {
-		return fmt.Errorf("session %q has no recorded message to replay", name)
+	ownMessage, err := sessionLastMessage(h, name)
+	if err != nil {
+		return err
 	}
 	othersMessage, err := sessionLastMessage(h, other)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(h.Home, "log", "fake-claude-replay-receipts.log")
-	deadline := time.Now().Add(3 * time.Second)
+	resume := replayResume{session: name, other: other, conversationID: conversationID, launchGeneration: generation}
+	return awaitReplayReceipt(filepath.Join(h.Home, "log", "fake-claude-replay-receipts.log"), resume, ownMessage, othersMessage, 3*time.Second)
+}
+
+// replayResume names the one resume whose rendered replay a receipt must
+// attest: the session, its conversation, and the launch generation of that
+// resume.
+type replayResume struct {
+	session, other   string
+	conversationID   string
+	launchGeneration string
+}
+
+// awaitReplayReceipt polls path until it holds a receipt for resume's
+// conversation AND launch generation, then checks its digest. A missing
+// receipt for that resume fails after wait, however many receipts earlier
+// resumes of the conversation left.
+func awaitReplayReceipt(path string, resume replayResume, ownMessage, othersMessage string, wait time.Duration) error {
+	if resume.conversationID == "" {
+		return fmt.Errorf("session %q has no conversation id to find a replay receipt for", resume.session)
+	}
+	if resume.launchGeneration == "" {
+		return fmt.Errorf("session %q's row names no launch generation, so no resume of it can be told apart from another", resume.session)
+	}
+	if ownMessage == "" {
+		return fmt.Errorf("session %q has no recorded message to replay", resume.session)
+	}
+	deadline := time.Now().Add(wait)
 	for {
 		data, readErr := os.ReadFile(path)
 		if readErr != nil && !os.IsNotExist(readErr) {
 			return fmt.Errorf("read replay receipts %q: %w", path, readErr)
 		}
-		if digest, found := replayReceiptFor(string(data), conversationID); found {
-			return checkReplayReceipt(name, other, digest, ownMessage, othersMessage)
+		digest, found, earlier := replayReceiptFor(string(data), resume.conversationID, resume.launchGeneration)
+		if found {
+			return checkReplayReceipt(resume.session, resume.other, digest, ownMessage, othersMessage)
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("replay receipts %q never recorded a rendered replay for session %q (%d bytes)", path, name, len(data))
+			return fmt.Errorf("replay receipts %q never recorded a rendered replay for session %q's resume (launch generation %.8s); %d receipt(s) name other launches of its conversation (%d bytes)",
+				path, resume.session, resume.launchGeneration, earlier, len(data))
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
+}
+
+// sessionLaunchGeneration reads the generation half of the row's
+// launch_lease_owner ("pid@boot_id#<generation>", internal/store's
+// splitOwnerGeneration): the launch deck most recently started for it, or ""
+// if it never took a launch lease (a created row's first launch takes none).
+func sessionLaunchGeneration(h *ScenarioHarness, name string) (string, error) {
+	db, err := openObservedDatabase(h)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var owner sql.NullString
+	where, args := h.sessionRowFilter(name)
+	if err := db.QueryRow(`SELECT launch_lease_owner FROM sessions WHERE `+where, args...).Scan(&owner); err != nil {
+		return "", fmt.Errorf("observe session %q launch lease owner: %w", name, err)
+	}
+	_, generation, _ := strings.Cut(owner.String, "#")
+	return generation, nil
 }
 
 // replayLineDigest is the digest the fixture receipts for a replay of message.
@@ -1687,15 +1741,23 @@ func checkReplayReceipt(name, other, digest, ownMessage, othersMessage string) e
 }
 
 // replayReceiptFor returns the digest the fixture's receipt log records for
-// conversationID, the last one if it was resumed more than once, and whether
-// the log names that conversation at all.
-func replayReceiptFor(log, conversationID string) (digest string, found bool) {
+// the resume of conversationID launched as generation, the last one if the
+// log somehow names that launch twice, whether it names that launch at all,
+// and how many receipts name the conversation under any other generation.
+// Lines not of the three-field receipt shape are ignored.
+func replayReceiptFor(log, conversationID, generation string) (digest string, found bool, others int) {
 	for _, line := range strings.Split(log, "\n") {
-		if id, text, ok := strings.Cut(line, " "); ok && id == conversationID {
-			digest, found = text, true
+		fields := strings.Fields(line)
+		if len(fields) != 3 || fields[0] != conversationID {
+			continue
 		}
+		if fields[1] != generation {
+			others++
+			continue
+		}
+		digest, found = fields[2], true
 	}
-	return digest, found
+	return digest, found, others
 }
 
 // sessionLastMessage reads the fake-claude transcript fixture path/format
@@ -1715,7 +1777,13 @@ func sessionLastMessage(h *ScenarioHarness, name string) (string, error) {
 		return "", fmt.Errorf("session %q has no conversation id", name)
 	}
 	project := strings.ReplaceAll(h.workingDir, string(os.PathSeparator), "-")
-	path := filepath.Join(h.agentHOMEDir, ".claude", "projects", project, conversationID+".jsonl")
+	return transcriptLastMessage(filepath.Join(h.agentHOMEDir, ".claude", "projects", project, conversationID+".jsonl"), name)
+}
+
+// transcriptLastMessage returns the last prompt recorded in the transcript at
+// path, or "" if it does not exist. A transcript entry is pane-bound text, so
+// a diagnostic names the entry by number, size and decode-error shape only.
+func transcriptLastMessage(path, name string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -1724,7 +1792,7 @@ func sessionLastMessage(h *ScenarioHarness, name string) (string, error) {
 		return "", fmt.Errorf("read transcript %q for session %q: %w", path, name, err)
 	}
 	var last string
-	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+	for number, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
 		if line == "" {
 			continue
 		}
@@ -1732,7 +1800,7 @@ func sessionLastMessage(h *ScenarioHarness, name string) (string, error) {
 			Message json.RawMessage `json:"message"`
 		}
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			return "", fmt.Errorf("decode transcript entry %q: %w", line, err)
+			return "", fmt.Errorf("decode transcript entry %d (%d bytes) for session %q: %s", number+1, len(line), name, jsonErrorShape(err))
 		}
 		var prompt string
 		if json.Unmarshal(entry.Message, &prompt) == nil && prompt != "" {
@@ -1740,6 +1808,20 @@ func sessionLastMessage(h *ScenarioHarness, name string) (string, error) {
 		}
 	}
 	return last, nil
+}
+
+// jsonErrorShape describes a json decode error without any of the input it
+// was decoding (a SyntaxError's text can quote a character of it).
+func jsonErrorShape(err error) string {
+	var syntax *json.SyntaxError
+	if errors.As(err, &syntax) {
+		return fmt.Sprintf("invalid JSON at byte offset %d", syntax.Offset)
+	}
+	var typed *json.UnmarshalTypeError
+	if errors.As(err, &typed) {
+		return fmt.Sprintf("a JSON %s where %s was expected at byte offset %d", typed.Value, typed.Type, typed.Offset)
+	}
+	return fmt.Sprintf("undecodable entry (%T)", err)
 }
 
 // deckConfigAllowsYolo writes a config.toml with allow_yolo = true into the

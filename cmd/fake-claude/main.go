@@ -48,9 +48,13 @@ const (
 	// bookkeeping.
 	sizesLogName = "fake-claude-sizes.log"
 	// replayReceiptName is where this fixture appends, under DECK_HOME/log, one
-	// "<conversation id> <sha256 hex>" receipt for every replay it has
-	// rendered on --resume, written only after the replay line was written to
-	// its output. The digest covers the exact rendered line, so a scenario can
+	// "<conversation id> <launch generation> <sha256 hex>" receipt for every
+	// replay it has rendered on --resume, written only after the replay line
+	// was written to its output. The launch generation is the
+	// DECK_LAUNCH_GENERATION deck minted for this one launch (SPEC §9.3; "-"
+	// when the launch carries none), so a receipt names the specific resume
+	// that rendered it and an earlier resume's receipt is never taken for a
+	// later one. The digest covers the exact rendered line, so a scenario can
 	// check which replay happened without racing the resumed pane's short
 	// life, and the receipt never carries the message (pane text) itself.
 	replayReceiptName = "fake-claude-replay-receipts.log"
@@ -244,7 +248,8 @@ func replayAndRecord(options options, getenv func(string) string, getwd func() (
 	}
 
 	if options.resume != "" {
-		if err := replayLastMessage(stdout, path, replayReceiptPath(getenv), conversationID); err != nil {
+		receipt := replayReceipt{path: replayReceiptPath(getenv), conversationID: conversationID, launchGeneration: getenv(launchGenerationEnv)}
+		if err := replayLastMessage(stdout, path, receipt); err != nil {
 			return err
 		}
 	}
@@ -260,10 +265,21 @@ func (o options) conversationID() string {
 	return o.resume
 }
 
+// launchGenerationEnv is deck's per-launch discriminator (internal/agent's
+// LaunchGenerationEnv), exported into a resumed pane's environment.
+const launchGenerationEnv = "DECK_LAUNCH_GENERATION"
+
+// replayReceipt names where a rendered replay is receipted and which launch of
+// which conversation rendered it.
+type replayReceipt struct {
+	path             string // "" records nothing
+	conversationID   string
+	launchGeneration string // "" when the launch carries none
+}
+
 // replayLastMessage prints ("replays") the transcript's last recorded message, if any.
-// Once the line was written it also records a receipt in receiptPath ("" records
-// nothing), keyed by conversationID; a failed write records none.
-func replayLastMessage(stdout io.Writer, path, receiptPath, conversationID string) error {
+// Once the line was written it also records the receipt; a failed write records none.
+func replayLastMessage(stdout io.Writer, path string, receipt replayReceipt) error {
 	last, err := lastMessage(path)
 	if err != nil {
 		return err
@@ -274,7 +290,7 @@ func replayLastMessage(stdout io.Writer, path, receiptPath, conversationID strin
 	line := replayPrefix + last + "\n"
 	// Rendering is best-effort like every other say*; no render, no receipt.
 	if _, writeErr := io.WriteString(stdout, line); writeErr == nil {
-		appendReplayReceipt(receiptPath, conversationID, line)
+		appendReplayReceipt(receipt, line)
 	}
 	return nil
 }
@@ -295,12 +311,13 @@ func replayDigest(renderedLine string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// appendReplayReceipt appends one "<conversation id> <digest of renderedLine>"
-// line to path, creating its directory and the file as needed. The receipt
-// holds the digest only, never the rendered text. Like appendSizeLine it is
-// scaffolding for a test harness, never the fixture's observable contract, so
-// every failure is swallowed.
-func appendReplayReceipt(path, conversationID, renderedLine string) {
+// appendReplayReceipt appends one "<conversation id> <launch generation or ->
+// <digest of renderedLine>" line to receipt.path, creating its directory and
+// the file as needed. The receipt holds the digest only, never the rendered
+// text. Like appendSizeLine it is scaffolding for a test harness, never the
+// fixture's observable contract, so every failure is swallowed.
+func appendReplayReceipt(receipt replayReceipt, renderedLine string) {
+	path := receipt.path
 	if path == "" {
 		return
 	}
@@ -312,7 +329,11 @@ func appendReplayReceipt(path, conversationID, renderedLine string) {
 		return
 	}
 	defer func() { _ = file.Close() }() // recording is scaffolding; see the doc comment
-	sayf(file, "%s %s\n", conversationID, replayDigest(renderedLine))
+	generation := receipt.launchGeneration
+	if generation == "" || strings.ContainsAny(generation, " \t\r\n") {
+		generation = "-" // keep the receipt three fields; deck's tokens are hex
+	}
+	sayf(file, "%s %s %s\n", receipt.conversationID, generation, replayDigest(renderedLine))
 }
 
 // transcriptPath mirrors the real Claude Code layout: a project directory derived from

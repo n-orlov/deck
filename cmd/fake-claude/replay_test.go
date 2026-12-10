@@ -126,7 +126,7 @@ func TestResumeLeavesAReceiptOfItsRenderedReplayUnderDeckHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read receipt log: %v", err)
 	}
-	if want := secondUUID + " " + replayDigest("fake-claude replay: hello from beta\n") + "\n"; string(got) != want {
+	if want := secondUUID + " - " + replayDigest("fake-claude replay: hello from beta\n") + "\n"; string(got) != want {
 		t.Fatalf("receipt log = %q, want %q", got, want)
 	}
 	// The receipt names the other conversation's replay by a different digest.
@@ -177,7 +177,7 @@ func TestResumeReceiptNeverCarriesTheRenderedText(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read receipts: %v", err)
 		}
-		if want := firstUUID + " " + replayDigest("fake-claude replay: "+marker+"\n") + "\n"; string(receipts) != want {
+		if want := firstUUID + " - " + replayDigest("fake-claude replay: "+marker+"\n") + "\n"; string(receipts) != want {
 			t.Fatalf("receipts = %q, want %q", receipts, want)
 		}
 	}
@@ -204,6 +204,82 @@ func TestResumeWithAnUnwritableOutputLeavesNoReceipt(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(deckHome, "log", replayReceiptName)); err == nil {
 		t.Fatal("a receipt exists for a replay that was never rendered")
+	}
+}
+
+// Each resume's receipt names the launch generation deck exported into its
+// pane, so two resumes of one conversation leave two distinguishable receipts,
+// and a later resume whose replay could not be rendered leaves none of its own
+// (the earlier resume's receipt still names only the earlier launch).
+func TestResumeReceiptNamesItsOwnLaunchGeneration(t *testing.T) {
+	home := t.TempDir()
+	deckHome := t.TempDir()
+	generation := ""
+	getenv := func(key string) string {
+		switch key {
+		case "DECK_HOME":
+			return deckHome
+		case launchGenerationEnv:
+			return generation
+		}
+		return testGetenv(home)(key)
+	}
+	getwd := testGetwd(t)
+	var out bytes.Buffer
+	if _, err := run([]string{"--session-id", firstUUID, "hello"}, &out, getenv, getwd); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	digest := replayDigest("fake-claude replay: hello\n")
+	generation = "0011223344556677"
+	if _, err := run([]string{"--resume", firstUUID}, &out, getenv, getwd); err != nil {
+		t.Fatalf("first resume: %v", err)
+	}
+	generation = "8899aabbccddeeff"
+	if _, err := run([]string{"--resume", firstUUID}, failingWriter{}, getenv, getwd); err != nil {
+		t.Fatalf("unrendered resume: %v", err)
+	}
+	generation = "fedcba9876543210"
+	if _, err := run([]string{"--resume", firstUUID}, &out, getenv, getwd); err != nil {
+		t.Fatalf("third resume: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(deckHome, "log", replayReceiptName))
+	if err != nil {
+		t.Fatalf("read receipts: %v", err)
+	}
+	want := firstUUID + " 0011223344556677 " + digest + "\n" + firstUUID + " fedcba9876543210 " + digest + "\n"
+	if string(got) != want {
+		t.Fatalf("receipts = %q, want %q", got, want)
+	}
+}
+
+// A generation that would break the receipt's three-field shape is recorded as
+// "-" (no generation), never spliced into the line.
+func TestResumeReceiptKeepsThreeFieldsForAMalformedGeneration(t *testing.T) {
+	home := t.TempDir()
+	deckHome := t.TempDir()
+	getenv := func(key string) string {
+		switch key {
+		case "DECK_HOME":
+			return deckHome
+		case launchGenerationEnv:
+			return "spaced token\nsecond line"
+		}
+		return testGetenv(home)(key)
+	}
+	getwd := testGetwd(t)
+	var out bytes.Buffer
+	if _, err := run([]string{"--session-id", firstUUID, "hello"}, &out, getenv, getwd); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	if _, err := run([]string{"--resume", firstUUID}, &out, getenv, getwd); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(deckHome, "log", replayReceiptName))
+	if err != nil {
+		t.Fatalf("read receipts: %v", err)
+	}
+	if want := firstUUID + " - " + replayDigest("fake-claude replay: hello\n") + "\n"; string(got) != want {
+		t.Fatalf("receipts = %q, want %q", got, want)
 	}
 }
 
