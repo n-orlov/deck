@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 	"unsafe"
 
 	"modernc.org/libc"
@@ -28,18 +29,28 @@ import (
 // last connection of another deck process closing with Close -- copies the
 // frames over with both of NORMAL's syncs.
 //
-// When the connection is busy, or the driver does not expose the handle the
-// option needs, CloseWithoutCheckpoint falls back to Close's checkpointing
-// close rather than failing.
+// The pool holds one connection, and a background write a quitting TUI still
+// has in flight (a launch finishing its status row) holds it. The close waits
+// for that statement, for at most closeConnWait, and sets the option on the
+// connection once it is free: a close that skipped the option whenever the
+// connection was busy ran the checkpointing close exactly when a quit met a
+// launch, and its fsyncs held the exit on a stalled disk. When the wait runs
+// out, or the driver does not expose the handle the option needs,
+// CloseWithoutCheckpoint falls back to Close's checkpointing close rather
+// than failing.
 func (s *Store) CloseWithoutCheckpoint() error {
-	if s.db.Stats().InUse == 0 {
-		if conn, err := s.db.Conn(context.Background()); err == nil {
-			_ = conn.Raw(disableCheckpointOnClose)
-			_ = conn.Close()
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), closeConnWait)
+	defer cancel()
+	if conn, err := s.db.Conn(ctx); err == nil {
+		_ = conn.Raw(disableCheckpointOnClose)
+		_ = conn.Close()
 	}
 	return s.db.Close()
 }
+
+// closeConnWait bounds CloseWithoutCheckpoint's wait for the connection an
+// in-flight statement holds.
+const closeConnWait = time.Second
 
 // disableCheckpointOnClose sets SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE on one
 // modernc.org/sqlite connection; it is the database/sql Conn.Raw callback.

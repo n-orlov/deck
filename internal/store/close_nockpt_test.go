@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // closeFixture opens a fresh store, commits one session whose name is marker,
@@ -118,5 +119,90 @@ func TestDriverHandleRefusesAConnectionWithoutTheHandleFields(t *testing.T) {
 		if err := disableCheckpointOnClose(dc); err == nil {
 			t.Errorf("disableCheckpointOnClose(%T) = nil error, want a refusal", dc)
 		}
+	}
+}
+
+// TestCloseWithoutCheckpointSkipsTheCheckpointWhileAStatementIsInFlight: a
+// quitting TUI can still have a background store write in flight (a resume or
+// create launch finishing its status row) when it closes the store. The pool
+// holds one connection, so that write holds it, and a close that only skips
+// the checkpoint when the connection is idle falls back to the checkpointing
+// close exactly then -- and a stalled disk holds the quitting deck in its
+// fsyncs again (the permission_modes resume scenario's exit step, build #242).
+// The close must wait for the in-flight statement, then skip the checkpoint
+// like any other quit: state.db stays byte-identical, the row stays in the WAL.
+func TestCloseWithoutCheckpointSkipsTheCheckpointWhileAStatementIsInFlight(t *testing.T) {
+	const marker = "close-marker-3e7b"
+	s, home, path, before := closeFixture(t, marker)
+
+	inFlight, err := s.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- s.CloseWithoutCheckpoint() }()
+
+	// The close is observably queued behind the in-flight statement: the pool
+	// reports a waiter for its single connection.
+	deadline := time.Now().Add(10 * time.Second)
+	for s.db.Stats().WaitCount == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("CloseWithoutCheckpoint never queued for the in-flight statement's connection")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case err := <-closed:
+		t.Fatalf("CloseWithoutCheckpoint returned (%v) while a statement still held the connection", err)
+	default:
+	}
+	if err := inFlight.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("state.db changed across a CloseWithoutCheckpoint that met an in-flight statement: the close ran SQLite's closing checkpoint, whose fsyncs can hold a quitting deck on a stalled disk")
+	}
+	wal, err := os.ReadFile(path + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(wal, []byte(marker)) {
+		t.Fatal("the committed row is not in state.db-wal after the close")
+	}
+	reopened, err := OpenPath(home, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if got, err := reopened.GetSession(context.Background(), "kept"); err != nil || got.Name != marker {
+		t.Fatalf("row committed before the close after reopening = %+v, %v", got, err)
+	}
+}
+
+// TestCloseWithoutCheckpointGivesUpWaitingOnAStuckStatement: the wait for an
+// in-flight statement is bounded, so a statement that never finishes cannot
+// hold the quit; the close then takes the checkpointing path instead of
+// hanging.
+func TestCloseWithoutCheckpointGivesUpWaitingOnAStuckStatement(t *testing.T) {
+	s, _, _, _ := closeFixture(t, "close-marker-5d10")
+	stuck, err := s.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stuck.Close()
+	done := make(chan error, 1)
+	go func() { done <- s.CloseWithoutCheckpoint() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("CloseWithoutCheckpoint is still waiting on a stuck statement after 10s")
 	}
 }

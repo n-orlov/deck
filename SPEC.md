@@ -1305,7 +1305,9 @@ Session `env` values are stored literally in `state.db`. Therefore:
   back the fresh-WAL fsync on the hook path), so `journal_size_limit=0` is deliberately not
   used. A quitting TUI closes the store without SQLite's closing checkpoint
   (`SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`), so its exit never waits on that checkpoint's two
-  fsyncs on a stalled disk. The close writes nothing to `state.db`; every committed
+  fsyncs on a stalled disk, also when a background write (a launch's status row) still holds
+  the store's one connection at quit: the close waits for that statement for at most one
+  second, then sets the option. The close writes nothing to `state.db`; every committed
   transaction stays in `state.db-wal` and is read from there, and `synchronous=NORMAL`'s
   guarantees are untouched because the barriers are skipped only together with the writes
   they order. The frames reach `state.db` at the next checkpoint, with both syncs: the WAL
