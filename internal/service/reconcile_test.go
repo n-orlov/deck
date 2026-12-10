@@ -68,27 +68,18 @@ func assertReconcilerStopsDisappearedSession(t *testing.T, reconcileInterval tim
 		}
 	}
 
-	// The detecting pass runs at the immediate pass or on the first tick, so the
-	// cadence bound is one interval plus the cost of a pass. Measure that cost
-	// on this host with the same live sessions instead of guessing a grace
-	// period.
-	var passCost time.Duration
+	// Warm the private server and the recorder's forks with the same live
+	// sessions before the loop starts.
 	for i := 0; i < 3; i++ {
-		begun := time.Now()
 		if err := service.Reconcile(context.Background()); err != nil {
 			t.Fatalf("warm-up reconcile: %v", err)
-		}
-		if elapsed := time.Since(begun); elapsed > passCost {
-			passCost = elapsed
 		}
 	}
 	// The stopped transition is judged on when the transaction writing it
 	// committed (SQLite's commit hook), and on an independent connection seeing
-	// it after the bound, never on when this goroutine happened to read the
-	// row: a late commit seen by a late reader is still late.
+	// it, never on when this goroutine happened to read the row.
 	stopped := recordStoppedWrites(t, db, paths.StateDB)
 	warm := len(snapshots())
-	loopStart := time.Now()
 	stop := startReconciler(t, service, reconcileInterval)
 	if err := service.TMux.Kill(context.Background(), alpha.Slug); err != nil {
 		t.Fatal(err)
@@ -96,30 +87,32 @@ func assertReconcilerStopsDisappearedSession(t *testing.T, reconcileInterval tim
 	// Synchronise on the detecting snapshot, not on wall-clock time since the
 	// loop started: the kill races the immediate pass, so the first snapshot
 	// that misses alpha is that pass's or the first tick's. This wait only
-	// guards a stuck loop; the cadence is asserted on the records below.
+	// guards a stuck loop.
 	passes := waitForAbsentSnapshot(t, snapshots, warm, 12*reconcileInterval)
 	detecting := passes[len(passes)-1]
 	if len(passes) > 2 {
 		t.Fatalf("alpha was still listed by the immediate pass and not missed by the first tick, so the disappearance missed the configured cadence: %#v", passes)
 	}
-	if len(passes) == 2 {
-		// Anchored at the loop start: the tick is one interval after the
-		// immediate pass started. Half an interval is the margin, as in
-		// TestReconcilerCadenceIsAnchoredAtLoopStartNotFirstPassEnd.
-		if gap := detecting.at.Sub(passes[0].at); gap >= reconcileInterval+reconcileInterval/2 {
-			t.Fatalf("first tick started %s after the immediate pass, want about one interval (%s)", gap, reconcileInterval)
-		}
+	// The cadence is judged on the order of events, never on how long a pass
+	// took on this host: the commit of the stopped transition belongs to the
+	// pass whose snapshot detected the disappearance, so it lands before the
+	// next snapshot (the next pass) starts. A reconciler that needed a second
+	// missed snapshot, or that wrote the transition late, commits after the next
+	// snapshot began; the wait for the commit only guards a stuck loop. The
+	// anchoring of the ticks themselves is pinned by
+	// TestReconcilerCadenceIsAnchoredAtLoopStartNotFirstPassEnd.
+	view, err := stoppedCommitted(stopped, alpha.ID, 12*reconcileInterval)
+	if err != nil {
+		t.Fatalf("detecting pass at %s: %v", detecting.at.Format(time.RFC3339Nano), err)
 	}
-	// The committed stopped transition itself is held to the original bound:
-	// one interval plus three measured pass costs from the loop start. It is
-	// also held to three pass costs from the start of the snapshot that
-	// detected the disappearance, so the commit follows its own detecting pass.
-	original := loopStart.Add(reconcileInterval + 3*passCost)
-	if err := stoppedCommittedBy(stopped, alpha.ID, original, 12*reconcileInterval); err != nil {
-		t.Fatalf("original cadence bound (interval %s + 3 x pass cost %s from loop start): %v", reconcileInterval, passCost, err)
+	if view.committed.Before(detecting.at) {
+		t.Fatalf("stopped transition committed %s before the snapshot that detected the disappearance began", detecting.at.Sub(view.committed))
 	}
-	if err := stoppedCommittedBy(stopped, alpha.ID, detecting.at.Add(3*passCost), 0); err != nil {
-		t.Fatalf("detecting-pass bound (3 x pass cost %s from the detecting snapshot): %v", passCost, err)
+	// The commit is visible, so every snapshot whose pass could have written it
+	// is already recorded: the one after the detecting snapshot, if any.
+	later := snapshots()[warm+len(passes):]
+	if len(later) > 0 && !view.committed.Before(later[0].at) {
+		t.Fatalf("stopped transition committed %s after the next liveness snapshot began, so the detecting pass did not write it", view.committed.Sub(later[0].at))
 	}
 	if err := stop(); err != nil {
 		t.Fatalf("reconcile loop: %v", err)

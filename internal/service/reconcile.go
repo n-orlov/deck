@@ -685,7 +685,9 @@ func keepTerminalRune(r rune) bool {
 //
 // Cancelling ctx is how the caller stops the loop, so a pass cut short by that
 // cancellation (its tmux child killed: `signal: killed`) ends the loop with
-// nil. Any other pass error is returned.
+// nil. A pass that runs out of its own bound (BoundExceededError) has only
+// skipped work the next tick repairs, exactly as for `deck _hook` (SPEC §10.4),
+// so the loop goes on to that tick. Any other pass error is returned.
 func (s Service) RunReconciler(ctx context.Context, interval time.Duration) error {
 	if interval <= 0 {
 		return errors.New("reconciliation interval must be positive")
@@ -712,6 +714,10 @@ func (s Service) RunReconciler(ctx context.Context, interval time.Duration) erro
 func (s Service) reconcilePass(ctx context.Context, interval time.Duration) error {
 	err := s.ReconcileWithin(ctx, interval)
 	if err != nil && ctx.Err() != nil {
+		return nil
+	}
+	var ranOut *BoundExceededError
+	if errors.As(err, &ranOut) {
 		return nil
 	}
 	return err

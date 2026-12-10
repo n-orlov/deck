@@ -564,3 +564,24 @@ func stoppedWriteFixture(t *testing.T) (*store.Store, string, string) {
 	session := reconcileSession(t, db, "00000000-0000-4000-8000-000000000041", "delta", cwd, "shell", "running", "user")
 	return db, paths.StateDB, session.ID
 }
+
+// stoppedCommitted waits up to stuck for a committed stopped mark to be the
+// latest one for id, read through an independent connection, and returns that
+// view. The wait only guards a stuck loop; what the caller judges is the
+// commit time in the view, never when this goroutine read it.
+func stoppedCommitted(tr stoppedTransition, id string, stuck time.Duration) (stoppedView, error) {
+	deadline := time.Now().Add(stuck)
+	for {
+		view, err := tr.read(id)
+		if err != nil {
+			return view, fmt.Errorf("independent read of session %q: %w", id, err)
+		}
+		if view.stopped && view.status == "stopped" {
+			return view, nil
+		}
+		if !time.Now().Before(deadline) {
+			return view, fmt.Errorf("session %q was never committed stopped (stuck-loop guard %s)", id, stuck)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
