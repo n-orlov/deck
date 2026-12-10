@@ -123,18 +123,74 @@ func (c Client) timeout() time.Duration {
 	return c.Timeout
 }
 
-func (c Client) command(ctx context.Context, args ...string) *exec.Cmd {
+// command is a tmux invocation: the exec.Cmd plus the context that bounds it,
+// whose CombinedOutput reads the output the way combinedOutput below does.
+type command struct {
+	*exec.Cmd
+	ctx context.Context
+}
+
+func (c Client) command(ctx context.Context, args ...string) *command {
 	cmd := exec.CommandContext(ctx, c.binary(), append([]string{"-L", c.Socket}, args...)...) //nolint:gosec // G204: the tmux binary and socket are the Client's own configuration, never external input
 	// A cancelled command is not waited for: a descendant that still holds
 	// its output pipe open must not keep the caller past its cancellation.
 	cmd.WaitDelay = cancelledCommandGrace
-	return cmd
+	return &command{Cmd: cmd, ctx: ctx}
 }
 
 // cancelledCommandGrace is how long a command whose context has ended may take
 // to release its output pipes after it was killed. It applies only after
 // cancellation, so it never lengthens a command that is still within its bound.
 const cancelledCommandGrace = 20 * time.Millisecond
+
+// CombinedOutput runs the command and returns its stdout and stderr together,
+// as exec.Cmd.CombinedOutput does, with one difference that the grace above
+// needs: exec starts its WaitDelay timer when the child exits as well as when
+// the context ends, so a host that does not schedule the goroutine copying a
+// finished child's output within the grace made a call that had succeeded
+// within its bound fail with exec.ErrWaitDelay (and, in a reconcile pass, end
+// the loop). The output here is read through a pipe the command owns and is
+// waited for to the end for as long as the context lives; only a context that
+// has ended starts the grace, so ErrWaitDelay means a cancelled command whose
+// output pipe a descendant still held, and never anything else.
+func (c *command) CombinedOutput() ([]byte, error) {
+	if c.Stdout != nil || c.Stderr != nil {
+		return nil, errors.New("tmux: Stdout or Stderr already set")
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = reader.Close() }()
+	c.Stdout, c.Stderr = writer, writer
+	if err := c.Start(); err != nil {
+		_ = writer.Close()
+		return nil, err
+	}
+	_ = writer.Close()
+	var output bytes.Buffer
+	copied := make(chan error, 1)
+	go func() {
+		_, copyErr := io.Copy(&output, reader)
+		copied <- copyErr
+	}()
+	waitErr := c.Wait()
+	var copyErr error
+	select {
+	case copyErr = <-copied:
+	case <-c.ctx.Done():
+		_ = reader.SetReadDeadline(time.Now().Add(cancelledCommandGrace))
+		copyErr = <-copied
+	}
+	switch {
+	case waitErr != nil:
+		return output.Bytes(), waitErr
+	case errors.Is(copyErr, os.ErrDeadlineExceeded):
+		return output.Bytes(), exec.ErrWaitDelay
+	default:
+		return output.Bytes(), copyErr
+	}
+}
 
 func (c Client) run(ctx context.Context, args ...string) ([]byte, error) {
 	commandCtx, cancel := context.WithTimeout(ctx, c.timeout())
@@ -833,7 +889,7 @@ func (c Client) AttachCommand(ctx context.Context, slug string) (*exec.Cmd, erro
 	// context, not Client.Timeout (which only bounds noninteractive commands).
 	cmd := c.command(ctx, "attach-session", "-t", name)
 	cmd.Env = withoutTMUX(os.Environ())
-	return cmd, nil
+	return cmd.Cmd, nil
 }
 
 // Attach connects the caller's terminal directly to a deck-owned session.

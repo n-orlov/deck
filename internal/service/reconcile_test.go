@@ -80,44 +80,62 @@ func assertReconcilerStopsDisappearedSession(t *testing.T, reconcileInterval tim
 	// it, never on when this goroutine happened to read the row.
 	stopped := recordStoppedWrites(t, db, paths.StateDB)
 	warm := len(snapshots())
-	stop := startReconciler(t, service, reconcileInterval)
+
+	// The cadence is judged on the order of events, never on how long a pass
+	// took on this host. The loop reports after each pass whether it ran to the
+	// end or was skipped (it ran out of its bound or ended in an error); a pass
+	// that ran to the end after a snapshot that missed alpha must already have
+	// committed alpha stopped, so a reconciler that waits for a second missed
+	// snapshot, or leaves the write to a later pass, is caught on the pass that
+	// owed it. The anchoring of the ticks themselves is pinned by
+	// TestReconcilerCadenceIsAnchoredAtLoopStartNotFirstPassEnd.
+	var mu sync.Mutex
+	var owed []string
+	var completedAfterMiss int
+	afterPass := func(skipped bool) {
+		if skipped {
+			return
+		}
+		passes := snapshots()[warm:]
+		if len(passes) == 0 || !passes[len(passes)-1].absent {
+			return
+		}
+		view, err := stopped.read(alpha.ID)
+		mu.Lock()
+		defer mu.Unlock()
+		completedAfterMiss++
+		switch {
+		case err != nil:
+			owed = append(owed, fmt.Sprintf("independent read: %v", err))
+		case !view.stopped || view.status != "stopped":
+			owed = append(owed, fmt.Sprintf("a pass ran to the end after a snapshot that missed alpha, yet alpha was %q and not committed stopped", view.status))
+		}
+	}
+	stop := startObservedReconciler(t, service, reconcileInterval, afterPass)
 	if err := service.TMux.Kill(context.Background(), alpha.Slug); err != nil {
 		t.Fatal(err)
 	}
-	// Synchronise on the detecting snapshot, not on wall-clock time since the
-	// loop started: the kill races the immediate pass, so the first snapshot
-	// that misses alpha is that pass's or the first tick's. This wait only
-	// guards a stuck loop.
-	passes := waitForAbsentSnapshot(t, snapshots, warm, 12*reconcileInterval)
-	detecting := passes[len(passes)-1]
-	if len(passes) > 2 {
-		t.Fatalf("alpha was still listed by the immediate pass and not missed by the first tick, so the disappearance missed the configured cadence: %#v", passes)
-	}
-	// The cadence is judged on the order of events, never on how long a pass
-	// took on this host: the commit of the stopped transition belongs to the
-	// pass whose snapshot detected the disappearance, so it lands before the
-	// next snapshot (the next pass) starts. A reconciler that needed a second
-	// missed snapshot, or that wrote the transition late, commits after the next
-	// snapshot began; the wait for the commit only guards a stuck loop. The
-	// anchoring of the ticks themselves is pinned by
-	// TestReconcilerCadenceIsAnchoredAtLoopStartNotFirstPassEnd.
-	view, err := stoppedCommitted(stopped, alpha.ID, 12*reconcileInterval)
-	if err != nil {
-		t.Fatalf("detecting pass at %s: %v", detecting.at.Format(time.RFC3339Nano), err)
-	}
-	if view.committed.Before(detecting.at) {
-		t.Fatalf("stopped transition committed %s before the snapshot that detected the disappearance began", detecting.at.Sub(view.committed))
-	}
-	// The commit is visible, so every snapshot whose pass could have written it
-	// is already recorded: the one after the detecting snapshot, if any.
-	later := snapshots()[warm+len(passes):]
-	if len(later) > 0 && !view.committed.Before(later[0].at) {
-		t.Fatalf("stopped transition committed %s after the next liveness snapshot began, so the detecting pass did not write it", view.committed.Sub(later[0].at))
+	killedAt := time.Now()
+	// This wait only guards a stuck loop: the commit is waited for as state.
+	if _, err := stoppedCommitted(stopped, alpha.ID, 12*reconcileInterval); err != nil {
+		t.Fatal(err)
 	}
 	if err := stop(); err != nil {
 		t.Fatalf("reconcile loop: %v", err)
 	}
-
+	mu.Lock()
+	defer mu.Unlock()
+	if len(owed) > 0 {
+		t.Fatalf("%d of %d passes that ran to the end after a snapshot that missed alpha left the stop unwritten: %s", len(owed), completedAfterMiss, strings.Join(owed, "; "))
+	}
+	// Every snapshot that began after the kill returned must have missed alpha:
+	// the kill is synchronous, so a snapshot that still lists it would be a
+	// stale answer from tmux itself.
+	for _, snap := range snapshots()[warm:] {
+		if snap.at.After(killedAt) && !snap.absent {
+			t.Fatalf("a liveness snapshot that began %s after the kill returned still listed alpha", snap.at.Sub(killedAt))
+		}
+	}
 	rows, err := db.ListSessions(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -821,29 +839,17 @@ exit $rc
 	}
 }
 
-// waitForAbsentSnapshot returns the snapshots recorded after the first warm
-// ones, up to and including the first that did not list the watched session.
-func waitForAbsentSnapshot(t *testing.T, snapshots func() []snapshot, warm int, stuck time.Duration) []snapshot {
+func startReconciler(t *testing.T, service Service, interval time.Duration) (stop func() error) {
 	t.Helper()
-	deadline := time.Now().Add(stuck)
-	for time.Now().Before(deadline) {
-		passes := snapshots()[warm:]
-		for i, pass := range passes {
-			if pass.absent {
-				return passes[:i+1]
-			}
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	t.Fatalf("no liveness snapshot missed the killed session within %s", stuck)
-	return nil
+	return startObservedReconciler(t, service, interval, nil)
 }
 
-func startReconciler(t *testing.T, service Service, interval time.Duration) (stop func() error) {
+// startObservedReconciler is startReconciler with the loop's per-pass observer.
+func startObservedReconciler(t *testing.T, service Service, interval time.Duration, afterPass func(skipped bool)) (stop func() error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- service.RunReconciler(ctx, interval) }()
+	go func() { done <- service.runReconciler(ctx, interval, afterPass) }()
 	var once sync.Once
 	var result error
 	stop = func() error {
@@ -942,6 +948,7 @@ func TestTimeoutShapedErrorsAreTheOnesAtTheDeadlineThatRanOutOfTheBound(t *testi
 		{"context deadline exceeded", fmt.Errorf("list sessions: %w", context.DeadlineExceeded), true},
 		{"bounded begin busy", fmt.Errorf("begin: %w", busyError(t)), true},
 		{"tmux child killed", killed, true},
+		{"killed child's output pipe still held after the grace", fmt.Errorf("tmux -L s list-panes: %w: ", exec.ErrWaitDelay), true},
 		{"database closed", errors.New("sql: database is closed"), false},
 		{"tmux exit status 1", fmt.Errorf("tmux: %w", exitStatusOne(t)), false},
 		{"no tmux binary", &exec.Error{Name: "tmux", Err: exec.ErrNotFound}, false},

@@ -689,12 +689,27 @@ func keepTerminalRune(r rune) bool {
 // skipped work the next tick repairs, exactly as for `deck _hook` (SPEC §10.4),
 // so the loop goes on to that tick. Any other pass error is returned.
 func (s Service) RunReconciler(ctx context.Context, interval time.Duration) error {
+	return s.runReconciler(ctx, interval, nil)
+}
+
+// runReconciler is RunReconciler with an observer: after every pass it is told
+// whether the pass was skipped (it ended in any error: the bound ran out, or
+// ctx was cancelled) rather than completed, so a caller can tell which passes
+// owed their work by the time they returned. A nil observer is ignored.
+func (s Service) runReconciler(ctx context.Context, interval time.Duration, passed func(skipped bool)) error {
 	if interval <= 0 {
 		return errors.New("reconciliation interval must be positive")
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	if err := s.reconcilePass(ctx, interval); err != nil {
+	pass := func() error {
+		skipped, err := s.reconcilePass(ctx, interval)
+		if passed != nil {
+			passed(skipped)
+		}
+		return err
+	}
+	if err := pass(); err != nil {
 		return err
 	}
 	for {
@@ -702,7 +717,7 @@ func (s Service) RunReconciler(ctx context.Context, interval time.Duration) erro
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := s.reconcilePass(ctx, interval); err != nil {
+			if err := pass(); err != nil {
 				return err
 			}
 		}
@@ -710,17 +725,19 @@ func (s Service) RunReconciler(ctx context.Context, interval time.Duration) erro
 }
 
 // reconcilePass is one budgeted pass of the loop. An error that arrives once
-// ctx is cancelled is the cancellation's own doing, not a failure of the pass.
-func (s Service) reconcilePass(ctx context.Context, interval time.Duration) error {
-	err := s.ReconcileWithin(ctx, interval)
+// ctx is cancelled is the cancellation's own doing, not a failure of the pass,
+// and a pass that ran out of its bound has only skipped work the next tick
+// repairs: both end the pass as skipped with a nil error.
+func (s Service) reconcilePass(ctx context.Context, interval time.Duration) (skipped bool, err error) {
+	err = s.ReconcileWithin(ctx, interval)
 	if err != nil && ctx.Err() != nil {
-		return nil
+		return true, nil
 	}
 	var ranOut *BoundExceededError
 	if errors.As(err, &ranOut) {
-		return nil
+		return true, nil
 	}
-	return err
+	return err != nil, err
 }
 
 // ReconcileWithin runs one liveness-only pass with a hard budget. It is shared
@@ -771,12 +788,14 @@ func ranOutOfBound(ctx, passCtx context.Context, err error) bool {
 
 // timeoutShaped reports whether err is what a call cut off by the pass's own
 // deadline returns: context.DeadlineExceeded, the busy answer of a store write
-// whose lock wait was bounded to that deadline (store.beginWithin), or the
-// `signal: killed` of a tmux child the deadline killed. Any other error,
+// whose lock wait was bounded to that deadline (store.beginWithin), the
+// `signal: killed` of a tmux child the deadline killed, or the `WaitDelay
+// expired` of a child whose output pipe was still open when its grace after
+// that cancellation ran out (exec.ErrWaitDelay). Any other error,
 // such as a missing tmux binary or a failed write, is not running out of the
 // bound, whenever it arrives.
 func timeoutShaped(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) || store.IsBusy(err) {
+	if errors.Is(err, context.DeadlineExceeded) || store.IsBusy(err) || errors.Is(err, exec.ErrWaitDelay) {
 		return true
 	}
 	var exit *exec.ExitError

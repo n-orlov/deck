@@ -20,6 +20,21 @@ import (
 // until the pass's deadline kills it, then lists no panes at all, so the
 // session row can only be stopped by a pass that runs after the skipped one.
 func TestRunReconcilerGoesOnAfterAPassRanOutOfItsBound(t *testing.T) {
+	// The hung call is killed at the deadline: `signal: killed`.
+	assertLoopGoesOnAfterSkippedPass(t, "exec sleep 60")
+}
+
+// The same, for the other shape a call cut off at the deadline takes: the child
+// exits at once but leaves a descendant holding its output pipe, so the exec
+// package gives up on the pipe once its short grace after the deadline's cancel
+// has run out (`WaitDelay expired before I/O complete`) and the call returns
+// that, not a kill.
+func TestRunReconcilerGoesOnAfterASnapshotHeldItsOutputPipePastTheDeadline(t *testing.T) {
+	assertLoopGoesOnAfterSkippedPass(t, "sleep 60 &\n\texit 0")
+}
+
+func assertLoopGoesOnAfterSkippedPass(t *testing.T, firstSnapshot string) {
+	t.Helper()
 	home, cwd := t.TempDir(), t.TempDir()
 	clock, err := config.NewClock("2025-01-02T03:04:05Z", "")
 	if err != nil {
@@ -38,10 +53,10 @@ func TestRunReconcilerGoesOnAfterAPassRanOutOfItsBound(t *testing.T) {
 	dir := t.TempDir()
 	hung := filepath.Join(dir, "hung")
 	binary := filepath.Join(dir, "tmux-hangs-once")
-	script := strings.NewReplacer("@HUNG@", hung).Replace(`#!/bin/sh
+	script := strings.NewReplacer("@HUNG@", hung, "@FIRST@", firstSnapshot).Replace(`#!/bin/sh
 if [ ! -e '@HUNG@' ]; then
 	: > '@HUNG@'
-	exec sleep 60
+	@FIRST@
 fi
 exit 0
 `)

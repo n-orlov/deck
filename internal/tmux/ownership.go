@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -138,7 +137,7 @@ type windowOwnershipState struct {
 // tmux takes the flag from the first of LC_ALL, LC_CTYPE and LANG that is set,
 // so LC_ALL is the one override that always wins; the locale name only has to
 // contain "UTF-8" (tmux never loads it).
-func (c Client) utf8Command(ctx context.Context, args ...string) *exec.Cmd {
+func (c Client) utf8Command(ctx context.Context, args ...string) *command {
 	cmd := c.command(ctx, args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8")
 	return cmd
