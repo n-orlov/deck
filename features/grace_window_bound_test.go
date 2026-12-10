@@ -166,6 +166,38 @@ func TestNoProcessSpawnBetweenAKillAndItsUndo(t *testing.T) {
 	}
 }
 
+// TestNoDatabasePollBetweenABatchKillAndItsUndo pins that the batch-undo
+// scenario spends nothing between the x that kills the marked set and the u
+// that undoes it but the wait for the toast arming that undo: the window is a
+// real 200ms wall-clock bound, and state database polls placed there spent
+// all of it on a loaded agent (EXTENDED #263, kill_delete_undo.feature:648).
+func TestNoDatabasePollBetweenABatchKillAndItsUndo(t *testing.T) {
+	const name = "kill_delete_undo.feature: one u undoes a whole batch x killed"
+	steps, ok := shortUndoScenarios(t)[name]
+	if !ok {
+		t.Fatalf("no short-undo-window scenario %q", name)
+	}
+	kill := regexp.MustCompile(`sends "x"$`)
+	undo := regexp.MustCompile(`presses u$`)
+	killedAt, undoneAt := -1, -1
+	for i, step := range steps {
+		switch {
+		case kill.MatchString(step):
+			killedAt = i
+		case undo.MatchString(step) && killedAt >= 0 && undoneAt < 0:
+			undoneAt = i
+		}
+	}
+	if killedAt < 0 || undoneAt < 0 {
+		t.Fatalf("%s: found no x followed by u", name)
+	}
+	between := steps[killedAt+1 : undoneAt]
+	armed := regexp.MustCompile(`screen contains "Killed 2 sessions"$`)
+	if len(between) != 1 || !armed.MatchString(between[0]) {
+		t.Errorf("%s: steps between x and u = %q, want only the wait for the toast that arms the undo", name, between)
+	}
+}
+
 // shortUndoScenarios returns the steps of every scenario that starts its
 // client with the short undo window, keyed by file and scenario name.
 func shortUndoScenarios(t *testing.T) map[string][]string {

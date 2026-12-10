@@ -667,27 +667,25 @@ Feature: Undo toast after x, and the dd delete/tombstone chord
     And deck client "A" screen contains "batch-gamma running"
     And deck client "A" row "batch-gamma" is marked
     When deck client "A" sends "x"
-    # Everything from here to the u below runs inside the live undo window, so
-    # it spends nothing on a process spawn: the state database polls absorb the
-    # kill's own duration. The scenario above checks the kill's tmux sessions.
-    Then the state database contains session "batch-alpha" with status "stopped"
-    And the state database contains session "batch-beta" with status "stopped"
-    And the state database contains session "batch-gamma" with status "stopped"
-    # The toast can paint one frame before the rows reload (the bulk-kill
-    # result sets the note, then a session load repaints the rows), so that
-    # frame still shows both rows `running`. Wait for both rows to read
-    # stopped before u: the `running` waits below are then met only by the
-    # resumed panes, never by the pre-kill frame, and the has-session checks
-    # after them cannot run while the batch resume is still launching.
-    And deck client "A" screen contains "batch-beta stopped"
-    And deck client "A" screen contains "batch-gamma stopped"
+    # The u below is pressed inside the live undo window, so the only step
+    # between the x and the u is the wait for the toast that says the batch
+    # undo is armed: it names the same state `u` reads, and the bulk kill had
+    # already finished (its rows are `stopped` in the state database, which the
+    # scenario above asserts) before it set that state. Nothing else is observed
+    # there: a database poll or a second frame wait spends window the batch
+    # undo needs, and a loaded agent can spend all 200ms on them.
+    Then deck client "A" screen contains "Killed 2 sessions"
     When deck client "A" presses u
-    Then deck client "A" screen contains "batch-beta running"
+    # The toast can paint one frame before the rows reload, so the pre-kill
+    # frame still shows both rows `running`. The state database reads `running`
+    # only once the batch resume has relaunched the pane: wait for it before any
+    # check that the stale frame could meet.
+    Then the state database contains session "batch-beta" with status "running"
+    And the state database contains session "batch-gamma" with status "running"
+    And deck client "A" screen contains "batch-beta running"
     And deck client "A" screen contains "batch-gamma running"
     And the private tmux session "deck_batch-beta" exists
     And the private tmux session "deck_batch-gamma" exists
-    And the state database contains session "batch-beta" with status "running"
-    And the state database contains session "batch-gamma" with status "running"
     And the state database contains session "batch-alpha" with status "stopped"
     When deck client "A" exits cleanly
 
