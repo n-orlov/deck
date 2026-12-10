@@ -428,7 +428,6 @@ func clientCreatesShellSessionIntoGroupWithFreshCWDLabelled(ctx context.Context,
 	if err := client.Send(strings.Repeat("\x1b[B", createModalCWDToGroupFieldDowns)); err != nil {
 		return err
 	}
-	time.Sleep(75 * time.Millisecond)
 	if err := cycleCreateModalGroupFieldTo(ctx, client, group); err != nil {
 		return err
 	}
@@ -458,8 +457,17 @@ func waitForCreatedSessionPastStarting(ctx context.Context, client *ScreenDriver
 	return err
 }
 
-// cycleCreateModalGroupFieldTo assumes focus is already on the create
-// modal's Group field and presses left until its value reads want (left, not
+// cycleCreateModalGroupFieldTo is called right after the downs that move focus
+// onto the create modal's Group field. It first waits for that row to render
+// focused ("> Group: "): the baseline each press is compared against has to be
+// the row the downs produced, not the row from before they rendered. A fixed
+// pause after the downs (the step's old 75ms) read that stale row when the
+// render lagged it, so the first "row changed" the loop saw was the focus caret
+// appearing, not its left press; the loop then pressed left again before the
+// first had rendered and overshot into the new-group name input, where the
+// marker can never match (settings.feature:468, ctl_tui_sync.feature:63).
+//
+// It presses left until the Group row's value reads want (left, not
 // right: the cycle ends with "+ new group…" after default, R452, so right from
 // default would open the name input rather than reach a group),
 // mirroring cycleCreateFieldToValue's identical Agent-field precedent
@@ -470,6 +478,11 @@ func cycleCreateModalGroupFieldTo(ctx context.Context, client *ScreenDriver, wan
 	marker := "Group: " + want + " (left/right cycles"
 	matchesMarker := func(frame string) bool {
 		return strings.Contains(dewrapCreateModalGroupRow(frame), marker)
+	}
+	if _, err := client.WaitForFrameFunc(ctx, false, func(frame string) bool {
+		return strings.Contains(dewrapCreateModalGroupRow(frame), "> Group: ")
+	}); err != nil {
+		return fmt.Errorf("the create modal's Group field never rendered focused before cycling it to %q: %w", want, err)
 	}
 	if matchesMarker(client.Frame(false)) {
 		return nil
