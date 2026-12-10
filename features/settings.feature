@@ -481,7 +481,9 @@ Feature: The `,` settings takeover (requirement 48)
     When deck client "A" sends ""
     Then deck client "A" screen contains "deck - sessions"
     When deck client "A" creates shell session "groups-into-tooling" into group "tooling" with a fresh working directory labelled "groups-into-tooling"
-    Then deck client "A" screen contains "tooling"
+    # A sidebar group header reads "<name>  (<members>)": the session's own
+    # title holds "tooling" too, so only the header form proves the group row.
+    Then deck client "A" screen contains "tooling  (1)"
     And deck client "A" screen contains "groups-into-tooling"
     When deck client "A" exits cleanly
 
