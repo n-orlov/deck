@@ -95,10 +95,11 @@ func TestRecordInitialTurnReportsAnUnwritableTranscript(t *testing.T) {
 	}
 }
 
-// A resume records the message it replays, keyed by the resumed conversation,
-// in DECK_HOME/log/fake-claude-replays.log, so a scenario can read the replay
-// after the resumed pane is gone.
-func TestResumeRecordsItsReplayInTheReplayLogUnderDeckHome(t *testing.T) {
+// A resume leaves a receipt for the replay it rendered, keyed by the resumed
+// conversation and holding the digest of the rendered line, in
+// DECK_HOME/log/fake-claude-replay-receipts.log, so a scenario can check the
+// replay after the resumed pane is gone.
+func TestResumeLeavesAReceiptOfItsRenderedReplayUnderDeckHome(t *testing.T) {
 	home := t.TempDir()
 	deckHome := t.TempDir()
 	getenv := func(key string) string {
@@ -114,18 +115,98 @@ func TestResumeRecordsItsReplayInTheReplayLogUnderDeckHome(t *testing.T) {
 			t.Fatalf("launch %s: %v", id, err)
 		}
 	}
-	logPath := filepath.Join(deckHome, "log", replayLogName)
+	logPath := filepath.Join(deckHome, "log", replayReceiptName)
 	if _, err := os.Stat(logPath); err == nil {
-		t.Fatalf("replay log exists after launches that resumed nothing")
+		t.Fatalf("receipt log exists after launches that resumed nothing")
 	}
 	if _, err := run([]string{"--resume", secondUUID}, &out, getenv, getwd); err != nil {
 		t.Fatalf("resume beta: %v", err)
 	}
 	got, err := os.ReadFile(logPath)
 	if err != nil {
-		t.Fatalf("read replay log: %v", err)
+		t.Fatalf("read receipt log: %v", err)
 	}
-	if want := secondUUID + " hello from beta\n"; string(got) != want {
-		t.Fatalf("replay log = %q, want %q", got, want)
+	if want := secondUUID + " " + replayDigest("fake-claude replay: hello from beta\n") + "\n"; string(got) != want {
+		t.Fatalf("receipt log = %q, want %q", got, want)
+	}
+	// The receipt names the other conversation's replay by a different digest.
+	if strings.Contains(string(got), replayDigest("fake-claude replay: hello from alpha\n")) {
+		t.Fatalf("receipt of beta's resume carries alpha's replay digest: %q", got)
 	}
 }
+
+// The receipt is evidence of a rendered replay and never carries pane text: a
+// synthetic value that the resume renders to its output is absent from the
+// receipt log and from every file the fixture writes under DECK_HOME/log.
+func TestResumeReceiptNeverCarriesTheRenderedText(t *testing.T) {
+	for _, marker := range []string{"SYNTHETIC-PANE-MARKER-7f3a", "sk-synthetic-secret-0123456789", "two words and a\ttab"} {
+		home := t.TempDir()
+		deckHome := t.TempDir()
+		getenv := func(key string) string {
+			if key == "DECK_HOME" {
+				return deckHome
+			}
+			return testGetenv(home)(key)
+		}
+		getwd := testGetwd(t)
+		var launched, resumed bytes.Buffer
+		if _, err := run([]string{"--session-id", firstUUID, marker}, &launched, getenv, getwd); err != nil {
+			t.Fatalf("launch: %v", err)
+		}
+		if _, err := run([]string{"--resume", firstUUID}, &resumed, getenv, getwd); err != nil {
+			t.Fatalf("resume: %v", err)
+		}
+		if !strings.Contains(resumed.String(), "fake-claude replay: "+marker) {
+			t.Fatalf("marker %q not rendered to the pane output: %q", marker, resumed.String())
+		}
+		logDir := filepath.Join(deckHome, "log")
+		entries, err := os.ReadDir(logDir)
+		if err != nil {
+			t.Fatalf("read log dir: %v", err)
+		}
+		for _, entry := range entries {
+			data, readErr := os.ReadFile(filepath.Join(logDir, entry.Name()))
+			if readErr != nil {
+				t.Fatalf("read %s: %v", entry.Name(), readErr)
+			}
+			if strings.Contains(string(data), marker) {
+				t.Errorf("marker %q is present verbatim in log file %s", marker, entry.Name())
+			}
+		}
+		receipts, err := os.ReadFile(filepath.Join(deckHome, "log", replayReceiptName))
+		if err != nil {
+			t.Fatalf("read receipts: %v", err)
+		}
+		if want := firstUUID + " " + replayDigest("fake-claude replay: "+marker+"\n") + "\n"; string(receipts) != want {
+			t.Fatalf("receipts = %q, want %q", receipts, want)
+		}
+	}
+}
+
+// A replay that could not be rendered leaves no receipt: the receipt attests
+// the rendering, not merely that the transcript was read.
+func TestResumeWithAnUnwritableOutputLeavesNoReceipt(t *testing.T) {
+	home := t.TempDir()
+	deckHome := t.TempDir()
+	getenv := func(key string) string {
+		if key == "DECK_HOME" {
+			return deckHome
+		}
+		return testGetenv(home)(key)
+	}
+	getwd := testGetwd(t)
+	var out bytes.Buffer
+	if _, err := run([]string{"--session-id", firstUUID, "hello"}, &out, getenv, getwd); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	if _, err := run([]string{"--resume", firstUUID}, failingWriter{}, getenv, getwd); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(deckHome, "log", replayReceiptName)); err == nil {
+		t.Fatal("a receipt exists for a replay that was never rendered")
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("closed pane") }

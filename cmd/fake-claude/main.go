@@ -8,6 +8,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,11 +47,15 @@ const (
 	// the agent's own experience of a resize rather than infer it from tmux
 	// bookkeeping.
 	sizesLogName = "fake-claude-sizes.log"
-	// replayLogName is where this fixture appends, under DECK_HOME/log, one
-	// "<conversation id> <message>" line for every message it replays on
-	// --resume, besides printing it. A scenario reads this durable record
-	// instead of racing the resumed pane's short life for the printed banner.
-	replayLogName = "fake-claude-replays.log"
+	// replayReceiptName is where this fixture appends, under DECK_HOME/log, one
+	// "<conversation id> <sha256 hex>" receipt for every replay it has
+	// rendered on --resume, written only after the replay line was written to
+	// its output. The digest covers the exact rendered line, so a scenario can
+	// check which replay happened without racing the resumed pane's short
+	// life, and the receipt never carries the message (pane text) itself.
+	replayReceiptName = "fake-claude-replay-receipts.log"
+	// replayPrefix starts the line the fixture renders for a replayed message.
+	replayPrefix = "fake-claude replay: "
 	// sigwinchCountName is where this fixture overwrites the exact running
 	// total of SIGWINCH signals it has received, as a bare decimal integer
 	// (never appended, unlike sizesLogName above) via write-to-temp-then-
@@ -238,7 +244,7 @@ func replayAndRecord(options options, getenv func(string) string, getwd func() (
 	}
 
 	if options.resume != "" {
-		if err := replayLastMessage(stdout, path, replayLogPath(getenv), conversationID); err != nil {
+		if err := replayLastMessage(stdout, path, replayReceiptPath(getenv), conversationID); err != nil {
 			return err
 		}
 	}
@@ -255,47 +261,58 @@ func (o options) conversationID() string {
 }
 
 // replayLastMessage prints ("replays") the transcript's last recorded message, if any.
-// It also records the replay in logPath ("" records nothing), keyed by
-// conversationID.
-func replayLastMessage(stdout io.Writer, path, logPath, conversationID string) error {
+// Once the line was written it also records a receipt in receiptPath ("" records
+// nothing), keyed by conversationID; a failed write records none.
+func replayLastMessage(stdout io.Writer, path, receiptPath, conversationID string) error {
 	last, err := lastMessage(path)
 	if err != nil {
 		return err
 	}
-	if last != "" {
-		appendReplayLine(logPath, conversationID, last)
-		sayf(stdout, "fake-claude replay: %s\n", last)
+	if last == "" {
+		return nil
+	}
+	line := replayPrefix + last + "\n"
+	// Rendering is best-effort like every other say*; no render, no receipt.
+	if _, writeErr := io.WriteString(stdout, line); writeErr == nil {
+		appendReplayReceipt(receiptPath, conversationID, line)
 	}
 	return nil
 }
 
-// replayLogPath resolves the replay-log path under DECK_HOME, or "" when
+// replayReceiptPath resolves the replay-receipt path under DECK_HOME, or "" when
 // DECK_HOME is not set (a bare invocation with no deck-managed environment).
-func replayLogPath(getenv func(string) string) string {
+func replayReceiptPath(getenv func(string) string) string {
 	home := getenv("DECK_HOME")
 	if home == "" {
 		return ""
 	}
-	return filepath.Join(home, "log", replayLogName)
+	return filepath.Join(home, "log", replayReceiptName)
 }
 
-// appendReplayLine appends one "<conversation id> <message>" line to path,
-// creating its directory and the file as needed. Like appendSizeLine it is
+// replayDigest is the lower-case hex SHA-256 of a rendered replay line.
+func replayDigest(renderedLine string) string {
+	sum := sha256.Sum256([]byte(renderedLine))
+	return hex.EncodeToString(sum[:])
+}
+
+// appendReplayReceipt appends one "<conversation id> <digest of renderedLine>"
+// line to path, creating its directory and the file as needed. The receipt
+// holds the digest only, never the rendered text. Like appendSizeLine it is
 // scaffolding for a test harness, never the fixture's observable contract, so
 // every failure is swallowed.
-func appendReplayLine(path, conversationID, message string) {
+func appendReplayReceipt(path, conversationID, renderedLine string) {
 	if path == "" {
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: the replay-log path is derived from DECK_HOME, set by the test that launches this test double
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: the receipt path is derived from DECK_HOME, set by the test that launches this test double
 	if err != nil {
 		return
 	}
 	defer func() { _ = file.Close() }() // recording is scaffolding; see the doc comment
-	sayf(file, "%s %s\n", conversationID, message)
+	sayf(file, "%s %s\n", conversationID, replayDigest(renderedLine))
 }
 
 // transcriptPath mirrors the real Claude Code layout: a project directory derived from

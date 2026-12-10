@@ -265,21 +265,50 @@ func TestPrivateSessionListingKeepsItsObservationBudget(t *testing.T) {
 	})
 }
 
-// The replay step reads the fixture's replay log, so the resumed pane's short
-// life never matters: a conversation is found by its own id, the last replay
-// of it wins, and another conversation's line is never taken for it.
-func TestReplayedForFindsOnlyTheNamedConversationsReplay(t *testing.T) {
-	const log = "id-alpha hello from alpha\nid-beta first\nid-beta hello from beta\n"
-	if got, found := replayedFor(log, "id-beta"); !found || got != "hello from beta" {
-		t.Fatalf("replayedFor(beta) = %q, %v, want its last replay", got, found)
+// The replay step reads the fixture's replay receipts, so the resumed pane's
+// short life never matters: a conversation is found by its own id, the last
+// receipt of it wins, and another conversation's line is never taken for it.
+func TestReplayReceiptForFindsOnlyTheNamedConversationsReceipt(t *testing.T) {
+	const log = "id-alpha d-alpha\nid-beta d-first\nid-beta d-beta\n"
+	if got, found := replayReceiptFor(log, "id-beta"); !found || got != "d-beta" {
+		t.Fatalf("replayReceiptFor(beta) = %q, %v, want its last receipt", got, found)
 	}
-	if got, found := replayedFor(log, "id-alpha"); !found || got != "hello from alpha" {
-		t.Fatalf("replayedFor(alpha) = %q, %v, want its own replay", got, found)
+	if got, found := replayReceiptFor(log, "id-alpha"); !found || got != "d-alpha" {
+		t.Fatalf("replayReceiptFor(alpha) = %q, %v, want its own receipt", got, found)
 	}
-	if got, found := replayedFor(log, "id-gamma"); found {
-		t.Fatalf("replayedFor(gamma) = %q, true, want no replay for a conversation never resumed", got)
+	if got, found := replayReceiptFor(log, "id-gamma"); found {
+		t.Fatalf("replayReceiptFor(gamma) = %q, true, want none for a conversation never resumed", got)
 	}
-	if _, found := replayedFor("", "id-beta"); found {
-		t.Fatal("replayedFor on an empty log found a replay")
+	if _, found := replayReceiptFor("", "id-beta"); found {
+		t.Fatal("replayReceiptFor on an empty log found a receipt")
+	}
+}
+
+// A receipt is acknowledged only when it is the digest of the session's own
+// last message's replay line; another session's, a stale one and a garbled one
+// are refused, and no diagnostic repeats the replayed text.
+func TestCheckReplayReceiptAcknowledgesOnlyTheOwnReplay(t *testing.T) {
+	const own, others = "SYNTHETIC-OWN-PANE-VALUE", "SYNTHETIC-OTHER-PANE-VALUE"
+	if err := checkReplayReceipt("beta", "alpha", replayLineDigest(own), own, others); err != nil {
+		t.Fatalf("a correct replay was refused: %v", err)
+	}
+	for name, digest := range map[string]string{
+		"the other session's replay": replayLineDigest(others),
+		"an unrelated replay":        replayLineDigest("something else"),
+		"the bare message digest":    replayLineDigest(own)[:20],
+		"an empty digest":            "",
+	} {
+		err := checkReplayReceipt("beta", "alpha", digest, own, others)
+		if err == nil {
+			t.Errorf("%s was acknowledged", name)
+			continue
+		}
+		if strings.Contains(err.Error(), own) || strings.Contains(err.Error(), others) {
+			t.Errorf("%s: diagnostic repeats the replayed text: %v", name, err)
+		}
+	}
+	// A conversation whose own message equals the other's is still just its own.
+	if err := checkReplayReceipt("beta", "alpha", replayLineDigest(own), own, own); err != nil {
+		t.Fatalf("identical messages: %v", err)
 	}
 }

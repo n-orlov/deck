@@ -2,7 +2,9 @@ package features
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1620,13 +1622,15 @@ func sessionSlugByName(h *ScenarioHarness, name string) (string, error) {
 }
 
 // sessionReplaysOwnMessageNotAnothers waits for the fixture's own durable
-// replay record (DECK_HOME/log/fake-claude-replays.log, one "<conversation id>
-// <message>" line per --resume, see cmd/fake-claude's replayLogName) to hold a
-// line for this session's conversation, and asserts it carries this session's
-// own last recorded message, never other's. It reads
-// the record, not the resumed pane: the fixture wrapper's pane lives only
-// ~0.5s after the fixture's own exit (see installFakeClaudeOnPATH), and a
-// loaded host can spend that window before the first capture.
+// replay receipt (DECK_HOME/log/fake-claude-replay-receipts.log, one
+// "<conversation id> <sha256 of the rendered replay line>" line per --resume
+// that rendered its replay, see cmd/fake-claude's replayReceiptName) for this
+// session's conversation, and asserts its digest is that of the line carrying
+// this session's own last recorded message, never other's. It reads the
+// receipt, not the resumed pane: the fixture wrapper's pane lives only ~0.5s
+// after the fixture's own exit (see installFakeClaudeOnPATH), and a loaded
+// host can spend that window before the first capture. The receipt and every
+// diagnostic here carry digests and ids only, never the replayed text.
 func sessionReplaysOwnMessageNotAnothers(ctx context.Context, name, other string) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
@@ -1647,39 +1651,51 @@ func sessionReplaysOwnMessageNotAnothers(ctx context.Context, name, other string
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(h.Home, "log", "fake-claude-replays.log")
+	path := filepath.Join(h.Home, "log", "fake-claude-replay-receipts.log")
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		data, readErr := os.ReadFile(path)
 		if readErr != nil && !os.IsNotExist(readErr) {
-			return fmt.Errorf("read replay log %q: %w", path, readErr)
+			return fmt.Errorf("read replay receipts %q: %w", path, readErr)
 		}
-		if replayed, found := replayedFor(string(data), conversationID); found {
-			if othersMessage != "" && othersMessage != ownMessage && replayed == othersMessage {
-				return fmt.Errorf("session %q's resume unexpectedly replayed session %q's message %q", name, other, othersMessage)
-			}
-			if replayed != ownMessage {
-				return fmt.Errorf("session %q's resume replayed %q, want its own last message %q", name, replayed, ownMessage)
-			}
-			return nil
+		if digest, found := replayReceiptFor(string(data), conversationID); found {
+			return checkReplayReceipt(name, other, digest, ownMessage, othersMessage)
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("replay log %q never recorded a replay of session %q's own message %q (%d bytes)", path, name, ownMessage, len(data))
+			return fmt.Errorf("replay receipts %q never recorded a rendered replay for session %q (%d bytes)", path, name, len(data))
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
 }
 
-// replayedFor returns the message the fixture's replay log records for
+// replayLineDigest is the digest the fixture receipts for a replay of message.
+func replayLineDigest(message string) string {
+	sum := sha256.Sum256([]byte("fake-claude replay: " + message + "\n"))
+	return hex.EncodeToString(sum[:])
+}
+
+// checkReplayReceipt accepts digest only when it is the digest of the
+// session's own last message's replay line.
+func checkReplayReceipt(name, other, digest, ownMessage, othersMessage string) error {
+	if digest == replayLineDigest(ownMessage) {
+		return nil
+	}
+	if othersMessage != "" && digest == replayLineDigest(othersMessage) {
+		return fmt.Errorf("session %q's resume unexpectedly replayed session %q's message", name, other)
+	}
+	return fmt.Errorf("session %q's resume receipted a replay (digest %.12s) that is not its own last message", name, digest)
+}
+
+// replayReceiptFor returns the digest the fixture's receipt log records for
 // conversationID, the last one if it was resumed more than once, and whether
 // the log names that conversation at all.
-func replayedFor(log, conversationID string) (message string, found bool) {
+func replayReceiptFor(log, conversationID string) (digest string, found bool) {
 	for _, line := range strings.Split(log, "\n") {
 		if id, text, ok := strings.Cut(line, " "); ok && id == conversationID {
-			message, found = text, true
+			digest, found = text, true
 		}
 	}
-	return message, found
+	return digest, found
 }
 
 // sessionLastMessage reads the fake-claude transcript fixture path/format
