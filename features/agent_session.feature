@@ -45,6 +45,7 @@ Feature: Real agent session creation and resume through the TUI
     When deck client "A" creates claude session "restart claude" with permission profile "safe"
     Then deck client "A" screen contains "restart claude"
     And the state database session "restart claude" has a non-empty conversation id
+    And the conversation id of session "restart claude" is remembered
     And the audit log has 1 launch record for session "restart claude"
     And the first message of session "restart claude" is recorded in its fake claude transcript
     And the audit log's most recent launch argv for session "restart claude" contains "--session-id"
@@ -59,6 +60,10 @@ Feature: Real agent session creation and resume through the TUI
     And the audit log's most recent launch argv for session "restart claude" contains "--resume"
     And the audit log's most recent launch argv for session "restart claude" does not contain "--session-id"
     And the audit log's most recent launch argv for session "restart claude" contains session "restart claude"'s conversation id
+    # Preserved means the id captured before R, not whatever the row holds
+    # after it: both the relaunch argv and the row must still carry it.
+    And the audit log's most recent launch argv for session "restart claude" contains its remembered conversation id
+    And the state database session "restart claude" still has its remembered conversation id
     When deck client "A" exits cleanly
 
   Scenario: R before the first message starts the claude session again on the same conversation id
