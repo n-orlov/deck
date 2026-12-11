@@ -45,6 +45,10 @@ func clientScrollsInteractiveWheelHoldingShift(ctx context.Context, name, dir st
 			return fmt.Errorf("shift wheel notch %d/%d: %w", i+1, times, err)
 		}
 	}
+	// This pause only paces the notches; it proves nothing about the
+	// repaint. A step after it that expects the grid to move waits on the
+	// rendered frame ("screen contains" / "screen stops showing"). A one-shot
+	// read here could see the frame from before the scroll (GH #162).
 	time.Sleep(150 * time.Millisecond)
 	return nil
 }

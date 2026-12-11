@@ -80,7 +80,7 @@ Feature: Interactive wheel forwarding to a mouse-tracking pane program (R183, GH
     When deck client "A" scrolls the interactive wheel up 20 times holding Shift over the line containing "WHEEL_TARGET"
     Then deck client "A" screen contains "WS_LINE_1 "
     When deck client "A" scrolls the interactive wheel down 20 times holding Shift over the line containing "WS_LINE_"
-    Then deck client "A" screen does not contain "WS_LINE_1 "
+    Then deck client "A" screen stops showing "WS_LINE_1 "
     And deck client "A" screen contains "READY_2"
     And deck client "A" screen does not contain "^[[<6"
     When deck client "A" sends Ctrl+C
