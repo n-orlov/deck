@@ -125,13 +125,25 @@ func TestSendKeysInvalidHexByteIsSilentlyDiscarded(t *testing.T) {
 	cleanup := newBareGeometrySession(t, socket, "s0", 80, 10)
 	defer cleanup()
 
+	// The pane's shell renders its prompt asynchronously after new-session
+	// returns, so wait for it (observable pane state) before sending.
+	waitForLiteralSendPrompt(t, socket, "s0")
+
 	_, stderr, code := runTmuxRaw(t, socket, "send-keys", "-H", "zz", "-t", "s0")
 	if code != 0 {
 		t.Fatalf("send-keys -H zz -t s0: exit=%d, want 0; stderr=%q", code, stderr)
 	}
+	// A discarded byte leaves no observable change to wait on, so follow it
+	// with a literal marker: the shell echoes input in order, so once the
+	// marker is on screen anything the -H send delivered would be too.
+	_, stderr, code = runTmuxRaw(t, socket, "send-keys", "-l", "-t", "s0", "--", "marker")
+	if code != 0 {
+		t.Fatalf("send-keys -l -t s0 -- marker: exit=%d, want 0; stderr=%q", code, stderr)
+	}
+	waitForLiteralSendMarker(t, socket, "s0", "marker")
 	capture := strings.TrimSpace(runTmux(t, socket, "capture-pane", "-p", "-t", "s0"))
-	if capture != "$" {
-		t.Fatalf("pane capture = %q, want only the bare prompt (nothing delivered) -- PRD II-38", capture)
+	if capture != "$ marker" {
+		t.Fatalf("pane capture = %q, want only the bare prompt and the marker (nothing else delivered) -- PRD II-38", capture)
 	}
 }
 
@@ -205,6 +217,22 @@ func TestDispatcherSendLiteralDeliversDoubleDashHelpCorrectly(t *testing.T) {
 		t.Fatalf("SendLiteral(--help): %v", err)
 	}
 	waitForLiteralSendMarker(t, socket, "s0", "--help")
+}
+
+// waitForLiteralSendPrompt waits until the pane shows its bare shell prompt.
+func waitForLiteralSendPrompt(t *testing.T, socket, target string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		capture := strings.TrimSpace(runTmux(t, socket, "capture-pane", "-p", "-t", target))
+		if capture == "$" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pane %q never showed its bare prompt; last capture = %q", target, capture)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func waitForLiteralSendMarker(t *testing.T, socket, target, marker string) {
