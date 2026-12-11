@@ -51,6 +51,7 @@ func registerCellAttributeSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^deck client "([^"]+)" cell at row (\d+) column (\d+) has no background set$`, cellHasNoBackgroundSet)
 	sc.Step(`^deck client "([^"]+)" text "([^"]+)" has foreground token "([^"]+)"$`, textHasForegroundToken)
 	sc.Step(`^deck client "([^"]+)" text "([^"]+)" does not have foreground token "([^"]+)"$`, textDoesNotHaveForegroundToken)
+	sc.Step(`^deck client "([^"]+)" text "([^"]+)" stops having foreground token "([^"]+)"$`, textStopsHavingForegroundToken)
 	sc.Step(`^deck client "([^"]+)" text "([^"]+)" has background token "([^"]+)"$`, textHasBackgroundToken)
 }
 
@@ -516,6 +517,23 @@ func textDoesNotHaveForegroundToken(ctx context.Context, name, text, tokenName s
 		return fmt.Errorf("client %q text %q: %w", name, text, err)
 	}
 	return textDoesNotHaveForeground(ctx, name, text, unwanted)
+}
+
+// textStopsHavingForegroundToken is the polling form of "does not have
+// foreground token": it waits (within cellSettleBound) for the client's
+// frame to stop painting text in the token's colour. A key that changes the
+// colour (the theme picker's live preview) is processed asynchronously to
+// the step that sent it, so the one-shot negative can read the frame that
+// predates the repaint (or a frame mid-repaint where the text cannot be
+// located) and fail although the product is about to do exactly what the
+// scenario asks. It still fails when the colour never changes: the last
+// frame's error is returned once the bound passes.
+func textStopsHavingForegroundToken(ctx context.Context, name, text, tokenName string) error {
+	unwanted, err := resolveScenarioTokenHex(ctx, tokenName)
+	if err != nil {
+		return fmt.Errorf("client %q text %q: %w", name, text, err)
+	}
+	return pollUntil(cellSettleBound, func() error { return textDoesNotHaveForeground(ctx, name, text, unwanted) })
 }
 
 func textHasBackgroundToken(ctx context.Context, name, text, tokenName string) error {

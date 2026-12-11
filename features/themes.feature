@@ -181,7 +181,7 @@ Feature: theme rendering end-to-end (requirement 49)
     When deck client "picker" sends "t"
     Then deck client "picker" screen contains "Theme picker:"
     When deck client "picker" sends " "
-    Then deck client "picker" text "deck" does not have foreground token "title"
+    Then deck client "picker" text "deck" stops having foreground token "title"
     When deck client "picker" sends ""
     Then deck client "picker" text "deck" has foreground token "title"
     And deck client "picker" screen contains "deck - sessions"
