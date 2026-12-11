@@ -596,13 +596,16 @@ func processCPU(f func()) time.Duration {
 	return used() - before
 }
 
-// requireMaskedLinearly runs mask exactly once over the first quarter of in and
-// exactly once over all of in, measuring each with cost, and reports a failure
+// requireMaskedLinearly first runs mask once over all of in, unmeasured, so the
+// memory the measured passes use has been touched before either of them. It
+// then runs mask exactly once over the first quarter of in and exactly once
+// over all of in, measuring each with cost, and reports a failure
 // when the whole input costs more than maxLinearGrowth times the quarter
 // (floored at linearCostFloor). It judges the growth rate, not an absolute time, so neither
 // a -race build nor a loaded machine moves it, while a quadratic pass still
-// fails it. There is no retry: an over-bound pair of invocations is a failure
-// whatever a later pair would measure. A collection runs before each
+// fails it. There is no retry: the unmeasured pass comes before, and never
+// depends on, the measured pair, and an over-bound pair is a failure whatever
+// a later pair would measure. A collection runs before each
 // invocation so earlier garbage is not charged to it. It returns the masked
 // whole input.
 func requireMaskedLinearly(t errorfer, name, in string, cost func(func()) time.Duration, mask func(string) string) string {
@@ -614,6 +617,15 @@ func requireMaskedLinearly(t errorfer, name, in string, cost func(func()) time.D
 	// and the ratio would measure the collector rather than the masker. The
 	// collector is off for both invocations; garbage is collected between them.
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	// The whole input must grow the heap by pages this process has never
+	// touched, and the quarter is served from pages an earlier test already
+	// faulted in. On a virtualised host the first touch of a page is charged
+	// to the touching code's user time (the hypervisor backs the page while
+	// the guest instruction waits), so the whole input would pay a cost per
+	// byte the quarter does not, in the masker's own cost. One unmeasured pass
+	// over the whole input, before either measurement and whatever they will
+	// show, touches that memory first; both measured passes then reuse it.
+	mask(in)
 	runtime.GC()
 	small := cost(func() { mask(quarter) })
 	runtime.GC()
@@ -643,8 +655,9 @@ func sizeCost(perByte func(n int) time.Duration) (cost func(func()) time.Duratio
 	return cost, mask, &n
 }
 
-// The linear-masking guard fails a quadratic masker on its single pair of
-// invocations and never invokes the masker again to forgive it.
+// The linear-masking guard fails a quadratic masker on its single measured pair
+// of invocations. Its one unmeasured pass over the whole input comes before the
+// pair, and it never invokes the masker again after the pair to forgive it.
 func TestMaskedLinearlyGuardFailsAQuadraticMaskerWithoutRetrying(t *testing.T) {
 	cases := map[string]string{
 		"backslashes":  strings.Repeat(`\`, 1<<12),
@@ -653,10 +666,19 @@ func TestMaskedLinearlyGuardFailsAQuadraticMaskerWithoutRetrying(t *testing.T) {
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {
 			cost, mask, calls := sizeCost(func(n int) time.Duration { return time.Duration(n*n) * time.Microsecond })
+			var measured, callsBeforeFirstMeasure int
+			measuring := func(f func()) time.Duration {
+				if measured == 0 {
+					callsBeforeFirstMeasure = *calls
+				}
+				measured++
+				return cost(f)
+			}
 			rec := &errorRecorder{}
-			requireMaskedLinearly(rec, name, in, cost, mask)
-			if *calls != 2 {
-				t.Errorf("masker invoked %d times, want exactly 2", *calls)
+			requireMaskedLinearly(rec, name, in, measuring, mask)
+			if measured != 2 || *calls != 3 || callsBeforeFirstMeasure != 1 {
+				t.Errorf("measured %d invocations, masker invoked %d times (%d before the first measurement), want 2 measured and 3 in all with only the unmeasured pass first",
+					measured, *calls, callsBeforeFirstMeasure)
 			}
 			if len(rec.msgs) != 1 || !strings.Contains(rec.msgs[0], "want at most") {
 				t.Errorf("quadratic masker reported %q, want one growth-rate failure", rec.msgs)
@@ -689,7 +711,7 @@ func TestMaskedLinearlyGuardPassesLinearMaskers(t *testing.T) {
 	}
 }
 
-// The guard measures masking with the collector off, so neither invocation
+// The guard measures masking with the collector off, so no invocation
 // is charged a concurrent collection cycle the other one does not start, and
 // it restores the collector's setting afterwards.
 func TestMaskedLinearlyGuardMeasuresWithTheCollectorOffAndRestoresIt(t *testing.T) {
@@ -705,8 +727,8 @@ func TestMaskedLinearlyGuardMeasuresWithTheCollectorOffAndRestoresIt(t *testing.
 	}
 	cost := func(f func()) time.Duration { f(); return time.Millisecond }
 	requireMaskedLinearly(&errorRecorder{}, "gc probe", strings.Repeat("a=b ", 1<<8), cost, mask)
-	if len(seen) != 2 || seen[0] != -1 || seen[1] != -1 {
-		t.Errorf("collector setting during the two invocations = %v, want [-1 -1]", seen)
+	if len(seen) != 3 || seen[0] != -1 || seen[1] != -1 || seen[2] != -1 {
+		t.Errorf("collector setting during the three invocations = %v, want [-1 -1 -1]", seen)
 	}
 	if got := debug.SetGCPercent(100); got != 100 {
 		t.Errorf("collector setting after the guard = %d, want the 100 it started with", got)
