@@ -175,6 +175,12 @@ Feature: The preview capture engine and its visible behaviour
     Then deck client "solo" has never been taller than 9 rows
     And the fake "claude" agent received exactly 0 SIGWINCH signals
     When deck client "solo" terminal is resized to 100x30
+    # The retried fit runs on a later previewTick and costs several tmux
+    # round trips, so on a loaded host it can land after the SIGWINCH
+    # counter's 400ms quiet window has already closed on 0. Wait for the
+    # observable result of the fit -- the window now at the panel's 61x27
+    # content box -- before counting; the count below is still exact.
+    And within 5 seconds the private tmux window for session "beacon" reports geometry "61x27"
     Then the fake "claude" agent received exactly 1 SIGWINCH signals
     And deck client "solo" exits cleanly
 
