@@ -49,7 +49,12 @@ Feature: Real agent session creation and resume through the TUI
     And the first message of session "restart claude" is recorded in its fake claude transcript
     And the audit log's most recent launch argv for session "restart claude" contains "--session-id"
     When deck client "A" presses R on session "restart claude"
-    Then within one configured reconcile interval deck client "A" screen contains "fake-claude resume:"
+    # The reconcile-interval windows below bound how fast deck's own view
+    # follows the relaunch, so they start once the relaunch is recorded
+    # (the restart's own kill + launch work is not what they measure):
+    # wait on the audit log's second starting/launch.ready pair first.
+    Then the audit log records session "restart claude" entering starting 2 times
+    And within one configured reconcile interval deck client "A" screen contains "fake-claude resume:"
     And within one configured reconcile interval the audit log has 2 launch records for session "restart claude"
     And the audit log's most recent launch argv for session "restart claude" contains "--resume"
     And the audit log's most recent launch argv for session "restart claude" does not contain "--session-id"
