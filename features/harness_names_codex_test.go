@@ -201,7 +201,10 @@ func fakeCodexPaneIsTitled(ctx context.Context, name, title string) error {
 	}
 }
 
-// codexConversation is the conversation id deck holds for the row.
+// codexConversation is the conversation id deck holds for the row. The row is
+// found through sessionRowFilter, so a name deck has since replaced (it adopts
+// a Codex title on any tick, in the middle of a polling step) still names the
+// same row by its id instead of matching nothing.
 func codexConversation(h *ScenarioHarness, name string) (string, error) {
 	db, err := openObservedDatabase(h)
 	if err != nil {
@@ -209,7 +212,8 @@ func codexConversation(h *ScenarioHarness, name string) (string, error) {
 	}
 	defer db.Close()
 	var id string
-	if err := db.QueryRow(`SELECT COALESCE(conversation_id, '') FROM sessions WHERE name = ?`, name).Scan(&id); err != nil {
+	where, args := h.sessionRowFilter(name)
+	if err := db.QueryRow(`SELECT COALESCE(conversation_id, '') FROM sessions WHERE `+where, args...).Scan(&id); err != nil {
 		return "", fmt.Errorf("observe session %q conversation id: %w", name, err)
 	}
 	if id == "" {
