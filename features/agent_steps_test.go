@@ -45,6 +45,7 @@ func registerAgentSessionSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the deck config runs global pre_launch command "([^"]+)"$`, deckConfigRunsGlobalPreLaunch)
 	sc.Step(`^deck client "([^"]+)" opens the create modal for agent "([^"]+)"$`, clientOpensCreateModalForAgent)
 	sc.Step(`^deck client "([^"]+)" screen does not contain "([^"]+)"$`, clientScreenDoesNotContain)
+	sc.Step(`^deck client "([^"]+)" screen stops showing "([^"]+)"$`, clientScreenStopsShowing)
 	sc.Step(`^deck client "([^"]+)" row "([^"]+)" does not contain "([^"]+)"$`, clientRowDoesNotContain)
 	sc.Step(`^deck client "([^"]+)" opens detail for session "([^"]+)"$`, clientOpensDetailForSession)
 	sc.Step(`^the state database session "([^"]+)" is marked degraded from requesting permission profile "([^"]+)" on agent "([^"]+)"$`, sessionMarkedDegraded)
@@ -1989,6 +1990,27 @@ func clientScreenDoesNotContain(ctx context.Context, name, unwanted string) erro
 		return fmt.Errorf("deck client %q screen unexpectedly contains %q:\n%s", name, unwanted, frame)
 	}
 	return nil
+}
+
+// clientScreenStopsShowing is clientScreenDoesNotContain's waiting form, for
+// a frame that only loses the text once an asynchronous reload lands: the
+// settings group delete's "m" branch drops the group row synchronously and
+// returns Model.loadSessions, whose result (sessions and groups together) is
+// what removes the group's sidebar header. A client that has already drawn
+// "deck - sessions" can therefore still be one reload short of the final
+// frame, so the one-shot check races that reload under load. This waits on the
+// rendered frame itself, bounded by the ordinary frame-wait deadline, and still
+// fails when the text never goes away.
+func clientScreenStopsShowing(ctx context.Context, name, unwanted string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	client, err := h.Client(name)
+	if err != nil {
+		return err
+	}
+	return client.WaitForFrameGone(ctx, false, unwanted)
 }
 
 // clientRowDoesNotContain scopes a negative status assertion to one rendered

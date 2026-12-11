@@ -538,7 +538,7 @@ Feature: The `,` settings takeover (requirement 48)
     Then deck client "A" screen contains "moved to default"
     When deck client "A" sends ""
     Then deck client "A" screen contains "deck - sessions"
-    And deck client "A" screen does not contain "tidy-up"
+    And deck client "A" screen stops showing "tidy-up"
     And deck client "A" screen contains "groups-delete-move"
     And the state database session "groups-delete-move" is not tombstoned
     When deck client "A" exits cleanly
