@@ -185,7 +185,19 @@ Feature: The preview capture engine and its visible behaviour
     # interactive mode, so the \d+x\d+ of \d+x\d+ crop statement it asserts
     # is never the fitted, non-cropping case II-46 gives its own scenario
     # below.
-    Given deck client "solo" is started
+    #
+    # The config disables preview fit (preview_fit = false, the wholly
+    # passive preview of the scenario above) because with the fit on, a
+    # new pane larger than the panel is only cropped until the first
+    # passive fit resizes its window to the panel's own content box, and
+    # that fit races the very first capture on the same previewTick: when
+    # the resize lands first the pane is never shown larger than the panel
+    # and the crop statement never appears (the archived build #279 frame:
+    # "$" and no crop line). tmux's unfit 80x24 default is wider than the
+    # 100x30 panel's content box, so with nothing fitting it the pane stays
+    # larger than the panel and the crop line is the only correct frame.
+    Given the deck config disables preview fit
+    And deck client "solo" is started
     And deck client "solo" creates shell session "alpha"
     Then deck client "solo" screen matches the pattern "\d+x\d+ of \d+x\d+"
     And deck client "solo" exits cleanly
