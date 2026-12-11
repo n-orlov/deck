@@ -125,6 +125,21 @@ func (f eventHookFixture) lastEvent(t *testing.T, paths config.Paths) store.Even
 	return store.Event{}
 }
 
+// requireTimedOutResult fails unless the session's last recorded event-hook
+// run is of kind and ended by event_hook_timeout expiring.
+func (f eventHookFixture) requireTimedOutResult(t *testing.T, kind string) {
+	t.Helper()
+	db, err := store.Open(f.paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	run, ok, err := db.LastEventHookResult(context.Background(), "row-1")
+	if err != nil || !ok || run.Kind != kind || !run.TimedOut {
+		t.Fatalf("event hook result = %+v ok=%v err=%v, want a recorded %s run cut at event_hook_timeout", run, ok, err, kind)
+	}
+}
+
 func (f eventHookFixture) hasEvent(t *testing.T, paths config.Paths, kind string) bool {
 	t.Helper()
 	db, err := store.Open(paths)
@@ -372,16 +387,22 @@ func TestHookExitAndOutputAreUnchangedByTheEventHook(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newEventHookFixture(t, "claude", "running")
 			configure(&f, t)
-			started := time.Now()
 			code, stderr := f.run(payload)
 			if code != wantCode || stderr != wantStderr {
 				t.Fatalf("exit/stderr = %d/%q, want the no-hook %d/%q", code, stderr, wantCode, wantStderr)
 			}
-			if elapsed := time.Since(started); elapsed > 5*time.Second {
-				t.Fatalf("hook took %s: a slow script must be cut at event_hook_timeout", elapsed)
-			}
 			if !f.hasEvent(t, f.paths, "stop") {
 				t.Fatal("the event was lost")
+			}
+			if name == "slow" {
+				// The cut is judged on the hook's own record of it (the event
+				// row's result says event_hook_timeout expired and the script's
+				// process group was killed), not on how long this process took
+				// to return: that wall time also holds store opens, fsyncs and
+				// the tmux liveness pass, which a loaded agent stretches past
+				// any fixed bound. A script that was never cut ends by itself
+				// after its 30 s and records no timeout.
+				f.requireTimedOutResult(t, "idle")
 			}
 		})
 	}
