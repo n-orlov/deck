@@ -141,6 +141,6 @@ Feature: a session launched under an older deck binary survives a newer state da
     Then within one configured reconcile interval the audit log has 2 launch records for session "bound"
     And the state database session "bound" is bound to the hook executable of binary "B"
     When deck client "B" opens detail for session "bound"
-    Then deck client "B" screen shows no "hooks: bound to" once the detail's declined-hook lookup has settled
+    Then deck client "B" screen stops showing "hooks: bound to"
     When deck client "B" closes detail
     And deck client "B" exits cleanly
