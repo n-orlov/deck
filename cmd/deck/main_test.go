@@ -320,6 +320,25 @@ func (c *deckPTYClient) close() {
 	_ = c.terminal.Close()
 }
 
+// waitForCommittedSessions polls the store until ok accepts the committed
+// rows. The bound is the same generous one waitForScreen uses: it only keeps a
+// product that never commits from hanging, and is not the refresh interval the
+// callers go on to measure.
+func waitForCommittedSessions(t *testing.T, db *store.Store, ok func([]store.Session) bool) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		rows, err := db.ListSessions(context.Background())
+		if err == nil && ok(rows) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("store never committed the awaited mutation within 8s: rows=%#v err=%v", rows, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestDeckBinaryRefreshesAllConcurrentClients(t *testing.T) {
 	root, err := os.Getwd()
 	if err != nil {
@@ -347,25 +366,39 @@ func TestDeckBinaryRefreshesAllConcurrentClients(t *testing.T) {
 	defer second.close()
 	defer first.close()
 
+	// The test's own read-only view of the shared store: it says when a
+	// mutation is committed, which is when the clients' refresh clock starts.
+	db, err := store.Open(config.Paths{Home: home, LogDir: filepath.Join(home, "log"), StateDB: filepath.Join(home, "state.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
 	// Create through one real TUI. The other processes have independent SQLite
 	// connections and must learn about the committed row from their refresh tick.
 	first.send("n")
 	waitForScreen(t, first.output, first.done, "Create shell session")
-	// Begin the shared deadline at the mutation itself, then require every
-	// surviving client—including the creating client—to render it before that
-	// one configured refresh interval expires.
+	// The shared deadline begins when the mutation is committed to the store
+	// (the product's own observable state), not when the key was sent: the
+	// create itself (tmux session, shell launch, store writes) has no bound
+	// here and a loaded host stretches it, which is not what this test
+	// measures. Every surviving client, including the creating client, must
+	// then render the row before one configured refresh interval expires.
 	first.send("shared session\t" + cwd + "\r")
+	waitForCommittedSessions(t, db, func(rows []store.Session) bool { return len(rows) == 1 })
 	waitForScreensWithin(t, []screenWait{
 		{output: first.output, done: first.done, want: "shared session"},
 		{output: second.output, done: second.done, want: "shared session"},
 		{output: third.output, done: third.done, want: "shared session"},
 	}, deadline)
 
-	// Kill through a different TUI and apply the same single deadline to all
+	// Kill through a different TUI and apply the same single deadline (again
+	// started at the committed "stopped" row) to all
 	// surviving clients, including the client that performed the kill.
 	// The kill note owns the footer line on the killing client (SPEC §11.3),
 	// so the stopped row is read from the preview panel on all three.
 	second.send("x")
+	waitForCommittedSessions(t, db, func(rows []store.Session) bool { return len(rows) == 1 && rows[0].Status == "stopped" })
 	waitForScreensWithin(t, []screenWait{
 		{output: first.output, done: first.done, want: "Session is stopped"},
 		{output: second.output, done: second.done, want: "Session is stopped"},
