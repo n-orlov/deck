@@ -55,6 +55,9 @@ func TestEventsAppearAtTheFirstPromptNotBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "events.jsonl", func() bool { return h.exists(events) })
+	// The file appears with the first record, ahead of the rest of the turn: the
+	// transcript is complete once the turn's last record has been written.
+	waitFor(t, "the turn's assistant.turn_end", func() bool { return transcriptHasWholeLineOfType(events, "assistant.turn_end") })
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}

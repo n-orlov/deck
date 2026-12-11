@@ -172,6 +172,26 @@ func eventTypes(t *testing.T, path string) []string {
 	return types
 }
 
+// transcriptHasWholeLineOfType reports whether a newline-terminated record of the
+// given type is in the transcript; the line still being written is not yet one.
+func transcriptHasWholeLineOfType(path, recordType string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	whole := string(data)
+	whole = whole[:strings.LastIndex(whole, "\n")+1]
+	for _, line := range strings.Split(whole, "\n") {
+		var record struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal([]byte(line), &record) == nil && record.Type == recordType {
+			return true
+		}
+	}
+	return false
+}
+
 func equal(a, b []string) bool { return strings.Join(a, "|") == strings.Join(b, "|") }
 
 func waitFor(t *testing.T, what string, condition func() bool) {
