@@ -574,17 +574,22 @@ const (
 	linearCostFloor = 5 * time.Millisecond
 )
 
-// processCPU reports the CPU time this process spends while f runs. CPU time,
-// unlike wall time, does not stretch when the machine is busy with other work,
-// which is what made the old one-second wall-clock bound flake on a loaded CI
-// agent running -race.
+// processCPU reports the user CPU time this process spends while f runs: the
+// time its own code runs, which is the masker's work. Wall time stretches when
+// the machine is busy with other work, which made the old one-second bound flake
+// on a loaded CI agent running -race. System time is left out because it is the
+// kernel's memory management, not the masker's: the whole input must grow the
+// heap and takes hundreds of page faults where the quarter, served from heap an
+// earlier test left behind, takes about one. On a host where a fault is slow
+// that charged the whole input 14x the quarter for a masker that is linear, in
+// an extended build's Stability run.
 func processCPU(f func()) time.Duration {
 	used := func() time.Duration {
 		var ru syscall.Rusage
 		if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
 			panic(err)
 		}
-		return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
+		return time.Duration(ru.Utime.Nano())
 	}
 	before := used()
 	f()
