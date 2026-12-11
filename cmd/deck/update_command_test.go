@@ -279,6 +279,7 @@ func (b updBinaries) build(t *testing.T, name, ldflags string, tags ...string) s
 	}
 	args = append(args, "-o", path, ".")
 	cmd := exec.Command("go", args...)
+	cmd.Dir = deckPackageDir(t)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build deck %s: %v\n%s", name, err, out)
 	}

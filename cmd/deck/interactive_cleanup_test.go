@@ -238,10 +238,7 @@ func (f *interactiveCleanupFixture) assertInteractiveClaimTornDown(t *testing.T)
 // of them additionally needs the decktestpanic build tag.
 func buildDeckInteractiveCleanupTestBinary(t *testing.T, tags ...string) string {
 	t.Helper()
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), "deck")
 	args := []string{"build"}
 	if len(tags) > 0 {

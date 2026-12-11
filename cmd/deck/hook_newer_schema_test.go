@@ -21,10 +21,7 @@ const oldHookSchema = 7
 // being a real old release, and a recognisable version string.
 func buildOldSchemaDeck(t *testing.T) string {
 	t.Helper()
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), "deck-old")
 	ldflags := fmt.Sprintf("-X main.version=v0.0.1-old -X github.com/n-orlov/deck/internal/store.oldSchemaVersion=%d", oldHookSchema)
 	build := exec.Command("go", "build", "-tags", "deckoldschema", "-ldflags", ldflags, "-o", binary, ".")

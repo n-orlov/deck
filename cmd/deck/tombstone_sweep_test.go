@@ -47,10 +47,7 @@ import (
 // proving it is genuinely reusable and not merely absent from the
 // tombstone list.
 func TestAbandonedDDIsReapedAtNextStoreOpen(t *testing.T) {
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), "deck")
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Dir = root

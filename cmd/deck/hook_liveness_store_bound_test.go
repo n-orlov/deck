@@ -26,10 +26,7 @@ import (
 // list-panes answer with an empty server, so the pass finds its death and
 // meets the held lock. The lock is released after the hook returns.
 func TestReleasedHookExitsZeroWhenTheLivenessPassCannotGetTheWriteLockInTime(t *testing.T) {
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), "deck")
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Dir = root

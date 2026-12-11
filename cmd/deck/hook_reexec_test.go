@@ -182,10 +182,7 @@ func TestReexecMarkerStopsAFurtherReexec(t *testing.T) {
 
 func buildCurrentDeck(t *testing.T) string {
 	t.Helper()
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), "deck-current")
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Dir = root

@@ -46,10 +46,7 @@ func TestRunRefusesUnknownProfileWhenStdinIsNotATerminal(t *testing.T) {
 // in-process *os.File stdin would need the real controlling terminal.
 func buildDeckProfileCreationTestBinary(t *testing.T) string {
 	t.Helper()
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), "deck")
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Dir = root

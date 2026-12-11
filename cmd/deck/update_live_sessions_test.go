@@ -82,10 +82,7 @@ func (f *liveFixture) assertNoPublicRequests(t *testing.T) {
 
 func buildLiveDeck(t *testing.T, name, version string, schema int) string {
 	t.Helper()
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), name)
 	args := []string{"build"}
 	ldflags := "-X main.version=" + version

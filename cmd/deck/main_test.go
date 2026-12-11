@@ -138,10 +138,7 @@ func waitForScreensWithin(t *testing.T, waits []screenWait, timeout time.Duratio
 }
 
 func TestDeckBinaryShellCreateAndSlugCollisionThroughPTY(t *testing.T) {
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), "deck")
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Dir = root
@@ -340,10 +337,7 @@ func waitForCommittedSessions(t *testing.T, db *store.Store, ok func([]store.Ses
 }
 
 func TestDeckBinaryRefreshesAllConcurrentClients(t *testing.T) {
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), "deck")
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Dir = root
@@ -407,10 +401,7 @@ func TestDeckBinaryRefreshesAllConcurrentClients(t *testing.T) {
 }
 
 func TestDeckBinaryEmptyHelpAndQuitThroughPTY(t *testing.T) {
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), "deck")
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Dir = root

@@ -16,10 +16,7 @@ import (
 )
 
 func TestReleasedHookBoundsStalledTmuxAndSkipsItForSessionEnd(t *testing.T) {
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), "deck")
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Dir = root
@@ -131,10 +128,7 @@ func TestReleasedHookBoundsStalledTmuxAndSkipsItForSessionEnd(t *testing.T) {
 }
 
 func TestReleasedDeckHookIsOneShotAndDoesNotBootstrapStateOrTmux(t *testing.T) {
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := deckPackageDir(t)
 	binary := filepath.Join(t.TempDir(), "deck")
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Dir = root
