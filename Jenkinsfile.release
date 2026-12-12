@@ -214,6 +214,10 @@ pipeline {
         notifyTelegram(notifyOn: 'ALL', silent: false, title: 'deck release ' + params.VERSION,
                        commit: env.RELEASE_SHA, extra: note)
       }
+      // Agents are ephemeral: the workspace and its @tmp go with the build,
+      // after the Telegram note (the Go cache volume goes in always above).
+      cleanWs(deleteDirs: true, disableDeferredWipeout: true, notFailBuild: true)
+      dir("${env.WORKSPACE}@tmp") { deleteDir() }
     }
   }
 }
