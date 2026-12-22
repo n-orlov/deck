@@ -44,7 +44,11 @@ var qwenSlugOutside = regexp.MustCompile(`[^a-zA-Z0-9]`)
 
 // Qwen is the adapter for Qwen Code (SPEC §8.5). Deck assigns the conversation
 // id at launch with --session-id and resumes with --resume.
-type Qwen struct{}
+type Qwen struct {
+	// HostDefaults overrides the host's system defaults file, whose presence
+	// keeps deck's hooks out of a launch. Empty means Qwen Code's own path.
+	HostDefaults string
+}
 
 // NewQwen returns the Qwen adapter.
 func NewQwen() Qwen { return Qwen{} }
@@ -130,9 +134,6 @@ func (Qwen) RelaunchFresh(in TranscriptInput) bool {
 	}
 	return len(paths) > 0
 }
-
-// Instrument adds nothing to the argv or the environment.
-func (Qwen) Instrument(LaunchInput) ([]string, map[string]string) { return nil, nil }
 
 // Probe classifies a pane with the rules declared for qwen.
 func (Qwen) Probe(pane string) (string, string) { return probe("qwen", pane) }

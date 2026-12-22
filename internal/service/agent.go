@@ -312,7 +312,7 @@ func (s Service) buildAgentLaunch(ctx context.Context, input AgentCreateInput, p
 		envCapturedPath = ""
 	}
 	launchEnv = s.resolveLaunchEnv(envCapturedPath, input.Env)
-	argv, launchEnv, note, err := applyInstrumentationNoted(plan.adapter, launchInput, argv, launchEnv)
+	argv, launchEnv, note, err := applyInstrumentationNoted(plan.adapter, launchInput, argv, launchEnv, s.paneEnv(launchEnv))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("instrument agent session %q: %w", session.Name, err)
 	}
@@ -421,15 +421,39 @@ func preLaunchScript(globalPreLaunch, preLaunch string) string {
 // applyInstrumentation appends adapter-owned argv and merges its environment
 // last, so deck's hook routing facts cannot be replaced by user configuration.
 func applyInstrumentation(adapter agent.Adapter, input agent.LaunchInput, argv []string, launchEnv map[string]string) ([]string, map[string]string, error) {
-	argv, launchEnv, _, err := applyInstrumentationNoted(adapter, input, argv, launchEnv)
+	argv, launchEnv, _, err := applyInstrumentationNoted(adapter, input, argv, launchEnv, os.LookupEnv)
 	return argv, launchEnv, err
 }
 
+// paneEnv looks a variable up as the pane of this launch sees it without
+// deck's instrumentation: launchEnv (config [env] and the session env) over
+// the tmux server's global environment, falling back to this process's own
+// environment, which a server started by this launch inherits.
+func (s Service) paneEnv(launchEnv map[string]string) func(string) (string, bool) {
+	return func(key string) (string, bool) {
+		if value, ok := launchEnv[key]; ok {
+			return value, true
+		}
+		if s.TMux.Socket != "" {
+			if value, ok, _ := s.TMux.ServerEnvironment(context.Background(), key); ok {
+				return value, true
+			}
+		}
+		return os.LookupEnv(key)
+	}
+}
+
 // applyInstrumentationNoted is applyInstrumentation that also reports the
-// non-fatal note of an optional instrumentation file it could not install
-// (empty when everything installed): the launch goes ahead without that
-// file's argv, and the caller records the note against the session.
-func applyInstrumentationNoted(adapter agent.Adapter, input agent.LaunchInput, argv []string, launchEnv map[string]string) ([]string, map[string]string, string, error) {
+// non-fatal note of instrumentation the launch goes without (empty when
+// everything is in place): an adapter's gate kept it out, or an optional file
+// could not be installed. The caller records the note against the session.
+// lookupEnv is what an agent.InstrumentationGate reads.
+func applyInstrumentationNoted(adapter agent.Adapter, input agent.LaunchInput, argv []string, launchEnv map[string]string, lookupEnv func(string) (string, bool)) ([]string, map[string]string, string, error) {
+	if gate, ok := adapter.(agent.InstrumentationGate); ok {
+		if note := gate.SkipInstrumentation(input, lookupEnv); note != "" {
+			return argv, launchEnv, note, nil
+		}
+	}
 	instrumentArgv, instrumentEnv := adapter.Instrument(input)
 	if len(instrumentArgv) == 0 && len(instrumentEnv) == 0 {
 		return argv, launchEnv, "", nil
@@ -440,7 +464,7 @@ func applyInstrumentationNoted(adapter agent.Adapter, input agent.LaunchInput, a
 	if input.DeckHome == "" {
 		return nil, nil, "", errors.New("deck home for instrumentation is required")
 	}
-	instrumentArgv, note, err := installInstrumentFiles(adapter, input, instrumentArgv)
+	instrumentArgv, note, err := installInstrumentFiles(adapter, input, instrumentArgv, instrumentEnv)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -468,8 +492,8 @@ func (s Service) recordInstrumentNote(ctx context.Context, sessionID, note strin
 // and a rename, so a concurrent launch or a running agent never reads a
 // half-written file. A failure on a required file fails the launch; a failure
 // on an Optional one removes that file's DropArgv from the returned argv and
-// is reported as a note instead.
-func installInstrumentFiles(adapter agent.Adapter, input agent.LaunchInput, instrumentArgv []string) ([]string, string, error) {
+// its DropEnv from instrumentEnv, and is reported as a note instead.
+func installInstrumentFiles(adapter agent.Adapter, input agent.LaunchInput, instrumentArgv []string, instrumentEnv map[string]string) ([]string, string, error) {
 	provider, ok := adapter.(agent.FileInstrumenter)
 	if !ok {
 		return instrumentArgv, "", nil
@@ -484,15 +508,28 @@ func installInstrumentFiles(adapter agent.Adapter, input agent.LaunchInput, inst
 			return nil, "", fmt.Errorf("install %s instrumentation: %w", adapter.Kind(), err)
 		}
 		instrumentArgv = dropArgvRun(instrumentArgv, file.DropArgv)
-		note = fmt.Sprintf("%s hook instrumentation unavailable, launched without it: %v", adapter.Kind(), err)
+		note = degradedNote(adapter.Kind(), file, instrumentEnv, err)
 	}
 	return instrumentArgv, note, nil
+}
+
+// degradedNote drops what an optional file that could not be installed leaves
+// unusable in instrumentEnv, and words the note the session carries.
+func degradedNote(kind string, file agent.InstrumentFile, instrumentEnv map[string]string, err error) string {
+	for _, key := range file.DropEnv {
+		delete(instrumentEnv, key)
+	}
+	note := fmt.Sprintf("%s hook instrumentation unavailable, launched without it: %v", kind, err)
+	if file.WithoutIt != "" {
+		note += " (" + file.WithoutIt + ")"
+	}
+	return note
 }
 
 // writeInstrumentFiles is installInstrumentFiles for a caller that only needs
 // to know whether a required file could not be installed.
 func writeInstrumentFiles(adapter agent.Adapter, input agent.LaunchInput) error {
-	_, _, err := installInstrumentFiles(adapter, input, nil)
+	_, _, err := installInstrumentFiles(adapter, input, nil, nil)
 	return err
 }
 

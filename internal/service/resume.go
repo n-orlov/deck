@@ -451,7 +451,7 @@ func (s Service) buildResumeLaunch(ctx context.Context, session store.Session, a
 		envCapturedPath = ""
 	}
 	launchEnv := s.resolveLaunchEnv(envCapturedPath, session.Env)
-	argv, launchEnv, note, err := applyInstrumentationNoted(adapter, launchInput, argv, launchEnv)
+	argv, launchEnv, note, err := applyInstrumentationNoted(adapter, launchInput, argv, launchEnv, s.paneEnv(launchEnv))
 	if err != nil {
 		return nil, nil, fmt.Errorf("instrument resumed session %q: %w", session.Name, err)
 	}

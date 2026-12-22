@@ -18,6 +18,74 @@ func registerQwenSessionSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the private tmux pane for session "([^"]+)" shows "([^"]+)"$`, privateTMuxPaneForSessionShows)
 	sc.Step(`^the first prompt "([^"]+)" is typed into the qwen pane of session "([^"]+)"$`, typePromptIntoQwenPane)
 	sc.Step(`^the fake qwen transcript of session "([^"]+)" holds the prompt "([^"]+)"$`, fakeQwenTranscriptHoldsPrompt)
+	sc.Step(`^the fake qwen of session "([^"]+)" is told (\{.*\})$`, func(ctx context.Context, name, command string) error {
+		return typePromptIntoQwenPane(ctx, command, name)
+	})
+	sc.Step(`^session "([^"]+)" has moved on to another conversation id$`, sessionHasLeftRememberedConversationID)
+	sc.Step(`^no stored event and no deck log holds the prompt "([^"]+)"$`, noEventOrDeckLogHolds)
+}
+
+// sessionHasLeftRememberedConversationID waits for the row to hold a
+// conversation id other than the one remembered for it.
+func sessionHasLeftRememberedConversationID(ctx context.Context, name string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	old, err := rememberedConversationID(h, name)
+	if err != nil {
+		return err
+	}
+	return pollUntil(ctlNewObserveDeadline, func() error {
+		id, err := sessionConversationID(h, name)
+		if err != nil {
+			return err
+		}
+		if id == "" || id == old {
+			return fmt.Errorf("session %q still holds conversation id %q", name, id)
+		}
+		return nil
+	})
+}
+
+// noEventOrDeckLogHolds fails when text is in a stored event's reason or
+// payload, or in a file of deck's log directory. The payload is searched
+// without last_assistant_message: that is the agent's reply, which the fake
+// words after the prompt it answers.
+func noEventOrDeckLogHolds(ctx context.Context, text string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	db, err := openObservedDatabase(h)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	var events int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE instr(COALESCE(reason, ''), ?) > 0 OR instr(CASE WHEN json_valid(payload) THEN json_remove(payload, '$.last_assistant_message') ELSE COALESCE(payload, '') END, ?) > 0`, text, text).Scan(&events); err != nil {
+		return fmt.Errorf("search the stored events: %w", err)
+	}
+	if events != 0 {
+		return fmt.Errorf("%d stored events hold the message", events)
+	}
+	logs, err := filepath.Glob(filepath.Join(h.Home, "log", "*"))
+	if err != nil {
+		return fmt.Errorf("list the deck logs: %w", err)
+	}
+	if len(logs) == 0 {
+		return fmt.Errorf("no deck log to search under %s", h.Home)
+	}
+	for _, path := range logs {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(content), text) {
+			return fmt.Errorf("%s holds the message", path)
+		}
+	}
+	return nil
 }
 
 // longRunningFakeQwenOnPATHForFutureClients builds cmd/fake-qwen into the

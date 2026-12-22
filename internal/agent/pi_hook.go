@@ -192,6 +192,19 @@ type InstrumentFile struct {
 	// covers).
 	Optional bool
 	DropArgv []string
+	// DropEnv names the instrumentation environment variables such a launch
+	// does not set, and WithoutIt ends its note with what the session loses.
+	DropEnv   []string
+	WithoutIt string
+}
+
+// InstrumentationGate is implemented by an adapter whose instrumentation would
+// take something from the user in some environments (Qwen's settings variable
+// displaces other defaults). A non-empty note says why this launch goes
+// without any of the adapter's instrumentation. lookupEnv reads a variable as
+// the pane would see it without deck's instrumentation.
+type InstrumentationGate interface {
+	SkipInstrumentation(in LaunchInput, lookupEnv func(string) (string, bool)) (note string)
 }
 
 // FileInstrumenter is implemented by an adapter whose Instrument argv names a

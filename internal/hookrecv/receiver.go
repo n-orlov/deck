@@ -81,6 +81,9 @@ var Mappings = map[string]Mapping{
 	"Stop":              {Status: "idle", Kind: "stop", MessageField: "last_assistant_message"},
 	"StopFailure":       {Status: "error", Kind: "stop_failure", ReasonField: "error_type"},
 	"SessionEnd":        {Status: "stopped", Kind: "session_end", ReasonField: "reason"},
+	// PostToolUse is recorded and changes no status, except by the rule of the
+	// kind that subscribes to it (qwen, see forQwen).
+	"PostToolUse": {Kind: "post_tool_use", ReasonField: "tool_name"},
 	// session_info_changed is Pi's name-change event (deck's own extension
 	// sends it). It carries no status: it is recorded, never applied, and it
 	// triggers a name adoption.
@@ -172,6 +175,9 @@ type payload struct {
 	// see Mappings). Not a codex-only payload struct: this is the same
 	// generic payload every hook decodes into, one more field on it.
 	ToolName string `json:"tool_name"`
+	// Error is Qwen's StopFailure reason. It is raw because other harnesses
+	// send an object under the same key.
+	Error json.RawMessage `json:"error"`
 	// TranscriptFile (transcript_path) and SessionTitle are Claude's optional payload fields
 	// (SPEC §8.1). Neither is required of any hook; they only hint the name
 	// adoption that follows a trigger hook.
@@ -299,6 +305,10 @@ func ReceiveFrom(ctx context.Context, db Store, raw []byte, origin Origin, at in
 	if p.EventName == "SessionStart" && session.Agent == "pi" {
 		mapping.Status = piSessionStartStatus
 		result.Status = piSessionStartStatus
+	}
+	if session.Agent == "qwen" {
+		mapping, allowedFrom = forQwen(p, mapping, &result)
+		reason = result.Reason
 	}
 	if copilotMismatch(p, session.ConversationID) {
 		return receiveMismatch(ctx, db, p, mapping, session, raw, at, result)

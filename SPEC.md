@@ -545,7 +545,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   launch line of the audit log carries `<initial message: N bytes>` where the message was, so the
   text exists only in the launch command line the agent runs with and in the agent's own transcript;
   the `prompt` field of a prompt hook
-  (`UserPromptSubmit`, `userPromptSubmitted`) is stored in the event's `payload` as
+  (`UserPromptSubmit`, `userPromptSubmitted`), and Qwen Code's `submitted_prompt`, is stored in the event's `payload` as
   `[prompt withheld: N bytes]`, so neither `state.db` nor the audit log holds the text; and a resume
   builds its argv from the row, which holds no message, so the message is not delivered again.
 - **`-ctl read` prints a session's last assistant message from its agent's transcript.**
@@ -994,7 +994,7 @@ CREATE TABLE events (               -- append-only within a retention bound: aud
                                     -- restart, env_applied, note, set_*, harness_rename_refused, harness_rename_failed, ... It is NOT the event hook's
                                     -- vocabulary: §10.4 maps a stored kind to the offered kind (§10.1)
   reason     TEXT,
-  payload    TEXT,                  -- bounded JSON; a prompt hook's `prompt` text is withheld (`[prompt withheld: N bytes]`, §3.4)
+  payload    TEXT,                  -- bounded JSON; a prompt hook's `prompt` and `submitted_prompt` text is withheld (`[prompt withheld: N bytes]`, §3.4)
   hook_kind      TEXT,              -- the offered kind the event hook was spawned for (§10.3); NULL = no hook ran
   hook_exit      INTEGER,           -- its exit status (-1: timed out, killed by a signal or never started)
   hook_timed_out INTEGER,           -- 1 when event_hook_timeout expired and the process group was killed
@@ -2971,6 +2971,42 @@ and `HasTranscript` are true; the initial message goes on the argv; multi-line t
 The kind declares no launch name, no name observation and no rename push: deck passes Qwen no name,
 adopts none from it and types no rename into it.
 
+**Hooks.** Deck writes one settings file, `<DECK_HOME>/qwen/system-defaults.json` (mode 0700
+directory), and names it in the pane's `QWEN_CODE_SYSTEM_DEFAULTS_PATH`, which Qwen Code reads as a
+layer below the user's own settings; the user's hooks still run. The file holds deck's hooks and
+`general.enableAutoUpdate: false`, and nothing else. Deck writes nothing under `~/.qwen` or
+`QWEN_HOME`. The hooks are `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `Notification`,
+`PostToolUse`, `Stop`, `StopFailure` and `SessionEnd`; `PreToolUse` is not registered. Each entry
+runs `"$DECK_EXE" _hook`, with `DECK_EXE` the launching deck binary in the pane environment, prints
+nothing, exits 0 whatever happens and has a timeout of 5000 (milliseconds).
+
+**Launching without hooks.** The variable replaces `/etc/qwen-code/system-defaults.json`, so deck
+keeps out when it would drop somebody's defaults: when the session's environment already sets the
+variable (session env, config `[env]`, the tmux server's environment or deck's own, to anything but
+deck's own file), or when that system file exists. It does the same when its settings file cannot be
+written. The launch and every relaunch then succeed, the variable is left exactly as it is (the
+user's value, or unset), and the session gets a non-fatal note: status comes from the pane probe,
+and, because deck cannot see `/clear` without hooks, the row stays on its launch conversation id.
+
+**Hook status.** `deck _hook` applies these rules to a qwen row:
+
+| event | effect on the row |
+|---|---|
+| `SessionStart` | `idle`, reason `source` |
+| `UserPromptSubmit` | `running` |
+| `PermissionRequest`; `Notification` of `permission_prompt` | `waiting` |
+| `PostToolUse` | a `waiting` row becomes `running`; any other row is unchanged |
+| `Notification` of `idle_prompt` or any other type | none (`idle_prompt` also fires in the middle of a turn) |
+| `Stop` | `idle` |
+| `StopFailure` | `error`, reason the payload's `error` (never `error_details`); the next `UserPromptSubmit` ends it |
+| `SessionEnd` of reason `clear` | recorded; the row lives on |
+| `SessionEnd` of any other reason | `stopped` |
+
+An event that changes no status is still recorded. After `/clear` Qwen sends `SessionStart` with a new
+`session_id`, and the row follows it (§8.1). A turn cancelled with Esc sends no `Stop`; the pane probe
+returns the row to idle once the hook verdict is stale. A prompt's text (`prompt`,
+`submitted_prompt`) is withheld from the stored event (§3.4).
+
 ## 9. Lifecycle
 
 ### 9.1 Resume, on demand
@@ -3465,7 +3501,7 @@ nothing and never spawns:
 | `renamed` | the user, or adoption from a harness | `renamed` (reason = the source, above) |
 
 Every other stored kind (`user_prompt_submitted`, `error_occurred`, `probe.running`, `tmux.shell_live`,
-`launch.ready`, `launch.failed`, `restart`, a `.superseded` or
+`post_tool_use`, `launch.ready`, `launch.failed`, `restart`, a `.superseded` or
 `.identity_mismatch` hook, ...) offers nothing. The mapping is `notify.OfferedKind`; the filter
 and the dedupe above are `notify.Dispatch`, which runs its checks in the §10.1-§10.3 order
 (script, offered set, enabled flag, effective list, epoch) and reads no per-session field
@@ -5863,6 +5899,8 @@ features/
                                 yolo_default opens the modal on yolo and is inert without the
                                 gate, degradation
   status_claude_hooks.feature   R6 — waiting/running/idle/error via hook payloads, live badge
+  status_qwen_hooks.feature     §8.5 — fake-qwen runs deck's hooks: a full turn, an approved
+                                permission, /clear and exit
   status_probe.feature          R6 — sampled badge, staleness, precedence over probe
   crash.feature                 §7 — error + crash tail + event hook, and never auto-relaunch
   environment.feature           §6 — layering, env↻, restart applies (and only restart)

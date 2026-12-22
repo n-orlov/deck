@@ -6,10 +6,10 @@ import (
 	"fmt"
 )
 
-// promptKey is the payload field that carries the text a user (or `-ctl`)
-// submitted as a prompt: Claude's and Codex's UserPromptSubmit and Copilot's
-// userPromptSubmitted both name it so.
-const promptKey = "prompt"
+// promptKeys are the payload fields that carry the text a user (or `-ctl`)
+// submitted as a prompt: `prompt` in Claude's and Codex's UserPromptSubmit and
+// Copilot's userPromptSubmitted, `prompt` and `submitted_prompt` in Qwen's.
+var promptKeys = []string{"prompt", "submitted_prompt"}
 
 // withoutPromptText is the payload as it is stored in the events table: the
 // prompt text of a prompt hook is replaced by a placeholder that records only
@@ -21,16 +21,15 @@ func withoutPromptText(raw []byte) []byte {
 	if json.Unmarshal(raw, &fields) != nil {
 		return raw
 	}
-	value, ok := fields[promptKey]
-	var text string
-	if !ok || json.Unmarshal(value, &text) != nil {
+	withheld := false
+	for _, key := range promptKeys {
+		if placeholder, ok := promptPlaceholder(fields[key]); ok {
+			fields[key], withheld = placeholder, true
+		}
+	}
+	if !withheld {
 		return raw
 	}
-	placeholder, err := json.Marshal(fmt.Sprintf("[prompt withheld: %d bytes]", len(text)))
-	if err != nil {
-		return raw
-	}
-	fields[promptKey] = placeholder
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
 	encoder.SetEscapeHTML(false)
@@ -38,4 +37,15 @@ func withoutPromptText(raw []byte) []byte {
 		return raw
 	}
 	return bytes.TrimRight(out.Bytes(), "\n")
+}
+
+// promptPlaceholder is what a prompt field's value is stored as: the length of
+// its text. ok is false for an absent field or one that is not a string.
+func promptPlaceholder(value json.RawMessage) (json.RawMessage, bool) {
+	var text *string
+	if json.Unmarshal(value, &text) != nil || text == nil {
+		return nil, false
+	}
+	placeholder, err := json.Marshal(fmt.Sprintf("[prompt withheld: %d bytes]", len(*text)))
+	return placeholder, err == nil
 }
