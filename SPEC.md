@@ -2745,16 +2745,18 @@ Pi has no event for a permission prompt or a failed turn, so a Pi row never repo
 
 **Launch name (R261).** Pi declares `NameCaps.LaunchName=flag` and `AutoTitle=false`: Pi never
 titles a session itself, so deck's name is the only name it has. A row whose `name_source` is
-`user` and whose name is not blank launches and resumes with `--name=<name>` (one attached
-argv element, R268, so a name that begins with `-` is never a flag of its own), once, after the
-profile's flag (`--approve`) and before the row's `launch_args`; the flag rides every launch
-and every resume, so the name survives a restart. A `derived` or `harness` row passes no
+`user` and whose name is not blank launches and resumes with `--name <name>`: two argv elements,
+because Pi does not accept the attached `--name=<name>`, and the element after `--name` is the
+name even when it begins with `-`. The pair appears once, after the profile's flag (`--approve`)
+and before the row's `launch_args`, on every launch and every resume, so the name survives a
+restart. A `derived` or `harness` row passes no
 `--name`, and a blank name never passes one. The name is sanitised first (control characters
 go, whitespace collapses, it is trimmed and cut to the shared harness limit). `-n`, `--name`,
 `--name=<x>`, `-n=<x>` and the attached short form `-nFOO` in `launch_args` are refused by
 `Launch` and `Resume` with an error naming the flag, because deck owns the name; every other
 extra argument (`-p foo`, `--x`, one that holds a newline) is appended unchanged.
-`cmd/fake-pi` accepts `-n`/`--name <value>` and `--name=<value>` and echoes it.
+`cmd/fake-pi` accepts `-n`/`--name <value>` and echoes it, and exits with an error on the
+attached `--name=<value>`.
 
 ### 8.4 Copilot CLI
 

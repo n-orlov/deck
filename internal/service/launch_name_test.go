@@ -148,8 +148,8 @@ func TestPiNameServiceArgv(t *testing.T) {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		has := false
-		for _, a := range argv {
-			has = has || a == "--name="+tc.row
+		for i, a := range argv {
+			has = has || a == "--name" && i+1 < len(argv) && argv[i+1] == tc.row
 		}
 		if has != tc.want {
 			t.Errorf("%s: argv %q has --name = %v, want %v", tc.name, argv, has, tc.want)

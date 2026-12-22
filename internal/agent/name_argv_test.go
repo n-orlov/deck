@@ -12,6 +12,7 @@ type nameArgvAdapter struct {
 	launch func(name string, extra []string) ([]string, error)
 	resume func(name string, extra []string) ([]string, error) // nil: Resume never carries a name
 	// flagPrefix is how the adapter's argv spells the attached name element.
+	// Pi has none: it takes the name as a second element (R487).
 	flagPrefix string
 }
 
@@ -38,8 +39,7 @@ func nameArgvAdapters() []nameArgvAdapter {
 			},
 		},
 		{
-			kind:       "pi",
-			flagPrefix: "--name=",
+			kind: "pi",
 			launch: func(name string, extra []string) ([]string, error) {
 				return NewPi().Launch(LaunchInput{ConversationID: piNameTestID, Profile: "safe", Name: name, ExtraArgs: extra})
 			},
@@ -61,8 +61,20 @@ func TestCopilotLaunchNameBeginningWithDashIsAttached(t *testing.T) {
 	assertDashNameAttached(t, nameArgvAdapters()[1])
 }
 
-func TestPiLaunchNameBeginningWithDashIsAttached(t *testing.T) {
-	assertDashNameAttached(t, nameArgvAdapters()[2])
+// R487: Pi does not accept the attached form, so its name, `-rm` included, is
+// the element that follows `--name` and takes as its value.
+func TestPiLaunchNameBeginningWithDashFollowsNameFlag(t *testing.T) {
+	a := nameArgvAdapters()[2]
+	for what, call := range map[string]func(string, []string) ([]string, error){"launch": a.launch, "resume": a.resume} {
+		argv, err := call("-rm", nil)
+		if err != nil {
+			t.Fatalf("pi %s: %v", what, err)
+		}
+		want := []string{"pi", "--session-id", piNameTestID, "--name", "-rm"}
+		if !reflect.DeepEqual(argv, want) {
+			t.Errorf("pi %s: argv = %q, want %q", what, argv, want)
+		}
+	}
 }
 
 func assertDashNameAttached(t *testing.T, a nameArgvAdapter) {

@@ -84,7 +84,9 @@ func piArgv(conversationID, profile, name string, extra []string, message string
 		return nil, fmt.Errorf("pi: unsupported permission profile %q", profile)
 	}
 	if clean, ok := SanitisePushName("pi", name); ok {
-		argv = append(argv, "--name="+clean)
+		// Two elements: Pi does not accept `--name=<n>` (R487), and takes the
+		// element after --name as the name even when it begins with `-`.
+		argv = append(argv, "--name", clean)
 	}
 	argv = append(argv, extra...)
 	switch {

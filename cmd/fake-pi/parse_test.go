@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseJoinsPositionalPromptWordsWithSingleSpaces(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -40,6 +43,20 @@ func TestParseNameFlag(t *testing.T) {
 		}
 		if _, err := parse([]string{flag}); err == nil {
 			t.Errorf("parse(%s) with no value succeeded", flag)
+		}
+	}
+}
+
+// Pi takes its name only as two arguments (R487). The fixture refuses the
+// attached form, so a deck that passed it would fail every Pi scenario.
+func TestRunRefusesTheAttachedNameForm(t *testing.T) {
+	var stdout strings.Builder
+	getenv := func(string) string { return "" }
+	getwd := func() (string, error) { return t.TempDir(), nil }
+	for _, argument := range []string{"--name=x", "--name="} {
+		// main exits 2 on any error run returns.
+		if _, err := run([]string{"--session-id", "s1", argument}, &stdout, getenv, getwd); err == nil || !strings.Contains(err.Error(), argument) {
+			t.Errorf("run with %q: err = %v, want an error naming it", argument, err)
 		}
 	}
 }
