@@ -2974,7 +2974,8 @@ Qwen Code is the agent kind `qwen` (executable `qwen`). Deck assigns the convers
 
 **Argv.** `qwen --session-id <conversation-id> --approval-mode <mode>`, then the row's `launch_args`
 verbatim, then `-i <message>` (two elements) when the session is created with an initial message.
-A resume is the same argv with `--resume <conversation-id>` in place of `--session-id
+A message that begins with `-` is passed as the single element `--prompt-interactive=<message>`
+instead, because Qwen reads it as an option of its own when it stands alone. A resume is the same argv with `--resume <conversation-id>` in place of `--session-id
 <conversation-id>`, and no message. The approval mode is always passed, because without the flag
 Qwen takes it from the user's own settings:
 
@@ -3082,7 +3083,8 @@ the first prompt; deck assigns none and learns it from the agent's first hook, a
 
 **Argv.** `agy`, the profile's flags, the row's `launch_args` verbatim, `--add-dir
 <DECK_HOME>/agy` (deck's hooks directory, below), then `-i <message>` (two elements) when the
-session is created with an initial message. A resume puts
+session is created with an initial message, or `--prompt-interactive=<message>` (one element)
+when the message begins with `-`. A resume puts
 `--conversation=<conversation-id>` (one element) behind `agy` and carries no message.
 
 | profile | flags |

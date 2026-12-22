@@ -76,13 +76,14 @@ func (Qwen) Capabilities() Caps {
 }
 
 // Launch returns `qwen --session-id <id> --approval-mode <mode>`, then
-// ExtraArgs, then `-i <message>` when there is an initial message.
+// ExtraArgs, then `-i <message>` when there is an initial message
+// (promptInteractiveArgs).
 func (Qwen) Launch(in LaunchInput) ([]string, error) {
 	argv, err := qwenArgv("--session-id", in.ConversationID, in.Profile, in.ExtraArgs)
 	if err != nil || in.InitialMessage == "" {
 		return argv, err
 	}
-	return append(argv, "-i", in.InitialMessage), nil
+	return append(argv, promptInteractiveArgs(in.InitialMessage)...), nil
 }
 
 // Resume returns the argv Launch returns without a message, with `--resume

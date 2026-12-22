@@ -83,14 +83,14 @@ func (Agy) DefaultEnv() map[string]string {
 }
 
 // Launch returns `agy`, the profile's flags, ExtraArgs, then `-i <message>`
-// when there is an initial message. The CLI takes no id for a new
+// when there is an initial message (promptInteractiveArgs). The CLI takes no id for a new
 // conversation, so in.ConversationID is not consulted.
 func (Agy) Launch(in LaunchInput) ([]string, error) {
 	argv, err := agyArgv(nil, in.Profile, in.ExtraArgs)
 	if err != nil || in.InitialMessage == "" {
 		return argv, err
 	}
-	return append(argv, "-i", in.InitialMessage), nil
+	return append(argv, promptInteractiveArgs(in.InitialMessage)...), nil
 }
 
 // Resume returns the argv Launch returns without a message, with
