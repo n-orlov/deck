@@ -351,14 +351,14 @@ func TestADialogBeforeAnApproveFiresNothingAfterPreToolUse(t *testing.T) {
 
 func TestHookOutputMustBeAJSONObject(t *testing.T) {
 	cases := map[string]string{
-		"printf '{}'":                       "hook fired: Stop",
-		"cat >/dev/null":                    `rejected, not a JSON object: Stop: ""`,
-		"echo ok":                           `rejected, not a JSON object: Stop: "ok\n"`,
-		"echo '[]'":                         "rejected, not a JSON object: Stop",
-		"echo null":                         "rejected, not a JSON object: Stop",
-		"echo '{} {}'":                      "rejected, not a JSON object: Stop",
-		"echo '{}'; exit 3":                 "hook failed: Stop",
-		"sleep 5":                           "hook failed: Stop",
+		"printf '{}'":                      "hook fired: Stop",
+		"cat >/dev/null":                   `rejected, not a JSON object: Stop: ""`,
+		"echo ok":                          `rejected, not a JSON object: Stop: "ok\n"`,
+		"echo '[]'":                        "rejected, not a JSON object: Stop",
+		"echo null":                        "rejected, not a JSON object: Stop",
+		"echo '{} {}'":                     "rejected, not a JSON object: Stop",
+		"echo '{}'; exit 3":                "hook failed: Stop",
+		"sleep 5":                          "hook failed: Stop",
 		`printf '{"decision":"%s"}' allow`: "hook fired: Stop",
 	}
 	for script, want := range cases {
