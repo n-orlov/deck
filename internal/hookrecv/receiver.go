@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
@@ -58,6 +59,9 @@ type Mapping struct {
 	// Reason is the fixed reason of an event with no reason field, or the
 	// default when the ReasonField is absent from the payload (Copilot only).
 	Reason string
+	// Agents are the kinds whose rows take this event; nil means every kind.
+	// On a row of another kind the event is unsupported and nothing is stored.
+	Agents []string
 }
 
 // Mappings is the single hook mapping table. Its keys are the upstream hook
@@ -81,9 +85,9 @@ var Mappings = map[string]Mapping{
 	"Stop":              {Status: "idle", Kind: "stop", MessageField: "last_assistant_message"},
 	"StopFailure":       {Status: "error", Kind: "stop_failure", ReasonField: "error_type"},
 	"SessionEnd":        {Status: "stopped", Kind: "session_end", ReasonField: "reason"},
-	// PostToolUse is recorded and changes no status, except by the rule of the
-	// kind that subscribes to it (qwen, see forQwen).
-	"PostToolUse": {Kind: "post_tool_use", ReasonField: "tool_name"},
+	// PostToolUse belongs to the kinds deck subscribes to it for. Its status is
+	// the rule of that kind (see forQwen).
+	"PostToolUse": {Kind: "post_tool_use", ReasonField: "tool_name", Agents: []string{"qwen"}},
 	// session_info_changed is Pi's name-change event (deck's own extension
 	// sends it). It carries no status: it is recorded, never applied, and it
 	// triggers a name adoption.
@@ -461,7 +465,7 @@ func decodeHook(db Store, raw []byte, event string, at int64) (payload, Mapping,
 	}
 	mapping, ok := Mappings[p.EventName]
 	if !ok {
-		return payload{}, Mapping{}, fmt.Errorf("unsupported hook event %q", p.EventName)
+		return payload{}, Mapping{}, unsupportedEvent(p.EventName)
 	}
 	if p.EventName == "Notification" && !waitingNotifications[p.Notification] {
 		// R308/R309: idle_prompt, auth_success and any type deck does not
@@ -480,9 +484,15 @@ func decodeCopilot(p payload, event string) (payload, Mapping, error) {
 	p.ConversationID = p.CopilotSessionID
 	mapping, ok := copilotMapping(event, p)
 	if !ok {
-		return payload{}, Mapping{}, fmt.Errorf("unsupported hook event %q", event)
+		return payload{}, Mapping{}, unsupportedEvent(event)
 	}
 	return p, mapping, nil
+}
+
+// unsupportedEvent rejects an event deck does not take, or does not take for
+// the kind of the row it resolved to.
+func unsupportedEvent(event string) error {
+	return fmt.Errorf("unsupported hook event %q", event)
 }
 
 // payloadReason is the reason an event is stored with.
@@ -495,7 +505,8 @@ func payloadReason(p payload, mapping Mapping) string {
 
 // resolveHookTarget finds the row a hook addresses. An unresolved hook is
 // preserved as an orphan event (result.Orphan set) and answered with
-// ErrUnresolved; a shell row is rejected.
+// ErrUnresolved; a row of a kind that does not take the event, and a shell row,
+// are rejected with nothing stored.
 func resolveHookTarget(ctx context.Context, db Store, p payload, mapping Mapping, raw []byte, injectedSessionID string, at int64, result *Result) (store.Session, error) {
 	session, found, err := resolve(ctx, db, p.ConversationID, injectedSessionID)
 	if err != nil {
@@ -509,6 +520,10 @@ func resolveHookTarget(ctx context.Context, db Store, p payload, mapping Mapping
 			return session, fmt.Errorf("preserve unresolved hook: %w", err)
 		}
 		return session, fmt.Errorf("%w (conversation_id=%q injected_session_id=%q)", ErrUnresolved, p.ConversationID, injectedSessionID)
+	}
+	if mapping.Agents != nil && !slices.Contains(mapping.Agents, session.Agent) {
+		*result = Result{}
+		return session, unsupportedEvent(p.EventName)
 	}
 	if session.Agent == "shell" {
 		return session, fmt.Errorf("hook target %q is a shell session", session.ID)

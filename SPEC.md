@@ -3003,7 +3003,8 @@ cannot see `/clear` without hooks, the row stays on its launch conversation id.
 | `SessionEnd` of reason `clear` | recorded; the row lives on |
 | `SessionEnd` of any other reason | `stopped` |
 
-An event that changes no status is still recorded. After `/clear` Qwen sends `SessionStart` with a new
+An event that changes no status is still recorded. `PostToolUse` is Qwen's alone: on a row of any
+other kind it is an unsupported event, and nothing is stored. After `/clear` Qwen sends `SessionStart` with a new
 `session_id`, and the row follows it (§8.1). A turn cancelled with Esc sends no `Stop`; the pane probe
 returns the row to idle once the hook verdict is stale. A prompt's text (`prompt`,
 `submitted_prompt`) is withheld from the stored event (§3.4).

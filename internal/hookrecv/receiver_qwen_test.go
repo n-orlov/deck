@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"reflect"
 	"testing"
 
 	"github.com/n-orlov/deck/internal/store"
@@ -218,7 +219,7 @@ func TestQwenClearMovesTheRowToTheNewSessionID(t *testing.T) {
 }
 
 // The rules above are qwen's own: the same payloads keep their shared meaning
-// on a claude row, and a PostToolUse there is only recorded.
+// on a claude row.
 func TestQwenRulesStayOnQwenRows(t *testing.T) {
 	db := newHookStore(t)
 	createHookSession(t, db, "row-1", "claude", qwenCapturedSession)
@@ -227,9 +228,7 @@ func TestQwenRulesStayOnQwenRows(t *testing.T) {
 		status, kind string
 	}{
 		{qwenPayload(t, "UserPromptSubmit", nil), "running", "user_prompt_submitted"},
-		{qwenPayload(t, "PostToolUse.run_shell_command", nil), "running", "post_tool_use"},
 		{qwenPayload(t, "Notification.permission_prompt", map[string]any{"notification_type": "elicitation_dialog"}), "waiting", "notification"},
-		{qwenPayload(t, "PostToolUse.run_shell_command", nil), "waiting", "post_tool_use"},
 		{qwenPayload(t, "SessionEnd", map[string]any{"reason": "resume"}), "waiting", "session_end"},
 	} {
 		result, err := Receive(context.Background(), db, tc.raw, "row-1", "", int64(100+i))
@@ -239,6 +238,48 @@ func TestQwenRulesStayOnQwenRows(t *testing.T) {
 		row, err := db.GetSession(context.Background(), "row-1")
 		if err != nil || row.Status != tc.status || result.Kind != tc.kind {
 			t.Fatalf("step %d: row %q, result %#v, %v; want %q %q", i, row.Status, result, err, tc.status, tc.kind)
+		}
+	}
+}
+
+// PostToolUse is qwen's: on a row of any other kind it is an unsupported event
+// that stores nothing and leaves the row as it was, resolved either by the
+// conversation id or by the injected row id.
+func TestPostToolUseIsUnsupportedOnEveryOtherKind(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []string{"claude", "codex", "copilot", "pi", "shell"} {
+		for _, sessionID := range []string{qwenCapturedSession, "another-conversation"} {
+			t.Run(kind+"/"+sessionID, func(t *testing.T) {
+				db := newHookStore(t)
+				createHookSession(t, db, "row-1", kind, qwenCapturedSession)
+				if _, err := db.DB().Exec(`UPDATE sessions SET status = 'waiting' WHERE id = 'row-1'`); err != nil {
+					t.Fatal(err)
+				}
+				events := func() (count int) {
+					t.Helper()
+					if err := db.DB().QueryRow(`SELECT COUNT(*) FROM events`).Scan(&count); err != nil {
+						t.Fatal(err)
+					}
+					return count
+				}
+				before, err := db.GetSession(ctx, "row-1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				stored := events()
+				raw := qwenPayload(t, "PostToolUse.run_shell_command", map[string]any{"session_id": sessionID})
+				result, err := Receive(ctx, db, raw, "row-1", "", 100)
+				if err == nil || err.Error() != `unsupported hook event "PostToolUse"` || result != (Result{}) {
+					t.Fatalf("result = %#v, %v; want the unsupported event error", result, err)
+				}
+				if got := events(); got != stored {
+					t.Fatalf("%d events stored, want none", got-stored)
+				}
+				after, err := db.GetSession(ctx, "row-1")
+				if err != nil || !reflect.DeepEqual(after, before) {
+					t.Fatalf("row changed: %#v, %v; want %#v", after, err, before)
+				}
+			})
 		}
 	}
 }
