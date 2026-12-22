@@ -945,8 +945,15 @@ Run `deck/release` with **Build with Parameters**:
 | parameter | meaning |
 |---|---|
 | `VERSION` | required, `vMAJOR.MINOR.PATCH` with an optional `-pre` suffix (`^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`); the tag must not exist yet |
-| `CI_BUILD` | the `deck/ci` `main` build to release; empty means the last successful one |
+| `CI_BUILD` | the `deck/ci` `main` build to release; empty means the last successful one. Its commit must be the tip of `main` |
 | `DRY_RUN` | build and archive everything, but do not publish |
+
+**Only the tip of `main` is released.** The candidate commit must be the tip of
+`main` when the release checks it out; any other commit, an older one of `main`
+included, is refused with `<sha> is not the tip of main`. The candidate file is
+written on a CI agent, so it does not get to choose which commit of `main`
+ships. After a push to `main`, wait for that commit's `deck/ci` build to end
+green, then release it.
 
 Stages (`Jenkinsfile.release`):
 
@@ -954,9 +961,9 @@ Stages (`Jenkinsfile.release`):
    `deck/ci/main` (build `CI_BUILD`, or the last stable one). A build without
    that file was not a fully green whole-suite build -- red, unstable, or an
    `ONLY_STAGES` partial build -- and the release stops there.
-2. **Checkout** -- checks out `main`, makes sure the candidate commit is in its
-   history, and detaches at that commit. Everything after this runs that
-   commit's own scripts and `ci/Dockerfile`.
+2. **Checkout** -- checks out `main`, refuses a candidate commit that is not the
+   tip of `origin/main`, and detaches at that commit. Everything after this runs
+   that commit's own scripts and `ci/Dockerfile`.
 3. **Version check** -- `gh api repos/n-orlov/deck/git/matching-refs/tags/$VERSION`
    lists the tags with that prefix and picks out the exact one: the tag must
    not exist, and a lookup that fails stops the release rather than passing
@@ -1002,11 +1009,8 @@ the image tag, again by exact name. `deck/ci` sets no `DECK_CI_IMAGE` and
 keeps `deck-ci:local`.
 
 The build is named after the version, archives `dist/*`, and its summary
-names the version, the commit, the `deck/ci` build and the release link.
-Because the job runs `Jenkinsfile.release` from `main` but builds an older
-commit, that commit must already have `ci/release-build.sh` and a
-`ci/jenkins-image.sh` that honours `DECK_CI_IMAGE`; with an older one the
-Build stage fails because `ci/run.sh` finds no image of the release's tag.
+names the version, the commit, the `deck/ci` build and the release link. The
+build URL comes from the candidate file, so it is HTML-escaped there.
 
 **Integrity check.** Releases carry no build attestation (GitHub's needs an
 Actions OIDC token). `install.sh` and `deck update` verify the archive's

@@ -5889,7 +5889,10 @@ in the help view.
   build URL, build number): the only way a commit becomes releasable.
   **Release:** the separate, manually started job `deck/release` (`Jenkinsfile.release`,
   parameters `VERSION` and optionally `CI_BUILD`) releases exactly the commit named by the
-  release candidate of a green `deck/ci` `main` build (the last successful one by default). A
+  release candidate of a green `deck/ci` `main` build (the last successful one by default),
+  and refuses it, saying so, unless it is the tip of `main` at checkout: the candidate file is
+  written on a CI agent and must not choose an older commit of `main`. The build URL from that
+  file is HTML-escaped in the build summary. A
   `deck/ci` build with no candidate was not a fully green whole-suite build -- red, unstable,
   or an `ONLY_STAGES` partial build -- and never releases. `VERSION` must match
   `vMAJOR.MINOR.PATCH[-pre]` and must not exist as a tag yet; a check that cannot be answered
