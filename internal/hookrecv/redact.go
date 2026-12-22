@@ -8,8 +8,9 @@ import (
 
 // promptKeys are the payload fields that carry the text a user (or `-ctl`)
 // submitted as a prompt: `prompt` in Claude's and Codex's UserPromptSubmit and
-// Copilot's userPromptSubmitted, `prompt` and `submitted_prompt` in Qwen's.
-var promptKeys = []string{"prompt", "submitted_prompt"}
+// Copilot's userPromptSubmitted, `prompt` and `submitted_prompt` in Qwen's,
+// and `lastUserInput`, which every Antigravity payload carries.
+var promptKeys = []string{"prompt", "submitted_prompt", "lastUserInput"}
 
 // withoutPromptText is the payload as it is stored in the events table: the
 // prompt text of a prompt hook is replaced by a placeholder that records only

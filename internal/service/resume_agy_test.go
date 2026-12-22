@@ -30,7 +30,8 @@ type agyLaunch struct {
 	home, dump, exitMarker string
 }
 
-// agyPlain is the argv of a plain launch of the rows these tests create.
+// agyPlain is the argv of a plain launch of the rows these tests create, up to
+// the instrumentation (see agyLaunch.plain).
 var agyPlain = []string{"agy", "--settings", `{"agentMode":"","toolPermission":"request-review"}`, "--mode", "accept-edits", "--model", "m1"}
 
 func newAgyLaunch(t *testing.T, seed string, configEnv map[string]string) agyLaunch {
@@ -47,6 +48,16 @@ func newAgyLaunch(t *testing.T, seed string, configEnv map[string]string) agyLau
 	l.svc, l.db, l.logger, _ = newAgentTestService(t, configEnv, seed)
 	l.svc.Agents.Register(agent.NewAgy())
 	return l
+}
+
+// hooksArgv is what every launch's instrumentation appends to its argv.
+func (l agyLaunch) hooksArgv() []string {
+	return []string{"--add-dir", agent.AgyHooksDir(l.svc.DeckHome)}
+}
+
+// plain is the whole argv of a plain launch of the rows these tests create.
+func (l agyLaunch) plain() []string {
+	return slices.Concat(agyPlain, l.hooksArgv())
 }
 
 // unsetUpdateSwitch removes the switch from this process's environment, which
@@ -143,8 +154,8 @@ func TestResumeLaunchesAnIDlessAgyRowPlainly(t *testing.T) {
 			endSession(t, l.svc, l.db, created, status)
 
 			row, argv := l.relaunch(t, created.ID)
-			if !slices.Equal(argv, agyPlain) {
-				t.Fatalf("argv = %q, want %q", argv, agyPlain)
+			if !slices.Equal(argv, l.plain()) {
+				t.Fatalf("argv = %q, want %q", argv, l.plain())
 			}
 			if row.ConversationID != "" || len(sessionNotes(t, l.svc, created.ID)) != 0 {
 				t.Fatalf("id %q, notes %q; want neither", row.ConversationID, sessionNotes(t, l.svc, created.ID))
@@ -156,8 +167,6 @@ func TestResumeLaunchesAnIDlessAgyRowPlainly(t *testing.T) {
 // A conversation whose transcript exists, or whose location cannot be worked
 // out, is resumed by its id.
 func TestResumeNamesTheAgyConversation(t *testing.T) {
-	resumed := []string{"agy", "--conversation=" + agyOldID}
-	resumed = append(resumed, agyPlain[1:]...)
 	for name, tc := range map[string]struct {
 		env   map[string]string
 		saved bool
@@ -175,6 +184,7 @@ func TestResumeNamesTheAgyConversation(t *testing.T) {
 			endSession(t, l.svc, l.db, created, "stopped")
 
 			row, argv := l.relaunch(t, created.ID)
+			resumed := slices.Concat([]string{"agy", "--conversation=" + agyOldID}, l.plain()[1:])
 			if !slices.Equal(argv, resumed) {
 				t.Fatalf("argv = %q, want %q", argv, resumed)
 			}
@@ -206,8 +216,8 @@ func TestResumeDoesNotNameAMissingAgyConversation(t *testing.T) {
 			}
 
 			row, argv := l.relaunch(t, created.ID)
-			if !slices.Equal(argv, agyPlain) {
-				t.Fatalf("argv = %q, want %q", argv, agyPlain)
+			if !slices.Equal(argv, l.plain()) {
+				t.Fatalf("argv = %q, want %q", argv, l.plain())
 			}
 			if pane := l.pane(t); !strings.HasPrefix(pane, "conversation= ") {
 				t.Fatalf("pane saw %q, want an empty DECK_SESSION_CONVERSATION_ID", pane)
@@ -228,7 +238,7 @@ func TestResumeDoesNotNameAMissingAgyConversation(t *testing.T) {
 				t.Fatal(err)
 			}
 			again, argv := l.relaunch(t, created.ID)
-			if !slices.Equal(argv, agyPlain) || again.ConversationID != "" {
+			if !slices.Equal(argv, l.plain()) || again.ConversationID != "" {
 				t.Fatalf("second relaunch: argv %q, id %q; want a plain launch and no id", argv, again.ConversationID)
 			}
 		})

@@ -127,9 +127,6 @@ func (Agy) RelaunchFresh(in TranscriptInput) bool {
 	return path != "" && transcriptStateAt(path) == transcriptAbsent
 }
 
-// Instrument adds nothing.
-func (Agy) Instrument(LaunchInput) ([]string, map[string]string) { return nil, nil }
-
 // Probe classifies a pane with the rules declared for agy.
 func (Agy) Probe(pane string) (string, string) { return probe("agy", pane) }
 

@@ -525,7 +525,7 @@ func installInstrumentFiles(adapter agent.Adapter, input agent.LaunchInput, inst
 			continue
 		}
 		if !file.Optional {
-			return nil, "", fmt.Errorf("install %s instrumentation: %w", adapter.Kind(), err)
+			return nil, "", fmt.Errorf("install %s instrumentation %s: %w", adapter.Kind(), file.Path, err)
 		}
 		instrumentArgv = dropArgvRun(instrumentArgv, file.DropArgv)
 		note = degradedNote(adapter.Kind(), file, instrumentEnv, err)

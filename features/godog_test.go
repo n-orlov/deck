@@ -161,6 +161,7 @@ func initializeScenario(sc *godog.ScenarioContext) {
 	registerFakeAgyDriftSteps(sc)
 	registerFakeQwenDriftSteps(sc)
 	registerQwenSessionSteps(sc)
+	registerAgySessionSteps(sc)
 	registerRealAgentHookSteps(sc)
 	registerRealAgentCopilotSteps(sc)
 	registerRealAgentNamesSteps(sc)

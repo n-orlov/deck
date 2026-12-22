@@ -206,6 +206,7 @@
         "features/status_claude_hooks.feature",
         "features/status_copilot_hooks.feature",
         "features/status_qwen_hooks.feature",
+        "features/status_agy_hooks.feature",
         "features/status_theme.feature",
         "features/text_field_caret.feature",
         "features/themes.feature",

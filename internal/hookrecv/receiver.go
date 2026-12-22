@@ -202,9 +202,19 @@ type payload struct {
 	StopReason       string `json:"stopReason"`
 	TranscriptPath   string `json:"transcriptPath"`
 
+	// Antigravity's camelCase payload (see agy.go). ToolCall is raw so that no
+	// other harness's value of that key can fail the decode.
+	AgyEventName      string          `json:"hookEventName"`
+	AgyConversationID string          `json:"conversationId"`
+	AgyRootID         string          `json:"rootConversationId"`
+	AgyToolCall       json.RawMessage `json:"toolCall"`
+
 	// copilot is set by decodeHook for a call whose Origin names a Copilot
 	// event; ConversationID then holds the payload's sessionId.
 	copilot bool
+	// agy is set by decodeHook for an Antigravity payload; ConversationID then
+	// holds the payload's conversationId.
+	agy bool
 }
 
 // supersededLaunch decides, for the whole hook class at once, whether a hook
@@ -285,6 +295,9 @@ func ReceiveFrom(ctx context.Context, db Store, raw []byte, origin Origin, at in
 	if err != nil {
 		return Result{}, err
 	}
+	if p.agySubAgent() {
+		return Result{}, nil
+	}
 	// What is stored never holds a prompt's text; p, decoded above, is
 	// unaffected.
 	raw = withoutPromptText(raw)
@@ -306,14 +319,8 @@ func ReceiveFrom(ctx context.Context, db Store, raw []byte, origin Origin, at in
 	}
 
 	result.SessionID = session.ID
-	if p.EventName == "SessionStart" && session.Agent == "pi" {
-		mapping.Status = piSessionStartStatus
-		result.Status = piSessionStartStatus
-	}
-	if session.Agent == "qwen" {
-		mapping, allowedFrom = forQwen(p, mapping, &result)
-		reason = result.Reason
-	}
+	mapping, allowedFrom = forKind(p, session.Agent, mapping, allowedFrom, &result)
+	reason = result.Reason
 	if copilotMismatch(p, session.ConversationID) {
 		return receiveMismatch(ctx, db, p, mapping, session, raw, at, result)
 	}
@@ -323,6 +330,21 @@ func ReceiveFrom(ctx context.Context, db Store, raw []byte, origin Origin, at in
 		adoptAfterHook(ctx, origin, p, result)
 	}
 	return result, err
+}
+
+// forKind applies the rules of one row's kind that differ from its mapping
+// table: it returns the mapping to apply and the statuses the write is limited
+// to (nil: any), and brings result up to date.
+func forKind(p payload, kind string, mapping Mapping, allowedFrom []string, result *Result) (Mapping, []string) {
+	switch {
+	case kind == "qwen":
+		return forQwen(p, mapping, result)
+	case p.agy:
+		return mapping, agyAllowedFrom(p)
+	case kind == "pi" && p.EventName == "SessionStart":
+		mapping.Status, result.Status = piSessionStartStatus, piSessionStartStatus
+	}
+	return mapping, allowedFrom
 }
 
 // sessionEndAllowedFrom is the AllowedFrom list for a SessionEnd that is not
@@ -463,6 +485,9 @@ func decodeHook(db Store, raw []byte, event string, at int64) (payload, Mapping,
 	if event != "" {
 		return decodeCopilot(p, event)
 	}
+	if p.isAgy() {
+		return decodeAgy(p)
+	}
 	mapping, ok := Mappings[p.EventName]
 	if !ok {
 		return payload{}, Mapping{}, unsupportedEvent(p.EventName)
@@ -531,11 +556,18 @@ func resolveHookTarget(ctx context.Context, db Store, p payload, mapping Mapping
 	return session, nil
 }
 
-// followConversation moves the row onto the live conversation of a
-// SessionStart hook. An id that is not one plain path component (it holds a
-// separator or a glob character, R460) is never stored.
+// namesConversation reports an event whose conversation id is the one the pane
+// is now on: a SessionStart, and Antigravity's PreInvocation, since a resumed
+// agy conversation sends no SessionStart.
+func (p payload) namesConversation() bool {
+	return p.EventName == "SessionStart" || (p.agy && p.EventName == "PreInvocation")
+}
+
+// followConversation moves the row onto the live conversation of a hook that
+// names it (see namesConversation). An id that is not one plain path component
+// (it holds a separator or a glob character, R460) is never stored.
 func followConversation(ctx context.Context, db Store, p payload, session store.Session, at int64) error {
-	if p.EventName != "SessionStart" || p.ConversationID == "" || p.ConversationID == session.ConversationID || !agent.SafeConversationID(p.ConversationID) {
+	if !p.namesConversation() || p.ConversationID == "" || p.ConversationID == session.ConversationID || !agent.SafeConversationID(p.ConversationID) {
 		return nil
 	}
 	// Requirement 44: the row deck already owns follows the live

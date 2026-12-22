@@ -545,7 +545,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   launch line of the audit log carries `<initial message: N bytes>` where the message was, so the
   text exists only in the launch command line the agent runs with and in the agent's own transcript;
   the `prompt` field of a prompt hook
-  (`UserPromptSubmit`, `userPromptSubmitted`), and Qwen Code's `submitted_prompt`, is stored in the event's `payload` as
+  (`UserPromptSubmit`, `userPromptSubmitted`), Qwen Code's `submitted_prompt`, and the `lastUserInput` of every
+  Antigravity CLI payload (§8.6), is stored in the event's `payload` as
   `[prompt withheld: N bytes]`, so neither `state.db` nor the audit log holds the text; and a resume
   builds its argv from the row, which holds no message, so the message is not delivered again.
 - **`-ctl read` prints a session's last assistant message from its agent's transcript.**
@@ -994,7 +995,7 @@ CREATE TABLE events (               -- append-only within a retention bound: aud
                                     -- restart, env_applied, note, set_*, harness_rename_refused, harness_rename_failed, ... It is NOT the event hook's
                                     -- vocabulary: §10.4 maps a stored kind to the offered kind (§10.1)
   reason     TEXT,
-  payload    TEXT,                  -- bounded JSON; a prompt hook's `prompt` and `submitted_prompt` text is withheld (`[prompt withheld: N bytes]`, §3.4)
+  payload    TEXT,                  -- bounded JSON; the text of `prompt`, `submitted_prompt` and `lastUserInput` is withheld (`[prompt withheld: N bytes]`, §3.4)
   hook_kind      TEXT,              -- the offered kind the event hook was spawned for (§10.3); NULL = no hook ran
   hook_exit      INTEGER,           -- its exit status (-1: timed out, killed by a signal or never started)
   hook_timed_out INTEGER,           -- 1 when event_hook_timeout expired and the process group was killed
@@ -3004,7 +3005,8 @@ cannot see `/clear` without hooks, the row stays on its launch conversation id.
 | `SessionEnd` of any other reason | `stopped` |
 
 An event that changes no status is still recorded. `PostToolUse` is Qwen's alone: on a row of any
-other kind it is an unsupported event, and nothing is stored. After `/clear` Qwen sends `SessionStart` with a new
+other kind it is an unsupported event, and nothing is stored (Antigravity's camelCase `PostToolUse`
+is its own event, §8.6). After `/clear` Qwen sends `SessionStart` with a new
 `session_id`, and the row follows it (§8.1). A turn cancelled with Esc sends no `Stop`; the pane probe
 returns the row to idle once the hook verdict is stale. A prompt's text (`prompt`,
 `submitted_prompt`) is withheld from the stored event (§3.4).
@@ -3033,8 +3035,9 @@ captures in `internal/agent/testdata/probes/qwen/` (`qwen-PROVENANCE.md`).
 Antigravity CLI is the agent kind `agy` (executable `agy`). It mints its own conversation id, at
 the first prompt; deck assigns none and learns it from the agent's first hook, as for Codex (§8.2).
 
-**Argv.** `agy`, the profile's flags, the row's `launch_args` verbatim, then `-i <message>` (two
-elements) when the session is created with an initial message. A resume puts
+**Argv.** `agy`, the profile's flags, the row's `launch_args` verbatim, `--add-dir
+<DECK_HOME>/agy` (deck's hooks directory, below), then `-i <message>` (two elements) when the
+session is created with an initial message. A resume puts
 `--conversation=<conversation-id>` (one element) behind `agy` and carries no message.
 
 | profile | flags |
@@ -3067,6 +3070,34 @@ the old id off the row unless a hook of the new launch has already stored anothe
 no id until a hook brings one, also when that launch ends before its first prompt. When the
 location cannot be worked out, deck resumes: no home directory, a relative one, a conversation id
 that is not one path component, or a lookup that fails for any reason other than "does not exist".
+
+**Hooks.** Deck writes one file, `<DECK_HOME>/agy/.agents/hooks.json` (mode 0700 directory), and
+adds `<DECK_HOME>/agy` to every launch with `--add-dir`: agy loads that directory's hooks next to
+the workspace's and the user's own, which still run. Deck writes nothing under `~/.gemini`. The
+file holds one named hook, `deck-status`, with `SessionStart`, `PreInvocation`, `PostToolUse` and
+`Stop`; `PreToolUse` is not registered. Each entry runs `"$DECK_EXE" _hook`, with `DECK_EXE` the
+launching deck binary in the pane environment, then prints exactly `{}` and exits 0, also when the
+binary is missing or fails, and has a timeout of 5 (seconds). When the file cannot be written, the
+launch or relaunch fails with an error that names its path, as for Pi's extension (§8.3): without
+hooks deck could never learn the conversation id.
+
+**Hook status.** agy's payloads are camelCase and name their event in `hookEventName`; `deck _hook`
+applies these rules to an agy row:
+
+| event | effect on the row |
+|---|---|
+| `SessionStart` | records `conversationId`; no status change |
+| `PreInvocation` | `running`; records `conversationId` |
+| `PostToolUse` | a `waiting` row becomes `running` (reason the `toolCall`'s name); any other row is unchanged |
+| `Stop` | `idle` |
+
+A payload whose `conversationId` differs from its `rootConversationId` belongs to a sub-agent: it
+changes nothing and nothing is stored. agy sends no hook at launch, at resume or at `/clear`; the
+first prompt of a new conversation sends `SessionStart` then `PreInvocation`, so after `/clear` the
+next prompt's new id becomes the row's id. A resumed conversation sends no `SessionStart`, and its
+first `PreInvocation` works the same. No hook says that agy is waiting, and a turn cancelled with
+Esc sends no `Stop`. Any other event, and one of these on a row of another kind, is an unsupported
+event: nothing is stored. A payload's `lastUserInput` is withheld from the stored event (§3.4).
 
 **Transcript path.**
 `<home>/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl`,
