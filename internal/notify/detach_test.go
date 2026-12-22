@@ -14,9 +14,16 @@ import (
 
 func waitFile(t *testing.T, path string) string {
 	t.Helper()
+	return waitFileLines(t, path, 0)
+}
+
+// waitFileLines waits for path to be non-empty and to hold at least lines
+// complete lines.
+func waitFileLines(t *testing.T, path string, lines int) string {
+	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
+		if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 && strings.Count(string(raw), "\n") >= lines {
 			return string(raw)
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -111,16 +118,20 @@ func TestStartReturnsWithinTheBoundWhateverTheScriptDoesAfterwards(t *testing.T)
 // Start does not outlive-wait a script that is still running when it
 // returns: repeated starts of a slow script each return inside the bound.
 func TestStartOfSeveralSlowScriptsNeverAccumulatesTheirWait(t *testing.T) {
-	path, dir := captureScript(t, holdUntilReleased)
+	const scripts = 4
+	path, dir := captureScript(t, holdUntilReleased+"\necho >> \"$d/ended\"")
 	startDetached(t, dir, func() error {
-		for i := 0; i < 4; i++ {
+		for i := 0; i < scripts; i++ {
 			if err := Start(baseRequest(path)); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	waitFile(t, filepath.Join(dir, "finished"))
+	// The scripts share dir, and "finished" says only that one of them is
+	// done: the test waits for every script's last write, so that none is
+	// still creating files while its cleanup removes dir.
+	waitFileLines(t, filepath.Join(dir, "ended"), scripts)
 }
 
 // The detached spawn gives short session env values and inherited session
