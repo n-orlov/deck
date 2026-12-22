@@ -251,7 +251,10 @@ type Model struct {
 	attachOutput func(context.Context, store.Session) error
 	engagement   *engagementState
 	reconcile    func(context.Context) error
-	resume       func(context.Context, string) (store.Session, service.ResumeOutcome, error)
+	// reconciling is true while a tick's reconcile pass is in flight
+	// (onReconcileTick).
+	reconciling bool
+	resume      func(context.Context, string) (store.Session, service.ResumeOutcome, error)
 	// restart is task 022's `R` (SPEC §6.2/§6.3): kills the selected
 	// session's live pane if one exists and relaunches it with the
 	// adapter's resume argv (same conversation id, never a fresh one),
@@ -1684,6 +1687,8 @@ type sessionsLoaded struct {
 	// it just because its result happens to land after the session was
 	// since stopped and reloaded again.
 	generation int
+	// reconciled marks the reload that ends a reconcile tick's pass.
+	reconciled bool
 }
 
 // Tick types are deliberately separate: reconciliation refreshes durable rows,
@@ -3131,6 +3136,9 @@ func (m Model) onWindowSizeInteractive() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) onSessionsLoaded(msg sessionsLoaded) (tea.Model, tea.Cmd) {
+	if msg.reconciled {
+		m.reconciling = false
+	}
 	// cure-01-02: applied regardless of msg.err, matching
 	// archivedSessionsLoaded's own error-preserves-the-last-good-frame
 	// convention -- a failed groups read leaves m.allGroups at its
@@ -4329,17 +4337,35 @@ func (m Model) onEnvEdited(msg envEdited) (tea.Model, tea.Cmd) {
 	return m, m.loadSessions
 }
 
+// onReconcileTick re-arms the tick and, unless the previous pass is still
+// running, starts one reconcile pass followed by a reload. A tick that finds
+// one running starts none: passes would otherwise stack behind the store's one
+// connection whenever a pass takes longer than the interval, and none of them
+// would reach the screen in time (SPEC §7).
 func (m Model) onReconcileTick(_ reconcileTick) (tea.Model, tea.Cmd) {
-	loadAfterReconcile := m.loadSessions
-	if m.reconcile != nil {
-		loadAfterReconcile = func() tea.Msg {
-			if err := m.reconcile(context.Background()); err != nil {
-				return sessionsLoaded{err: err}
-			}
-			return m.loadSessions()
-		}
+	tick := tea.Tick(m.settings.Reconcile, func(t time.Time) tea.Msg { return reconcileTick(t) })
+	if m.reconcile == nil {
+		return m, tea.Batch(m.loadSessions, tick)
 	}
-	return m, tea.Batch(loadAfterReconcile, tea.Tick(m.settings.Reconcile, func(t time.Time) tea.Msg { return reconcileTick(t) }))
+	if m.reconciling {
+		return m, tick
+	}
+	m.reconciling = true
+	return m, tea.Batch(m.reconcileThenLoad, tick)
+}
+
+// reconcileThenLoad is one tick's pass: its result, failed or not, is marked
+// so that onSessionsLoaded lets the next tick start another.
+func (m Model) reconcileThenLoad() tea.Msg {
+	if err := m.reconcile(context.Background()); err != nil {
+		return sessionsLoaded{err: err, reconciled: true}
+	}
+	loaded := m.loadSessions()
+	if msg, ok := loaded.(sessionsLoaded); ok {
+		msg.reconciled = true
+		return msg
+	}
+	return loaded
 }
 
 func (m Model) onPreviewTick(_ previewTick) (tea.Model, tea.Cmd) {

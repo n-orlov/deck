@@ -1918,7 +1918,10 @@ Rules:
   command exits **0** is destroyed with its session, while a pane exiting **non-zero**
   stays as a dead pane. So the 500 ms reconcile — **one** `list-panes -a -F` over the whole
   server, carrying each pane's session name with `pane_dead` / `pane_dead_status`, and never a
-  `list-panes` per session (§2) — distinguishes the two without guessing. A server with no
+  `list-panes` per session (§2) — distinguishes the two without guessing. A TUI runs **one
+  reconcile pass at a time**: a tick that comes while the previous pass is still running starts
+  none, so on a slow disk or a loaded host a slow pass puts the next one off and passes never
+  stack up behind it, each delaying the others' writes and reloads. A server with no
   sessions, or no server at all, reads as "every session gone":
 
   | observation | result |
