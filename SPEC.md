@@ -3219,7 +3219,8 @@ every session reads `stopped · resumable`, and `r` brings one back:
   reconstitutes context, it never resumes autonomous work.
 - **An agent that mints its own conversation id (Codex, §8.2) may leave a row with none.** Once
   its process has ended, `r` launches it plainly rather than resuming, from `stopped` or from
-  `error` (a pane exit status, or a failed launch). Every other `error` row is refused by `r`.
+  `error` (a pane exit status, or a failed launch). While its process is alive, `R` refuses to
+  restart it. A row with an id resumes by that id. Every other `error` row is refused by `r`.
 - Resume failure (unknown id, missing directory, agent binary gone) → `error` with the
   reason, row retained. Never delete, and never silently start a *fresh* conversation in
   place of a failed resume.
@@ -3264,7 +3265,7 @@ every session reads `stopped · resumable`, and `r` brings one back:
   3. The conversation is locked (`resume_state = pinned`) → `--resume`.
   4. `CLAUDE_CONFIG_DIR` is set (the transcript location cannot be known) → `--resume`.
   5. The home directory is unknown → `--resume`.
-  6. Codex, Copilot and Pi → their resume argv from the table in §8, whatever the transcript state. Copilot's resume argv is its launch argv (§8.4), so a copilot session restarted before its first message comes back on the same conversation id and is never relaunched fresh.
+  6. Codex (with a conversation id), Copilot and Pi → their resume argv from the table in §8, whatever the transcript state. A Codex row with no id has no resume argv: once ended it is launched plainly, and while live `R` refuses it (§8.2). Copilot's resume argv is its launch argv (§8.4), so a copilot session restarted before its first message comes back on the same conversation id and is never relaunched fresh.
   7. Qwen Code, locked or not, with **no transcript file** (§8.5) → `--session-id <the same id>`; with one, or
      when its location cannot be worked out, → `--resume <id>`.
   Where an adapter reads a transcript from a cwd-derived path, the stored cwd is cleaned first: Pi's transcript directory (`$HOME/.pi/agent/sessions/--<cwd>--`) is encoded from the cleaned cwd, so a trailing slash, a doubled slash or a `.`/`..` element finds the same transcript. Codex (located by a plain suffix match on the conversation id) and Copilot (`session-state/<id>/events.jsonl`) never read the cwd, so its spelling cannot change their result.
@@ -6114,8 +6115,9 @@ features/
                                 event, session-end never waited for, epoch dedupe, and the
                                 TUI's own killed event
   codex_hooks.feature           §8.2 — inline hook injection, the id adopted from
-                                SessionStart, PermissionRequest → waiting, and no id (so no
-                                resume) before the first prompt
+                                SessionStart, PermissionRequest → waiting, and, with no id
+                                before the first prompt, R refused on a live row while r
+                                relaunches an ended one plainly
   layout_modes.feature          §11.2 — auto selection, | cycling, resize re-choice, floors
   preview.feature               §11 — coalesced fit, floor-skip, preview_fit=false is passive,
                                 no attached client, no scroll, crop when unfitted, crash tail
@@ -6216,19 +6218,31 @@ Scenario: a crashed agent is an error with its exit status               # §7
 Scenario: a Codex row adopts the id its own first hook reports           # R2 + §8.2
   Given a working directory "~/work/svc"
   When I create Codex sessions "one" and "two" there within 2s
-  Then each row has no conversation id, reads "sampled", and refuses restart
+  Then each row has no conversation id, reads "sampled", and, while live, refuses restart
   When each session is prompted once
   Then each row reads "live" with the distinct id its own SessionStart carried
   And neither row's id is the other's transcript
   When "one" asks to run a command that needs approval
   Then "one" shows "waiting" with the requested tool name as its status reason
+
+@codex
+Scenario: r brings back a Codex row that ended before its first prompt    # R486, §8.2
+  Given Codex sessions "clean" and "crashed"
+  When "clean" exits 0 and "crashed" exits 1, both before a first prompt
+  Then "clean" is "stopped", "crashed" is "error", and neither has a conversation id
+  When r is pressed on each
+  Then each is launched plainly, with no "resume" in its argv
 ```
+
+A Codex row with a conversation id resumes by that id: `R` on a live one launches
+`codex resume <id>` (`agent_session.feature`).
 
 ### 13.5 Coverage beyond the headline scenarios
 
-Also specified as features, one scenario per rule: resume-argv per adapter (including
-Codex's refusal to resume a row whose first hook has not yet reported an id, and the ban on
-"most recent"); `_hook`'s store write inside its
+Also specified as features, one scenario per rule: resume-argv per adapter (including, for a
+Codex row whose first hook has not yet reported an id, the plain relaunch once its process has
+ended and the refusal to restart it while it is live; the ordinary resume of a row with an id;
+and the ban on "most recent"); `_hook`'s store write inside its
 budget, measured from monotonic log durations, with a separate scenario for the session-end
 detached-dispatch path; store migration from the previous schema version; scrollback replay
 identical modulo the cap, absent entirely when `sensitive`, and off by default for agent
