@@ -177,7 +177,7 @@ Feature: `deck -ctl new` creates a session and delivers its first prompt (SPEC Â
   Scenario: --wait ends on a hookless claude pane once it settles after working
     Given the long-running fake "claude" agent whose prompt and stop hooks never reach deck is on PATH for deck runs
     And the deck config probes and captures agent panes every second, the fake agent rendering the claude probe corpus
-    When I run deck -ctl new for a "claude" session named "hookless-worked" with the arguments "--wait --json --timeout 15s 'take a while'" and the agent's pane shows "running.txt" while the session is starting, then "idle-altscreen.txt" once deck has waited 3 seconds
+    When I run deck -ctl new for a "claude" session named "hookless-worked" with the arguments "--wait --json --timeout 15s 'take a while'" and the agent's pane shows "running-no-shell.txt" while the session is starting, then "idle-altscreen.txt" once deck has waited 3 seconds
     Then deck exits with code 0
     And the deck stdout JSON object has "outcome" equal to "idle"
     And the deck stdout JSON object has "status" equal to "idle"

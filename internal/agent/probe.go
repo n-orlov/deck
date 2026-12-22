@@ -33,24 +33,29 @@ type probeRule struct {
 var probeRules = []probeRule{
 	// Claude fallback rules. Hooks are Claude's primary status source, but a
 	// stale hook is deliberately eligible for this sampled fallback (SPEC §7).
-	// R311: both markers count only in the live region (claudeLiveRegion): an
-	// error or a dialog that scrolled up into the transcript is history.
+	// R311: the error and permission-dialog markers count only in the live region
+	// (claudeLiveRegion): an error or a dialog that scrolled up into the
+	// transcript is history.
 	{kind: "claude", contains: []string{"API Error:"}, live: true, status: "error", reason: "api error"},
-	{kind: "claude", contains: []string{"Do you want to proceed?", "Yes"}, live: true, status: "waiting", reason: "permission prompt"},
-	// R312: the other dialog shapes whose markers repo evidence establishes
-	// (claude_gate.go's dialog list; testdata/probes/claude-PROVENANCE.md). All
-	// are live-region rules, like the permission dialog. AskUserQuestion, plan
-	// approval and a write-file wording have no repo evidence and are petitioned,
-	// so there is deliberately no rule for them.
-	{kind: "claude", contains: []string{"Do you want to make this edit", "Yes"}, live: true, status: "waiting", reason: "file edit confirmation"},
-	{kind: "claude", contains: []string{"Do you want to create", "Yes"}, live: true, status: "waiting", reason: "file create confirmation"},
-	{kind: "claude", contains: []string{"Do you trust the files in this folder", "Yes"}, live: true, status: "waiting", reason: "folder trust"},
-	{kind: "claude", contains: []string{"esc to interrupt"}, status: "running", reason: "working indicator"},
-	// R310 (testdata/probes/claude-PROVENANCE.md says which footer texts were
-	// verified): idle is the footer being present with no working indicator above it
-	// having matched, never the startup banner (it scrolls away) and never the
-	// composer's content (an unsent draft does not change status).
-	{kind: "claude", contains: []string{"⏵⏵", "(shift+tab to cycle)"}, status: "idle", reason: "idle footer"},
+	// R484: a dialog takes the composer's and the footer's place, so no dialog
+	// rule matches a pane that still draws them (claudeInputReplaced).
+	{kind: "claude", contains: []string{"Do you want to proceed?", "Yes"}, live: true, match: claudeInputReplaced, status: "waiting", reason: "permission prompt"},
+	// R312: the other dialog shapes claude_gate.go's dialog list names
+	// (testdata/probes/claude-PROVENANCE.md). A write-file wording has no repo
+	// evidence, so there is deliberately no rule for it.
+	{kind: "claude", contains: []string{"Do you want to make this edit", "Yes"}, live: true, match: claudeInputReplaced, status: "waiting", reason: "file edit confirmation"},
+	{kind: "claude", contains: []string{"Do you want to create", "Yes"}, live: true, match: claudeInputReplaced, status: "waiting", reason: "file create confirmation"},
+	{kind: "claude", contains: []string{"Do you trust the files in this folder", "Yes"}, live: true, match: claudeInputReplaced, status: "waiting", reason: "folder trust"},
+	// R484: the question and plan approval dialogs may draw rules of their own,
+	// which would cut a live region short; the missing composer and footer are
+	// what place them.
+	{kind: "claude", contains: []string{"enter to select", "esc to cancel"}, match: claudeChoiceDialog, status: "waiting", reason: "question"},
+	{kind: "claude", contains: []string{"Would you like to proceed?", "Yes"}, match: claudeChoiceDialog, status: "waiting", reason: "plan approval"},
+	// R483 (testdata/probes/claude-PROVENANCE.md): the mode footer under the
+	// composer decides running and idle, never the startup banner (it scrolls
+	// away), the composer's draft or words in the transcript.
+	{kind: "claude", contains: []string{"esc to interrupt"}, match: claudeFooterRunning, status: "running", reason: "working indicator"},
+	{kind: "claude", contains: []string{" on"}, match: claudeFooterIdle, status: "idle", reason: "idle footer"},
 	{kind: "claude", contains: []string{"Starting Claude Code"}, status: "starting", reason: "startup"},
 
 	// Pi has no verified hook source, so these sampled verdicts are its status

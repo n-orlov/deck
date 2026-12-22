@@ -40,14 +40,14 @@ func TestNewWaitTakesAWrittenReplyOnlyOnASettledPane(t *testing.T) {
 		{"hookless, reply written, pane settled: the turn ended", nil, true, "idle-altscreen.txt", true, "idle", ""},
 		{"hookless, SessionStart only, reply written, pane settled: the turn ended", []string{"session_start"}, true, "idle-scrolled.txt", true, "idle", ""},
 		{"hookless, no reply yet, pane settled: the screen from before the turn", nil, false, "idle-altscreen.txt", false, "idle", ""},
-		{"hookless, reply written, pane still working: the turn's first message", nil, true, "running.txt", false, "running", ""},
+		{"hookless, reply written, pane still working: the turn's first message", nil, true, "running-no-shell.txt", false, "running", ""},
 		{"hookless, reply written, a pane no rule knows is no verdict", nil, true, "text:nothing a probe rule knows\n", false, "idle", ""},
 		{"prompt hook reached deck, stop and running sample missed: reply written, pane settled", []string{"user_prompt_submitted"}, true, "idle-altscreen.txt", true, "idle", ""},
 		{"prompt hook reached deck, a SessionStart after it: reply written, pane settled", []string{"user_prompt_submitted", "session_start"}, true, "idle-scrolled.txt", true, "idle", ""},
 		{"prompt hook reached deck, no reply yet: the startup footer is not the end", []string{"user_prompt_submitted"}, false, "idle-altscreen.txt", false, "idle", ""},
-		{"prompt hook reached deck, interim reply, pane still working: not the end", []string{"user_prompt_submitted"}, true, "running.txt", false, "running", ""},
+		{"prompt hook reached deck, interim reply, pane still working: not the end", []string{"user_prompt_submitted"}, true, "running-no-shell.txt", false, "running", ""},
 		{"prompt hook reached deck, reply written, a pane no rule knows is no verdict", []string{"user_prompt_submitted"}, true, "text:nothing a probe rule knows\n", false, "idle", ""},
-		{"hookless, a fresh SessionStart idle holds the row while the pane still works", []string{"session_start"}, true, "running.txt", false, "idle", "hook"},
+		{"hookless, a fresh SessionStart idle holds the row while the pane still works", []string{"session_start"}, true, "running-no-shell.txt", false, "idle", "hook"},
 		{"hookless, a fresh SessionStart idle row, reply written, pane settled", []string{"session_start"}, true, "idle-altscreen.txt", true, "idle", "hook"},
 	}
 	for _, tc := range cases {

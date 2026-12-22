@@ -37,7 +37,7 @@ func TestTranscriptRegionIgnoresComposerAndFooterChurnForEveryAgentShape(t *test
 			[2]string{"› Ask Codex to do anything", "› typed"}, [2]string{"OpenAI Codex", "OpenAI Codex!"}},
 		{"claude/idle-draft.txt", [2]string{"bypass permissions on (shift+tab to cycle)", "accept edits on (shift+tab to cycle)"},
 			[2]string{"❯ now also update the golden for the draft", "❯ a different draft"}, [2]string{"Ran 14 tests, all passed.", "Ran 15 tests, all passed."}},
-		{"claude/running-footer.txt", [2]string{"bypass permissions on", "plan mode on"},
+		{"../indicator/claude-running-footer.txt", [2]string{"bypass permissions on", "plan mode on"},
 			[2]string{"❯ ", "❯ typing"}, [2]string{"I'll refactor the parser next.", "I'll refactor the lexer next."}},
 		{"pi/idle.txt", [2]string{"↑7.6k ↓21 $0.039 0.2%/1.0M (auto)", "↑9.9k ↓30 $0.050 0.5%/1.0M (auto)"},
 			[2]string{"/tmp/pw1", "/tmp/pw2"}, [2]string{"Ten.", "Eleven."}},

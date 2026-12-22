@@ -24,6 +24,9 @@ func TestClaudeWaitingShapesProbeWaiting(t *testing.T) {
 		{"waiting-edit.txt", "file edit confirmation", "Do you want to make this edit"},
 		{"waiting-create.txt", "file create confirmation", "Do you want to create"},
 		{"waiting-trust.txt", "folder trust", "Do you trust the files in this folder"},
+		{"waiting-permission.txt", "permission prompt", "Do you want to proceed?"},
+		{"waiting-question.txt", "question", "enter to select"},
+		{"waiting-plan.txt", "plan approval", "Would you like to proceed?"},
 	}
 	for _, shape := range shapes {
 		t.Run(shape.file, func(t *testing.T) {
@@ -45,12 +48,12 @@ func TestClaudeWaitingShapesProbeWaiting(t *testing.T) {
 // directory that is not a waiting shape is swept as well.
 func TestClaudeNonWaitingGoldensDoNotYieldWaiting(t *testing.T) {
 	want := map[string]string{
-		"idle-scrolled.txt":  "idle",
-		"idle-draft.txt":     "idle",
-		"idle-altscreen.txt": "idle",
-		"running.txt":        "running",
-		"starting.txt":       "starting",
-		"error.txt":          "error",
+		"idle-scrolled.txt":    "idle",
+		"idle-draft.txt":       "idle",
+		"idle-altscreen.txt":   "idle",
+		"running-no-shell.txt": "running",
+		"starting.txt":         "starting",
+		"error.txt":            "error",
 	}
 	for name, status := range want {
 		got, _ := NewClaude().Probe(readClaudeGolden(t, name))

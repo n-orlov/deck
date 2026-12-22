@@ -84,7 +84,7 @@ func probeEventCount(t *testing.T, db *store.Store, id string) int {
 func TestIdleRowIsNotProbedBeforeCadenceAndIsProbedAfter(t *testing.T) {
 	const stale = 45 * time.Second
 	// 3 x stale_after old: the pane shows the working indicator, but the row is not yet due.
-	svc, db, session := idleProbeFixture(t, "01", "idle", "running.txt", "", 3*stale.Milliseconds())
+	svc, db, session := idleProbeFixture(t, "01", "idle", "running-no-shell.txt", "", 3*stale.Milliseconds())
 	if err := svc.ReconcileWithProbes(context.Background(), stale); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestIdleRowIsNotProbedBeforeCadenceAndIsProbedAfter(t *testing.T) {
 		t.Fatalf("idle row probed before the cadence: %#v", got)
 	}
 	// 4 x stale_after old: due. Same pane, same row, so only the age differs.
-	svc, db, session = idleProbeFixture(t, "02", "idle", "running.txt", "", 4*stale.Milliseconds())
+	svc, db, session = idleProbeFixture(t, "02", "idle", "running-no-shell.txt", "", 4*stale.Milliseconds())
 	if err := svc.ReconcileWithProbes(context.Background(), stale); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestIdleRowIsNotProbedBeforeCadenceAndIsProbedAfter(t *testing.T) {
 
 func TestProbeSeeingWorkingIndicatorMovesIdleRowToRunningWithSourceProbe(t *testing.T) {
 	const stale = 45 * time.Second
-	svc, db, session := idleProbeFixture(t, "03", "idle", "running.txt", "", 5*stale.Milliseconds())
+	svc, db, session := idleProbeFixture(t, "03", "idle", "running-no-shell.txt", "", 5*stale.Milliseconds())
 	if err := svc.ReconcileWithProbes(context.Background(), stale); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestProbeMatchingNothingLeavesIdleRowIdle(t *testing.T) {
 
 func TestErrorRowIsNotProbedEvenWithWorkingIndicator(t *testing.T) {
 	const stale = 45 * time.Second
-	svc, db, session := idleProbeFixture(t, "05", "error", "running.txt", "", 100*stale.Milliseconds())
+	svc, db, session := idleProbeFixture(t, "05", "error", "running-no-shell.txt", "", 100*stale.Milliseconds())
 	if err := svc.ReconcileWithProbes(context.Background(), stale); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestIdleRowMissedOnceIsPromotedAtTheNextCadenceWhenItIsWorking(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join("..", "agent", "testdata", "probes", "claude", "running.txt"))
+	raw, err := os.ReadFile(filepath.Join("..", "agent", "testdata", "probes", "claude", "running-no-shell.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestIdleRowMissedOnceIsPromotedAtTheNextCadenceWhenItIsWorking(t *testing.T
 
 func TestFreshHookEvidenceDefersTheIdleSampleByAWholeCadence(t *testing.T) {
 	const stale = 45 * time.Second
-	svc, db, session := idleProbeFixture(t, "13", "idle", "running.txt", "", 10*stale.Milliseconds())
+	svc, db, session := idleProbeFixture(t, "13", "idle", "running-no-shell.txt", "", 10*stale.Milliseconds())
 	ctx := context.Background()
 	if err := db.UpdateSessionStatus(ctx, store.StatusUpdateInput{
 		SessionID: session.ID, Status: "idle", Reason: "hook repeat", Source: "hook",

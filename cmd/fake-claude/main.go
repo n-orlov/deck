@@ -1096,7 +1096,7 @@ Set FAKE_CLAUDE_COMMANDS=1 to read newline-delimited commands from the pane. A h
 command has the form {"command":"hook","event":"SessionStart","payload":{...}}.
 It invokes that event's command from --settings with the payload on stdin and with
 this process's injected environment; it never calls deck _hook directly. A fixture
-command has the form {"command":"fixture","name":"claude/running.txt"} and copies
+command has the form {"command":"fixture","name":"claude/running-no-shell.txt"} and copies
 that file from FAKE_AGENT_FIXTURE_DIR to the pane without changing its bytes.
 An exit command has the form {"command":"exit"} and ends the loop (and, via
 the wrapper's exec, this process) with a clean status 0 exit -- the pane-side

@@ -1,0 +1,30 @@
+  cannot work comfortably without it. In an era of graphical IDEs, tmux remains
+  a quiet, powerful reminder that the terminal, when combined with the right
+  tools, is still one of the most efficient places to get work done.
+
+✻ Crunched for 4s · done 0:02
+
+❯ Use AskUserQuestion to ask me: red or blue?
+
+● Answered Claude's questions:
+  ⎿  · Red or blue? → Red
+
+● You chose red.
+
+✻ Sautéed for 1s · done 0:03
+
+❯ Run in the foreground: python3 -c 'import time; time.sleep(25)' ; then also
+  start 'sleep 300' in background
+
+● Sleeping 25 seconds in foreground via python · 5s
+  ⎿  $ python3 -c 'import time; time.sleep(25)' (5s)
+     (ctrl+b twice to run in background)
+
+✽ Spinning… (7s · ↓ 174 tokens)
+  ⎿  Tip: esc twice to rewind the code, the conversation or both to an earlier
+     point
+                                        ✔ Update installed · /restart to apply
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · 1 shell · esc to interrupt · ↓ to manage

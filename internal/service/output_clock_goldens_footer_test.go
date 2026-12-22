@@ -81,7 +81,7 @@ func TestWorkingIndicatorChurnLeavesOutputClockAlone(t *testing.T) {
 			[2]string{"run: echo hello-from-tool", "run: echo other"}},
 		{"pi", "pi/sleep-midrun.txt", [][2]string{{"Elapsed 11.0s", "Elapsed 12.0s"}, {"Elapsed 11.0s", "Elapsed 13.5s"}},
 			[2]string{"run: sleep 25", "run: sleep 26"}},
-		{"claude", "claude/running-footer.txt", [][2]string{{"✳ Working… (12s ·", "✶ Working… (13s ·"}, {"✳ Working… (12s ·", "✻ Working… (14s ·"},
+		{"claude", "../indicator/claude-running-footer.txt", [][2]string{{"✳ Working… (12s ·", "✶ Working… (13s ·"}, {"✳ Working… (12s ·", "✻ Working… (14s ·"},
 			{"✳ Working… (12s ·", "· Working… (12s ·"}, {"✳ Working… (12s ·", "✢ Working… (15s ·"}},
 			[2]string{"I'll refactor the parser next.", "I'll refactor the lexer next."}},
 		{"codex", "codex/running.txt", [][2]string{{"Working (5s •", "Working (6s •"}, {"Working (5s •", "Working (7s •"},

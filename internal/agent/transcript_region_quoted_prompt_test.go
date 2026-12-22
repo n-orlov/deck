@@ -64,7 +64,7 @@ func TestGlyphlessFrameIsPiOnly(t *testing.T) {
 			t.Errorf("%s: frame not read as glyphless", name)
 		}
 	}
-	for _, name := range []string{"claude/idle-draft.txt", "claude/running-footer.txt", "copilot/idle.txt", "copilot/idle-draft.txt", "copilot/idle-wrapped-80.txt"} {
+	for _, name := range []string{"claude/idle-draft.txt", "../indicator/claude-running-footer.txt", "copilot/idle.txt", "copilot/idle-draft.txt", "copilot/idle-wrapped-80.txt"} {
 		lines := strings.Split(probeGolden(t, name), "\n")
 		if _, bottom := frameCuts(lines); glyphlessFrame(lines, bottom) {
 			t.Errorf("%s: frame read as glyphless", name)

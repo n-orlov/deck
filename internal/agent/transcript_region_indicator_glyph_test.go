@@ -17,8 +17,8 @@ func TestTranscriptRegionIgnoresWorkingIndicatorGlyphChurn(t *testing.T) {
 	}{
 		{"codex/running.txt", "• Working (5s", []string{"◦", "○", "●", "·", "*", "✳"}},
 		{"codex/retrying.txt", "• Reconnecting... 4/5 (2s", []string{"◦", "○", "·"}},
-		{"claude/running-footer.txt", "✳ Working… (12s", []string{"·", "✢", "✶", "✻", "✽", "◦", "•"}},
-		{"claude/running.txt", "✳ Working…", []string{"·", "✢", "✶", "✻", "✽", "◦"}},
+		{"../indicator/claude-running-footer.txt", "✳ Working… (12s", []string{"·", "✢", "✶", "✻", "✽", "◦", "•"}},
+		{"../indicator/claude-running.txt", "✳ Working…", []string{"·", "✢", "✶", "✻", "✽", "◦"}},
 	}
 	for _, tc := range cases {
 		pane := probeGolden(t, tc.golden)

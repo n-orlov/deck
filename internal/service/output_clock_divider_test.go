@@ -47,7 +47,7 @@ func TestFrameIdenticalTranscriptDividerCountsAsOutput(t *testing.T) {
 		{"pi", "pi/idle.txt", "", []string{"@", " under the divider"}},
 		{"pi", "pi/running.txt", "", []string{"@", "", " under the divider"}},
 		{"claude", "claude/idle-draft.txt", "❯ ", []string{"@", "● under the divider"}},
-		{"claude", "claude/running-footer.txt", "❯ ", []string{"@", "❯ an earlier question", "", "● under the divider"}},
+		{"claude", "../indicator/claude-running-footer.txt", "❯ ", []string{"@", "❯ an earlier question", "", "● under the divider"}},
 		{"copilot", "copilot/idle-draft.txt", "❯ ", []string{"@", " ● under the divider"}},
 	}
 	for _, sh := range shapes {

@@ -34,7 +34,7 @@ func TestIndicatorLikeTranscriptNumbersStillCount(t *testing.T) {
 			" Benchmark finished:\n\n ```text\n Elapsed %d.0s\n ```\n\n run: echo hello-from-tool"},
 		{"pi-earlier-tool-elapsed-above-running-tool-counter", "pi", "pi/sleep-midrun.txt", " run: sleep 25",
 			" $ make bench\n\n Elapsed %d.5s\n\n run: sleep 25"},
-		{"claude-completed-indicator-line-above-live-indicator", "claude", "claude/running-footer.txt", "  I'll refactor the parser next.",
+		{"claude-completed-indicator-line-above-live-indicator", "claude", "../indicator/claude-running-footer.txt", "  I'll refactor the parser next.",
 			"✻ Worked… (%ds · esc to interrupt)\n  I'll refactor the parser next."},
 		{"codex-earlier-working-cell-above-live-indicator", "codex", "codex/running.txt", "⚠ Model metadata",
 			"• Working (%ds • esc to interrupt)\n⚠ Model metadata"},

@@ -1819,16 +1819,21 @@ Rules:
   old and the pane shows the idle footer, the probe records `idle` (`ready`); while the pane
   shows the `Working` footer the row stays `running`, and a hook verdict younger than the window
   is never probed over.
-- **Claude idle probe (R310).** Claude probes `idle` (reason `idle footer`) when the permission-mode footer
-  `⏵⏵ … (shift+tab to cycle)` is present and the `esc to interrupt` working indicator is absent, whatever the
-  composer holds: an unsent draft does not change status (`Claude.PromptReady` is what detects drafts). The old
-  `Claude Code` + `❯` banner rule is gone, since the banner scrolls away. Goldens in
-  `internal/agent/testdata/probes/claude/` (a scrolled pane with an empty composer, the same with a draft, the
-  alternate screen with no scrollback, and an `esc to interrupt` pane) reproduce observed pane shapes and are not
-  byte captures; `claude-PROVENANCE.md` says so. **Verification:** the bypass-permissions footer text
-  (`⏵⏵ bypass permissions on (shift+tab to cycle)`) is taken from the phase 4t PRD and is the only mode text a
-  golden carries. The default-mode footer text was **not verified**: no repo evidence of it exists, so no golden
-  covers it, and the rule matches on the `⏵⏵` and `(shift+tab to cycle)` markers rather than a mode string.
+- **Claude mode footer (R310, R483).** The Claude probe reads the **mode footer**, the lines below the composer's
+  bottom rule, and nothing else decides `running` or `idle`. **Running** (reason `working indicator`): the footer
+  contains `esc to interrupt`. The same words anywhere else, in the transcript or in a draft, are no evidence of a
+  turn. **Idle** (reason `idle footer`): a footer line starts with `⏵⏵` or `⏸`, names a mode that is on
+  (`auto mode on`, `manual mode on`, `plan mode on`, `accept edits on`, `bypass permissions on`) and the footer
+  does not contain `esc to interrupt`, with or without the `(shift+tab to cycle)` hint and with a background-shell
+  count (`· 1 shell · ↓ to manage`, which replaces the hint). The composer is a column-0 prompt line directly
+  under a rule (the top rule may carry the session name), its draft's lines indented or blank, closed by a rule;
+  on a pane that draws no composer the footer is only a mode line that is the pane's last line. An unsent draft
+  does not change status (`Claude.PromptReady` is what detects drafts), and the startup banner (which scrolls
+  away) is not a marker. So a row a probe left on `running` returns to `idle` at the next probe of an idle footer,
+  background shells or not, and `deck -ctl send` then delivers. Goldens in
+  `internal/agent/testdata/probes/claude/`: the byte captures of a real Claude Code 2.1.352 (`idle-no-shell`,
+  `idle-shell*`, `running-*`, `waiting-question`, `waiting-plan`, `waiting-permission`) and hand-written
+  reproductions of observed pane shapes; `claude-PROVENANCE.md` says which is which.
 - **Claude live region (R311).** For Claude, `API Error:` (`error`, reason `api error`) and the permission-dialog
   markers (`Do you want to proceed?` with `Yes`, `waiting`, reason `permission prompt`) count only in the **live
   region** of the capture: from the last transcript line down to the composer, composer excluded. A transcript
@@ -1837,22 +1842,24 @@ Rules:
   or, on a pane with no rules, a bare trailing prompt line. A marker above the last transcript line has been
   followed by newer output, so it is history: an old `API Error:` above a live composer is not `error`, and an
   answered `Do you want to proceed?` above a live composer is not `waiting`. A live dialog is `waiting` and a live
-  error is `error`. A pane with no transcript line is live throughout. Only these two rules are anchored; the
-  working indicator and the idle footer are read from the whole capture as before.
-- **Claude waiting shapes (R312, probe half of R309).** The Claude probe reads these dialog markers as `waiting`,
-  each in the live region (R311) and each with `Yes` on screen; the marker is the first text, the reason follows,
-  and the golden under `internal/agent/testdata/probes/claude/` is named:
-  `Do you want to proceed?` (`permission prompt`, `waiting.txt`);
+  error is `error`. A pane with no transcript line is live throughout.
+- **Claude waiting dialogs (R312, R484, probe half of R309).** A dialog takes the composer's and the footer's
+  place, so **no dialog marker counts on a pane that draws a composer or a mode footer**: a transcript that quotes
+  a dialog's words above a live footer stays `idle`. On a pane that draws neither, the Claude probe reads these as
+  `waiting`; the marker is the first text, the reason follows, and the golden under
+  `internal/agent/testdata/probes/claude/` is named:
+  `Do you want to proceed?` (`permission prompt`, `waiting.txt`, `waiting-permission.txt`);
   `Do you want to make this edit` (`file edit confirmation`, `waiting-edit.txt`);
   `Do you want to create` (`file create confirmation`, `waiting-create.txt`);
-  `Do you trust the files in this folder` (`folder trust`, `waiting-trust.txt`).
-  The edit, create and trust markers are the ones `claude_gate.go` already lists; the goldens are hand-written
-  reproductions, not captures (`claude-PROVENANCE.md`). **Petitioned, no golden and no rule:** an
-  **AskUserQuestion** choice list (question/elicitation), **plan approval**, and a **write**-file confirmation
-  wording. The repository holds no capture, fixture, report or code that states any of their texts (searched: the
-  Claude and Copilot probe corpora, `claude_gate.go`, `docs/reports/`, `docs/spikes/`, `prds/`, `cmd/fake-*`,
-  and the phase 2 real-Claude logs), so none is guessed; until one is established the hook side
-  (`permission_prompt`, `elicitation_dialog`) is the only source for those shapes. The idle, running, starting
+  `Do you trust the files in this folder` (`folder trust`, `waiting-trust.txt`), each in the live region (R311)
+  and with `Yes` on screen; and, with the selection cursor on a numbered option,
+  `enter to select` with `esc to cancel` (`question`, the AskUserQuestion choice list, `waiting-question.txt`);
+  `Would you like to proceed?` with `Yes` (`plan approval`, `waiting-plan.txt`). The last two may draw rules of
+  their own, so they are not cut to a live region. The edit, create and trust markers are the ones
+  `claude_gate.go` already lists; their goldens are hand-written reproductions, not captures
+  (`claude-PROVENANCE.md`). There is no rule for a **write**-file confirmation wording: the repository holds no
+  capture, fixture, report or code that states its text, so until one is established the hook side
+  (`permission_prompt`, `elicitation_dialog`) is the only source for that shape. The idle, running, starting
   and error goldens never probe `waiting`.
 - **Codex terminal error is anchored (R313).** Codex's `■` error rule (`error`, reason `terminal error`) matches only
   on the **last content line**, the way pi's `Error:` is anchored: the last content block above codex's composer

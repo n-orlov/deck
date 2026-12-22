@@ -147,16 +147,26 @@ Feature: Interactive mode's own bounded scrollback (Part II, requirement 51)
     And fake agent session "ig-claude" renders golden fixture "claude/waiting.txt"
     Then deck client "A" screen contains "Do you want to proceed?"
     When fake agent session "ig-claude" renders these exact golden fixtures:
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
       | claude/error.txt   |
     Then deck client "A" screen contains "API Error"
     And deck client "A" screen does not contain "Do you want to proceed?"

@@ -15,7 +15,6 @@ var probeGoldens = []struct {
 	kind, file, status, reason string
 }{
 	{"claude", "starting.txt", "starting", "startup"},
-	{"claude", "running.txt", "running", "working indicator"},
 	{"claude", "waiting.txt", "waiting", "permission prompt"},
 	{"claude", "waiting-edit.txt", "waiting", "file edit confirmation"},
 	{"claude", "waiting-create.txt", "waiting", "file create confirmation"},
@@ -23,7 +22,20 @@ var probeGoldens = []struct {
 	{"claude", "idle-scrolled.txt", "idle", "idle footer"},
 	{"claude", "idle-draft.txt", "idle", "idle footer"},
 	{"claude", "idle-altscreen.txt", "idle", "idle footer"},
-	{"claude", "running-footer.txt", "running", "working indicator"},
+	{"claude", "running-no-shell.txt", "running", "working indicator"},
+	{"claude", "running-shell.txt", "running", "working indicator"},
+	{"claude", "running-shells.txt", "running", "working indicator"},
+	{"claude", "waiting-permission.txt", "waiting", "permission prompt"},
+	{"claude", "waiting-question.txt", "waiting", "question"},
+	{"claude", "waiting-plan.txt", "waiting", "plan approval"},
+	{"claude", "idle-no-shell.txt", "idle", "idle footer"},
+	{"claude", "idle-shell-auto.txt", "idle", "idle footer"},
+	{"claude", "idle-shell-auto-160.txt", "idle", "idle footer"},
+	{"claude", "idle-shell-edits-160.txt", "idle", "idle footer"},
+	{"claude", "idle-shell-manual.txt", "idle", "idle footer"},
+	{"claude", "idle-shell-manual-160.txt", "idle", "idle footer"},
+	{"claude", "idle-shell-plan-160.txt", "idle", "idle footer"},
+	{"claude", "idle-shells-manual.txt", "idle", "idle footer"},
 	{"claude", "error.txt", "error", "api error"},
 	// pi's "starting" and "waiting" have no rule and no fixture — see
 	// testdata/probes/pi-PROVENANCE.md (SPEC requirement 38).

@@ -61,7 +61,7 @@ func TestCopilotProbeGivesNoVerdictForAnUnmatchedPane(t *testing.T) {
 	panes := map[string]string{
 		"blank":           "\n\n   \n",
 		"unrelated text":  "$ ls\nfoo bar\n",
-		"another kind":    copilotPaneFromKind(t, "claude", "running.txt"),
+		"another kind":    copilotPaneFromKind(t, "claude", "running-no-shell.txt"),
 		"startup banner":  "  Copilot v1.0.93 uses AI.\n",
 		"warning no foot": "! no plugin.json found\n",
 	}

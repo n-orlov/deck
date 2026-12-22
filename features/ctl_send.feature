@@ -29,6 +29,20 @@ Feature: `deck -ctl send` types a message into a session by its state, with no T
     And the fake "claude" agent received "again" as the first prompt of session "oops"
     And the state database session "oops" reaches the status "running"
 
+  Scenario: a row a probe left on running recovers from an idle footer with a background shell, and the message is delivered
+    Given probe fixture agents for attach-scroll are configured
+    And a claude session "stuck" is created and no hook fires for it
+    And deck client "A" is started
+    When fake agent session "stuck" renders golden fixture "claude/running-shell.txt"
+    Then the state database session "stuck" has probe status "running" with reason "working indicator"
+    When fake agent session "stuck" renders golden fixture "claude/idle-shell-manual.txt"
+    Then the state database session "stuck" has probe status "idle" with reason "idle footer"
+    When I run deck with the arguments "-ctl send stuck hello" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout contains "stuck: sent"
+    And the fake "claude" agent received "hello" as the first prompt of session "stuck"
+    And deck client "A" exits cleanly
+
   Scenario: a running session refuses the message with exit 4 and nothing is typed
     Given a claude session "busy" is created and set to the status "running"
     When I run deck with the arguments "-ctl send busy hello" and a pipe on stdin

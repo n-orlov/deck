@@ -25,7 +25,7 @@ type framedShape struct {
 
 var framedShapes = []framedShape{
 	{"claude/idle-draft.txt", "❯ ", "Ran 14 tests, all passed."},
-	{"claude/running-footer.txt", "❯ ", "I'll refactor the parser next."},
+	{"../indicator/claude-running-footer.txt", "❯ ", "I'll refactor the parser next."},
 	{"pi/idle.txt", "", "Ten."},
 	{"pi/running.txt", "", "Working..."},
 	{"copilot/idle-draft.txt", "❯ ", "MCP Servers reloaded"},

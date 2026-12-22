@@ -19,6 +19,7 @@ const ctlSentinel = "deck-ctl-sentinel"
 func registerCtlSendSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^a claude session "([^"]+)" is created and set to the status "([^"]+)"$`, ctlCreateClaudeSession)
 	sc.Step(`^a shell session "([^"]+)" is created and set to the status "([^"]+)"$`, ctlCreateShellSession)
+	sc.Step(`^a claude session "([^"]+)" is created and no hook fires for it$`, ctlCreateHooklessClaudeSession)
 	sc.Step(`^the state database session "([^"]+)" reaches the status "([^"]+)"$`, ctlSessionReachesStatus)
 	sc.Step(`^I run deck with the arguments "((?:[^"\\]|\\.)*)" and the stdin "((?:[^"\\]|\\.)*)"$`, ctlRunWithStdinText)
 	sc.Step(`^I run deck with the arguments "([^"]*)" and a stdin of (\d+) bytes$`, func(ctx context.Context, args string, size int) error {
@@ -63,6 +64,24 @@ func ctlCreateSession(ctx context.Context, kind, name, status string) error {
 	if err != nil {
 		return err
 	}
+	if err := ctlNewSession(ctx, h, kind, name); err != nil {
+		return err
+	}
+	return ctlSetStatus(ctx, h, name, status)
+}
+
+// ctlCreateHooklessClaudeSession creates a claude session and writes no status
+// for it: only deck's own sources move the row.
+func ctlCreateHooklessClaudeSession(ctx context.Context, name string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	return ctlNewSession(ctx, h, "claude", name)
+}
+
+// ctlNewSession creates one session with `-ctl new`.
+func ctlNewSession(ctx context.Context, h *ScenarioHarness, kind, name string) error {
 	argv, err := ctlNewArgv(h, kind, name, "")
 	if err != nil {
 		return err
@@ -70,10 +89,7 @@ func ctlCreateSession(ctx context.Context, kind, name, status string) error {
 	if err := ctlRunDeckArgv(ctx, argv, false); err != nil {
 		return err
 	}
-	if err := ctlExitCodeIs(ctx, 0); err != nil {
-		return err
-	}
-	return ctlSetStatus(ctx, h, name, status)
+	return ctlExitCodeIs(ctx, 0)
 }
 
 func ctlSessionReachesStatus(ctx context.Context, name, status string) error {

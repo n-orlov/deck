@@ -51,16 +51,26 @@ Feature: §3.2/§11.8 a wheel notch in an attached session scrolls the pane, not
     And fake agent session "sp-claude" renders golden fixture "claude/waiting.txt"
     And deck client "A" attaches to the selected session
     And fake agent session "sp-claude" renders these exact golden fixtures:
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
-      | claude/running.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
+      | claude/starting.txt |
       | claude/error.txt   |
     And deck client "A" scrolls the wheel up 40 times over the attached pane at column 20 row 15 until it shows "Do you want to proceed?"
     Then deck client "A" attached pane shows "Do you want to proceed?"

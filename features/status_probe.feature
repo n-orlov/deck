@@ -12,7 +12,7 @@ Feature: Sampled probe status truth
     And deck client "A" creates pi session "corpus pi" with permission profile "safe"
     Then fake agent session "corpus claude" renders these exact golden fixtures:
       | claude/starting.txt |
-      | claude/running.txt  |
+      | claude/running-no-shell.txt  |
       | claude/waiting.txt  |
       | claude/idle-scrolled.txt  |
       | claude/idle-draft.txt     |
@@ -43,7 +43,7 @@ Feature: Sampled probe status truth
       | source | fresh |
     And fake Claude session "stale claude" fires "Notification" for itself using conversation identity:
       | notification_type | permission_prompt |
-    And fake agent session "stale claude" renders golden fixture "claude/running.txt"
+    And fake agent session "stale claude" renders golden fixture "claude/running-no-shell.txt"
     And fake agent session "sampled pi" renders golden fixture "pi/error.txt"
     Then the probe event count for session "raced claude" is 0
     And the state database session "raced claude" has status "starting" from "tmux"

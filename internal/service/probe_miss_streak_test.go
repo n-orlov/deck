@@ -40,7 +40,7 @@ func TestReconcileProbeMissesCountAsAColumnAndAHitClearsThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Same row, now showing the working indicator: the probe hit resets it.
-	hit, hitDB, hitSession := idleProbeFixture(t, "16", "running", "running.txt", "", 5*stale.Milliseconds())
+	hit, hitDB, hitSession := idleProbeFixture(t, "16", "running", "running-no-shell.txt", "", 5*stale.Milliseconds())
 	if _, err := hitDB.DB().Exec(`UPDATE sessions SET probe_miss_streak = 3 WHERE id = ?`, hitSession.ID); err != nil {
 		t.Fatal(err)
 	}
