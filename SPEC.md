@@ -5812,7 +5812,7 @@ in the help view.
   outside the app. Two of those facts carry §11's central preview guarantee and are
   therefore named here: **`list-clients` is empty** while a preview is live, and
   `#{window_width}x#{window_height}` is unchanged across any amount of previewing.
-- **Fake agents.** `fake-claude`, `fake-pi`, `fake-codex`, `fake-copilot`, `fake-qwen` on `PATH`: tiny programs that
+- **Fake agents.** `fake-claude`, `fake-pi`, `fake-codex`, `fake-copilot`, `fake-qwen`, `fake-agy` on `PATH`: tiny programs that
   honour the real argument contracts (`--session-id`, `--resume`, `--permission-mode` — and,
   for `fake-codex`, the differently-shaped one codex actually has: no id at launch,
   `resume <id>`, `-a`/`-s`, and hooks arriving as an inline `-c hooks.…` override instead of
@@ -5849,12 +5849,21 @@ in the help view.
   `Stop` on Esc, `StopFailure` on an API failure, a new `session_id` on `/clear`), and with
   `FAKE_QWEN_SCREEN=1` draws the idle, working, permission, question and error panes of
   `docs/spikes/captures/qwen/`,
+  `fake-agy` keeps the Antigravity CLI's rules (the conversation id is minted at the first prompt,
+  `--conversation=<id>` resumes a saved one and silently opens an empty one for an unknown id, `/clear`
+  gives a new id at the next prompt, the transcript is under
+  `~/.gemini/antigravity-cli/brain/<id>/`), runs the hooks of each `--add-dir` directory's
+  `.agents/hooks.json` synchronously with agy's camelCase payloads and takes only a JSON object from them
+  (no hook at launch or on Esc), and with `FAKE_AGY_SCREEN=1` draws the idle, working, permission, question,
+  cancelled and folder-trust panes of `docs/spikes/captures/agy/` (`FAKE_AGY_TRUST=1` starts on the trust
+  dialog, before any hook),
   write transcript files in the real on-disk layout, print recognisable pane text on
   demand, fire hook payloads at `deck _hook` on command, and can be told to hang, crash,
   or exit. They are the *contract* under test — real-agent conformance is a separate,
   tagged suite (§13.5); `fake_agent_drift_copilot.feature` is untagged, so CI itself holds fake-copilot to
   the recorded probe fixtures' key strings and to #72's payload keys, and `fake_agent_drift_qwen.feature`
-  holds fake-qwen to the Qwen captures' pane strings and `hook-payloads.json` keys. They also **record every terminal size they observe** — the initial
+  holds fake-qwen to the Qwen captures' pane strings and `hook-payloads.json` keys, as
+  `fake_agent_drift_agy.feature` holds fake-agy to the agy ones. They also **record every terminal size they observe** — the initial
   one and each `SIGWINCH` — where a step can read it, which is what makes §11's fit and
   §11.9's restore assertions about the agent's own experience rather than inferences from
   tmux's bookkeeping. It is also what a scenario reads to prove the negatives: that a fit is
@@ -5964,6 +5973,8 @@ features/
   fake_agent_drift_copilot.feature  untagged — fake-copilot's footer/dialog/error strings hold the key
                                 substrings of the recorded probe fixtures and its hook payloads carry the
                                 keys #72 recorded, so a changed fake string or key fails normal CI
+  fake_agent_drift_agy.feature    untagged — fake-agy's panes hold the key strings of the agy captures
+                                and each payload has exactly the captured keys of its event
   fake_agent_drift_qwen.feature   untagged — fake-qwen's panes hold the key strings of the Qwen captures
                                 and each payload has exactly the captured keys of its event
 ```
