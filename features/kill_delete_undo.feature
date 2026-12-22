@@ -795,3 +795,65 @@ Feature: Undo toast after x, and the dd delete/tombstone chord
     And deck client "A" screen contains "default  (2)"
     And deck client "A" screen does not contain "batch-group"
     When deck client "A" exits cleanly
+
+  @requirement-499-delete-undo-archive-purge
+  Scenario: a qwen session is deleted with undo, archived, and purged of its transcript file only
+    Given a long-running fake "qwen" binary is on PATH for future deck clients
+    And deck client "A" is started
+    When deck client "A" creates qwen session "qwen-life" with permission profile "safe"
+    Then deck client "A" screen contains "qwen-life"
+    When the first prompt "keep me" is typed into the qwen pane of session "qwen-life"
+    Then the private tmux pane for session "qwen-life" shows "fake-qwen hook fired: Stop"
+    And the fake "qwen" transcript of session "qwen-life" is captured as "qwen-life"
+    When deck client "A" presses dd
+    Then deck client "A" screen contains "Purge:"
+    When deck client "A" submits the open dialog
+    Then deck client "A" screen contains "press u to undo"
+    And the state database session "qwen-life" is tombstoned
+    When deck client "A" presses u
+    Then deck client "A" screen contains "qwen-life"
+    And the state database session "qwen-life" is not tombstoned
+    When deck client "A" archives its selected session "qwen-life"
+    Then the state database session "qwen-life" is archived
+    When deck client "A" undoes the archive with u for "qwen-life"
+    Then deck client "A" screen contains "qwen-life"
+    And the state database session "qwen-life" is not archived
+    And the transcript captured as "qwen-life" still exists byte-identical
+    When deck client "A" presses dd
+    And deck client "A" cycles the open dialog's field right
+    Then deck client "A" screen contains "Will delete:"
+    When deck client "A" submits the open dialog
+    Then the state database session "qwen-life" is tombstoned
+    And the transcript captured as "qwen-life" is the only file gone from the agent's home
+    When deck client "A" exits cleanly
+
+  @requirement-499-delete-undo-archive-purge
+  Scenario: an agy session is deleted with undo, archived, and purged of its transcript file only
+    Given a long-running fake "agy" binary is on PATH for future deck clients
+    And deck client "A" is started
+    When deck client "A" creates agy session "agy-life" with permission profile "safe"
+    Then deck client "A" screen contains "agy-life"
+    When "keep me" is typed into the agy pane of session "agy-life"
+    Then the private tmux pane for session "agy-life" shows "fake-agy hook fired: Stop"
+    And the fake "agy" transcript of session "agy-life" is captured as "agy-life"
+    When deck client "A" presses dd
+    Then deck client "A" screen contains "Purge:"
+    When deck client "A" submits the open dialog
+    Then deck client "A" screen contains "press u to undo"
+    And the state database session "agy-life" is tombstoned
+    When deck client "A" presses u
+    Then deck client "A" screen contains "agy-life"
+    And the state database session "agy-life" is not tombstoned
+    When deck client "A" archives its selected session "agy-life"
+    Then the state database session "agy-life" is archived
+    When deck client "A" undoes the archive with u for "agy-life"
+    Then deck client "A" screen contains "agy-life"
+    And the state database session "agy-life" is not archived
+    And the transcript captured as "agy-life" still exists byte-identical
+    When deck client "A" presses dd
+    And deck client "A" cycles the open dialog's field right
+    Then deck client "A" screen contains "Will delete:"
+    When deck client "A" submits the open dialog
+    Then the state database session "agy-life" is tombstoned
+    And the transcript captured as "agy-life" is the only file gone from the agent's home
+    When deck client "A" exits cleanly

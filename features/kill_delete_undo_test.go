@@ -96,6 +96,9 @@ func clientRowIsMarked(ctx context.Context, clientName, rowName string) error {
 type transcriptSnapshot struct {
 	path    string
 	content []byte
+	// agentFiles is every file of the agent's own home at capture time, when
+	// the capture step records it.
+	agentFiles []string
 }
 
 // claudeTranscriptPathForSession mirrors sessionLastMessage's own path

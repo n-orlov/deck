@@ -88,6 +88,10 @@ type Caps struct {
 	// kind, and a waiting verdict is applied even over a hook's still-fresh
 	// running. No other verdict is treated differently.
 	WaitingFromPane bool
+	// ProbeBeforeSend declares an agent whose pane `-ctl send` probes once
+	// before typing: a waiting verdict refuses the send, whatever status the
+	// row holds. Any other kind is judged by its stored status alone.
+	ProbeBeforeSend bool
 }
 
 // InitialMessage is how an adapter takes the message a session is created with.

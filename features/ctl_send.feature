@@ -199,3 +199,45 @@ Feature: `deck -ctl send` types a message into a session by its state, with no T
     And deck stdout is empty
     And deck stderr contains "the message is over the 64 KiB limit"
     And deck typed nothing into the session "calm"
+
+  Scenario: a multi-line message reaches qwen as one prompt
+    Given the long-running fake "qwen" agent is on PATH for deck runs
+    And a qwen session "calm" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send calm -m 'first line\nsecond line\nthird line'" and the stdin ""
+    Then deck exits with code 0
+    And deck stdout contains "calm: sent"
+    And the fake "qwen" agent received "first line\nsecond line\nthird line" as one pasted prompt followed by one submit in session "calm"
+
+  Scenario: a multi-line message reaches agy as one prompt
+    Given the long-running fake "agy" agent is on PATH for deck runs
+    And a agy session "calm" is created and set to the status "idle"
+    When I run deck with the arguments "-ctl send calm -m 'first line\nsecond line\nthird line'" and the stdin ""
+    Then deck exits with code 0
+    And deck stdout contains "calm: sent"
+    And the fake "agy" agent received "first line\nsecond line\nthird line" as one pasted prompt followed by one submit in session "calm"
+
+  Scenario: a qwen row stored as idle whose pane shows a permission dialog refuses the message
+    Given the fake "qwen" agent drawing its screen is on PATH for deck runs
+    And a qwen session "ask" is created and set to the status "idle"
+    When the fake qwen of session "ask" is told {"command":"dialog","kind":"permission","quiet":true}
+    Then the private tmux pane for session "ask" shows "Waiting for user confirmation"
+    And the state database session "ask" has status "idle"
+    When I run deck with the arguments "-ctl send ask hello" and a pipe on stdin
+    Then deck exits with code 4
+    And deck stdout is empty
+    And deck stderr contains "waiting for an answer"
+    And the state database session "ask" has status "idle"
+    And deck typed nothing into the session "ask"
+
+  Scenario: an agy row stored as idle whose pane shows a permission dialog refuses the message
+    Given the fake "agy" agent drawing its screen is on PATH for deck runs
+    And a agy session "ask" is created and set to the status "idle"
+    When the fake agy of session "ask" is told {"command":"dialog","kind":"permission","quiet":true}
+    Then the private tmux pane for session "ask" shows "Run this command?"
+    And the state database session "ask" has status "idle"
+    When I run deck with the arguments "-ctl send ask hello" and a pipe on stdin
+    Then deck exits with code 4
+    And deck stdout is empty
+    And deck stderr contains "waiting for an answer"
+    And the state database session "ask" has status "idle"
+    And deck typed nothing into the session "ask"

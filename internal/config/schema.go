@@ -740,7 +740,7 @@ var Schema = []Field{
 		Kind:    KindString,
 		Default: "",
 		Description: "The agent kind `deck new` creates when --agent is not given " +
-			"(R220, SPEC \u00a73.4): claude, codex, copilot, pi or shell. Empty by " +
+			"(R220, SPEC \u00a73.4): claude, codex, copilot, pi, qwen, agy or shell. Empty by " +
 			"default -- `deck new --name x` then refuses and asks for --agent. A kind " +
 			"deck has no adapter for is refused with the same `unknown agent kind` " +
 			"diagnostic the create service gives. The TUI's create dialog is unaffected. " +

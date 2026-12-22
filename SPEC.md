@@ -60,7 +60,7 @@ worktree per task. What's actually needed is three things:
 | **R3** | **Durable identity.** A named session and its conversation outlive a reboot, an agent upgrade, and `tmux kill-server`. Nothing is auto-restarted; **resume is one keypress, on demand.** | Durable store of `name → cwd → agent → conversation id`. `stopped` is a normal, first-class state, not an error. No boot-time restore service, no autostart. |
 | **R4** | **N concurrent TUIs, one host.** Desktop plus several SSH ttys, hopping between machines mid-task. | State lives in tmux + SQLite (WAL). No process is authoritative, no process is required. Whole-list rewrites from in-memory state are a forbidden pattern; every mutation is a targeted `UPDATE`. Launches take a row lease so two TUIs can't double-start one session. |
 | **R5** | **Lightweight, portable.** One static binary plus tmux, on any Linux. | Go, no cgo, no node, no browser, no Docker, no root, no daemon. systemd is *optional*. No assumption about shell, distro, terminal, or network: the daily update check (§6.5) is the only network use, and `update_check = false` removes it. |
-| **R6** | **Five agents:** Claude Code, Pi / oh-my-pi, Codex CLI, GitHub Copilot CLI, and a plain `bash` shell session. | Adapter interface with capability degradation — hooks where they exist, pane heuristics where an agent has none (a shell, with nothing to classify, takes its status from tmux liveness alone), and honest UI about the difference. |
+| **R6** | **Seven agent kinds:** Claude Code, Pi / oh-my-pi, Codex CLI, GitHub Copilot CLI, Qwen Code, Antigravity CLI, and a plain `bash` shell session. | Adapter interface with capability degradation — hooks where they exist, pane heuristics where an agent has none (a shell, with nothing to classify, takes its status from tmux liveness alone), and honest UI about the difference. |
 | **R7** | **Every action is in the UI.** Create, resume, kill, delete, env edit, permission mode, conversation lock, sidebar pin, search, config. `-ctl` (§3.4) is a scripting surface over the same service paths and is never the only way to do something. | Discoverability is a feature, not a nicety: inline help, no hidden verbs a user needs. A user never has to leave the UI; a script never has to drive a terminal. |
 | **R8** | **Black-box testable, BDD-specified.** Every behaviour in this spec is expressed as Gherkin and verified against the **real binary** driven through a real terminal, with no in-process hooks and no test-only code paths in the product. | The binary must be *drivable* (keystrokes in) and *observable* (rendered screen, tmux state, files, event-hook invocations, structured log) from outside. Determinism controls — state dir redirection, frozen clock, fixed tick, no animation, no colour — are documented, supported configuration, not test scaffolding (§13). |
 
@@ -535,7 +535,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   `agent`, `status`, `status_source`, `cwd`, `permission`, `group`, `conversation_id`, `created_at`, the row as
   read after any wait), plus `outcome` (`idle`, `waiting`, `stopped`, `error` or `timeout`) when `--wait` was given.
   An agent that takes
-  its first prompt on the launch command line (**argv**: claude, codex, copilot, pi; the position is
+  its first prompt on the launch command line (**argv**: claude, codex, copilot, pi, qwen, agy; the position is
   in §8's table) gets the message there, for that launch only. A **typed** agent (shell) is launched
   with no message; `new` then waits, as `wait` does and with the same scoped reconcile, until the pane
   is alive and promoted, and types the message as one line followed by one Enter. A multi-line message
@@ -603,12 +603,17 @@ so that work and home, or two organisations, never share a session list. (It is 
   `--wait` blocks until `idle` (with `--timeout`, exit 5 on expiry); `waiting` always refuses
   (exit 4, or exit 6 when it arose during `--wait`); `stopped` refuses (exit 4) unless `--resume`
   resumes it through the normal resume path first. A session that stopped or errored while being
-  waited on is exit 7. The message is exactly one of the `<message>` argument, `-m`, or stdin
+  waited on is exit 7. **A `qwen` or `agy` row is also judged by its pane** (`Caps.ProbeBeforeSend`):
+  once the state allows the send, and before anything is typed, its pane is captured and probed once
+  (§8.5, §8.6), and a `waiting` verdict refuses the send as a stored `waiting` does (exit 4, or
+  exit 6 after a wait), with no key sent and the row untouched, so a row stored as `idle` whose pane
+  shows a permission dialog is never typed into. A pane that cannot be read is exit 1 with nothing
+  typed. No other kind is probed: its stored status alone decides. The message is exactly one of the `<message>` argument, `-m`, or stdin
   (`-`, or a stdin that is not a terminal when none was given); more than one source, an empty
   message and one over 64 KiB are exit 2 and nothing is typed; a message that starts with `-`
   follows `--`. A session that matches nothing is exit 3. `send` types into the pane only after the
   state allows it, and an error is one line on stderr with nothing on stdout. **Typing:** an agent
-  whose `Caps.BracketedPaste` is set (claude, codex, copilot, pi) gets the message as one
+  whose `Caps.BracketedPaste` is set (claude, codex, copilot, pi, qwen, agy) gets the message as one
   bracketed paste, `send-keys -l` of the text between the paste markers (`ESC[200~`, `ESC[201~`),
   so a newline in it stays part of the one prompt; an agent without it (shell) gets the text as it
   is. A message read from stdin loses one trailing newline. Exactly one Enter follows, as its own
@@ -815,7 +820,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   `<basename of cwd>-<MMDD-HHMM>` default as the create modal (§3.2; collisions take the first
   free `-2`, `-3` suffix; stored as `derived` provenance; a given `--name` stores `user` and is
   used verbatim), `--permission`
-  to `safe`. `<kind>` is any registered agent -- `claude`, `codex`, `copilot`, `pi`, `shell` --
+  to `safe`. `<kind>` is any registered agent -- `claude`, `codex`, `copilot`, `pi`, `qwen`, `agy`, `shell` --
   and is taken from `--agent`, else from config.toml's `agent` key (§6.5); neither is exit 2
   `error: deck new needs --agent KIND (or an agent key in config.toml)`. An unregistered kind
   is exit 2 `error: unknown agent kind "<kind>"` -- the create service's own message, before
@@ -1214,7 +1219,7 @@ session it is running for:
 | `DECK_SESSION_NAME` | the display `name` as of this launch |
 | `DECK_SESSION_SLUG` | `slug`, which is tmux's `deck_<slug>` identity (§3.2) |
 | `DECK_SESSION_CWD` | the directory the pane was launched in |
-| `DECK_SESSION_AGENT` | the adapter kind: `claude`, `pi`, `codex`, `copilot` or `shell` |
+| `DECK_SESSION_AGENT` | the adapter kind: `claude`, `pi`, `codex`, `copilot`, `qwen`, `agy` or `shell` |
 | `DECK_SESSION_GROUP` | the manual group's name (§11) as of this launch (a snapshot: a later `-ctl group move` or `g` move does not change a running pane's value, `-ctl show --json`'s `group` is live), empty for the implicit `default` group |
 | `DECK_SESSION_PROFILE` | the **resolved** permission profile in force (§5), never the requested one |
 | `DECK_SESSION_CONVERSATION_ID` | the agent's own conversation id where the adapter assigns one before launch (§8), empty otherwise |
@@ -4231,7 +4236,8 @@ and it is narrow on purpose. Its state rules, from the row's status (§7):
 | `stopped` | refused, exit 4 | refused, exit 4 | resumed, waits for `idle`, then typed |
 
 - **`waiting` is never answered.** A menu is on screen and the keystrokes would blind-pick an
-  option. The refusal says to attach instead, and there is no `--force`: to answer a prompt, attach
+  option. For `qwen` and `agy` the pane says so too: it is probed once before typing, and a dialog
+  on it refuses the send whatever the stored status (§3.4). The refusal says to attach instead, and there is no `--force`: to answer a prompt, attach
   (`a`) or use the interactive preview (§11.9).
 - **`--wait` waits as `wait` does** (§3.4): from the stored status, running the scoped liveness
   reconcile and pane probe, with no TUI needed, and nothing is typed until the session is `idle`.

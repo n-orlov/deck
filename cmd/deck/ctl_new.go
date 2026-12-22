@@ -40,7 +40,7 @@ and --json then has "group_created": true (false otherwise). --group-strict
 makes an unknown group exit 2 with no group and no session created. Two callers
 racing to create the one name end with one group row, both in it, one of them
 reporting it created. A message is delivered as the session's first prompt:
-an agent that takes a prompt on its command line (claude, codex, copilot, pi)
+an agent that takes a prompt on its command line (claude, codex, copilot, pi, qwen, agy)
 gets it there, for this launch only; a shell has it typed once its pane is
 alive. The message is one source: the <message> argument, -m MSG, or stdin
 (the argument -, or a stdin that is not a terminal when no other source is

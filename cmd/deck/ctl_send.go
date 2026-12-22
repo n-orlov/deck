@@ -35,7 +35,9 @@ The session's state decides:
                 refused (exit 4), unless --wait: send then blocks, as wait
                 does, until the session is idle and sends
   waiting       always refused (exit 4: attach to answer it); exit 6 when it
-                came up during --wait
+                came up during --wait. A qwen or agy pane is probed once
+                before typing, and a dialog on it refuses the send the same
+                way whatever the stored status
   stopped       refused (exit 4), unless --resume: send resumes the session
                 through the same path as the TUI's r key, waits for idle and
                 sends
@@ -158,9 +160,15 @@ func planCtlSend(s store.Session, args ctlSendArgs) ctlSendPlan {
 		}
 		return ctlSendPlan{refusal: fmt.Sprintf("session %q is stopped: --resume resumes it first", s.Name)}
 	case "waiting":
-		return ctlSendPlan{refusal: fmt.Sprintf("session %q is waiting for an answer: send never answers it, attach instead", s.Name)}
+		return ctlSendPlan{refusal: ctlSendWaitingRefusal(s.Name)}
 	}
 	return ctlSendPlan{refusal: fmt.Sprintf("session %q has status %q: send needs it idle", s.Name, s.Status)}
+}
+
+// ctlSendWaitingRefusal is the refusal of a session that is waiting for an
+// answer before any wait was made.
+func ctlSendWaitingRefusal(name string) string {
+	return fmt.Sprintf("session %q is waiting for an answer: send never answers it, attach instead", name)
 }
 
 func runCtlSend(inv ctlInvocation) int {
@@ -225,7 +233,7 @@ func (s ctlSender) run(session store.Session) int {
 			return code
 		}
 	}
-	return s.deliver(row)
+	return s.deliver(row, plan.wait)
 }
 
 // checkTypeable refuses, before anything is waited for, a message the
@@ -281,13 +289,35 @@ func (s ctlSender) waitForIdle(session store.Session) (store.Session, int) {
 	return row, 0
 }
 
-// deliver types the message and prints the result.
-func (s ctlSender) deliver(row store.Session) int {
+// paneRefusal probes the pane of an agent that is probed before a send and
+// ends the send when it shows a dialog, with the codes a stored `waiting`
+// gets: exit 6 when the send waited for the session first, else exit 4. A pane
+// that cannot be read ends it with exit 1. 0 lets the send go on.
+func (s ctlSender) paneRefusal(sessions service.Service, row store.Session, waited bool) int {
+	dialog, err := sessions.PaneRefusesSend(context.Background(), row)
+	switch {
+	case err != nil:
+		return ctlFail(s.inv, ctlExitFailure, "send to %q: %v", row.Name, err)
+	case !dialog:
+		return 0
+	case waited:
+		return ctlFail(s.inv, ctlExitWaiting, "session %q is waiting for an answer: nothing was sent", row.Name)
+	}
+	return ctlFail(s.inv, ctlExitRefused, "%s", ctlSendWaitingRefusal(row.Name))
+}
+
+// deliver types the message and prints the result, unless the pane of an agent
+// that is probed before a send shows a dialog. waited reports that the send
+// waited for the session first.
+func (s ctlSender) deliver(row store.Session, waited bool) int {
 	db, sessions, err := openDetachedService(s.settings, newAgentRegistry())
 	if err != nil {
 		return ctlFail(s.inv, ctlExitFailure, "%v", err)
 	}
 	defer func() { _ = db.Close() }()
+	if code := s.paneRefusal(sessions, row, waited); code != 0 {
+		return code
+	}
 	if err := sessions.TypeMessage(context.Background(), row, s.message); err != nil {
 		return ctlFail(s.inv, typeMessageExitCode(err), "send to %q: %v", row.Name, err)
 	}

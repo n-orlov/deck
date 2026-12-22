@@ -68,6 +68,7 @@ func (Agy) Capabilities() Caps {
 		Executable:        "agy",
 		InitialMessage:    InitialMessageArgv,
 		BracketedPaste:    true,
+		ProbeBeforeSend:   true,
 		TranscriptEnvKeys: []string{agyUserHomeKey},
 		// No agy hook says a dialog is open, and the folder-trust dialog comes
 		// before any hook.

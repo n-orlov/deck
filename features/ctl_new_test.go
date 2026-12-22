@@ -50,12 +50,24 @@ func ctlFakeAgentOnPATH(ctx context.Context, kind string, longRunning bool) erro
 		err = installFakePiOnPATH(ctx, longRunning)
 	case "copilot":
 		err = installFakeCopilotOnPATH(ctx, false)
+	// The qwen and agy fakes stay up in every case: a real one waits for input
+	// after its first prompt.
+	case "qwen":
+		err = longRunningFakeQwenOnPATHForFutureClients(ctx)
+	case "agy":
+		err = longRunningFakeAgyOnPATHForFutureClients(ctx)
 	default:
 		err = fmt.Errorf("no fake agent for kind %q", kind)
 	}
 	if err != nil {
 		return err
 	}
+	return ctlUseFakeAgentPATH(ctx)
+}
+
+// ctlUseFakeAgentPATH gives the scenario's `deck -ctl` runs the fake agent
+// PATH directory and fixture HOME already installed.
+func ctlUseFakeAgentPATH(ctx context.Context) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -109,6 +121,8 @@ func ctlFakePrompts(h *ScenarioHarness, kind, name string) ([]string, error) {
 		pattern = filepath.Join(h.agentHOMEDir, ".copilot", "session-state", conversation, "events.jsonl")
 	case "pi":
 		pattern = filepath.Join(h.agentHOMEDir, ".pi", "agent", "sessions", "*", "*_"+conversation+".jsonl")
+	case "qwen", "agy":
+		pattern = fakeTranscriptPattern(h, kind, conversation)
 	default:
 		return nil, fmt.Errorf("no transcript format for kind %q", kind)
 	}
@@ -139,6 +153,12 @@ func readCtlTranscriptPrompts(kind, path string) ([]string, error) {
 // ctlTranscriptPrompt is the prompt one transcript line records, if it is a
 // line that records one.
 func ctlTranscriptPrompt(kind string, line []byte) (string, bool) {
+	switch kind {
+	case "qwen":
+		return qwenTranscriptPrompt(line)
+	case "agy":
+		return agyTranscriptPrompt(line)
+	}
 	var entry struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`

@@ -17,7 +17,7 @@ import (
 const ctlSentinel = "deck-ctl-sentinel"
 
 func registerCtlSendSteps(sc *godog.ScenarioContext) {
-	sc.Step(`^a claude session "([^"]+)" is created and set to the status "([^"]+)"$`, ctlCreateClaudeSession)
+	sc.Step(`^a (claude|qwen|agy) session "([^"]+)" is created and set to the status "([^"]+)"$`, ctlCreateSession)
 	sc.Step(`^a shell session "([^"]+)" is created and set to the status "([^"]+)"$`, ctlCreateShellSession)
 	sc.Step(`^a claude session "([^"]+)" is created and no hook fires for it$`, ctlCreateHooklessClaudeSession)
 	sc.Step(`^the state database session "([^"]+)" reaches the status "([^"]+)"$`, ctlSessionReachesStatus)
@@ -25,7 +25,7 @@ func registerCtlSendSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^I run deck with the arguments "([^"]*)" and a stdin of (\d+) bytes$`, func(ctx context.Context, args string, size int) error {
 		return ctlRunDeckInput(ctx, ctlSplitArguments(args), false, strings.Repeat("x", size))
 	})
-	sc.Step(`^the fake "claude" agent received "((?:[^"\\]|\\.)+)" as one pasted prompt followed by one submit in session "([^"]+)"$`, ctlReceivedOnePaste)
+	sc.Step(`^the fake "(claude|qwen|agy)" agent received "((?:[^"\\]|\\.)+)" as one pasted prompt followed by one submit in session "([^"]+)"$`, ctlReceivedOnePaste)
 	sc.Step(`^deck typed nothing into the shell session "([^"]+)": its pane never shows "([^"]+)"$`, ctlShellTypedNothing)
 	sc.Step(`^deck typed nothing into the session "([^"]+)"$`, ctlTypedNothing)
 	sc.Step(`^I run deck with the arguments "([^"]*)" and a pipe on stdin while the session "([^"]+)" is set to "([^"]+)" by its hook after (\d+) ms, with no prompt recorded by its fake agent until then$`, ctlRunWhileHookNoPrompt)
@@ -49,10 +49,6 @@ func ctlSetStatus(ctx context.Context, h *ScenarioHarness, name, status string) 
 		SessionID: s.ID, Status: status, Reason: "the agent's hook said so", Source: "hook",
 		At: time.Now().UnixMilli(), EventKind: "hook." + status,
 	})
-}
-
-func ctlCreateClaudeSession(ctx context.Context, name, status string) error {
-	return ctlCreateSession(ctx, "claude", name, status)
 }
 
 func ctlCreateShellSession(ctx context.Context, name, status string) error {
@@ -120,8 +116,8 @@ func ctlPromptsOf(h *ScenarioHarness, name string) []string {
 	return prompts
 }
 
-// ctlTypedNothing types the sentinel into the pane itself and, once the fake
-// agent has recorded it, checks that it recorded nothing before it: whatever
+// ctlTypedNothing types the sentinel into the pane itself and, once the
+// session's fake agent has recorded it, checks that it recorded nothing before it: whatever
 // deck typed would have been read first.
 func ctlTypedNothing(ctx context.Context, name string) error {
 	h, err := assertionHarness(ctx)
@@ -138,7 +134,11 @@ func ctlTypedNothing(ctx context.Context, name string) error {
 	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", "deck_"+slug, "Enter"); err != nil {
 		return err
 	}
-	prompts, err := ctlWaitForPrompts(h, "claude", name, func(p []string) bool { return slices.Contains(p, ctlSentinel) })
+	kind, err := ctlSessionKind(ctx, h, name)
+	if err != nil {
+		return err
+	}
+	prompts, err := ctlWaitForPrompts(h, kind, name, func(p []string) bool { return slices.Contains(p, ctlSentinel) })
 	if err != nil {
 		return err
 	}
@@ -146,6 +146,18 @@ func ctlTypedNothing(ctx context.Context, name string) error {
 		return fmt.Errorf("the fake agent recorded %q before the sentinel, want nothing typed by deck", prompts)
 	}
 	return nil
+}
+
+// ctlSessionKind is the agent kind of session name's row.
+func ctlSessionKind(ctx context.Context, h *ScenarioHarness, name string) (string, error) {
+	db, err := ctlOpenStore(h)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = db.Close() }()
+	var kind string
+	err = db.DB().QueryRowContext(ctx, `SELECT agent FROM sessions WHERE name = ? AND deleted_at = 0`, name).Scan(&kind)
+	return kind, err
 }
 
 func ctlRunWhileHookNoPrompt(ctx context.Context, args, name, status string, delayMS int) error {
@@ -266,23 +278,23 @@ func ctlRunWithStdinText(ctx context.Context, args, input string) error {
 	return ctlRunDeckInput(ctx, ctlSplitArguments(ctlMessageText(args)), false, ctlMessageText(input))
 }
 
-// ctlReceivedOnePaste checks that the fake claude agent read message as ONE
+// ctlReceivedOnePaste checks that the fake agent of kind read message as ONE
 // prompt, the lines of a bracketed paste, and that exactly one submit followed
 // it: the scenario types a sentinel itself afterwards, and anything deck typed
 // before it, a stray second Enter included, would be recorded before it.
-func ctlReceivedOnePaste(ctx context.Context, message, name string) error {
+func ctlReceivedOnePaste(ctx context.Context, kind, message, name string) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
 	}
 	want := ctlMessageText(message)
-	if _, err := ctlWaitForPrompts(h, "claude", name, func(p []string) bool { return len(p) > 0 }); err != nil {
+	if _, err := ctlWaitForPrompts(h, kind, name, func(p []string) bool { return len(p) > 0 }); err != nil {
 		return err
 	}
 	if err := ctlTypeSentinel(ctx, h, name); err != nil {
 		return err
 	}
-	prompts, err := ctlWaitForPrompts(h, "claude", name, func(p []string) bool { return slices.Contains(p, ctlSentinel) })
+	prompts, err := ctlWaitForPrompts(h, kind, name, func(p []string) bool { return slices.Contains(p, ctlSentinel) })
 	if err != nil {
 		return err
 	}

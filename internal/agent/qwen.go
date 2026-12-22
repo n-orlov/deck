@@ -70,6 +70,7 @@ func (Qwen) Capabilities() Caps {
 		Executable:              "qwen",
 		InitialMessage:          InitialMessageArgv,
 		BracketedPaste:          true,
+		ProbeBeforeSend:         true,
 		TranscriptEnvKeys:       []string{qwenRuntimeDirKey, qwenHomeKey, qwenUserHomeKey},
 	}
 }

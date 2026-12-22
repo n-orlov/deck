@@ -2,6 +2,7 @@ package config
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -10,10 +11,17 @@ import (
 // accepted verbatim here; whether a kind is registered is checked where the key
 // is consumed (cmd/deck), with the create service's own diagnostic.
 func TestConfigAgentKeyIsParsedAndRoundTrips(t *testing.T) {
-	if _, ok := FieldByFullKey("agent"); !ok {
+	field, ok := FieldByFullKey("agent")
+	if !ok {
 		t.Fatal("agent is not declared in Schema")
 	}
-	cases := map[string]string{"copilot": "copilot", "codex": "codex", "claude": "claude", "shell": "shell", "ghost": "ghost", "": ""}
+	// The settings dialog shows this description: it names every shipped kind.
+	for _, kind := range []string{"claude", "codex", "copilot", "pi", "qwen", "agy", "shell"} {
+		if !strings.Contains(field.Description, kind) {
+			t.Errorf("the agent key's description does not name %q: %s", kind, field.Description)
+		}
+	}
+	cases := map[string]string{"copilot": "copilot", "codex": "codex", "claude": "claude", "shell": "shell", "qwen": "qwen", "agy": "agy", "ghost": "ghost", "": ""}
 	for value, want := range cases {
 		dir := writeConfigFile(t, "agent = \""+value+"\"\nallow_yolo = true\n")
 		settings, err := LoadFrom(environment(map[string]string{"DECK_HOME": dir}), fakeHome)

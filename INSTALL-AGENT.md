@@ -56,7 +56,7 @@ command -v curl; command -v sha256sum || command -v shasum
   do not run a `sudo` command yourself without asking.
 - Directory not writable: **stop** and ask the user where to install. Do not reach for `sudo`.
 - Not on `PATH`: carry on, and include it in the report in step 9.
-- deck's agents (`claude`, `pi`, `codex`, `copilot`) only show up in deck if they are on `PATH`.
+- deck's agents (`claude`, `pi`, `codex`, `copilot`, `qwen`, `agy`) only show up in deck if they are on `PATH`.
 
 ## 3. Pick the release
 

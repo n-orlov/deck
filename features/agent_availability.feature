@@ -142,6 +142,78 @@ Feature: Nothing installed means the Agent field offers only shell (requirement 
     When deck client "A" closes the create modal
     And deck client "A" exits cleanly
 
+  @requirement-499-only-qwen-installed
+  Scenario: with only qwen installed the Agent field offers shell and qwen, and names the others as missing
+    Given a long-running fake "qwen" binary is on PATH for future deck clients
+    And deck client "A" is started
+    When deck client "A" opens the create modal
+    Then deck client "A" screen contains "Agent: shell (left/right cycles: qwen, shell)"
+    And deck client "A" screen contains "not on PATH: agy, claude,"
+    And deck client "A" screen contains "codex, copilot, pi"
+    When deck client "A" presses down 2 times in the open dialog
+    And deck client "A" cycles the open dialog's field right
+    Then deck client "A" screen contains "Agent: qwen (left/right cycles: qwen, shell)"
+    When deck client "A" cycles the open dialog's field right
+    Then deck client "A" screen contains "Agent: shell (left/right cycles: qwen, shell)"
+    When deck client "A" closes the create modal
+    And deck client "A" creates qwen session "made-qwen" with permission profile "safe"
+    Then deck client "A" screen contains "made-qwen"
+    And the audit log has 1 launch record for session "made-qwen"
+    When deck client "A" exits cleanly
+
+  @requirement-499-qwen-removed-before-submit
+  Scenario: qwen removed from PATH after the create modal opens is refused at submit, with nothing persisted
+    Given a long-running fake "qwen" binary is on PATH for future deck clients
+    And deck client "A" is started
+    And deck client "A" terminal is resized to 100x44
+    When deck client "A" opens the create modal
+    And deck client "A" types "gone-qwen" into the create modal name field
+    And deck client "A" presses down 2 times in the open dialog
+    And deck client "A" cycles the open dialog's field right
+    Then deck client "A" screen contains "Agent: qwen"
+    When the fake "qwen" binary is removed from PATH
+    And deck client "A" submits the create modal expecting rejection
+    Then deck client "A" screen contains "not found on PATH"
+    And the state database does not contain session "gone-qwen"
+    When deck client "A" closes the create modal
+    And deck client "A" exits cleanly
+
+  @requirement-499-only-agy-installed
+  Scenario: with only agy installed the Agent field offers shell and agy, and names the others as missing
+    Given a long-running fake "agy" binary is on PATH for future deck clients
+    And deck client "A" is started
+    When deck client "A" opens the create modal
+    Then deck client "A" screen contains "Agent: shell (left/right cycles: agy, shell)"
+    And deck client "A" screen contains "not on PATH: claude,"
+    And deck client "A" screen contains "codex, copilot, pi, qwen"
+    When deck client "A" presses down 2 times in the open dialog
+    And deck client "A" cycles the open dialog's field right
+    Then deck client "A" screen contains "Agent: agy (left/right cycles: agy, shell)"
+    When deck client "A" cycles the open dialog's field right
+    Then deck client "A" screen contains "Agent: shell (left/right cycles: agy, shell)"
+    When deck client "A" closes the create modal
+    And deck client "A" creates agy session "made-agy" with permission profile "safe"
+    Then deck client "A" screen contains "made-agy"
+    And the audit log has 1 launch record for session "made-agy"
+    When deck client "A" exits cleanly
+
+  @requirement-499-agy-removed-before-submit
+  Scenario: agy removed from PATH after the create modal opens is refused at submit, with nothing persisted
+    Given a long-running fake "agy" binary is on PATH for future deck clients
+    And deck client "A" is started
+    And deck client "A" terminal is resized to 100x44
+    When deck client "A" opens the create modal
+    And deck client "A" types "gone-agy" into the create modal name field
+    And deck client "A" presses down 2 times in the open dialog
+    And deck client "A" cycles the open dialog's field right
+    Then deck client "A" screen contains "Agent: agy"
+    When the fake "agy" binary is removed from PATH
+    And deck client "A" submits the create modal expecting rejection
+    Then deck client "A" screen contains "not found on PATH"
+    And the state database does not contain session "gone-agy"
+    When deck client "A" closes the create modal
+    And deck client "A" exits cleanly
+
   @requirement-114-remembered-agent-falls-back
   Scenario: an agent remembered from a previous create falls back to shell, unlabelled, once it is no longer installed
     # Task 024's persisted "last create agent" (SPEC.md:1364-1367) is read

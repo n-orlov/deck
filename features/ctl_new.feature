@@ -3,7 +3,7 @@ Feature: `deck -ctl new` creates a session and delivers its first prompt (SPEC Â
   `-ctl new` creates and launches a session through the service the TUI's create
   dialog uses, prints the session's name and exits 0, with no TUI. A message
   after the options is the session's first prompt. An agent that takes a prompt
-  on its command line (claude, codex, copilot, pi) gets it there, for that
+  on its command line (claude, codex, copilot, pi, qwen, agy) gets it there, for that
   launch only; a shell has the message typed once its pane is alive. The message
   is never stored on the row, never written to the audit log and never sent
   again by a resume.
@@ -35,6 +35,20 @@ Feature: `deck -ctl new` creates a session and delivers its first prompt (SPEC Â
     Then deck exits with code 0
     And deck stdout contains "ask-pi"
     And the fake "pi" agent received "review this diff" as the first prompt of session "ask-pi"
+
+  Scenario: qwen receives the message as its first prompt on its command line
+    Given the fake "qwen" agent is on PATH for deck runs
+    When I run deck -ctl new for a "qwen" session named "ask-qwen" with the message "explain the build"
+    Then deck exits with code 0
+    And deck stdout contains "ask-qwen"
+    And the fake "qwen" agent received "explain the build" as the first prompt of session "ask-qwen"
+
+  Scenario: agy receives the message as its first prompt on its command line
+    Given the fake "agy" agent is on PATH for deck runs
+    When I run deck -ctl new for a "agy" session named "ask-agy" with the message "explain the tests"
+    Then deck exits with code 0
+    And deck stdout contains "ask-agy"
+    And the fake "agy" agent received "explain the tests" as the first prompt of session "ask-agy"
 
   Scenario: a shell has the message typed once its pane is alive
     When I run deck -ctl new for a "shell" session named "ask-shell" with the message "echo typed-by-deck"
