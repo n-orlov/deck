@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -284,5 +285,21 @@ func TestPromptTextMentioningRenameIsNotADraft(t *testing.T) {
 	}
 	if _, name := threadName(t, home); name.Valid && name.String != "" {
 		t.Fatalf("threads.name = %q, want none: the text was a prompt, not a draft", name.String)
+	}
+}
+
+// TestThreadStateWritesDoNotWaitForTheDisk: the fake's state database write
+// comes before the id banner scenarios wait on, so no commit may sync.
+func TestThreadStateWritesDoNotWaitForTheDisk(t *testing.T) {
+	t.Parallel()
+	names := newThreadNames(t.TempDir(), io.Discard)
+	level := -1
+	if err := names.withDB(func(db *sql.DB) error {
+		return db.QueryRow("PRAGMA synchronous").Scan(&level)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if level != 0 {
+		t.Fatalf("PRAGMA synchronous = %d, want 0 (OFF)", level)
 	}
 }

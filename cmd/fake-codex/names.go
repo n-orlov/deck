@@ -197,7 +197,11 @@ func (n *threadNames) withDB(apply func(*sql.DB) error) (err error) {
 	// busy_timeout: deck and the scenario read this file while the fake writes
 	// it; without a busy handler a write that overlaps a reader fails at once
 	// with "database is locked", the fake exits and the pane dies.
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(n.home, stateFile)+"?_pragma=busy_timeout(5000)")
+	// synchronous(OFF): the write sits between a submitted prompt and the id
+	// banner a scenario waits 3 s for, and on a busy CI host one disk sync
+	// can outlast that bound. A fixture's database need not survive a power
+	// loss, and other processes read it through the page cache either way.
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(n.home, stateFile)+"?_pragma=busy_timeout(5000)&_pragma=synchronous(OFF)")
 	if err != nil {
 		return fmt.Errorf("open %s: %w", stateFile, err)
 	}
