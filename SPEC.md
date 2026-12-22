@@ -2982,11 +2982,12 @@ nothing, exits 0 whatever happens and has a timeout of 5000 (milliseconds).
 
 **Launching without hooks.** The variable replaces `/etc/qwen-code/system-defaults.json`, so deck
 keeps out when it would drop somebody's defaults: when the session's environment already sets the
-variable (session env, config `[env]`, the tmux server's environment or deck's own, to anything but
-deck's own file), or when that system file exists. It does the same when its settings file cannot be
-written. The launch and every relaunch then succeed, the variable is left exactly as it is (the
-user's value, or unset), and the session gets a non-fatal note: status comes from the pane probe,
-and, because deck cannot see `/clear` without hooks, the row stays on its launch conversation id.
+variable, to any value (in the session env, config `[env]` or the tmux server's environment; deck's
+own environment counts only when no server runs yet, because the server the launch starts inherits
+it), or when that system file exists. It does the same when its settings file cannot be written. The
+launch and every relaunch then succeed, the variable is left exactly as it is (the user's value, or
+unset), and the session gets a non-fatal note: status comes from the pane probe, and, because deck
+cannot see `/clear` without hooks, the row stays on its launch conversation id.
 
 **Hook status.** `deck _hook` applies these rules to a qwen row:
 

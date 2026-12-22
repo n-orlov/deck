@@ -70,11 +70,11 @@ func QwenSettings() []byte {
 const qwenWithoutHooks = "status comes from the pane, and deck cannot see /clear, so the row stays on its launch conversation id"
 
 // SkipInstrumentation keeps deck's settings file out of a launch that would
-// drop somebody's defaults: the session already sets QwenDefaultsEnv (to
-// anything but deck's own file), or the host has its own defaults file.
-func (q Qwen) SkipInstrumentation(in LaunchInput, lookupEnv func(string) (string, bool)) string {
+// drop somebody's defaults: the session already sets QwenDefaultsEnv, to any
+// value, or the host has its own defaults file.
+func (q Qwen) SkipInstrumentation(_ LaunchInput, lookupEnv func(string) (string, bool)) string {
 	reason := ""
-	if value, set := lookupEnv(QwenDefaultsEnv); set && value != QwenSettingsPath(in.DeckHome) {
+	if _, set := lookupEnv(QwenDefaultsEnv); set {
 		reason = QwenDefaultsEnv + " is already set"
 	} else if _, err := os.Stat(q.hostDefaults()); err == nil {
 		reason = q.hostDefaults() + " exists"

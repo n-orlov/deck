@@ -236,3 +236,19 @@ func TestNaivePaneTargetingLoopNeverConverges(t *testing.T) {
 		t.Fatalf("naive loop's final pane_height is the wanted 22 despite converged=false; test bookkeeping is wrong")
 	}
 }
+
+// TestServerRunningTellsAMissingKeyFromAMissingServer: ServerEnvironment
+// answers "not set" for both, so a caller needs ServerRunning to tell them
+// apart.
+func TestServerRunningTellsAMissingKeyFromAMissingServer(t *testing.T) {
+	socket := geometrySocket("running")
+	client := Client{Socket: socket}
+	if client.ServerRunning(context.Background()) {
+		t.Fatal("ServerRunning = true with no server on the socket")
+	}
+	cleanup := newBareGeometrySession(t, socket, "s0", 80, 24)
+	defer cleanup()
+	if _, ok, _ := client.ServerEnvironment(context.Background(), "DECK_NO_SUCH_KEY"); ok || !client.ServerRunning(context.Background()) {
+		t.Fatalf("with a server: key found = %v, ServerRunning = %v; want false, true", ok, client.ServerRunning(context.Background()))
+	}
+}

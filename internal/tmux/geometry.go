@@ -90,6 +90,16 @@ func (c Client) ServerEnvironment(ctx context.Context, key string) (value string
 	return value, true, nil
 }
 
+// ServerRunning reports whether a server answers on this socket, so a caller
+// can tell a key ServerEnvironment does not find on a live server (a new pane
+// has it unset) from having no server to ask (the one this launch starts
+// inherits the caller's own environment).
+func (c Client) ServerRunning(ctx context.Context) bool {
+	commandCtx, cancel := context.WithTimeout(ctx, c.timeout())
+	defer cancel()
+	return c.command(commandCtx, "show-environment", "-g").Run() == nil
+}
+
 // windowAndPaneSize reads #{window_width}, #{window_height},
 // #{pane_width} and #{pane_height} for paneTarget in a single
 // display-message invocation. window_width/height are window-scoped

@@ -134,12 +134,15 @@ func TestQwenLaunchWithoutHooksLeavesTheVariableAlone(t *testing.T) {
 		sessionEnv, configEnv map[string]string
 		processValue          string
 		hostDefaults          bool
+		decksFileIn           string // the layer that already names deck's own file
 		unwritable            bool
 		want, note            string
 	}{
 		"set in the session env": {sessionEnv: map[string]string{agent.QwenDefaultsEnv: own}, want: own, note: "is already set"},
 		"set in config env":      {configEnv: map[string]string{agent.QwenDefaultsEnv: own}, want: own, note: "is already set"},
 		"inherited by tmux":      {processValue: own, want: own, note: "is already set"},
+		"decks file in the env":  {decksFileIn: "session", note: "is already set"},
+		"decks file inherited":   {decksFileIn: "process", note: "is already set"},
 		"host defaults exist":    {hostDefaults: true, want: qwenUnset, note: "exists"},
 		"file not writable":      {unwritable: true, want: qwenUnset, note: "qwen hook instrumentation unavailable"},
 	} {
@@ -148,6 +151,13 @@ func TestQwenLaunchWithoutHooksLeavesTheVariableAlone(t *testing.T) {
 				t.Setenv(agent.QwenDefaultsEnv, tc.processValue)
 			}
 			l := newQwenLaunch(t, "qwen-fallback-"+strings.ReplaceAll(name, " ", "-"), tc.configEnv, tc.hostDefaults)
+			switch path := agent.QwenSettingsPath(l.svc.DeckHome); tc.decksFileIn {
+			case "session":
+				tc.sessionEnv, tc.want = map[string]string{agent.QwenDefaultsEnv: path}, path
+			case "process":
+				t.Setenv(agent.QwenDefaultsEnv, path)
+				tc.want = path
+			}
 			if tc.unwritable {
 				// A regular file where the file's directory belongs: MkdirAll
 				// fails, whatever user the test runs as.
@@ -185,5 +195,43 @@ func TestQwenLaunchWithoutHooksLeavesTheVariableAlone(t *testing.T) {
 			}
 			l.assertNothingUnderQwenHomes(t)
 		})
+	}
+}
+
+// R490: a pane of a running server never sees the environment of the process
+// that asks for the launch (`deck -ctl new` run inside a qwen pane carries the
+// variable), so that value sets nothing in the session's environment and the
+// launch keeps its hooks.
+func TestQwenLaunchKeepsHooksWhenOnlyTheCallerSetsTheVariable(t *testing.T) {
+	l := newQwenLaunch(t, "qwen-caller-env", nil, false)
+	create := func(name string) string {
+		t.Helper()
+		created, err := l.svc.CreateAgent(context.Background(), AgentCreateInput{Name: name, CWD: t.TempDir(), Agent: "qwen", PermissionProfile: "safe"})
+		if err != nil {
+			t.Fatalf("create qwen: %v", err)
+		}
+		return created.ID
+	}
+	path := agent.QwenSettingsPath(l.svc.DeckHome)
+	create("Qwen: starts the server")
+	if got := l.effective(t); got != path {
+		t.Fatalf("first pane sees %q, want %q", got, path)
+	}
+	t.Setenv(agent.QwenDefaultsEnv, "/callers/own.json")
+	id := create("Qwen: from inside a pane")
+	if got := l.effective(t); got != path {
+		t.Fatalf("second pane sees %q, want %q", got, path)
+	}
+	if notes := sessionNotes(t, l.svc, id); len(notes) != 0 {
+		t.Fatalf("notes = %q, want none", notes)
+	}
+	// Without deck's hooks the same pane has the variable unset, not the
+	// caller's value.
+	if err := os.WriteFile(l.hostDefaultPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	create("Qwen: host defaults")
+	if got := l.effective(t); got != qwenUnset {
+		t.Fatalf("third pane sees %q, want it unset", got)
 	}
 }

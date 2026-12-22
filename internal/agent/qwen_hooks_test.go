@@ -118,7 +118,7 @@ func TestQwenSkipsInstrumentationThatWouldDropDefaults(t *testing.T) {
 		because string
 	}{
 		"nothing in the way":   {adapter: Qwen{HostDefaults: absent}},
-		"decks own file":       {adapter: Qwen{HostDefaults: absent}, value: "/data/qwen/system-defaults.json", set: true},
+		"set to decks file":    {adapter: Qwen{HostDefaults: absent}, value: "/data/qwen/system-defaults.json", set: true, because: "QWEN_CODE_SYSTEM_DEFAULTS_PATH is already set"},
 		"variable set":         {adapter: Qwen{HostDefaults: absent}, value: "/mine.json", set: true, because: "QWEN_CODE_SYSTEM_DEFAULTS_PATH is already set"},
 		"variable set, empty":  {adapter: Qwen{HostDefaults: absent}, set: true, because: "QWEN_CODE_SYSTEM_DEFAULTS_PATH is already set"},
 		"host has its own one": {adapter: Qwen{HostDefaults: present}, because: present + " exists"},
