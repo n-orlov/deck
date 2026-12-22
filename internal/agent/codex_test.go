@@ -375,3 +375,27 @@ func TestCodex_InstrumentCommandCarriesNoSessionSpecificSubstring(t *testing.T) 
 		}
 	}
 }
+
+// R486: the relaunch decision. A row with no conversation id is launched
+// plainly, whatever the transcript inputs say; a row with an id is resumed.
+func TestCodex_RelaunchFreshOnlyWithoutAConversationID(t *testing.T) {
+	codex := NewCodex()
+	relauncher, ok := Adapter(codex).(FreshRelauncher)
+	if !ok {
+		t.Fatal("codex does not declare a relaunch decision")
+	}
+	if !relauncher.RelaunchFresh(TranscriptInput{Home: t.TempDir()}) || !relauncher.RelaunchFresh(TranscriptInput{}) {
+		t.Error("a row with no conversation id is not launched plainly")
+	}
+	if relauncher.RelaunchFresh(TranscriptInput{Home: t.TempDir(), ConversationID: "conv-1"}) {
+		t.Error("a row with a conversation id is launched plainly instead of resumed")
+	}
+	if !codex.Capabilities().MintsOwnConversationID() {
+		t.Error("codex does not declare that it mints its own conversation id")
+	}
+	for _, other := range []Adapter{NewClaude(), NewPi(), NewCopilot(), NewShell()} {
+		if other.Capabilities().MintsOwnConversationID() {
+			t.Errorf("%s declares that it mints its own conversation id", other.Kind())
+		}
+	}
+}

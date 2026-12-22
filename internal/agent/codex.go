@@ -107,6 +107,14 @@ func (Codex) Resume(in ResumeInput) ([]string, error) {
 	return append(argv, in.ExtraArgs...), nil
 }
 
+// RelaunchFresh reports whether a relaunch must use Launch instead of
+// `codex resume <id>`: exactly when the row has no conversation id (R486).
+// Codex mints its id on the first prompt, so a process that ended before one
+// left no conversation to resume, and a plain Launch loses nothing.
+func (Codex) RelaunchFresh(in TranscriptInput) bool {
+	return in.ConversationID == ""
+}
+
 // codexHookEvents is the subscribed event set (SPEC §8.2's table), a
 // deliberate 5 of the 12 codex hook events actually exist (verified,
 // docs/reports/codex-cli-0.154.0-spike.md Q3a). The other seven are

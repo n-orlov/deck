@@ -210,9 +210,18 @@ type TranscriptInput struct {
 // transcript until its first message, so a conversation that never received
 // one cannot be resumed (R207). RelaunchFresh reports whether a relaunch of
 // the conversation in must use Launch on the same conversation id instead of
-// Resume. An adapter that does not implement it is always resumed.
+// Resume; an agent that mints its own id answers true for a row that has none,
+// which Launch then starts plainly (R486). An adapter that does not implement it is always resumed.
 type FreshRelauncher interface {
 	RelaunchFresh(in TranscriptInput) bool
+}
+
+// MintsOwnConversationID reports a resumable agent that mints its own
+// conversation id (codex): a row of it holds none until the agent reports one,
+// and a row left with none when its process has ended never had a conversation,
+// so it is relaunched plainly (R486).
+func (c Caps) MintsOwnConversationID() bool {
+	return c.Resumable && !c.AssignsConversationID
 }
 
 // ProfileAuditor is an optional interface of an adapter whose agent can run

@@ -301,13 +301,17 @@ func TestClaudeRelaunchFreshOnlyWhenTranscriptIsKnownAbsent(t *testing.T) {
 	}
 }
 
-// R207 case 6: Codex and Pi (and shell) never ask for a fresh relaunch, so
-// whatever their transcript state, they are resumed as before.
+// R207 case 6: Pi and shell never ask for a fresh relaunch, and Codex never
+// does for a row with a conversation id (R486), so whatever their transcript
+// state, they are resumed as before.
 func TestCodexPiAndShellAreNeverRelaunchedFresh(t *testing.T) {
-	for _, adapter := range []Adapter{NewCodex(), NewPi(), NewShell()} {
+	for _, adapter := range []Adapter{NewPi(), NewShell()} {
 		if _, ok := adapter.(FreshRelauncher); ok {
 			t.Errorf("%s implements FreshRelauncher, want it always resumed", adapter.Kind())
 		}
+	}
+	if NewCodex().RelaunchFresh(TranscriptInput{Home: t.TempDir(), ConversationID: "conv-1"}) {
+		t.Error("Codex relaunches a row with a conversation id fresh, want it resumed")
 	}
 	if _, ok := Adapter(NewClaude()).(FreshRelauncher); !ok {
 		t.Error("Claude must implement FreshRelauncher")

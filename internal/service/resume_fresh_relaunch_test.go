@@ -145,8 +145,8 @@ func TestResumeArgvCase5UnknownHomeResumes(t *testing.T) {
 	wantArgvHead(t, relaunchArgv(t, Service{}, claudeRelaunchSession(t.TempDir())), "--resume")
 }
 
-// R207 case 6: Codex and Pi are never relaunched fresh, whatever the
-// transcript state: their argv is exactly their adapter's resume argv.
+// R207 case 6: Codex and Pi with a conversation id are never relaunched
+// fresh, whatever the transcript state: their argv is exactly their adapter's resume argv.
 func TestResumeArgvCase6CodexAndPiUnchanged(t *testing.T) {
 	isolateAgentHome(t)
 	for _, kind := range []string{"codex", "pi"} {

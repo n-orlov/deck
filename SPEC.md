@@ -623,8 +623,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   action), `id`, `status` (the row's status after it) and `action` (`resumed`, `stopped`, `renamed`,
   `deleted`), plus `previous` and `pushed` (a boolean) for `rename`, and `note` when there is something
   to say (a refused or failed name push, a failed `post_destroy` hook). **`resume <session>`** acts on a
-  `stopped` row only, through the launch lease and the adapter's resume argv, and returns once the pane is
-  up without waiting for the agent (`wait` does that); any other status, an archived row, or a row another
+  `stopped` row, or an ended `error` row with no conversation id of an agent that mints its own (§8.2),
+  through the launch lease and the adapter's resume argv (a plain launch for a row with no such id), and
+  returns once the pane is up without waiting for the agent (`wait` does that); any other row, an archived row, or a row another
   client is starting is exit 4 and nothing changes. **`stop <session>`** kills the pane and leaves the row
   `stopped` and resumable, its conversation and cwd untouched; a row that is already `stopped` is exit 4.
   **`rename <session> <new-name>`** changes deck's name (the tmux identity never) and, for a running agent
@@ -1539,6 +1540,7 @@ other section restates a transition, they only refer here:
 | from | trigger | to |
 |---|---|---|
 | `stopped` | `r` — start or resume (§9.1) | `starting` |
+| `error` | `r` on an ended row with no conversation id, of an agent that mints its own (§8.2) | `starting` |
 | `starting` | first agent signal: `UserPromptSubmit` or a working indicator the probe sees | `running` |
 | `starting` | `SessionStart` (startup, `--resume`, `--continue`, `clear`, `compact`; Claude, Codex, Copilot) | `idle` |
 | `idle` | `SessionStart` | stays `idle` |
@@ -2549,9 +2551,15 @@ uninstrumented, so for that window:
 
 - status comes from the probe and the row honestly reads "sampled" (§3), with no special
   case: the badge already follows the last verdict's source;
-- the row has **no conversation id**, says so, and is not resumable — `r` refuses with that
-  reason rather than guessing. Nothing of value is lost: a codex session that has never been
-  prompted has no conversation to resume.
+- the row has **no conversation id** and says so. While its process is alive, `R` refuses
+  with that reason rather than killing a pane whose conversation deck cannot name.
+
+**A row with no id whose process has ended is launched plainly.** A codex that exits before its
+first prompt (a failed self-update, a crash) leaves a `stopped` row, or an `error` row after a
+nonzero exit, with no conversation to resume. `r` and `deck -ctl resume` on either start a plain
+`codex` with the row's profile and `launch_args` and no `resume`, through the launch lease, and
+the row goes to `starting`. Nothing of value is lost: a codex session that has never been
+prompted has no conversation. A row with an id resumes as below.
 
 Resume is otherwise stable, verified end to end: `codex resume <id>` replays the
 conversation, and `SessionStart` fires again with the same `session_id`, the same
@@ -2937,6 +2945,9 @@ every session reads `stopped · resumable`, and `r` brings one back:
   `running` within a second; probe agents may sit in `starting` until `stale_after`, which
   the row shows as `starting · awaiting signal`. **No prompt is ever re-sent** — resume
   reconstitutes context, it never resumes autonomous work.
+- **An agent that mints its own conversation id (Codex, §8.2) may leave a row with none.** Once
+  its process has ended, `r` launches it plainly rather than resuming, from `stopped` or from
+  `error` (a pane exit status, or a failed launch). Every other `error` row is refused by `r`.
 - Resume failure (unknown id, missing directory, agent binary gone) → `error` with the
   reason, row retained. Never delete, and never silently start a *fresh* conversation in
   place of a failed resume.
@@ -3085,7 +3096,8 @@ path it will delete before doing it.
 ### 9.3 Launch leases (R4)
 
 Two TUIs pressing `r` on the same `stopped` session must not double-launch. The
-transaction that flips `stopped → starting` also CAS-acquires
+transaction that flips `stopped → starting` (or `error → starting` for the id-less relaunch of
+§8.2) also CAS-acquires
 `launch_lease_owner`/`launch_lease_until` (owner = `pid@boot_id#<generation>`, TTL ~30 s). A
 stale lease (dead pid or expired TTL) is breakable. Only `pid@boot_id` is compared for
 identity; the generation is carried in the same column rather than a second one because it is
@@ -3116,7 +3128,8 @@ long after 30 s.
 **"starting elsewhere" is a claim about another client, so it is only made when one is
 actually there.** A failed acquisition has two unrelated causes and they must not share a
 message: another client holds a live lease → *starting elsewhere*; or the row was never
-leasable in the first place because it is not `stopped` → the row's own status and reason
+leasable in the first place because it is not `stopped` (nor an `error` row the id-less
+relaunch of §8.2 accepts) → the row's own status and reason
 (*already running*, *already starting*). Reporting the second as the first sends the user
 hunting for a second TUI that does not exist, and it hides the real state of the row — the
 same class of lie as a fabricated status (§7). The store's answer therefore distinguishes
@@ -5894,7 +5907,7 @@ Scenario: a crashed agent is an error with its exit status               # §7
 Scenario: a Codex row adopts the id its own first hook reports           # R2 + §8.2
   Given a working directory "~/work/svc"
   When I create Codex sessions "one" and "two" there within 2s
-  Then each row has no conversation id, reads "sampled", and refuses resume
+  Then each row has no conversation id, reads "sampled", and refuses restart
   When each session is prompted once
   Then each row reads "live" with the distinct id its own SessionStart carried
   And neither row's id is the other's transcript

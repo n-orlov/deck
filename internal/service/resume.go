@@ -95,7 +95,7 @@ func (s Service) Resume(ctx context.Context, sessionID string) (store.Session, R
 		return s.resumeFailed(ctx, session, err)
 	}
 
-	lease, early := s.acquireResumeLease(ctx, sessionID, session)
+	lease, early := s.acquireResumeLease(ctx, sessionID, session, caps)
 	if early != nil {
 		return early.unpack()
 	}
@@ -237,6 +237,17 @@ func (s Service) resumeEligibility(ctx context.Context, sessionID string) (store
 	return session, adapter, nil
 }
 
+// CanResume reports whether `r` and `deck -ctl resume` act on session: a
+// stopped row, or (R486) an `error` row with no conversation id, of an agent
+// that mints its own, whose process has ended.
+func CanResume(session store.Session, caps agent.Caps) bool {
+	if session.Status == "stopped" {
+		return true
+	}
+	return session.Status == "error" && session.ConversationID == "" &&
+		caps.MintsOwnConversationID() && rowIsTerminal(session)
+}
+
 // resumeConversationID picks the conversation id this launch uses, and
 // whether it is a fresh-once launch.
 //
@@ -306,8 +317,13 @@ func checkResumeCWD(session store.Session) error {
 
 // acquireResumeLease takes the launch lease. A non-nil verdict is Resume's
 // answer: a lost race, a non-leasable row, or a store failure.
-func (s Service) acquireResumeLease(ctx context.Context, sessionID string, session store.Session) (store.LaunchLeaseResult, *resumeVerdict) {
-	lease, err := s.Store.AcquireLaunchLease(ctx, sessionID, store.CurrentLaunchLeaseOwner(), store.DefaultLaunchLeaseTTL, s.Clock.Now().UnixMilli())
+func (s Service) acquireResumeLease(ctx context.Context, sessionID string, session store.Session, caps agent.Caps) (store.LaunchLeaseResult, *resumeVerdict) {
+	acquire := s.Store.AcquireLaunchLease
+	if caps.MintsOwnConversationID() {
+		// An `error` row with no conversation id is leasable too (R486).
+		acquire = s.Store.AcquireIDlessLaunchLease
+	}
+	lease, err := acquire(ctx, sessionID, store.CurrentLaunchLeaseOwner(), store.DefaultLaunchLeaseTTL, s.Clock.Now().UnixMilli())
 	if err != nil {
 		return lease, &resumeVerdict{session, ResumeStartingElsewhere, fmt.Errorf("acquire launch lease for session %q: %w", session.Name, err)}
 	}
@@ -370,22 +386,20 @@ func (s Service) resumeArgv(session store.Session, adapter agent.Adapter, caps a
 	return argv, nil
 }
 
-// relaunchFresh reports whether a non-fresh-once relaunch must start the
-// conversation again on its own id (R207) because its agent has not written a
-// transcript yet and so cannot resume it. Only an adapter that declares
+// relaunchFresh reports whether a non-fresh-once relaunch must Launch instead
+// of Resume: its agent has not written a transcript yet and so cannot resume
+// its own id (R207), or it mints its own id and never reported one (R486). Only an adapter that declares
 // agent.FreshRelauncher is ever asked, and a pinned conversation is never
 // relaunched fresh: a pin names a conversation some other launch made, so
 // the absence of a transcript for the row's own id says nothing about it.
-// A home directory that cannot be resolved answers false (resume).
+// A home directory that cannot be resolved is handed over empty, so an adapter
+// that needs it to find a transcript answers false (resume).
 func (s Service) relaunchFresh(session store.Session, adapter agent.Adapter, conversationID string) bool {
 	relauncher, ok := adapter.(agent.FreshRelauncher)
 	if !ok || (session.ResumeState == "pinned" && session.ResumePin != "") {
 		return false
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return false
-	}
+	home, _ := os.UserHomeDir() // "" when unknown
 	return relauncher.RelaunchFresh(agent.TranscriptInput{
 		Home: home, CWD: session.CWD, ConversationID: conversationID,
 		Env: s.transcriptEnv(adapter.Capabilities().TranscriptEnvKeys, session),

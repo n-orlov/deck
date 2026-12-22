@@ -18,9 +18,11 @@ func init() {
 		usage: `usage: deck [<profile>] -ctl resume <session> [--json]
 Relaunches a stopped session's conversation through the service the TUI's r key
 uses (launch lease, pre_launch and the adapter's resume argv included), and
-returns once the pane is up: it does not wait for the agent (use wait). A session
-that is not stopped, an archived one, or one another client is already starting
-is exit 4 and nothing changes; a stopped row whose pane is already up is adopted
+returns once the pane is up: it does not wait for the agent (use wait). An error
+row with no conversation id (codex exited before its first prompt) whose process
+has ended is launched plainly. Any other session that is not stopped, an archived
+one, or one another client is already starting is exit 4 and nothing changes; a
+stopped row whose pane is already up is adopted
 and reported as resumed. On success stdout holds "<name>: resumed"; with --json
 one object {"session","id","status","action"}.
   exit 3  no such session
@@ -210,8 +212,12 @@ func runCtlLifecycle(inv ctlInvocation, takesYes bool, wantExtra int, act func(c
 
 func runCtlResume(inv ctlInvocation) int {
 	return runCtlLifecycle(inv, false, 0, func(l ctlLifecycle) int {
-		// The TUI's r key acts on a stopped row only; the service would adopt a live pane.
-		if l.session.Status != "stopped" {
+		// The rows the TUI's r key acts on; the service would adopt a live pane.
+		adapter, ok := newAgentRegistry().Lookup(l.session.Agent)
+		if !ok {
+			return ctlFail(l.inv, ctlExitFailure, "no adapter for agent kind %q", l.session.Agent)
+		}
+		if !service.CanResume(l.session, adapter.Capabilities()) {
 			return ctlFail(l.inv, ctlExitRefused, "session %q cannot be resumed: it is %s", l.session.Name, l.session.Status)
 		}
 		row, outcome, err := l.svc.Resume(context.Background(), l.session.ID)

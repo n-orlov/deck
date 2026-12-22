@@ -42,7 +42,7 @@ import (
 // -- so a new entry written in a third shape does not silently vanish
 // from the extraction: it fails to match at all, and parseFooterLegendSource's
 // own entry-count floor below catches that.
-var footerLegendEntryRe = regexp.MustCompile(`(?m)^\t\{"([^"]*)", "([^"]*)", "([^"]*)", (?:nil|func\(m Model\) bool \{ return footerRowEligible\(m, (true|false), (\w+)\) \})\},$`)
+var footerLegendEntryRe = regexp.MustCompile(`(?m)^\t\{"([^"]*)", "([^"]*)", "([^"]*)", (?:nil|func\(m Model\) bool \{ return footerRowEligible\(m, (true|false), (?:m\.)?(\w+)\) \})\},$`)
 
 // parsedFooterEntry is one footerLegend entry as read from tui.go's own
 // text: hasPredicate/batch/predicateName are only meaningful when
@@ -129,7 +129,7 @@ func TestFooterEntriesNameOnlyBoundKeysViaSourceParse(t *testing.T) {
 var footerPredicateByName = map[string]func(store.Session) bool{
 	"canAcknowledge": canAcknowledge,
 	"canKill":        canKill,
-	"canResume":      canResume,
+	"canResume":      Model{}.canResume,
 	"canRestart":     canRestart,
 	"canDelete":      canDelete,
 	"canReachPane":   canReachPane,

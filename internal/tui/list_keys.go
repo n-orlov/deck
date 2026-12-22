@@ -889,12 +889,8 @@ func (m Model) keyResume(_ tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// task 013/D.2: the guard above already refused this keypress
 	// when the cursor has no selected session.
 	session, _ := m.selectedSession()
-	if !canResume(session) {
+	if !m.canResume(session) {
 		m.setAttachError("Cannot resume: session is not stopped")
-		return m, nil
-	}
-	if m.resumableWithNoConversationIDYet(session) {
-		m.setAttachError("Cannot resume: " + session.Agent + " has not started a conversation yet (no id to resume)")
 		return m, nil
 	}
 	sessionID := session.ID

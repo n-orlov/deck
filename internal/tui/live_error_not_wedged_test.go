@@ -65,7 +65,7 @@ func TestLiveErrorRowIsNotWedgedByEligibilityPredicates(t *testing.T) {
 	if !canRestart(row) {
 		t.Errorf("canRestart refused a hook-sourced error row with no PaneExitStatus -- that would make the row wedged, contradicting finding F40")
 	}
-	if canResume(row) {
+	if (Model{}).canResume(row) {
 		t.Errorf("canResume accepted a hook-sourced error row -- canResume is defined for a stopped row only, and this row's Status is \"error\", not \"stopped\"")
 	}
 }

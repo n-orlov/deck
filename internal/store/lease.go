@@ -31,7 +31,8 @@ const (
 	// LaunchLeaseHeldElsewhere means another live, in-TTL owner holds the
 	// lease; the row was not modified.
 	LaunchLeaseHeldElsewhere
-	// LaunchLeaseNotLeasable means the row's status is not stopped. HeldStatus
+	// LaunchLeaseNotLeasable means the row's status is not stopped (nor, for
+	// AcquireIDlessLaunchLease, an id-less error). HeldStatus
 	// reports the status observed in the acquisition transaction.
 	LaunchLeaseNotLeasable
 )
@@ -252,6 +253,18 @@ func (s *Store) ReleaseLaunchLease(ctx context.Context, sessionID, heldOwner str
 // The token is random, not a timestamp: two launches of one row can share a
 // clock reading (deck's clock is injectable) but must never share a token.
 func (s *Store) AcquireLaunchLease(ctx context.Context, sessionID, owner string, ttl time.Duration, at int64) (LaunchLeaseResult, error) {
+	return s.acquireLaunchLease(ctx, sessionID, owner, ttl, at, false)
+}
+
+// AcquireIDlessLaunchLease is AcquireLaunchLease for a relaunch of an agent
+// that mints its own conversation id (R486): an `error` row holding no
+// conversation id is leasable as well as a stopped one, and flips to starting
+// the same way. The caller has established that the row has no live pane.
+func (s *Store) AcquireIDlessLaunchLease(ctx context.Context, sessionID, owner string, ttl time.Duration, at int64) (LaunchLeaseResult, error) {
+	return s.acquireLaunchLease(ctx, sessionID, owner, ttl, at, true)
+}
+
+func (s *Store) acquireLaunchLease(ctx context.Context, sessionID, owner string, ttl time.Duration, at int64, idlessError bool) (LaunchLeaseResult, error) {
 	if err := checkAcquireLeaseArgs(sessionID, owner, at); err != nil {
 		return LaunchLeaseResult{}, err
 	}
@@ -273,15 +286,15 @@ func (s *Store) AcquireLaunchLease(ctx context.Context, sessionID, owner string,
 	defer done()
 	defer rollbackTx(tx)
 
-	status, curOwner, curUntil, err := readLeaseRowTx(ctx, tx, sessionID)
+	row, err := readLeaseRowTx(ctx, tx, sessionID)
 	if err != nil {
 		return LaunchLeaseResult{}, err
 	}
-	if refusal, refused := leaseRefusal(status, curOwner, curUntil, at); refused {
+	if refusal, refused := leaseRefusal(row, at, idlessError); refused {
 		return refusal, nil
 	}
 
-	won, err := casAcquireLeaseTx(ctx, tx, sessionID, storedOwner, curOwner, until, curUntil)
+	won, err := casAcquireLeaseTx(ctx, tx, sessionID, storedOwner, row, until)
 	if err != nil {
 		return LaunchLeaseResult{}, err
 	}
@@ -334,45 +347,62 @@ func checkAcquireLeaseArgs(sessionID, owner string, at int64) error {
 	return nil
 }
 
-// readLeaseRowTx reads the row's status and lease columns inside the
-// acquisition transaction.
-func readLeaseRowTx(ctx context.Context, tx *sql.Tx, sessionID string) (status string, curOwner sql.NullString, curUntil int64, err error) {
-	row := tx.QueryRowContext(ctx,
-		`SELECT status, launch_lease_owner, launch_lease_until FROM sessions WHERE id = ?`, sessionID)
-	if err := row.Scan(&status, &curOwner, &curUntil); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", curOwner, 0, fmt.Errorf("session %q not found", sessionID)
-		}
-		return "", curOwner, 0, fmt.Errorf("read launch lease: %w", err)
+// leaseRow is what the acquisition transaction reads of a row.
+type leaseRow struct {
+	status         string
+	conversationID sql.NullString
+	owner          sql.NullString
+	until          int64
+}
+
+// readLeaseRowTx reads the row's status, conversation id and lease columns
+// inside the acquisition transaction.
+func readLeaseRowTx(ctx context.Context, tx *sql.Tx, sessionID string) (leaseRow, error) {
+	var row leaseRow
+	err := tx.QueryRowContext(ctx,
+		`SELECT status, conversation_id, launch_lease_owner, launch_lease_until FROM sessions WHERE id = ?`, sessionID).
+		Scan(&row.status, &row.conversationID, &row.owner, &row.until)
+	if errors.Is(err, sql.ErrNoRows) {
+		return leaseRow{}, fmt.Errorf("session %q not found", sessionID)
 	}
-	return status, curOwner, curUntil, nil
+	if err != nil {
+		return leaseRow{}, fmt.Errorf("read launch lease: %w", err)
+	}
+	return row, nil
 }
 
 // leaseRefusal reports the non-acquired outcome an observed row forces (a
-// live lease held elsewhere, or a row that is not stopped), if any.
-func leaseRefusal(status string, curOwner sql.NullString, curUntil, at int64) (LaunchLeaseResult, bool) {
-	leaseHeld := curOwner.Valid && curOwner.String != "" &&
-		curUntil > at && leaseOwnerAlive(curOwner.String)
+// live lease held elsewhere, or a row whose status is not leasable), if any.
+func leaseRefusal(row leaseRow, at int64, idlessError bool) (LaunchLeaseResult, bool) {
+	leaseHeld := row.owner.Valid && row.owner.String != "" &&
+		row.until > at && leaseOwnerAlive(row.owner.String)
 	if leaseHeld {
-		return LaunchLeaseResult{Outcome: LaunchLeaseHeldElsewhere, HeldBy: curOwner.String, HeldStatus: status}, true
+		return LaunchLeaseResult{Outcome: LaunchLeaseHeldElsewhere, HeldBy: row.owner.String, HeldStatus: row.status}, true
 	}
-	if status != "stopped" {
-		return LaunchLeaseResult{Outcome: LaunchLeaseNotLeasable, HeldBy: curOwner.String, HeldStatus: status}, true
+	if !leasableStatus(row, idlessError) {
+		return LaunchLeaseResult{Outcome: LaunchLeaseNotLeasable, HeldBy: row.owner.String, HeldStatus: row.status}, true
 	}
 	return LaunchLeaseResult{}, false
 }
 
+// leasableStatus: a stopped row, or with idlessError an error row that holds
+// no conversation id.
+func leasableStatus(row leaseRow, idlessError bool) bool {
+	return row.status == "stopped" ||
+		(idlessError && row.status == "error" && row.conversationID.String == "")
+}
+
 // casAcquireLeaseTx writes the new lease owner and reports whether exactly
 // one row was updated.
-func casAcquireLeaseTx(ctx context.Context, tx *sql.Tx, sessionID, storedOwner string, curOwner sql.NullString, until, curUntil int64) (bool, error) {
+func casAcquireLeaseTx(ctx context.Context, tx *sql.Tx, sessionID, storedOwner string, row leaseRow, until int64) (bool, error) {
 	// CAS on the exact previously-observed owner/until pair: within this one
 	// transaction nothing else can have changed them (SQLite serializes
-	// writers), and a mismatch here can only mean the row was no longer
-	// "stopped" by the time we tried to write it, which the status clause
+	// writers), and a mismatch here can only mean the row was no longer in
+	// the leasable status observed by the time we tried to write it, which the status clause
 	// below already covers directly.
 	var ownerMatch any
-	if curOwner.Valid {
-		ownerMatch = curOwner.String
+	if row.owner.Valid {
+		ownerMatch = row.owner.String
 	} else {
 		ownerMatch = nil
 	}
@@ -381,10 +411,10 @@ func casAcquireLeaseTx(ctx context.Context, tx *sql.Tx, sessionID, storedOwner s
 		 SET status = 'starting', killed_by_user = 0,
 		     pane_exit_status = NULL, crash_tail = NULL,
 		     launch_lease_owner = ?, launch_lease_until = ?
-		 WHERE id = ? AND status = 'stopped'
+		 WHERE id = ? AND status = ?
 		   AND launch_lease_owner IS ?
 		   AND launch_lease_until = ?`,
-		storedOwner, until, sessionID, ownerMatch, curUntil)
+		storedOwner, until, sessionID, row.status, ownerMatch, row.until)
 	if err != nil {
 		return false, fmt.Errorf("acquire launch lease: %w", err)
 	}

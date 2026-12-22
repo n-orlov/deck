@@ -36,6 +36,7 @@ func registerCodexHooksSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the state database session "([^"]+)" has no conversation id$`, sessionHasNoConversationID)
 	sc.Step(`^fake Codex session "([^"]+)" is prompted with "([^"]*)"$`, fakeCodexIsPromptedWith)
 	sc.Step(`^fake Codex session "([^"]+)" requests approval to run tool "([^"]+)"$`, fakeCodexRequestsApprovalForTool)
+	sc.Step(`^fake Codex session "([^"]+)" exits before its first prompt$`, fakeCodexExitsBeforeItsFirstPrompt)
 	sc.Step(`^session "([^"]+)"'s codex transcript does not mention session "([^"]+)"'s conversation id$`, sessionCodexTranscriptDoesNotMentionOthersConversationID)
 	sc.Step(`^session "([^"]+)"'s persisted conversation id and transcript path match its own pane-announced SessionStart identity$`, sessionCodexPersistedIdentityMatchesPaneAnnouncement)
 	sc.Step(`^within 3 seconds deck client "([^"]+)" row "([^"]+)" contains "([^"]+)"$`, clientRowContainsWithinThreeSeconds)
@@ -193,6 +194,28 @@ func fakeCodexIsPromptedWith(ctx context.Context, name, text string) error {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// fakeCodexExitsBeforeItsFirstPrompt sends cmd/fake-codex's "exit" pane
+// command, which ends the process with FAKE_CODEX_EXIT_CODE (0 unless the
+// session sets it) before any prompt, and so before any hook (R486).
+func fakeCodexExitsBeforeItsFirstPrompt(ctx context.Context, name string) error {
+	h, err := scenarioHarness(ctx)
+	if err != nil {
+		return err
+	}
+	slug, err := codexPaneSlug(h, name)
+	if err != nil {
+		return err
+	}
+	target := "deck_" + slug
+	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", target, "-l", `{"command":"exit"}`); err != nil {
+		return fmt.Errorf("send exit command to fake Codex pane %q: %w", target, err)
+	}
+	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", target, "Enter"); err != nil {
+		return fmt.Errorf("submit exit command to fake Codex pane %q: %w", target, err)
+	}
+	return nil
 }
 
 // fakeCodexRequestsApprovalForTool sends cmd/fake-codex's "permission" pane

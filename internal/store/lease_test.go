@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -333,4 +334,56 @@ func TestAcquireLaunchLeaseClearsTheReplacedPanesCrashVerdict(t *testing.T) {
 
 func currentBootIDForTest() string {
 	return bootID()
+}
+
+// R486: the id-less acquisition also leases an `error` row that holds no
+// conversation id, and nothing else beyond what the plain one leases.
+func TestAcquireIDlessLaunchLease(t *testing.T) {
+	home := t.TempDir()
+	store, err := OpenPath(home, filepath.Join(home, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	for i, tc := range []struct {
+		status, conversationID string
+		plain, idless          LaunchLeaseOutcome
+	}{
+		{"stopped", "", LaunchLeaseAcquired, LaunchLeaseAcquired},
+		{"error", "", LaunchLeaseNotLeasable, LaunchLeaseAcquired},
+		{"error", "conv-1", LaunchLeaseNotLeasable, LaunchLeaseNotLeasable},
+		{"running", "", LaunchLeaseNotLeasable, LaunchLeaseNotLeasable},
+		{"starting", "", LaunchLeaseNotLeasable, LaunchLeaseNotLeasable},
+	} {
+		for name, acquire := range map[string]func(context.Context, string, string, time.Duration, int64) (LaunchLeaseResult, error){
+			"plain": store.AcquireLaunchLease, "idless": store.AcquireIDlessLaunchLease,
+		} {
+			want := tc.plain
+			if name == "idless" {
+				want = tc.idless
+			}
+			id := fmt.Sprintf("00000000-0000-4000-8000-%06d%06d", i, len(name))
+			newLeaseTestSession(t, store, id, tc.status)
+			if _, err := store.DB().Exec(`UPDATE sessions SET conversation_id = NULLIF(?, '') WHERE id = ?`, tc.conversationID, id); err != nil {
+				t.Fatal(err)
+			}
+			result, err := acquire(ctx, id, CurrentLaunchLeaseOwner(), time.Minute, leaseTestNow)
+			if err != nil || result.Outcome != want {
+				t.Errorf("%s %s/%q = %+v, %v; want outcome %v", name, tc.status, tc.conversationID, result, err, want)
+				continue
+			}
+			row, err := store.GetSession(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantStatus := tc.status
+			if want == LaunchLeaseAcquired {
+				wantStatus = "starting"
+			}
+			if row.Status != wantStatus {
+				t.Errorf("%s %s/%q left status %q, want %q", name, tc.status, tc.conversationID, row.Status, wantStatus)
+			}
+		}
+	}
 }

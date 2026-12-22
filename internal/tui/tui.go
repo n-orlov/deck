@@ -2838,13 +2838,15 @@ func canArchive(session store.Session) bool {
 	return session.ArchivedAt == 0
 }
 
-// canResume reports whether r may act on session: only a stopped row.
-func canResume(session store.Session) bool {
-	return session.Status == "stopped"
+// canResume reports whether r may act on session: a stopped row, or an ended
+// error row that never got a conversation id (service.CanResume, R486).
+func (m Model) canResume(session store.Session) bool {
+	caps, _ := m.agentCapabilities(session.Agent)
+	return service.CanResume(session, caps)
 }
 
 // canRestart reports whether R may act on session: any row that is not
-// already stopped (r resumes a stopped one instead).
+// already stopped (r resumes a stopped one, and an ended id-less error row).
 func canRestart(session store.Session) bool {
 	return session.Status != "stopped"
 }
@@ -2898,20 +2900,16 @@ func (m Model) canPinResume(session store.Session) bool {
 }
 
 // resumableWithNoConversationIDYet reports whether session's adapter is
-// resumable but never assigns its own conversation id up front
-// (Caps.AssignsConversationID false -- SPEC §8.2/PRD R125, codex today) and
-// the row has not yet had one adopted from its own first hook. This is a
-// normal, transient STATE, not a launch failure: codex mints its
-// conversation id on the agent's first prompt, never at launch, so a row
-// can sit here for a while with a live pane and nothing yet to resume. `r`
-// and `R` both consult this before ever calling Resume/Restart, so a press
-// during that window is refused with a human-worded reason instead of
-// reaching the adapter's own Resume (which itself refuses an empty id, no
-// guess, no "most recent" scan) through a launch attempt that would flip
-// the row through `starting` into `error` for a state that is not one.
+// resumable but mints its own conversation id (SPEC §8.2/PRD R125, codex
+// today) and the row has not yet had one adopted from its own first hook.
+// This is a normal STATE, not a launch failure: codex mints its conversation
+// id on the agent's first prompt, never at launch, so a row can sit here for
+// a while with a live pane. `R` consults this before ever calling Restart,
+// which would kill a pane that could hold a conversation deck cannot name.
+// `r` does not: a row whose process has ended is relaunched plainly (R486).
 func (m Model) resumableWithNoConversationIDYet(session store.Session) bool {
 	caps, applicable := m.agentCapabilities(session.Agent)
-	return applicable && caps.Resumable && !caps.AssignsConversationID && session.ConversationID == ""
+	return applicable && caps.MintsOwnConversationID() && session.ConversationID == ""
 }
 
 // Update implements tea.Model: it routes one message to its handler and
@@ -5545,7 +5543,7 @@ var footerLegend = []footerKeyHint{
 	{"Y", "Y", "acknowledge", func(m Model) bool { return footerRowEligible(m, false, canAcknowledge) }},
 	{"n", "n", "new", nil},
 	{"x", "x", "kill", func(m Model) bool { return footerRowEligible(m, true, canKill) }},
-	{"r", "r", "resume", func(m Model) bool { return footerRowEligible(m, false, canResume) }},
+	{"r", "r", "resume", func(m Model) bool { return footerRowEligible(m, false, m.canResume) }},
 	// The footer's own hint word was originally "relaunch" rather than
 	// "restart" purely so this entry's length kept the legend's 100-column
 	// wrap boundary (a real 100-column PTY, features/pty_driver_test.go's

@@ -45,45 +45,63 @@ func buildCodexNoIDModel(session store.Session) (m Model, resumeCalled, restartC
 	return m, resumeCalled, restartCalled
 }
 
-// TestResumeRefusesACodexRowWithNoConversationIDYet proves R125's second
-// bullet for `r`: a stopped codex row that never got a conversation id
-// (killed before its first prompt ever fired SessionStart) refuses with a
-// human-worded reason, in m.attachError -- the exact place every other `r`
-// refusal already renders through (see TestResumeAlreadyRunningIsNotAnError
-// et al.) -- and never calls the wired resume function at all: there is
-// nothing on this row for an actual resume attempt to reach, let alone an
-// empty id, a guess, or a "most recent" scan (R2).
-func TestResumeRefusesACodexRowWithNoConversationIDYet(t *testing.T) {
-	session := store.Session{ID: "s1", Name: "codex-no-id", Agent: "codex", Status: "stopped", ConversationID: ""}
-	m, resumeCalled, _ := buildCodexNoIDModel(session)
+// TestResumeAcceptsAnEndedCodexRowWithNoConversationID proves R486 for `r`: a
+// codex row whose process ended before its first prompt -- `stopped`, or
+// `error` after a nonzero exit -- is handed to the service's resume, and the
+// footer offers the key.
+func TestResumeAcceptsAnEndedCodexRowWithNoConversationID(t *testing.T) {
+	exit := 1
+	for name, session := range map[string]store.Session{
+		"stopped":       {ID: "s1", Name: "codex-no-id", Agent: "codex", Status: "stopped"},
+		"crashed":       {ID: "s1", Name: "codex-no-id", Agent: "codex", Status: "error", StatusSource: "tmux", PaneExitStatus: &exit},
+		"launch failed": {ID: "s1", Name: "codex-no-id", Agent: "codex", Status: "error", StatusSource: "tmux"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, resumeCalled, _ := buildCodexNoIDModel(session)
+			if legend := m.footerKeyLegend(); !strings.Contains(legend, "r resume") {
+				t.Fatalf("footer does not offer r: %q", legend)
+			}
+			updated, cmd := m.Update(key("r"))
+			m = updated.(Model)
+			if cmd == nil || m.attachError != "" {
+				t.Fatalf("r was refused: %q", m.attachError)
+			}
+			cmd()
+			if !*resumeCalled {
+				t.Fatal("r did not call the wired resume function")
+			}
+		})
+	}
+}
 
-	updated, cmd := m.Update(key("r"))
-	m = updated.(Model)
-	if cmd != nil {
-		t.Fatal("r on an id-less codex row dispatched a command instead of refusing inline")
-	}
-	if *resumeCalled {
-		t.Fatal("r on an id-less codex row called the wired resume function")
-	}
-	if m.attachError == "" {
-		t.Fatal("r on an id-less codex row left no refusal message")
-	}
-	if !strings.Contains(m.attachError, "Cannot resume") {
-		t.Fatalf("attachError = %q, want a Cannot resume refusal", m.attachError)
-	}
-	if !strings.Contains(m.attachError, "codex") {
-		t.Fatalf("attachError = %q, want it to name the agent kind", m.attachError)
-	}
-	if strings.Contains(m.attachError, "unknown/rejected") {
-		t.Fatalf("attachError = %q reads like an adapter launch failure, not a named state", m.attachError)
+// Every other error row is refused by `r` as before: one whose pane may still
+// be alive, one with a conversation id, and one of a kind that assigns ids.
+func TestResumeStillRefusesOtherErrorRows(t *testing.T) {
+	exit := 1
+	for name, session := range map[string]store.Session{
+		"live hook error": {ID: "s1", Name: "x", Agent: "codex", Status: "error", StatusSource: "hook"},
+		"codex with id":   {ID: "s1", Name: "x", Agent: "codex", Status: "error", PaneExitStatus: &exit, ConversationID: "c"},
+		"shell":           {ID: "s1", Name: "x", Agent: "shell", Status: "error", PaneExitStatus: &exit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, resumeCalled, _ := buildCodexNoIDModel(session)
+			if legend := m.footerKeyLegend(); strings.Contains(legend, "r resume") {
+				t.Fatalf("footer offers r: %q", legend)
+			}
+			updated, cmd := m.Update(key("r"))
+			m = updated.(Model)
+			if cmd != nil || *resumeCalled || !strings.Contains(m.attachError, "Cannot resume") {
+				t.Fatalf("r was not refused: cmd=%v called=%v error=%q", cmd != nil, *resumeCalled, m.attachError)
+			}
+		})
 	}
 }
 
 // TestRestartRefusesALiveCodexRowWithNoConversationIDYet proves R125's
-// second bullet for `R`: a still-live codex row (canRestart's own
+// second bullet for `R` (kept by R486): a still-live codex row (canRestart's own
 // eligibility, status != stopped) that has not yet had a conversation id
-// adopted refuses the same way `r` does, before Restart ever kills the
-// live pane or calls Resume underneath it.
+// adopted is refused before Restart ever kills the live pane or calls
+// Resume underneath it.
 func TestRestartRefusesALiveCodexRowWithNoConversationIDYet(t *testing.T) {
 	session := store.Session{ID: "s1", Name: "codex-no-id", Agent: "codex", Status: "running", ConversationID: ""}
 	m, _, restartCalled := buildCodexNoIDModel(session)
@@ -105,7 +123,7 @@ func TestRestartRefusesALiveCodexRowWithNoConversationIDYet(t *testing.T) {
 }
 
 // TestResumeAndRestartStillWorkOnceCodexHasAConversationID proves the
-// refusal above is scoped to the missing-id window, not to codex as a
+// R refusal above is scoped to the missing-id window, not to codex as a
 // kind: the same adapter with a conversation id already adopted resumes
 // exactly like any other adapter would.
 func TestResumeAndRestartStillWorkOnceCodexHasAConversationID(t *testing.T) {
