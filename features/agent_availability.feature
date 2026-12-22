@@ -10,12 +10,10 @@ Feature: Nothing installed means the Agent field offers only shell (requirement 
     Given deck client "A" is started
     When deck client "A" opens the create modal
     Then deck client "A" screen contains "Agent: shell (left/right cycles: shell)"
-    # "not on PATH: claude, codex, copilot, pi" no longer fits framedDialog's
-    # wrapped help line as one substring now that codex and copilot are missing
-    # kinds too (it wraps between "claude," and "codex, copilot, pi"), so the check is split across
-    # the wrap point rather than asserted as one contiguous string.
-    And deck client "A" screen contains "not on PATH: claude,"
-    And deck client "A" screen contains "codex, copilot, pi"
+    # The missing-kind list is wider than one help line of framedDialog, so it
+    # is checked as the two lines it wraps into.
+    And deck client "A" screen contains "not on PATH: agy, claude,"
+    And deck client "A" screen contains "codex, copilot, pi, qwen"
     When deck client "A" presses down 2 times in the open dialog
     And deck client "A" cycles the open dialog's field right
     And deck client "A" cycles the open dialog's field right
@@ -47,9 +45,8 @@ Feature: Nothing installed means the Agent field offers only shell (requirement 
     And deck client "A" is started
     When deck client "A" opens the create modal
     Then deck client "A" screen contains "Agent: shell (left/right cycles: claude, shell)"
-    # The wrapped help line breaks after "codex," here, so the check is split.
-    And deck client "A" screen contains "not on PATH: codex,"
-    And deck client "A" screen contains "copilot, pi"
+    And deck client "A" screen contains "not on PATH: agy, codex,"
+    And deck client "A" screen contains "copilot, pi, qwen"
     When deck client "A" presses down 2 times in the open dialog
     And deck client "A" cycles the open dialog's field right
     Then deck client "A" screen contains "Agent: claude (left/right cycles: claude, shell)"
@@ -70,8 +67,8 @@ Feature: Nothing installed means the Agent field offers only shell (requirement 
     And deck client "A" is started
     When deck client "A" opens the create modal
     Then deck client "A" screen contains "Agent: shell (left/right cycles: codex, shell)"
-    And deck client "A" screen contains "not on PATH: claude,"
-    And deck client "A" screen contains "copilot, pi"
+    And deck client "A" screen contains "not on PATH: agy, claude,"
+    And deck client "A" screen contains "copilot, pi, qwen"
     When deck client "A" presses down 2 times in the open dialog
     And deck client "A" cycles the open dialog's field right
     Then deck client "A" screen contains "Agent: codex (left/right cycles: codex, shell)"
@@ -86,8 +83,8 @@ Feature: Nothing installed means the Agent field offers only shell (requirement 
     And deck client "A" is started
     When deck client "A" opens the create modal
     Then deck client "A" screen contains "Agent: shell (left/right cycles: copilot, shell)"
-    And deck client "A" screen contains "not on PATH: claude,"
-    And deck client "A" screen contains "codex, pi"
+    And deck client "A" screen contains "not on PATH: agy, claude,"
+    And deck client "A" screen contains "codex, pi, qwen"
     When deck client "A" presses down 2 times in the open dialog
     And deck client "A" cycles the open dialog's field right
     Then deck client "A" screen contains "Agent: copilot (left/right cycles: copilot, shell)"
@@ -105,9 +102,8 @@ Feature: Nothing installed means the Agent field offers only shell (requirement 
     And deck client "A" is started
     When deck client "A" opens the create modal
     Then deck client "A" screen contains "Agent: shell (left/right cycles: claude, pi, shell)"
-    # The wrapped help line breaks after "codex," here, so the check is split.
-    And deck client "A" screen contains "not on PATH: codex,"
-    And deck client "A" screen contains "copilot"
+    And deck client "A" screen contains "not on PATH: agy, codex,"
+    And deck client "A" screen contains "copilot, qwen"
     When deck client "A" presses down 2 times in the open dialog
     And deck client "A" cycles the open dialog's field right
     And deck client "A" cycles the open dialog's field right
@@ -168,9 +164,8 @@ Feature: Nothing installed means the Agent field offers only shell (requirement 
     And deck client "B" is started
     When deck client "B" opens the create modal
     Then deck client "B" screen contains "Agent: shell (left/right cycles: shell)"
-    # Same wrap split as the "with nothing installed" scenario above.
-    And deck client "B" screen contains "not on PATH: claude,"
-    And deck client "B" screen contains "codex, copilot, pi"
+    And deck client "B" screen contains "not on PATH: agy, claude,"
+    And deck client "B" screen contains "codex, copilot, pi, qwen"
     # Disambiguated exactly like settings.feature's clear-recent-cwds
     # scenario: "(last used) " prefixes whichever field's help currently
     # carries a remembered value, so this must pin the Agent field's own
