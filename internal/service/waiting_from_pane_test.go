@@ -192,6 +192,40 @@ func TestAgyDueRowIsSampledOnce(t *testing.T) {
 	}
 }
 
+// R498: an answered dialog that fired no hook is left on the next ordinary
+// probe, and the sampled pane decides the status.
+func TestAgyWaitingRowTakesTheNextOrdinaryProbesPaneVerdict(t *testing.T) {
+	for _, tc := range []struct{ capture, status string }{
+		{"agy/idle.txt", "idle"},
+		{"agy/cancelled.txt", "idle"},
+		{"agy/idle-draft.txt", "idle"},
+		{"agy/running.txt", "running"},
+		{"agy/waiting-question.txt", "waiting"},
+		{"agy/running-streaming.txt", "running"},
+		{"unmatched.txt", "waiting"},
+	} {
+		t.Run(tc.capture, func(t *testing.T) {
+			r := newPaneRig(t, "agy", "waiting", "probe")
+			if tc.capture == "unmatched.txt" {
+				if err := os.WriteFile(r.screen, []byte("nothing a rule knows\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				r.shows(tc.capture)
+			}
+			if _, err := r.db.DB().Exec(`UPDATE sessions SET status_at = 1`); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.pass(); got.Status != tc.status || got.StatusSource != "probe" {
+				t.Fatalf("row = %q/%q, want %q/probe", got.Status, got.StatusSource, tc.status)
+			}
+			if n := r.captures(); n != 1 {
+				t.Fatalf("captures = %d, want 1", n)
+			}
+		})
+	}
+}
+
 // Only starting and running rows are watched: an idle, waiting or error row
 // that is not due is not captured.
 func TestAgyOtherRowsAreNotWatched(t *testing.T) {

@@ -1577,7 +1577,8 @@ other section restates a transition, they only refer here:
 | *any* | Claude `idle_prompt` notification (R308) | unchanged — recorded as an event, never applied |
 | `running` | turn finished cleanly | `idle` |
 | `running` | turn or API failure | `error` |
-| `waiting` | answered: probe verdict or a later hook (attaching, clicking and previewing never answer it, R320) | `running` |
+| `waiting` | answered, and a later hook says the turn goes on (`PostToolUse`, a new prompt); attaching, clicking and previewing never answer it (R320) | `running`, at once |
+| `waiting` | next ordinary probe, once the row is eligible (Staleness, below) | what the sampled pane reads: `running`, or `idle` when the dialog closed onto the idle composer, or an `error` the pane shows; a pane that still shows a dialog, or matches no rule, keeps it `waiting` |
 | `idle` | new prompt | `running` |
 | `error` | new prompt, or a retry that succeeds | `running` |
 | *any* | pane exit 0 · `x` kill · session-end hook | `stopped` |
@@ -1820,7 +1821,8 @@ Rules:
   hook verdict, else `status_at`) has reached `stale_after` (default 45 s) becomes eligible for probing. For non-hook agents, probing
   is the only source. `waiting` is included for the unattended half of the same hole: a
   prompt answered from a raw `tmux attach` (not through deck) fires no hook either, so the
-  probe is what corrects it. This does not violate precedence — by the time a `waiting` row
+  probe is what corrects it, to whatever the sampled pane reads (`running`, or `idle` at an idle composer).
+  This does not violate precedence — by the time a `waiting` row
   is probe-eligible, the hook verdict it would override is at least `stale_after` old, and
   "a probe never overwrites a *fresher* hook verdict" is unchanged.
 - **Waiting read from the pane (R498).** An adapter may declare that no hook of its agent says it is
@@ -1834,7 +1836,9 @@ Rules:
   above. A sample never overrules a hook that is as new as its capture or newer: a `running` hook or a
   `Stop` that lands between the capture and the write wins, also a repeat that only moved `hook_at`. A
   fresh hook verdict other than `running` keeps the row. A `waiting` row is not sampled early: it leaves
-  `waiting` on a later hook or on its next ordinary probe. Every other kind behaves as described above.
+  `waiting` on a later hook or on its next ordinary probe, whose sampled pane decides the new status
+  (`running`, or `idle` when the dialog closed onto the idle composer). Every other kind behaves as
+  described above.
 - **A probe verdict is dated by its capture.** A pane probe takes its moment when it issues the pane
   capture, before the capture runs, and that moment is the verdict's `status_at` (when it changes the
   status), its `probe.*` event's `at` and its idle-cadence sample (R314). The pane is read no earlier than
@@ -3183,8 +3187,11 @@ does not show that mode. Goldens: the real captures in `internal/agent/testdata/
 `starting` or `running` row is sampled on each pass that may capture, and a `waiting` verdict is
 applied even while a hook's `running` is fresh. This is how a permission or question dialog, and the
 folder-trust dialog that comes before any hook, turn the row `waiting` without waiting out
-`stale_after`. An answered dialog's row goes back to `running` on `PostToolUse`, or else on the next
-ordinary probe.
+`stale_after`. An answered dialog's row turns `running` at once on `PostToolUse`. With no such hook it
+stays `waiting` until its next ordinary probe (§7), and the pane that probe samples decides the new
+status: `running` while the turn goes on, `idle` when the dialog closed onto the idle composer (a
+folder trust approved with no prompt, a cancelled permission dialog), and still `waiting` while a
+dialog is on screen or no verdict matches.
 
 **Capabilities.** Profiles `safe`, `plan`, `edits` and `yolo`; `Resumable` and `HasTranscript` are
 true and `AssignsConversationID` is false, so conversation lock and fresh-once are unavailable, as
