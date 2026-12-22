@@ -5696,7 +5696,11 @@ in the help view.
   `vMAJOR.MINOR.PATCH[-pre]` and must not exist as a tag yet; a check that cannot be answered
   fails the release rather than passing it. Before building, the release also requires the repository's
   immutable-releases setting to be enabled (`gh api repos/n-orlov/deck/immutable-releases`) and
-  stops otherwise. `ci/release-build.sh` builds the four archives and `checksums.txt` in the CI
+  stops otherwise. The release shares neither a cache nor an image tag with another build: it
+  builds on the Go cache volume `deck-release-<build number>`, removed by that exact name before
+  the image build and again when the build ends, and builds and runs the CI image under the tag
+  `deck-ci:release-<build number>` (`DECK_CI_IMAGE`); `deck/ci` keeps `deck-ci:local`.
+  `ci/release-build.sh` builds the four archives and `checksums.txt` in the CI
   image from that commit, under a local, never-pushed `VERSION` tag on it so that Go stamps
   `VERSION` into each binary's build info (the version `deck update` requires, §13.1, update
   staged version); it checks each binary's embedded version (`go version -m`) and smoke-checks

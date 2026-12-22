@@ -246,8 +246,10 @@ func TestJenkinsfileStagesRunInOrder(t *testing.T) {
 			t.Errorf("the Prepare stage lacks %q", w)
 		}
 	}
-	if !strings.Contains(readRepoFile(t, "ci", "jenkins-image.sh"), "docker build -t deck-ci:local -f ci/Dockerfile ci") {
-		t.Error("ci/jenkins-image.sh does not build deck-ci:local from ci/Dockerfile")
+	image := readRepoFile(t, "ci", "jenkins-image.sh")
+	if !strings.Contains(image, "image=${DECK_CI_IMAGE:-deck-ci:local}") ||
+		!strings.Contains(image, `docker build -t "$image" -f ci/Dockerfile ci`) {
+		t.Error("ci/jenkins-image.sh does not build $DECK_CI_IMAGE (default deck-ci:local) from ci/Dockerfile")
 	}
 	gate, ok := jenkinsStage(jf, "Gate")
 	if !ok {

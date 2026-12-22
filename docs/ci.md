@@ -990,14 +990,23 @@ Stages (`Jenkinsfile.release`):
    published, `immutable` and carries exactly the files in `dist/`.
 
 The release builds on its own Go cache volume, `deck-release-$BUILD_NUMBER`,
-created by the Build stage's `ci/jenkins-image.sh` and removed in `post {
-always }`; it never uses the cache volume `deck/ci` shares across builds.
+and runs its own CI image tag, `deck-ci:release-$BUILD_NUMBER`, so it never
+uses the cache volume `deck/ci` shares across builds or the `deck-ci:local`
+tag a concurrent build on the same daemon could move. The volume's name is
+predictable, so the Build stage removes it by that exact name before the
+image build (a volume left by a crashed build or pre-created by another job
+goes; one that cannot be removed stops the release). `ci/jenkins-image.sh`
+then builds the image named by `DECK_CI_IMAGE` and creates the volume, and
+`ci/run.sh` runs that image on it. `post { always }` removes the volume and
+the image tag, again by exact name. `deck/ci` sets no `DECK_CI_IMAGE` and
+keeps `deck-ci:local`.
 
 The build is named after the version, archives `dist/*`, and its summary
 names the version, the commit, the `deck/ci` build and the release link.
 Because the job runs `Jenkinsfile.release` from `main` but builds an older
-commit, that commit must already have `ci/release-build.sh` and
-`ci/jenkins-image.sh` (true for anything built by `deck/ci`).
+commit, that commit must already have `ci/release-build.sh` and a
+`ci/jenkins-image.sh` that honours `DECK_CI_IMAGE`; with an older one the
+Build stage fails because `ci/run.sh` finds no image of the release's tag.
 
 **Integrity check.** Releases carry no build attestation (GitHub's needs an
 Actions OIDC token). `install.sh` and `deck update` verify the archive's
