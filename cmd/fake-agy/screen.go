@@ -190,14 +190,15 @@ func (s *screen) composer(cols int) []string {
 }
 
 // footer is the last line: the hint on the left, the mode, model and attention
-// flag on the right.
+// flag on the right, cut at the pane's width: it is one line in any pane.
 func (s *screen) footer(hint, attention string, cols int) string {
 	right := modelLabel + attention
 	if s.mode != "" {
 		right = s.mode + " · " + right
 	}
 	gap := max(cols-utf8.RuneCountInString(hint)-utf8.RuneCountInString(right), 1)
-	return hint + strings.Repeat(" ", gap) + right
+	line := []rune(hint + strings.Repeat(" ", gap) + right)
+	return string(line[:min(len(line), max(cols, 0))])
 }
 
 func rule(cols int) string { return strings.Repeat("─", max(cols, 0)) }

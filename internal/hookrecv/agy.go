@@ -49,10 +49,15 @@ func (p payload) agySubAgent() bool {
 	return p.agy && p.AgyRootID != "" && p.ConversationID != p.AgyRootID
 }
 
+// agyToolDone reports a PostToolUse of agy: on a running row it changes no
+// status, yet says the agent is still working, so a pane sample older than it
+// must not show a dialog that has since been answered (R498).
+func (p payload) agyToolDone() bool { return p.agy && p.EventName == "PostToolUse" }
+
 // agyAllowedFrom limits PostToolUse, which fires after every tool, to the one
 // row it is news for: a waiting row, whose dialog was just answered.
 func agyAllowedFrom(p payload) []string {
-	if p.EventName == "PostToolUse" {
+	if p.agyToolDone() {
 		return []string{"waiting"}
 	}
 	return nil

@@ -159,3 +159,12 @@ func TestAgyResumesWhenTheTranscriptLocationIsUnknown(t *testing.T) {
 		}
 	}
 }
+
+// R498: only agy declares that its waiting state is read from the pane.
+func TestOnlyAgyIsReadForWaiting(t *testing.T) {
+	for _, adapter := range []Adapter{NewClaude(), NewCodex(), NewCopilot(), NewPi(), NewQwen(), NewShell(), NewAgy()} {
+		if got, want := adapter.Capabilities().WaitingFromPane, adapter.Kind() == "agy"; got != want {
+			t.Errorf("%s: WaitingFromPane = %v, want %v", adapter.Kind(), got, want)
+		}
+	}
+}

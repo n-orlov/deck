@@ -69,6 +69,9 @@ func (Agy) Capabilities() Caps {
 		InitialMessage:    InitialMessageArgv,
 		BracketedPaste:    true,
 		TranscriptEnvKeys: []string{agyUserHomeKey},
+		// No agy hook says a dialog is open, and the folder-trust dialog comes
+		// before any hook.
+		WaitingFromPane: true,
 	}
 }
 

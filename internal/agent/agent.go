@@ -83,6 +83,11 @@ type Caps struct {
 	// paste as one insertion, so deck may wrap typed multi-line text in it.
 	// An adapter that does not declare it is typed single-line text only.
 	BracketedPaste bool
+	// WaitingFromPane declares an agent with no hook that says it is waiting
+	// (R498): every probing pass samples a starting or running row of this
+	// kind, and a waiting verdict is applied even over a hook's still-fresh
+	// running. No other verdict is treated differently.
+	WaitingFromPane bool
 }
 
 // InitialMessage is how an adapter takes the message a session is created with.

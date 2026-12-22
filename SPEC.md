@@ -106,7 +106,8 @@ a local command run by the user that owns the profile) · cost/token dashboards 
   with a combined format (window user options such as `@deck_isize_owner` included, since
   tmux expands them as formats), or from `;`-chained commands in one invocation. Two things
   are outside this rule: §7's status probe, which samples one pane per probe-eligible session by
-  design, at §7's cadence; and the one-off reads of a user action (entry, a keystroke's identity
+  design, at §7's cadence, and on every pass for a `starting` or `running` row read for waiting
+  from its pane (§7, `agy`); and the one-off reads of a user action (entry, a keystroke's identity
   check, a resize), which do not recur.
   The "tmux unavailable — install tmux 3.2 or newer" notice is for exactly that condition,
   detected at start-up, and nothing else: a tmux call that fails **at runtime** is a
@@ -1627,7 +1628,8 @@ Rules:
 - **Precedence:** `user-terminal` > `hook` > `probe` > `tmux`. A user kill sets
   `killed_by_user`, which an in-flight hook arriving milliseconds later cannot undo —
   explicit human action outranks automation. Below that, a probe never overwrites a fresher
-  hook verdict, and `tmux` only ever supplies liveness.
+  hook verdict (the one exception is a `waiting` sample over a hook's `running`, for an agent read
+  for waiting from its pane, below), and `tmux` only ever supplies liveness.
 - A transition into `waiting` or `error` leaves the row unseen (`seen_status_at` reset to 0, so it
   differs from the new `status_at`); a row is seen exactly when `seen_status_at = status_at`.
   `Y` sets `seen_status_at = status_at`; engagement (R321) does too, and nothing else does. **Attach, click
@@ -1797,6 +1799,18 @@ Rules:
   probe is what corrects it. This does not violate precedence — by the time a `waiting` row
   is probe-eligible, the hook verdict it would override is at least `stale_after` old, and
   "a probe never overwrites a *fresher* hook verdict" is unchanged.
+- **Waiting read from the pane (R498).** An adapter may declare that no hook of its agent says it is
+  waiting; only Antigravity CLI (`agy`, §8.6) does. Every reconcile pass that may capture the pane (the
+  TUI's probing path, and a `-ctl wait` pass, which keeps its `capture_min_interval` spacing) samples the
+  pane of every such row that is `starting` or `running`, whatever source put it there and however fresh
+  that verdict is, ahead of the movement fallback. **A `waiting` sample is applied even over a hook's
+  fresh `running`**, so the row shows `waiting` within two such passes of the dialog appearing. No other
+  verdict gets that treatment: an `idle`, `running` or unmatched sample of a row that is not due a probe
+  is dropped (no write, no event, no miss streak), and a row that is due one takes it under the rules
+  above. A sample never overrules a hook that is as new as its capture or newer: a `running` hook or a
+  `Stop` that lands between the capture and the write wins, also a repeat that only moved `hook_at`. A
+  fresh hook verdict other than `running` keeps the row. A `waiting` row is not sampled early: it leaves
+  `waiting` on a later hook or on its next ordinary probe. Every other kind behaves as described above.
 - **A probe verdict is dated by its capture.** A pane probe takes its moment when it issues the pane
   capture, before the capture runs, and that moment is the verdict's `status_at` (when it changes the
   status), its `probe.*` event's `at` and its idle-cadence sample (R314). The pane is read no earlier than
@@ -3088,7 +3102,7 @@ applies these rules to an agy row:
 |---|---|
 | `SessionStart` | records `conversationId`; no status change |
 | `PreInvocation` | `running`; records `conversationId` |
-| `PostToolUse` | a `waiting` row becomes `running` (reason the `toolCall`'s name); any other row is unchanged |
+| `PostToolUse` | a `waiting` row becomes `running` (reason the `toolCall`'s name); any other row is unchanged, though on a `running` row it still advances `hook_at` (§7), so a pane sample older than it cannot turn the row `waiting` |
 | `Stop` | `idle` |
 
 A payload whose `conversationId` differs from its `rootConversationId` belongs to a sub-agent: it
@@ -3137,6 +3151,13 @@ decide nothing. A draft, which leaves only the model's name on the footer, every
 and an interrupted turn are all `idle`; `--dangerously-skip-permissions` draws no marker, so the pane
 does not show that mode. Goldens: the real captures in `internal/agent/testdata/probes/agy/`
 (`agy-PROVENANCE.md`).
+
+**Waiting comes from the pane.** The adapter declares §7's waiting-from-the-pane capability: every
+`starting` or `running` row is sampled on each pass that may capture, and a `waiting` verdict is
+applied even while a hook's `running` is fresh. This is how a permission or question dialog, and the
+folder-trust dialog that comes before any hook, turn the row `waiting` without waiting out
+`stale_after`. An answered dialog's row goes back to `running` on `PostToolUse`, or else on the next
+ordinary probe.
 
 **Capabilities.** Profiles `safe`, `plan`, `edits` and `yolo`; `Resumable` and `HasTranscript` are
 true and `AssignsConversationID` is false, so conversation lock and fresh-once are unavailable, as

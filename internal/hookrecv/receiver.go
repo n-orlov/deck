@@ -438,6 +438,7 @@ func persistHook(ctx context.Context, db Store, p payload, mapping Mapping, sess
 		Payload:                string(raw),
 		LastMessage:            payloadField(p, mapping.MessageField),
 		AllowedCurrentStatuses: w.allowedFrom,
+		AdvancesHookClock:      !result.Superseded && p.agyToolDone(),
 	}); err != nil {
 		return result, fmt.Errorf("apply %s hook: %w", p.EventName, err)
 	}

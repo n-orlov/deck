@@ -554,6 +554,16 @@ type StatusUpdateInput struct {
 	// milliseconds as At. A probe may replace a hook verdict only after this
 	// interval; the check and update happen under one write transaction.
 	StaleAfter int64
+	// WaitingOverHook lets a probe's waiting verdict replace a hook's running
+	// however fresh, provided no hook is newer than the sample (R498). It is
+	// set for an adapter that declares agent.Caps.WaitingFromPane and has no
+	// effect on any other verdict.
+	WaitingOverHook bool
+	// AdvancesHookClock marks a hook that reports the status a row may already
+	// hold while AllowedCurrentStatuses refuses it as a transition: on a row
+	// with that status it still advances hook_at and nothing else, so an older
+	// sample cannot overrule it (R498).
+	AdvancesHookClock bool
 	// KilledByUser marks an explicit terminal user action. ClearKilledByUser
 	// makes the row automation-writable again and has exactly two callers:
 	// resume (SPEC §9.1 -- once the user resumes, the kill verdict is spent),
@@ -1117,9 +1127,26 @@ func freshHook(in StatusUpdateInput, cur statusRow) bool {
 	return cur.source == "hook" && in.At-max(cur.at, cur.hookAt) < in.StaleAfter
 }
 
-// vetoFreshHookOverProbe: a probe never replaces a hook verdict that is still fresh.
+// vetoFreshHookOverProbe: a probe never replaces a hook verdict that is still
+// fresh, except the waiting one of waitingOverHook.
 func vetoFreshHookOverProbe(in StatusUpdateInput, cur statusRow) bool {
-	return in.Source == "probe" && freshHook(in, cur)
+	if in.Source != "probe" {
+		return false
+	}
+	if in.WaitingOverHook && in.Status == "waiting" {
+		return !waitingOverHook(in, cur)
+	}
+	return freshHook(in, cur)
+}
+
+// waitingOverHook reports whether a WaitingOverHook waiting sample may replace
+// the row (R498): no hook is as new as the sample, whether it moved the status
+// or only hook_at, and a hook verdict that is still fresh is a running one.
+func waitingOverHook(in StatusUpdateInput, cur statusRow) bool {
+	if in.At <= cur.hookAt {
+		return false
+	}
+	return cur.status == "running" || !freshHook(in, cur)
 }
 
 // vetoProbeOlderThanRow: a probe is dated by the moment its capture was issued,
@@ -1357,8 +1384,23 @@ func applyStatusVerdict(ctx context.Context, tx *sql.Tx, input StatusUpdateInput
 	if statusWins(input, cur) {
 		return writeStatusUpdate(ctx, tx, input, cur)
 	}
+	if err := advanceHookClockTx(ctx, tx, input, cur); err != nil {
+		return err
+	}
 	if input.Source == "probe" || input.Source == "hook" {
 		return clearProbeMissStreakTx(ctx, tx, input.SessionID)
+	}
+	return nil
+}
+
+// advanceHookClockTx moves hook_at for a refused AdvancesHookClock hook whose
+// status the row already holds. The column alone changes.
+func advanceHookClockTx(ctx context.Context, tx *sql.Tx, input StatusUpdateInput, cur statusRow) error {
+	if !input.AdvancesHookClock || input.Source != "hook" || input.Status != cur.status || cur.killedByUser != 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET hook_at = MAX(hook_at, ?) WHERE id = ?`, input.At, input.SessionID); err != nil {
+		return fmt.Errorf("advance hook_at: %w", err)
 	}
 	return nil
 }

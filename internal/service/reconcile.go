@@ -248,8 +248,9 @@ func (s Service) reconcileLivePane(ctx context.Context, session store.Session, o
 }
 
 // samplePane is the probing path of reconcileLivePane (staleAfter > 0 only):
-// the output clock reads the pane, the movement fallback may write a verdict
-// (which ends the pass), and an eligible agent row is probed.
+// the output clock reads the pane, a row watched for waiting is sampled, the
+// movement fallback may write a verdict (which ends the pass), and an eligible
+// agent row is probed. A pane is captured for the probe at most once.
 func (s Service) samplePane(ctx context.Context, session store.Session, observed tmux.Session, staleAfter time.Duration) error {
 	if staleAfter <= 0 {
 		return nil
@@ -257,13 +258,53 @@ func (s Service) samplePane(ctx context.Context, session store.Session, observed
 	if err := s.observeOutput(ctx, session, observed); err != nil {
 		return err
 	}
+	watched, err := s.watchForWaiting(ctx, session, observed)
+	if err != nil {
+		return err
+	}
+	// A dialog on screen is judged ahead of output movement: a quiet pane
+	// under one must not be called idle.
+	if watched != nil && watched.status == "waiting" {
+		return s.recordSample(ctx, session, watched, staleAfter)
+	}
 	if moved, err := s.applyMovement(ctx, session, staleAfter); err != nil || moved {
 		return err
 	}
-	if session.Agent != "shell" && (probeEligible(session, s.Clock.Now(), staleAfter) || (s.ProbeIdleNow && session.Status == "idle")) {
-		return s.probeLivePane(ctx, session, observed, staleAfter)
+	return s.probeWhenDue(ctx, session, observed, staleAfter, watched)
+}
+
+// watchForWaiting samples a starting or running row of an adapter that
+// declares WaitingFromPane, whatever put the row there and however fresh its
+// verdict (R498); nil for every other row. The sample counts only when it
+// reads waiting, or when the row is due a probe anyway.
+func (s Service) watchForWaiting(ctx context.Context, session store.Session, observed tmux.Session) (*paneSample, error) {
+	if !s.waitingFromPane(session.Agent) || (session.Status != "starting" && session.Status != "running") {
+		return nil, nil
 	}
-	return nil
+	return s.takeSample(ctx, session, observed)
+}
+
+// waitingFromPane reports an agent kind whose adapter declares
+// WaitingFromPane.
+func (s Service) waitingFromPane(kind string) bool {
+	if s.Agents == nil {
+		return false
+	}
+	adapter, ok := s.Agents.Lookup(kind)
+	return ok && adapter.Capabilities().WaitingFromPane
+}
+
+// probeWhenDue records a probe of a row that is due one, from the sample this
+// pass already took, if any.
+func (s Service) probeWhenDue(ctx context.Context, session store.Session, observed tmux.Session, staleAfter time.Duration, taken *paneSample) error {
+	due := probeEligible(session, s.Clock.Now(), staleAfter) || (s.ProbeIdleNow && session.Status == "idle")
+	if session.Agent == "shell" || !due {
+		return nil
+	}
+	if taken != nil {
+		return s.recordSample(ctx, session, taken, staleAfter)
+	}
+	return s.probeLivePane(ctx, session, observed, staleAfter)
 }
 
 // observeOutput feeds sessions.last_output_at (R304) from the session's pane:
@@ -408,10 +449,27 @@ func (s Service) promoteLiveShell(ctx context.Context, session store.Session) er
 	return nil
 }
 
+// paneSample is one capture of a session's pane as its adapter's probe read
+// it, dated by the moment the capture was issued.
+type paneSample struct {
+	at             time.Time
+	status, reason string
+}
+
 // probeLivePane samples an eligible live agent pane and records the verdict.
 func (s Service) probeLivePane(ctx context.Context, session store.Session, observed tmux.Session, staleAfter time.Duration) error {
+	sample, err := s.takeSample(ctx, session, observed)
+	if err != nil {
+		return err
+	}
+	return s.recordSample(ctx, session, sample, staleAfter)
+}
+
+// takeSample captures the session's pane and probes it; nil when there is no
+// pane to read.
+func (s Service) takeSample(ctx context.Context, session store.Session, observed tmux.Session) (*paneSample, error) {
 	if len(observed.Panes) == 0 {
-		return nil
+		return nil, nil
 	}
 	// The sample is dated before the capture is issued: the pane is read at
 	// some moment while the command runs, never before it starts, so a moment
@@ -420,22 +478,30 @@ func (s Service) probeLivePane(ctx context.Context, session store.Session, obser
 	captured, err := s.TMux.CapturePane(ctx, observed.Panes[0].ID, tmux.CaptureOptions{StartLine: "-200", EndLine: "-"})
 	if err != nil {
 		if tmux.IsTargetAbsent(err) {
-			return nil
+			return nil, nil
 		}
-		return fmt.Errorf("capture probe pane for session %q: %w", session.ID, err)
+		return nil, fmt.Errorf("capture probe pane for session %q: %w", session.ID, err)
 	}
 	adapter, ok := s.Agents.Lookup(session.Agent)
 	if !ok {
-		return fmt.Errorf("probe session %q: unknown agent %q", session.ID, session.Agent)
+		return nil, fmt.Errorf("probe session %q: unknown agent %q", session.ID, session.Agent)
 	}
 	if err := s.auditProfile(ctx, session, adapter, string(captured)); err != nil {
-		return err
+		return nil, err
 	}
 	status, reason := adapter.Probe(string(captured))
-	if s.OnProbe != nil {
-		s.OnProbe(status, sampledAt.UnixMilli())
+	return &paneSample{at: sampledAt, status: status, reason: reason}, nil
+}
+
+// recordSample reports and stores a sample's verdict; a nil sample is nothing.
+func (s Service) recordSample(ctx context.Context, session store.Session, sample *paneSample, staleAfter time.Duration) error {
+	if sample == nil {
+		return nil
 	}
-	return s.recordProbeSampled(ctx, session, status, reason, staleAfter, sampledAt)
+	if s.OnProbe != nil {
+		s.OnProbe(sample.status, sample.at.UnixMilli())
+	}
+	return s.recordProbeSampled(ctx, session, sample.status, sample.reason, staleAfter, sample.at)
 }
 
 // auditProfile reports, through the stored permission-profile reason the
@@ -486,6 +552,7 @@ func (s Service) recordProbeSampled(ctx context.Context, session store.Session, 
 	if err := s.writeStatus(ctx, store.StatusUpdateInput{
 		SessionID: session.ID, Status: status, Reason: reason, Source: "probe", At: now,
 		StaleAfter: staleAfter.Milliseconds(), EventKind: "probe." + status, EventSeq: &seq,
+		WaitingOverHook: s.waitingFromPane(session.Agent),
 	}); err != nil {
 		return fmt.Errorf("record probe for session %q: %w", session.ID, err)
 	}

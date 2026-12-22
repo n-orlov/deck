@@ -66,3 +66,38 @@ Feature: Antigravity CLI hook status truth
     When the fake agy of session "agy resumes" is told {"command":"stop"}
     Then the state database session "agy resumes" has hook status "idle" with reason ""
     When deck client "A" exits cleanly
+
+  # R498: no agy hook says that it is waiting, so the dialog is read from the
+  # pane. stale_after is an hour: no ordinary probe happens in these scenarios.
+  Scenario: The folder-trust dialog, which comes before any hook, turns the row waiting
+    Given the deck config probes agent panes only after an hour
+    And a long-running fake "agy" binary that asks to trust the folder is on PATH for future deck clients
+    And deck client "A" is started reconciling every two seconds
+    When deck client "A" creates agy session "agy trust" with permission profile "safe"
+    Then the private tmux pane for session "agy trust" shows "Do you trust the contents of this project?"
+    And within two reconcile passes the state database session "agy trust" has probe status "waiting" with reason "folder trust"
+
+    When the fake agy of session "agy trust" is told {"command":"trust"}
+    Then the private tmux pane for session "agy trust" shows "fake-agy folder trusted"
+    When the fake agy of session "agy trust" is told {"command":"prompt","text":"first","hold":true}
+    Then the state database session "agy trust" has hook status "running" with reason ""
+    When deck client "A" exits cleanly
+
+  Scenario: A permission dialog turns a fresh hook's running row waiting, and the approval turns it running
+    Given the deck config probes agent panes only after an hour
+    And a long-running fake "agy" binary drawing its screen is on PATH for future deck clients
+    And deck client "A" is started reconciling every two seconds
+    When deck client "A" creates agy session "agy asks" with permission profile "safe"
+    Then the private tmux pane for session "agy asks" shows "? for shortcuts"
+    When the fake agy of session "agy asks" is told {"command":"prompt","text":"first","hold":true}
+    Then the state database session "agy asks" has hook status "running" with reason ""
+
+    When the fake agy of session "agy asks" is told {"command":"dialog","kind":"permission"}
+    Then the private tmux pane for session "agy asks" shows "Requesting permission for:"
+    And within two reconcile passes the state database session "agy asks" has probe status "waiting" with reason "permission prompt"
+
+    When the fake agy of session "agy asks" is told {"command":"approve"}
+    Then the state database session "agy asks" has hook status "running" with reason "run_command"
+    When the fake agy of session "agy asks" is told {"command":"stop"}
+    Then the state database session "agy asks" has hook status "idle" with reason ""
+    When deck client "A" exits cleanly

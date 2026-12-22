@@ -275,3 +275,15 @@ func TestAgyLastUserInputIsWithheldAndAnOddToolCallHasNoName(t *testing.T) {
 		}
 	}
 }
+
+// R498: PostToolUse on a running row changes no status, yet is newer evidence
+// than a pane sample taken before it, so it advances hook_at.
+func TestAgyPostToolUseOnRunningAdvancesTheHookClock(t *testing.T) {
+	for status, want := range map[string]int64{"running": 101, "idle": 0} {
+		row := newAgyHookRow(t, agyCapturedConversation, status)
+		row.receive(agyPayload(t, "PostToolUse.run_command", nil))
+		if got := row.row(); got.HookAt != want || got.StatusAt != 2 || got.StatusReason != "before" {
+			t.Errorf("%s: hook_at %d status_at %d reason %q, want hook_at %d and no other change", status, got.HookAt, got.StatusAt, got.StatusReason, want)
+		}
+	}
+}
