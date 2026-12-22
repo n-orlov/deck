@@ -526,12 +526,18 @@ test that fails twice in a row fails the check.
   `<rerunFailure>`/`<rerunError>` -- the Allure JUnit plugin's own flaky
   convention -- so a retry-recovered test reads as flaky in the report
   rather than as an ordinary failure.
-- Two known flake classes are advisory, not blocking, and are never cured by
-  loosening a test's own assertion or deadline: a transient-`starting`
-  timing assertion, and a `SIGWINCH` exact-count assertion. `features/`
-  asserts sub-second tmux/SQLite deadlines, so CPU contention on the agent
-  host can also turn into a retry-recovered flake; that contention is
-  measured, not eliminated.
+- No flake is advisory. A retry keeps one build usable, but the test it
+  recovered is a defect to find the cause of, and never cured by loosening the
+  test's own assertion or deadline. Three causes came up often enough to have
+  a standing answer:
+  - **A slow phone disk.** `ci/run.sh` keeps `/tmp` in memory, because an
+    fsync on a flash disk that other builds are writing to can take seconds.
+  - **"text file busy".** A test that writes a program and runs it uses
+    `testexec.WriteFile`, which keeps other goroutines' forks out while the
+    file is open; `ci/repocheck` refuses a plain `os.WriteFile` for it.
+  - **A step that takes the first sign for the settled state** (tmux clipping
+    a frame before the agent redraws it, a client counted as attached before
+    its window has a size). Wait for the state the next step relies on.
 
 ## Race builds and wall-clock budgets
 
