@@ -570,7 +570,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   and wrapped in `--`; located by a plain `_<conversation id>.jsonl` suffix match on the file name, never a glob): the `text` blocks, one per line, of the last `message` entry whose
   `message.role` is `assistant` and that has any. `thinking` and `toolCall` blocks are not text, so a message that
   only calls tools, or that ended in an error with no content, is not the answer, and neither is a `toolResult` or
-  a `user` message; a last line that is not yet a complete JSON object is ignored. A session whose transcript cannot be located or read, one whose transcript holds no
+  a `user` message; a last line that is not yet a complete JSON object is ignored. Qwen Code's adapter reads the
+  conversation's transcript by the rule of §8.5. A session whose transcript cannot be located or read, one whose transcript holds no
   assistant message yet, and one whose agent has no transcript reader are exit 1 with the reason on
   stderr and nothing on stdout, never an empty success. `--json` prints exactly one object
   `{"session","source","text"}`, `session` being the session's name and `source` `"transcript"`.
@@ -2956,7 +2957,14 @@ fails for any reason other than "does not exist".
 `QWEN_RUNTIME_DIR`, else `QWEN_HOME`, else `~/.qwen`, each of those and `HOME` resolved from the
 session's own layering (§6.1), and `<slug>` is the cleaned working directory with every character
 outside `[a-zA-Z0-9]` replaced by `-`. A working directory reached through a symlink is also looked
-up under the slug of the directory it resolves to. Deck only reads there.
+up under the slug of the directory it resolves to. Deck only reads there. A transcript that is not
+there is reported as not located; deck does not guess another file.
+
+**Last reply.** `-ctl read` (§3.4) reads the transcript, one JSON object per line with a `type` of
+`user`, `assistant` or `system` and a `message` of `parts`, and prints the text parts of the last
+`assistant` line that has any, joined one per line. A part marked `"thought": true` is reasoning, a
+part without text is a tool call, and a `system` line is context Qwen injected; none of them is part
+of the reply. A last line that is not yet a complete JSON object is ignored.
 
 **Capabilities.** Profiles `safe`, `plan`, `edits` and `yolo`; `AssignsConversationID`, `Resumable`
 and `HasTranscript` are true; the initial message goes on the argv; multi-line text may be pasted.

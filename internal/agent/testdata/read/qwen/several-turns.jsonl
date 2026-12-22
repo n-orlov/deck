@@ -1,0 +1,8 @@
+{"type":"user","timestamp":"2026-12-01T10:00:00.000Z","sessionId":"3f8b1c2a-9d4e-4f6a-8b7c-1a2b3c4d5e6f","message":{"role":"user","parts":[{"text":"fix the parser test"}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:00.000Z","sessionId":"3f8b1c2a-9d4e-4f6a-8b7c-1a2b3c4d5e6f","message":{"role":"model","parts":[{"text":"An earlier reply."}]}}
+{"type":"user","timestamp":"2026-12-01T10:00:00.000Z","sessionId":"3f8b1c2a-9d4e-4f6a-8b7c-1a2b3c4d5e6f","message":{"role":"user","parts":[{"text":"and the renderer?"}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:00.000Z","sessionId":"3f8b1c2a-9d4e-4f6a-8b7c-1a2b3c4d5e6f","message":{"role":"model","parts":[{"text":"LEAK-REASONING before the reply","thought":true},{"text":"TestParse is fixed."},{"text":"TestRender still fails."}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:00.000Z","sessionId":"3f8b1c2a-9d4e-4f6a-8b7c-1a2b3c4d5e6f","message":{"role":"model","parts":[{"text":"LEAK-REASONING after the reply","thought":true},{"functionCall":{"id":"c1","name":"run_shell_command","args":{"command":"echo LEAK-TOOL-CALL"}}}]}}
+{"type":"user","timestamp":"2026-12-01T10:00:00.000Z","sessionId":"3f8b1c2a-9d4e-4f6a-8b7c-1a2b3c4d5e6f","message":{"role":"user","parts":[{"functionResponse":{"id":"c1","name":"run_shell_command","response":{"output":"LEAK-TOOL-RESULT"}}}]}}
+{"type":"system","timestamp":"2026-12-01T10:00:00.000Z","sessionId":"3f8b1c2a-9d4e-4f6a-8b7c-1a2b3c4d5e6f","message":{"role":"user","parts":[{"text":"LEAK-SYSTEM injected context"}]}}
+{"type":"assistant","message":{"role":"model","parts":[{"text":"LEAK-PARTIAL
