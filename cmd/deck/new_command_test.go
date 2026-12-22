@@ -185,7 +185,7 @@ func TestBareNewIsStillTheProfileNamedNew(t *testing.T) {
 }
 
 func TestNewAgentRegistryHoldsEveryShippedKind(t *testing.T) {
-	want := []string{"claude", "codex", "copilot", "pi", "qwen", "shell"}
+	want := []string{"agy", "claude", "codex", "copilot", "pi", "qwen", "shell"}
 	if got := newAgentRegistry().Kinds(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("kinds = %v, want %v", got, want)
 	}

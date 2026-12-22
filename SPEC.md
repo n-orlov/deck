@@ -932,7 +932,7 @@ CREATE TABLE sessions (
   slug               TEXT NOT NULL UNIQUE,  -- tmux session = deck_<slug>
   cwd                TEXT NOT NULL,         -- create-time (the cleaned path), never overwritten; NOT unique (R2)
   last_cwd           TEXT,                  -- pane's cwd at the last capture (§9.4); resume target
-  agent              TEXT NOT NULL,         -- claude | pi | codex | copilot | qwen | shell
+  agent              TEXT NOT NULL,         -- claude | pi | codex | copilot | qwen | agy | shell
   launch_args        TEXT NOT NULL DEFAULT '[]', -- JSON array, extra agent args
   env                TEXT NOT NULL DEFAULT '{}', -- JSON map, per-session overrides
   env_dirty          INTEGER NOT NULL DEFAULT 0, -- env edited while running → restart to apply (§6.2)
@@ -2155,7 +2155,7 @@ adding an agent kind is one file plus one registry entry and no TUI change (R1).
 
 ```go
 type Adapter interface {
-    Kind() string                                      // claude | pi | codex | copilot | qwen | shell
+    Kind() string                                      // claude | pi | codex | copilot | qwen | agy | shell
     Capabilities() Caps                                // declared, never assumed
     Launch(in LaunchInput) (argv []string, err error)
     Resume(in ResumeInput) (argv []string, err error)
@@ -3027,6 +3027,55 @@ the frame's, is not taken for the composer's top. A draft in the composer, any o
 failed turn (`✕ [API Error:` above the composer, which takes a retry) are all `idle`: the
 `StopFailure` hook is what reports the failure, and an `error` row is never probed. Goldens: the real
 captures in `internal/agent/testdata/probes/qwen/` (`qwen-PROVENANCE.md`).
+
+### 8.6 Antigravity CLI
+
+Antigravity CLI is the agent kind `agy` (executable `agy`). It mints its own conversation id, at
+the first prompt; deck assigns none and learns it from the agent's first hook, as for Codex (§8.2).
+
+**Argv.** `agy`, the profile's flags, the row's `launch_args` verbatim, then `-i <message>` (two
+elements) when the session is created with an initial message. A resume puts
+`--conversation=<conversation-id>` (one element) behind `agy` and carries no message.
+
+| profile | flags |
+|---|---|
+| `safe` | `--settings '{"agentMode":"","toolPermission":"request-review"}'` |
+| `plan` | the `safe` flags, then `--mode plan` |
+| `edits` | the `safe` flags, then `--mode accept-edits` |
+| `yolo` | `--dangerously-skip-permissions` |
+
+The asking mode has no `--mode` value and without a flag agy can start in `auto`, so it is set with
+`--settings`, which applies to one launch and leaves the user's `settings.json` alone.
+
+`Launch` and `Resume` refuse, with a deck-side error and no argv, a `launch_args` entry that sets
+the conversation, the mode, the settings or the initial message: `--conversation`, `--continue`,
+`-c`, `--mode`, `--settings`, `--dangerously-skip-permissions`, `--prompt-interactive` or `-i`,
+bare or in `flag=value` form. Every other extra argument is appended unchanged.
+
+**Environment.** Every launch and relaunch sets `AGY_CLI_DISABLE_AUTO_UPDATE=1`, because agy
+replaces its own binary while it runs. Deck leaves the variable alone when the session's
+environment already sets it (in the session env, config `[env]` or the tmux server's environment;
+deck's own environment counts only when no server runs yet).
+
+**Relaunch.** A relaunch (`r`, `R`, §9.1) of a row with no conversation id is a plain launch, from
+`stopped` and from an ended `error` row alike (§8.2's rule). A row with an id is resumed with
+`--conversation=<id>`, except when its transcript's location is known and the file is not there:
+agy opens an unknown id as a new, empty conversation without any error, so deck does not pass it.
+It launches plainly, with an empty `DECK_SESSION_CONVERSATION_ID` in the pane, records a note on
+the session that says the old conversation was not found, and, once the launch has happened, takes
+the old id off the row unless a hook of the new launch has already stored another. The row then has
+no id until a hook brings one, also when that launch ends before its first prompt. When the
+location cannot be worked out, deck resumes: no home directory, a relative one, a conversation id
+that is not one path component, or a lookup that fails for any reason other than "does not exist".
+
+**Transcript path.**
+`<home>/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl`,
+where `<home>` is `HOME` resolved from the session's own layering (§6.1). Deck only reads there.
+
+**Capabilities.** Profiles `safe`, `plan`, `edits` and `yolo`; `Resumable` and `HasTranscript` are
+true and `AssignsConversationID` is false, so conversation lock and fresh-once are unavailable, as
+for Codex. The initial message goes on the argv; multi-line text may be pasted. The kind declares
+no launch name, no name observation and no rename push.
 
 ## 9. Lifecycle
 

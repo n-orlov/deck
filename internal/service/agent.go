@@ -451,8 +451,10 @@ func (s Service) paneEnv(launchEnv map[string]string) func(string) (string, bool
 // non-fatal note of instrumentation the launch goes without (empty when
 // everything is in place): an adapter's gate kept it out, or an optional file
 // could not be installed. The caller records the note against the session.
-// lookupEnv is what an agent.InstrumentationGate reads.
+// lookupEnv is what an agent.InstrumentationGate and an agent.EnvDefaulter
+// read.
 func applyInstrumentationNoted(adapter agent.Adapter, input agent.LaunchInput, argv []string, launchEnv map[string]string, lookupEnv func(string) (string, bool)) ([]string, map[string]string, string, error) {
+	applyDefaultEnv(adapter, launchEnv, lookupEnv)
 	if gate, ok := adapter.(agent.InstrumentationGate); ok {
 		if note := gate.SkipInstrumentation(input, lookupEnv); note != "" {
 			return argv, launchEnv, note, nil
@@ -479,6 +481,20 @@ func applyInstrumentationNoted(adapter agent.Adapter, input agent.LaunchInput, a
 		launchEnv[key] = value
 	}
 	return argv, launchEnv, note, nil
+}
+
+// applyDefaultEnv adds the variables an adapter's every launch sets, except
+// those the pane already has from somewhere else.
+func applyDefaultEnv(adapter agent.Adapter, launchEnv map[string]string, lookupEnv func(string) (string, bool)) {
+	defaulter, ok := adapter.(agent.EnvDefaulter)
+	if !ok {
+		return
+	}
+	for key, value := range defaulter.DefaultEnv() {
+		if _, set := lookupEnv(key); !set {
+			launchEnv[key] = value
+		}
+	}
 }
 
 // recordInstrumentNote stores a degraded-instrumentation note on the session,

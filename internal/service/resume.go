@@ -99,6 +99,10 @@ func (s Service) Resume(ctx context.Context, sessionID string) (store.Session, R
 	if early != nil {
 		return early.unpack()
 	}
+	// R493: a conversation the agent no longer has is not asked for. The
+	// launch is a plain one, and the row forgets the id once it happened.
+	conversationID, lost := s.splitLostConversation(session, adapter, caps, conversationID)
+
 	// R75 (issue #11): this launch attempt now holds the lease, and it holds it
 	// only for as long as it is IN FLIGHT. Every exit path below concludes the
 	// attempt -- the pane is up, or the launch failed and the row is `error` --
@@ -132,13 +136,41 @@ func (s Service) Resume(ctx context.Context, sessionID string) (store.Session, R
 	if err := s.startBoundResumePane(ctx, &session, adapter, launchInput, paneCommand, launchEnv); err != nil {
 		return s.resumeFailed(ctx, session, err)
 	}
-	return s.concludeResume(ctx, session, conversationID, freshOnce)
+	return s.concludeResume(ctx, session, conversationID, lost, freshOnce)
+}
+
+// splitLostConversation returns the id the launch uses, and the id it drops:
+// for an agent that mints its own id and can no longer find the conversation,
+// and so would open another without saying so (agy, R493), the launch uses
+// none. Codex never drops one: its RelaunchFresh is true only without an id.
+func (s Service) splitLostConversation(session store.Session, adapter agent.Adapter, caps agent.Caps, conversationID string) (use, lost string) {
+	if caps.MintsOwnConversationID() && conversationID != "" && s.relaunchFresh(session, adapter, conversationID) {
+		return "", conversationID
+	}
+	return conversationID, ""
+}
+
+// forgetLostConversation notes on the session that its old conversation was
+// not found, and takes the id off the row unless a hook of the new launch has
+// already given it another.
+func (s Service) forgetLostConversation(ctx context.Context, session *store.Session, lost string) error {
+	s.recordInstrumentNote(ctx, session.ID, fmt.Sprintf("the old %s conversation %s was not found: launched without it, as a new conversation", session.Agent, lost))
+	if err := s.Store.ForgetConversationID(ctx, session.ID, lost, "resume", s.Clock.Now().UnixMilli()); err != nil {
+		return fmt.Errorf("forget the lost conversation id of session %q: %w", session.Name, err)
+	}
+	session.ConversationID = ""
+	return nil
 }
 
 // concludeResume finishes a resume whose pane is up: a fresh-once launch has
-// its minted conversation id persisted, then the row reports tmux as the
-// source of its status.
-func (s Service) concludeResume(ctx context.Context, session store.Session, conversationID string, freshOnce bool) (store.Session, ResumeOutcome, error) {
+// its minted conversation id persisted, a launch that dropped a lost id takes
+// it off the row, then the row reports tmux as the source of its status.
+func (s Service) concludeResume(ctx context.Context, session store.Session, conversationID, lost string, freshOnce bool) (store.Session, ResumeOutcome, error) {
+	if lost != "" {
+		if err := s.forgetLostConversation(ctx, &session, lost); err != nil {
+			return s.resumeFailed(ctx, session, err)
+		}
+	}
 	// The fresh-once launch above has now actually happened: persist the
 	// newly minted conversation id and revert resume_state to auto (never
 	// back to pinned, and never left as fresh-once) so a later resume goes

@@ -1670,6 +1670,17 @@ func (s *Store) SetConversationID(ctx context.Context, sessionID, conversationID
 		`UPDATE sessions SET conversation_id = ? WHERE id = ?`, conversationID)
 }
 
+// ForgetConversationID takes staleID off the row once deck has launched the
+// session without it, because the agent no longer has that conversation. A row
+// that holds another id by then keeps it: a hook of the new launch was first.
+func (s *Store) ForgetConversationID(ctx context.Context, sessionID, staleID, source string, at int64) error {
+	if sessionID == "" || staleID == "" {
+		return errors.New("session id and conversation id are required")
+	}
+	return s.mutateSessionWithEvent(ctx, sessionID, "conversation_id", "forget_conversation_id", source, staleID, at,
+		`UPDATE sessions SET conversation_id = CASE WHEN conversation_id = ? THEN NULL ELSE conversation_id END WHERE id = ?`, staleID)
+}
+
 // SetPermissionProfile persists a new permission profile for an existing
 // session. It never touches a live pane; callers must state separately that
 // the change applies on the next launch/restart.

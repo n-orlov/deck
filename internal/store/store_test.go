@@ -466,6 +466,27 @@ func TestSetConversationIDPermissionProfileAndResumeStateRecordEvents(t *testing
 		t.Fatalf("expected exactly one set_conversation_id event")
 	}
 
+	// R493: forgetting another id than the row holds changes nothing, and
+	// forgetting the one it holds leaves the row without any.
+	if err := store.ForgetConversationID(ctx, id, "some-other-id", "resume", 10); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = store.GetSession(ctx, id); err != nil || got.ConversationID != convoA {
+		t.Fatalf("after forgetting another id: conversation_id = %q, %v; want %q", got.ConversationID, err, convoA)
+	}
+	if err := store.ForgetConversationID(ctx, id, convoA, "resume", 10); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = store.GetSession(ctx, id); err != nil || got.ConversationID != "" {
+		t.Fatalf("after forgetting its id: conversation_id = %q, %v; want none", got.ConversationID, err)
+	}
+	if eventCountFor(t, "forget_conversation_id") != 2 {
+		t.Fatalf("expected one forget_conversation_id event per call")
+	}
+	if err := store.SetConversationID(ctx, id, convoA, "user", 10); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := store.SetPermissionProfile(ctx, id, "yolo", "user", 11); err != nil {
 		t.Fatal(err)
 	}

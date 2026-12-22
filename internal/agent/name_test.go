@@ -9,6 +9,7 @@ import (
 // test: an adapter task that declares a name capability updates its own row
 // here in the same commit. Until then every row is the zero value.
 var nameCapsRows = map[string]NameCaps{
+	"agy":     {},
 	"claude":  {LaunchName: NameLaunchFlag, AutoTitle: true, PushRename: NamePushSendKeys, ObserveName: []string{ObserveHook, ObserveTranscript, ObservePaneTitle}},
 	"codex":   {LaunchName: NameLaunchSendKeysAfterReady, AutoTitle: true, PushRename: NamePushSendKeys, ObserveName: []string{ObserveSQLite, ObservePaneTitle}},
 	"copilot": {LaunchName: NameLaunchFlagNewSessionOnly, AutoTitle: true, PushRename: NamePushSendKeys, ObserveName: []string{ObserveHook, ObserveYAML}},
@@ -19,7 +20,7 @@ var nameCapsRows = map[string]NameCaps{
 
 func nameCapsAdapters() map[string]Adapter {
 	return map[string]Adapter{
-		"claude": NewClaude(), "codex": NewCodex(), "copilot": NewCopilot(), "pi": NewPi(), "qwen": NewQwen(), "shell": NewShell(),
+		"claude": NewClaude(), "codex": NewCodex(), "copilot": NewCopilot(), "pi": NewPi(), "qwen": NewQwen(), "shell": NewShell(), "agy": NewAgy(),
 	}
 }
 

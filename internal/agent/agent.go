@@ -230,6 +230,13 @@ func (c Caps) MintsOwnConversationID() bool {
 	return c.Resumable && !c.AssignsConversationID
 }
 
+// EnvDefaulter is an optional interface of an adapter whose every launch sets
+// variables unless the session's own environment already sets them (agy's
+// self-update switch).
+type EnvDefaulter interface {
+	DefaultEnv() map[string]string
+}
+
 // ProfileAuditor is an optional interface of an adapter whose agent can run
 // with a more permissive profile than deck launched it with (Copilot's own
 // settings can turn on Allow All). AuditProfile compares the profile deck

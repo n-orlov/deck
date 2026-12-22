@@ -49,6 +49,7 @@ func TestStoreOperationsSurfaceDatabaseFailure(t *testing.T) {
 		},
 		"RecordProbeMiss":            func(s *Store) error { return s.RecordProbeMiss(ctx, id, at) },
 		"SetConversationID":          func(s *Store) error { return s.SetConversationID(ctx, id, "conv", "hook", at) },
+		"ForgetConversationID":       func(s *Store) error { return s.ForgetConversationID(ctx, id, "conv", "resume", at) },
 		"SetPermissionProfileReason": func(s *Store) error { return s.SetPermissionProfileReason(ctx, id, "why", "probe", at) },
 		"SetPermissionProfile":       func(s *Store) error { return s.SetPermissionProfile(ctx, id, "default", "ui", at) },
 		"SetSessionEnvValue":         func(s *Store) error { return s.SetSessionEnvValue(ctx, id, "K", "v", "ui", at) },
