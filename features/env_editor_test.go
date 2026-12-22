@@ -218,15 +218,19 @@ func liveTmuxEnvironmentHasKeyWithValue(ctx context.Context, name, key, want str
 		return err
 	}
 	target := "deck_" + slug
-	output, err := tmuxOutput(ctx, h, "show-environment", "-t", target, key)
-	if err != nil {
-		return fmt.Errorf("read tmux environment for session %q key %q: %w", name, key, err)
-	}
-	line := strings.TrimSpace(string(output))
-	if line != key+"="+want {
-		return fmt.Errorf("tmux environment for session %q = %q, want %q", name, line, key+"="+want)
-	}
-	return nil
+	// deck stores the edit first and mirrors it into tmux after, so a store
+	// that already holds the edit does not mean tmux does yet.
+	return pollUntil(5*time.Second, func() error {
+		output, err := tmuxOutput(ctx, h, "show-environment", "-t", target, key)
+		if err != nil {
+			return fmt.Errorf("read tmux environment for session %q key %q: %w", name, key, err)
+		}
+		line := strings.TrimSpace(string(output))
+		if line != key+"="+want {
+			return fmt.Errorf("tmux environment for session %q = %q, want %q", name, line, key+"="+want)
+		}
+		return nil
+	})
 }
 
 // livePaneProcessEnvironmentKey reads the running pane process's own

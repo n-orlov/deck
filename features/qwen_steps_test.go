@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/cucumber/godog"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // registerQwenSessionSteps binds the steps of the qwen lifecycle scenarios.
@@ -126,7 +128,7 @@ func fakeQwenOnPATH(ctx context.Context, environment string) error {
 		return fmt.Errorf("build fake qwen fixture: %w\n%s", err, output)
 	}
 	script := "#!/bin/sh\n" + environment + " exec \"" + realBinary + "\" \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "qwen"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(dir, "qwen"), []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write qwen fixture wrapper: %w", err)
 	}
 	h.agentPATHDir, h.agentHOMEDir = dir, homeDir

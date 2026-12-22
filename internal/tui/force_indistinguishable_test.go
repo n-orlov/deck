@@ -14,6 +14,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -41,7 +42,7 @@ func newTmuxWireLogger(t *testing.T) (binary, logPath string) {
 	// every other tmux.Client{Binary: ""} test in this package already
 	// leans on).
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + logPath + "\nexec tmux \"$@\"\n"
-	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o755); err != nil {
 		t.Fatalf("write tmux wire-logging shim: %v", err)
 	}
 	if err := os.WriteFile(logPath, nil, 0o644); err != nil {

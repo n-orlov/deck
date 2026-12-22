@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 const basePath = "PATH=/usr/local/bin:/usr/bin:/bin"
@@ -19,7 +21,7 @@ const basePath = "PATH=/usr/local/bin:/usr/bin:/bin"
 func script(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "hook.sh")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -361,7 +363,7 @@ func onPath(t *testing.T, name string) (dir string) {
 	bin := t.TempDir()
 	dir = t.TempDir()
 	body := "#!/bin/sh\nd=" + strconv.Quote(dir) + "\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$d/argv\"\ncat > \"$d/stdin\"\n"
-	if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -381,7 +383,7 @@ func TestSpawnPathLookupAndStartFailure(t *testing.T) {
 	}
 	// An interpreter that does not exist makes the start itself fail.
 	bad := filepath.Join(t.TempDir(), "bad.sh")
-	if err := os.WriteFile(bad, []byte("#!/no/such/interpreter\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(bad, []byte("#!/no/such/interpreter\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Spawn(context.Background(), baseRequest(bad)); err == nil || !strings.HasPrefix(err.Error(), "event hook: start ") {

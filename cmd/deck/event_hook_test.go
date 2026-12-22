@@ -16,6 +16,7 @@ import (
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/hookrecv"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -69,7 +70,7 @@ func newEventHookFixture(t *testing.T, agentKind, status string) eventHookFixtur
 func (f *eventHookFixture) script(t *testing.T, body string, fixed ...string) {
 	t.Helper()
 	path := filepath.Join(f.out, "hook.sh")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nPATH=/usr/bin:/bin\n"+body), 0o755); err != nil {
+	if err := testexec.WriteFile(path, []byte("#!/bin/sh\nPATH=/usr/bin:/bin\n"+body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	f.settings.EventHook = strings.Join(append([]string{path}, fixed...), " ")

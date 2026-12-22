@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +10,7 @@ import (
 	"github.com/n-orlov/deck/internal/audit"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -35,7 +35,7 @@ func preconditionService(t *testing.T, tmuxScript string) Service {
 		t.Fatal(err)
 	}
 	script := filepath.Join(home, "scripted-tmux")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+tmuxScript+"\n"), 0o700); err != nil {
+	if err := testexec.WriteFile(script, []byte("#!/bin/sh\n"+tmuxScript+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	registry := agent.NewRegistry()

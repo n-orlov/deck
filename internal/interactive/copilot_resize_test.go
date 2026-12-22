@@ -118,13 +118,18 @@ func TestCopilotResizeWhileWorkingReflowsTheGridWithNoStaleCells(t *testing.T) {
 		t.Fatalf("resize-window: %v: %s", err, out)
 	}
 	newRule := strings.Repeat("─", w1)
+	// tmux itself clips the old rule to the new width, so the pane can look
+	// redrawn before the fake has seen the signal: its sizes log comes first.
+	var sizes []byte
+	if !waitFor(t, 5*time.Second, func() bool {
+		sizes, _ = os.ReadFile(filepath.Join(deckHome, "log", "fake-copilot-sizes.log"))
+		return strings.HasSuffix(string(sizes), strconv.Itoa(w1)+"x"+strconv.Itoa(h1)+"\n")
+	}) {
+		t.Fatalf("the fake never observed the resize: sizes log %q", sizes)
+	}
 	waitPane(t, socket, "the redraw at the new size", func(p string) bool {
 		return strings.Contains(p, newRule) && !strings.Contains(p, newRule+"─") && strings.Contains(p, "◉ Working")
 	})
-	sizes, _ := os.ReadFile(filepath.Join(deckHome, "log", "fake-copilot-sizes.log"))
-	if !strings.HasSuffix(string(sizes), strconv.Itoa(w1)+"x"+strconv.Itoa(h1)+"\n") {
-		t.Fatalf("the fake never observed the resize: sizes log %q", sizes)
-	}
 
 	if err := session.Resize(ctx, w1, h1, paneSeed(t, socket)); err != nil {
 		t.Fatalf("Resize: %v", err)
@@ -133,7 +138,11 @@ func TestCopilotResizeWhileWorkingReflowsTheGridWithNoStaleCells(t *testing.T) {
 	if g.Width() != w1 || g.Height() != h1 {
 		t.Fatalf("grid is %dx%d after the resize, want %dx%d", g.Width(), g.Height(), w1, h1)
 	}
-	if !gridMatchesPane(g, capturePaneText(t, socket)) {
+	// The fake logs its size just before it draws, so its redraw may still be
+	// on the way to both the pane and the grid.
+	if !waitFor(t, 5*time.Second, func() bool {
+		return gridMatchesPane(g, capturePaneText(t, socket)) && strings.Contains(joinedRows(g), "◉ Working")
+	}) {
 		t.Fatalf("the reflowed grid differs from the pane:\ngrid:\n%s\npane:\n%s", joinedRows(g), capturePaneText(t, socket))
 	}
 	rows := joinedRows(g)

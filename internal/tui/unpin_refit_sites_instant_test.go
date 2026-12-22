@@ -10,13 +10,13 @@ package tui
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -34,7 +34,7 @@ func resizeAndUnpinStampingTmux(t *testing.T, attached bool) (string, func() []i
 		body += "\t'#{session_attached}') echo 1; exit 0 ;;\n"
 	}
 	body += "\tesac\ndone\nexec '" + inner + "' \"$@\"\n"
-	if err := os.WriteFile(wrapper, []byte(body), 0o700); err != nil {
+	if err := testexec.WriteFile(wrapper, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return wrapper, stamps

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // resolveSolePaneID resolves the single pane of a freshly created bare
@@ -195,7 +197,7 @@ printf '%s|%s\n' "` + stateSixteen + `" "$before"
 printf 'fake-body-line-1\nfake-body-line-2\n'
 printf '%s\n' "$after"
 `
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return binary, counterPath
@@ -390,7 +392,7 @@ printf '%s|%s\n' "` + stateSixteen + `" "$before"
 printf 'fake-body-line-1\nfake-body-line-2\n'
 printf '%s\n' "$after"
 `
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return binary, counterPath

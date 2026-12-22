@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // externalResizeAfterRead returns a tmux binary that performs another
@@ -39,7 +41,7 @@ case "$*" in
 esac
 exec tmux "$@"
 `, socket, ranMarker, counter, nth)
-	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return binary, ranMarker

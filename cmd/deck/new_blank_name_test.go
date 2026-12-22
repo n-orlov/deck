@@ -9,6 +9,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // TestDeckNewBlankNameIsCwdBasenameStamp (PRD "Auto", R248): a blank `deck new`
@@ -17,7 +18,7 @@ import (
 // own basename, and explicit names are stored verbatim as user.
 func TestDeckNewBlankNameIsCwdBasenameStamp(t *testing.T) {
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "copilot"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, "copilot"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	env := append(tempDeckEnv(t), "DECK_CLOCK=2025-08-20T14:43:00Z")

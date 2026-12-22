@@ -3,7 +3,7 @@ package features
 import (
 	"context"
 	"fmt"
-	"io"
+	"github.com/n-orlov/deck/internal/testexec"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -145,18 +145,16 @@ func (c *goBuildCache) cleanup() error {
 // file already there by rename (as `go build -o` would), so a process still
 // executing an old dst is never written into.
 func copyExecutable(src, dst string) error {
-	in, err := os.Open(src)
+	body, err := os.ReadFile(src)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
 	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".tmp-")
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(tmp, in)
 	closeErr := tmp.Close()
-	if err := firstError(copyErr, closeErr, os.Chmod(tmp.Name(), 0o755)); err != nil {
+	if err := firstError(closeErr, testexec.WriteFile(tmp.Name(), body, 0o755), os.Chmod(tmp.Name(), 0o755)); err != nil {
 		_ = os.Remove(tmp.Name())
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/n-orlov/deck/internal/agent"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // TestLookPathInRejectsWhatCannotBeLaunched: an empty command, a missing
@@ -19,7 +20,7 @@ func TestLookPathInRejectsWhatCannotBeLaunched(t *testing.T) {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(dir, "tool")
-	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o700); err != nil {
+	if err := testexec.WriteFile(exe, []byte("#!/bin/sh\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	fifo := filepath.Join(dir, "fifo")

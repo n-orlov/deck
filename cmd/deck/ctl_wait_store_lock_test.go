@@ -13,6 +13,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // heldStoreLock is what lockStoreOnFirstCapture saw: whether it took the lock,
@@ -60,7 +61,7 @@ for arg do
 done
 exec "$real" "$@"
 `, realTmux, captured, locked)
-	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -106,7 +107,7 @@ func runCtlNewFakeClaudeAfter(t *testing.T, prepare func(), args ...string) (cod
 	}
 	clearDeckProfile(t)
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexec sleep 120\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexec sleep 120\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	socket := "ctlnewlk" + strings.NewReplacer("/", "", "_", "", "-", "").Replace(strings.ToLower(t.Name()))

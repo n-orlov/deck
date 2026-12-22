@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
+	"github.com/n-orlov/deck/internal/testexec"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,21 +90,12 @@ func scenarioDeckBinaryIsCopyB(ctx context.Context) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	in, err := os.Open(st.current)
+	body, err := os.ReadFile(st.current)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
 	st.b = filepath.Join(dir, "deck")
-	out, err := os.OpenFile(st.b, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	if err := out.Close(); err != nil {
+	if err := testexec.WriteFile(st.b, body, 0o755); err != nil {
 		return err
 	}
 	h.Binary = st.b

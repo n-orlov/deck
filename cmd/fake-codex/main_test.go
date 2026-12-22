@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/n-orlov/deck/internal/agent"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // TestRejectsSessionIDAndFullAuto proves both Claude-shaped flags codex-cli
@@ -171,7 +172,7 @@ func TestHookTrustGateFiresOnlyWhenBypassFlagIsPresent(t *testing.T) {
 	record := filepath.Join(directory, "hook-record.txt")
 	hook := filepath.Join(directory, "injected-hook")
 	script := fmt.Sprintf("#!/bin/sh\ncat >> %q\n", record)
-	if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(hook, []byte(script), 0o755); err != nil {
 		t.Fatalf("write hook recorder: %v", err)
 	}
 
@@ -770,7 +771,7 @@ func TestCrashModeIsTheSameNonzeroExitCodeControlAsFakeClaude(t *testing.T) {
 // the failed hook and carries on): the pane keeps serving its next command.
 func TestFailingHookDoesNotEndThePane(t *testing.T) {
 	hook := filepath.Join(t.TempDir(), "failing-hook")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\ncat >/dev/null\nexit 3\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(hook, []byte("#!/bin/sh\ncat >/dev/null\nexit 3\n"), 0o755); err != nil {
 		t.Fatalf("write failing hook: %v", err)
 	}
 	override := fmt.Sprintf(`hooks.SessionStart=[{hooks=[{type="command",command="%s"}]}]`, strings.ReplaceAll(hook, `\`, `\\`))

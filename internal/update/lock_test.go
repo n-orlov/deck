@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/testrelbin"
 )
 
@@ -35,7 +36,7 @@ func installAt(t *testing.T, tag string) (dir, exe string) {
 	t.Helper()
 	dir = t.TempDir()
 	exe = filepath.Join(dir, "deck")
-	if err := os.WriteFile(exe, testrelbin.Bytes(t, tag), 0o755); err != nil {
+	if err := testexec.WriteFile(exe, testrelbin.Bytes(t, tag), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return dir, exe

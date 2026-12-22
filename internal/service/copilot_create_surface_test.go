@@ -2,12 +2,12 @@ package service
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/n-orlov/deck/internal/agent"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // R220.3: this product has no `deck new` subcommand and no `agent` config key;
@@ -46,7 +46,7 @@ func TestAvailableKindsReportsMissingCopilotLikeMissingCodex(t *testing.T) {
 
 	install := func(dir string, names ...string) {
 		for _, name := range names {
-			if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			if err := testexec.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 				t.Fatalf("write fake %s: %v", name, err)
 			}
 		}

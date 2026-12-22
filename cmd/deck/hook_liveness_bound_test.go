@@ -12,6 +12,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // R416 (F2): the post-hook liveness pass is bounded by DECK_RECONCILE_MS. When
@@ -55,7 +56,7 @@ func TestReleasedHookExitsZeroWhenTheLivenessPassRunsOutOfItsBoundOnListPanes(t 
 		"printf invoked > \"$DECK_TEST_TMUX_MARKER\"\n" +
 		"printf '" + canary + "\\n'\n" +
 		"exec /bin/sleep 10\n"
-	if err := os.WriteFile(filepath.Join(fakeBin, "tmux"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(fakeBin, "tmux"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // fakeGolangciRepo builds a scratch repository whose ci/golangci.sh is a
@@ -18,7 +20,7 @@ func fakeGolangciRepo(t *testing.T, code string) (target, log string) {
 		t.Fatal(err)
 	}
 	script := "#!/bin/sh\npwd > '" + log + "'\necho fake golangci report\nexit " + code + "\n"
-	if err := os.WriteFile(filepath.Join(target, "ci", "golangci.sh"), []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(target, "ci", "golangci.sh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return target, log

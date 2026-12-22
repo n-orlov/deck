@@ -10,6 +10,7 @@ import (
 	"github.com/cucumber/godog"
 
 	"github.com/n-orlov/deck/internal/racebuild"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // agyWaitingReconcile is the reconcile interval of the client the R498
@@ -144,7 +145,7 @@ func fakeAgyOnPATH(ctx context.Context, variables string) error {
 		return fmt.Errorf("build fake agy fixture: %w\n%s", err, output)
 	}
 	script := "#!/bin/sh\n" + variables + " FAKE_AGY_COMMANDS=1 exec \"" + realBinary + "\" \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "agy"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(dir, "agy"), []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write agy fixture wrapper: %w", err)
 	}
 	h.agentPATHDir, h.agentHOMEDir = dir, homeDir

@@ -13,6 +13,7 @@ import (
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/notify"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 type hookDispatchFixture struct {
@@ -37,7 +38,7 @@ func newHookDispatchFixture(t *testing.T, status string) hookDispatchFixture {
 	}
 	out := t.TempDir()
 	script := filepath.Join(out, "hook.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$1\" >> "+filepath.Join(out, "runs")+"\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(script, []byte("#!/bin/sh\necho \"$1\" >> "+filepath.Join(out, "runs")+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return hookDispatchFixture{db: db, out: out, d: EventHookDispatcher{

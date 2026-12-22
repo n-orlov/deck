@@ -142,7 +142,7 @@
     {
       "id": "unit-16",
       "kind": "unit",
-      "weight": 68.14,
+      "weight": 68.74,
       "members": [
         "github.com/n-orlov/deck/ci/crapgate",
         "github.com/n-orlov/deck/ci/junit2allure",
@@ -156,6 +156,7 @@
         "github.com/n-orlov/deck/internal/interactive",
         "github.com/n-orlov/deck/internal/notify",
         "github.com/n-orlov/deck/internal/search",
+        "github.com/n-orlov/deck/internal/testexec",
         "github.com/n-orlov/deck/internal/tui/sidebarcursor",
         "github.com/n-orlov/deck/internal/unit"
       ]

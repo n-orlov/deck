@@ -21,6 +21,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/testrelbin"
 	"github.com/n-orlov/deck/internal/update"
 )
@@ -296,7 +297,7 @@ func copyFile(t *testing.T, src, dst string) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Clean(dst), data, 0o755); err != nil { //nolint:gosec // a test's own temp directory
+	if err := testexec.WriteFile(filepath.Clean(dst), data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 }

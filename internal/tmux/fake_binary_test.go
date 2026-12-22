@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // fakeTmuxClient returns a Client whose tmux binary is a shell script running
@@ -13,7 +15,7 @@ import (
 func fakeTmuxClient(t *testing.T, body string) Client {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tmux")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+	if err := testexec.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return Client{Binary: path, Socket: "fake-socket", Timeout: 5 * time.Second}

@@ -10,6 +10,7 @@ import (
 	"github.com/n-orlov/deck/internal/audit"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -173,7 +174,7 @@ for arg in "$@"; do
 done
 exit 0
 `)
-	if err := os.WriteFile(fake.script, []byte(body), 0o700); err != nil {
+	if err := testexec.WriteFile(fake.script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return fake
@@ -234,12 +235,7 @@ func fakeTMuxLivePane(t *testing.T, client tmux.Client, slug string) {
 	if updated == string(contents) {
 		t.Fatalf("fake tmux script has no session placeholder to bind to %q", slug)
 	}
-	scope, err := os.OpenRoot(filepath.Dir(client.Binary)) // the fake binary lives in the test's temp dir
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = scope.Close() }() // nothing is read back through this handle
-	if err := scope.WriteFile(filepath.Base(client.Binary), []byte(updated), 0o700); err != nil {
+	if err := testexec.WriteFile(client.Binary, []byte(updated), 0o700); err != nil {
 		t.Fatal(err)
 	}
 }

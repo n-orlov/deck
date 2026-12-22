@@ -191,7 +191,7 @@ func TestMaskSecretAssignmentsMasksEachSecretShape(t *testing.T) {
 }
 
 // The new passes stay linear: a megabyte of near-misses and real shapes is
-// masked and costs about four times what its first quarter does.
+// masked and costs about sixteen times what its first sixteenth does.
 func TestMaskSecretAssignmentsStaysLinearOnAVeryLongText(t *testing.T) {
 	text := strings.Repeat("--token abc Bearer xyz sk-aaaaaaaaaa eyJ.a.b \"api_key\": \"v\" --max-tokens 5 ::: ", 1<<14)
 	got := requireMaskedLinearly(t, "long text", text, processCPU, maskSecretAssignments)
@@ -542,8 +542,8 @@ func TestSpawnMasksJSONMarshalledSecretsWithTrailingBackslashesOnEverySurface(t 
 }
 
 // Masking an escaped-JSON-shaped input stays linear: a 1 MiB run of
-// backslashes and a 1 MiB run of `\"k\":` each cost about four times what a
-// quarter of the same run does.
+// backslashes and a 1 MiB run of `\"k\":` each cost about sixteen times what a
+// sixteenth of the same run does.
 func TestMaskSecretAssignmentsStaysLinearOnEscapedInputs(t *testing.T) {
 	const size = 1 << 20
 	for name, in := range map[string]string{
@@ -563,12 +563,16 @@ type errorfer interface {
 }
 
 const (
-	// maxLinearGrowth bounds cost(in) / cost(first quarter of in). Linear
-	// masking measures about 4 (3.3 to 4.9 seen under -race on a machine at
-	// load 40); quadratic masking measures about 16.
-	maxLinearGrowth = 10
-	// linearCostFloor is the least quarter-input cost the ratio is taken
-	// against, so a quarter too cheap for the clock to resolve cannot turn
+	// linearSample is the divisor of the smaller input: a sixteenth of in.
+	linearSample = 16
+	// maxLinearGrowth bounds cost(in) / cost(first sixteenth of in). Linear
+	// masking measures about 16 and quadratic masking about 256, so the bound
+	// is a factor of four from each. A CI phone needs that room: it has fast
+	// and slow cores, and a pair whose halves ran on different ones measured
+	// 2.8 times the linear ratio.
+	maxLinearGrowth = 64
+	// linearCostFloor is the least sample cost the ratio is taken
+	// against, so a sample too cheap for the clock to resolve cannot turn
 	// noise into a failure. A quadratic pass over 1 MiB costs far more than
 	// maxLinearGrowth times this.
 	linearCostFloor = 5 * time.Millisecond
@@ -579,9 +583,9 @@ const (
 // the machine is busy with other work, which made the old one-second bound flake
 // on a loaded CI agent running -race. System time is left out because it is the
 // kernel's memory management, not the masker's: the whole input must grow the
-// heap and takes hundreds of page faults where the quarter, served from heap an
+// heap and takes hundreds of page faults where the sample, served from heap an
 // earlier test left behind, takes about one. On a host where a fault is slow
-// that charged the whole input 14x the quarter for a masker that is linear, in
+// that charged the whole input 14x a quarter of it for a masker that is linear, in
 // an extended build's Stability run.
 func processCPU(f func()) time.Duration {
 	used := func() time.Duration {
@@ -598,9 +602,9 @@ func processCPU(f func()) time.Duration {
 
 // requireMaskedLinearly first runs mask once over all of in, unmeasured, so the
 // memory the measured passes use has been touched before either of them. It
-// then runs mask exactly once over the first quarter of in and exactly once
+// then runs mask exactly once over the first sixteenth of in and exactly once
 // over all of in, measuring each with cost, and reports a failure
-// when the whole input costs more than maxLinearGrowth times the quarter
+// when the whole input costs more than maxLinearGrowth times the sixteenth
 // (floored at linearCostFloor). It judges the growth rate, not an absolute time, so neither
 // a -race build nor a loaded machine moves it, while a quadratic pass still
 // fails it. There is no retry: the unmeasured pass comes before, and never
@@ -609,31 +613,31 @@ func processCPU(f func()) time.Duration {
 // invocation so earlier garbage is not charged to it. It returns the masked
 // whole input.
 func requireMaskedLinearly(t errorfer, name, in string, cost func(func()) time.Duration, mask func(string) string) string {
-	quarter := in[:len(in)/4]
+	sample := in[:len(in)/linearSample]
 	// A collection cycle is charged to whichever invocation the allocation
-	// crosses the heap goal in. The quarter allocates too little to start one
+	// crosses the heap goal in. The sample allocates too little to start one
 	// and the whole input allocates enough to, so the whole input's cost would
-	// carry concurrent mark work (on every idle P) that the quarter's does not,
+	// carry concurrent mark work (on every idle P) that the sample's does not,
 	// and the ratio would measure the collector rather than the masker. The
 	// collector is off for both invocations; garbage is collected between them.
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	// The whole input must grow the heap by pages this process has never
-	// touched, and the quarter is served from pages an earlier test already
+	// touched, and the sample is served from pages an earlier test already
 	// faulted in. On a virtualised host the first touch of a page is charged
 	// to the touching code's user time (the hypervisor backs the page while
 	// the guest instruction waits), so the whole input would pay a cost per
-	// byte the quarter does not, in the masker's own cost. One unmeasured pass
+	// byte the sample does not, in the masker's own cost. One unmeasured pass
 	// over the whole input, before either measurement and whatever they will
 	// show, touches that memory first; both measured passes then reuse it.
 	mask(in)
 	runtime.GC()
-	small := cost(func() { mask(quarter) })
+	small := cost(func() { mask(sample) })
 	runtime.GC()
 	var got string
 	full := cost(func() { got = mask(in) })
 	if full > maxLinearGrowth*max(small, linearCostFloor) {
 		t.Errorf("%s: masking %d bytes cost %v against %v for %d bytes (%.1fx), want at most %dx",
-			name, len(in), full, small, len(quarter), float64(full)/float64(max(small, 1)), maxLinearGrowth)
+			name, len(in), full, small, len(sample), float64(full)/float64(max(small, 1)), maxLinearGrowth)
 	}
 	return got
 }
@@ -687,13 +691,13 @@ func TestMaskedLinearlyGuardFailsAQuadraticMaskerWithoutRetrying(t *testing.T) {
 	}
 }
 
-// A linear masker passes however slow each byte is, and a quarter too cheap to
+// A linear masker passes however slow each byte is, and a sample too cheap to
 // measure does not fail a cheap whole input.
 func TestMaskedLinearlyGuardPassesLinearMaskers(t *testing.T) {
 	in := strings.Repeat("a=b ", 1<<10)
 	for name, perByte := range map[string]func(int) time.Duration{
 		"slow linear": func(n int) time.Duration { return time.Duration(n) * time.Millisecond },
-		"unmeasured quarter": func(n int) time.Duration {
+		"unmeasured sample": func(n int) time.Duration {
 			if n < len(in) {
 				return 0
 			}

@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // repoRoot walks up from this test file's own source location (never
@@ -155,7 +157,7 @@ func runQualityShScrubProbe(t *testing.T, seeds ...string) {
 	wrapperDir := t.TempDir()
 	wrapperPath := filepath.Join(wrapperDir, "go")
 	script := "#!/bin/sh\n" + fmt.Sprintf(probeScriptTemplate, realGo)
-	if err := os.WriteFile(wrapperPath, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(wrapperPath, []byte(script), 0o755); err != nil {
 		t.Fatalf("writing go wrapper: %v", err)
 	}
 

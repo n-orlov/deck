@@ -2,11 +2,12 @@ package features
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // startScriptDriver runs a tiny /bin/sh script under the ScreenDriver's real
@@ -15,7 +16,7 @@ import (
 func startScriptDriver(t *testing.T, body string) (*ScreenDriver, context.Context) {
 	t.Helper()
 	script := filepath.Join(t.TempDir(), "program.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
+	if err := testexec.WriteFile(script, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

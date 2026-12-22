@@ -19,6 +19,7 @@ import (
 	"github.com/creack/pty"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/testnet"
 	"github.com/n-orlov/deck/internal/tmux"
 )
@@ -122,7 +123,7 @@ func newLiveFixture(t *testing.T) *liveFixture {
 	// version) to one file per run.
 	script := filepath.Join(f.events, "hook.sh")
 	body := fmt.Sprintf("#!/bin/sh\nPATH=/usr/bin:/bin\ncat > \"%s/ev.$(date +%%s%%N)\"\n", f.events)
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+	if err := testexec.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cfg := fmt.Sprintf("event_hook = %q\nevent_hook_default = true\nevent_hook_events = [\"waiting\"]\n", script)

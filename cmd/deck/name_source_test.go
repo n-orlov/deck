@@ -12,6 +12,7 @@ import (
 	"github.com/n-orlov/deck/internal/audit"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -52,7 +53,7 @@ func submitCreateModal(t *testing.T, model tea.Model, typed string) {
 // the user typed (create or rename) is `user`, a harness adoption is `harness`.
 func TestNameSourceEntryPoints(t *testing.T) {
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "copilot"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, "copilot"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	env := tempDeckEnv(t)

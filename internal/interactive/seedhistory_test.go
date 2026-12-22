@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -481,7 +482,7 @@ printf '%s|%s\n' "` + stateSixteen + `" "$before"
 printf 'FALLBACK-SEED-BODY-ROW\n'
 printf '%s\n' "$after"
 `
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return binary, rangeLogPath
@@ -601,7 +602,7 @@ printf '%s|%s\n' "` + stateAlternateOn + `" "$before"
 printf 'ALT-SCREEN-BODY-ROW\n'
 printf '%s\n' "$after"
 `
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return binary, rangeLogPath
@@ -772,7 +773,7 @@ esac
 echo "no server running on /tmp/tmux-0/deck" >&2
 exit 1
 `
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return binary, rangeLogPath
@@ -805,7 +806,7 @@ case "$*" in
 esac
 exec sleep 600
 `
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return binary, rangeLogPath

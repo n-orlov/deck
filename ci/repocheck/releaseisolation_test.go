@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // releaseisolation_test.go probes R502.1 (#154): the release shares neither
@@ -76,7 +78,7 @@ func TestJenkinsImageBuildsAndUsesTheNamedImage(t *testing.T) {
 			log := filepath.Join(bin, "docker.log")
 			// stat answers an owner that is never the caller's, so the chown runs too.
 			fake := "#!/bin/sh\necho \"$*\" >>\"$DOCKER_LOG\"\ncase \"$*\" in *'--entrypoint stat'*) echo nobody:nobody ;; esac\n"
-			if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(fake), 0o755); err != nil {
+			if err := testexec.WriteFile(filepath.Join(bin, "docker"), []byte(fake), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.Command("sh", "ci/jenkins-image.sh")

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // addEnvSession adds session s2 carrying env to the fixture's store.
@@ -55,7 +56,7 @@ func TestAttachedEventHookDropsAnInheritedAliasOfASessionEnvValue(t *testing.T) 
 	addEnvSession(t, f, "waiting", map[string]string{"API_TOKEN": secret})
 	dump := filepath.Join(f.out, "env")
 	script := filepath.Join(f.out, "dump.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nenv > "+dump+"\necho \"seen $AGENT_AUTH_COPY\"\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(script, []byte("#!/bin/sh\nenv > "+dump+"\necho \"seen $AGENT_AUTH_COPY\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	f.d.Policy.Command = []string{script}

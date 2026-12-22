@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -27,7 +28,7 @@ func tickShim(t *testing.T) (binary, logPath string) {
 	logPath = filepath.Join(dir, "invocations")
 	binary = filepath.Join(dir, "tmux")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + logPath + "\"\nexec " + realTmux + " \"$@\"\n"
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return binary, logPath

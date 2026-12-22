@@ -11,6 +11,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // seedEndedCtlSession writes one `error` row as reconcile or a failed launch
@@ -25,7 +26,7 @@ func seedEndedCtlSession(t *testing.T, agentKind, conversationID string) []strin
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(tmuxTmp) })
 	bin, cwd := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, agentKind), []byte("#!/bin/sh\nsleep 30\n"), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, agentKind), []byte("#!/bin/sh\nsleep 30\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := bin + string(os.PathListSeparator) + os.Getenv("PATH")

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/n-orlov/deck/internal/testexec"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,8 +35,7 @@ func writeFile(t *testing.T, path, content string) {
 func fakeGo(t *testing.T, out string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "go")
-	writeFile(t, bin, "#!/bin/sh\necho '"+out+"'\n")
-	if err := os.Chmod(bin, 0o755); err != nil {
+	if err := testexec.WriteFile(bin, []byte("#!/bin/sh\necho '"+out+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return bin
@@ -49,8 +49,7 @@ func fakeGovulncheck(t *testing.T, code int) (bin, log string) {
 	log = filepath.Join(dir, "log")
 	bin = filepath.Join(dir, "govulncheck")
 	script := fmt.Sprintf("#!/bin/sh\n{ printf 'argv:%%s\\n' \"$*\"; printf 'pwd:%%s\\n' \"$PWD\"; printf 'toolchain:%%s\\n' \"$GOTOOLCHAIN\"; } > '%s'\necho fake govulncheck report\nexit %d\n", log, code)
-	writeFile(t, bin, script)
-	if err := os.Chmod(bin, 0o755); err != nil {
+	if err := testexec.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return bin, log

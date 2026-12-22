@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // R495: the hooks file is exactly deck's one named hook, with SessionStart,
@@ -72,7 +74,7 @@ func TestAgyHookCommandPrintsAnEmptyObjectAndExitsZero(t *testing.T) {
 	stdin := filepath.Join(dir, "stdin")
 	failing := filepath.Join(dir, "failing")
 	script := "#!/bin/sh\ncat > '" + stdin + "'; printf 'args:%s' \"$*\" >> '" + stdin + "'; echo out; echo err >&2; exit 3\n"
-	if err := os.WriteFile(failing, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(failing, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for name, executable := range map[string]string{"unset": "", "missing": filepath.Join(dir, "gone"), "failing": failing} {

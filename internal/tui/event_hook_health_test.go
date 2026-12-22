@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +10,7 @@ import (
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/notify"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // hookSurfaceModel is a model with one selected session, an event_hook
@@ -166,7 +166,7 @@ func TestEventHookFactsLoadFromTheStore(t *testing.T) {
 	if !health.found || health.run.ExitCode != 4 || !errors.Is(health.probe, notify.ErrScriptMissing) {
 		t.Fatalf("health = %+v", health)
 	}
-	if err := os.WriteFile(missing, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(missing, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if got := m.loadHookHealth(); got.probe != nil {

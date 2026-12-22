@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // piSpawnCall pulls the extension's one spawnSync call out of the source: the
@@ -40,7 +42,7 @@ func TestPiExtensionRunsTheHookExecutableWithSeparateArgvAndNoShell(t *testing.T
 	executable := filepath.Join(dir, "deck")
 	record := filepath.Join(t.TempDir(), "argv")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\" > '" + record + "'\n"
-	if err := os.WriteFile(executable, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(executable, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

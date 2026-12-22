@@ -20,6 +20,7 @@ import (
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/service"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -75,7 +76,7 @@ func resizeStampingTmux(t *testing.T) (binary string, stamps func() []int64, for
 	log := filepath.Join(dir, "resizes")
 	binary = filepath.Join(dir, "tmux")
 	body := "#!/bin/sh\nfor arg in \"$@\"; do\n\tcase \"$arg\" in\n\tresize-window|resize-window\\ *) date +%s%N >> '" + log + "' ;;\n\tesac\ndone\nexec '" + tmuxPath + "' \"$@\"\n"
-	if err := os.WriteFile(binary, []byte(body), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	stamps = func() []int64 {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/n-orlov/deck/internal/testexec"
 	"io"
 	"os"
 	"os/exec"
@@ -90,8 +91,7 @@ func (h *harness) installPlugin(t *testing.T) string {
 	write(t, filepath.Join(dir, "plugin.json"), agent.CopilotPluginManifest)
 	write(t, filepath.Join(dir, "hooks.json"), agent.CopilotHooksConfig())
 	exe := filepath.Join(filepath.Dir(h.home), "deck-exe")
-	write(t, exe, "#!/bin/sh\n[ \"$1\" = _hook ] || exit 3\nbody=$(cat)\nprintf '%s\\t%s\\n' \"$DECK_HOOK_EVENT\" \"$body\" >> \"$HOOK_CAPTURE\"\n")
-	if err := os.Chmod(exe, 0o700); err != nil {
+	if err := testexec.WriteFile(exe, []byte("#!/bin/sh\n[ \"$1\" = _hook ] || exit 3\nbody=$(cat)\nprintf '%s\\t%s\\n' \"$DECK_HOOK_EVENT\" \"$body\" >> \"$HOOK_CAPTURE\"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DECK_EXE", exe)

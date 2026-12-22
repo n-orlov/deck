@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/cucumber/godog"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // registerActivityResizeInertSteps backs features/activity_resize_inert.feature
@@ -54,7 +55,7 @@ func paneDrawsComposerFrame(ctx context.Context, name, footer string) error {
 		return err
 	}
 	script := filepath.Join(h.Home, "activity-pane.sh")
-	if err := os.WriteFile(script, []byte(activityPaneScript), 0o700); err != nil {
+	if err := testexec.WriteFile(script, []byte(activityPaneScript), 0o700); err != nil {
 		return fmt.Errorf("write activity pane script: %w", err)
 	}
 	// The draw must be output the clock counts, so it must not land while a

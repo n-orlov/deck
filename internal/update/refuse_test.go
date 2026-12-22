@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // countingServer is a fake release server that counts the requests it gets.
@@ -54,7 +56,7 @@ func rootedExe(t *testing.T, rel string) (root, exe string) {
 	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(exe, []byte(oldBody), 0o755); err != nil {
+	if err := testexec.WriteFile(exe, []byte(oldBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return root, exe
@@ -183,7 +185,7 @@ func TestRefusalNeverEscalates(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "calls")
 	for _, name := range []string{"sudo", "doas", "pkexec"} {
 		script := "#!/bin/sh\necho " + name + " \"$@\" >> '" + record + "'\nexit 0\n"
-		if err := os.WriteFile(filepath.Join(fakes, name), []byte(script), 0o755); err != nil {
+		if err := testexec.WriteFile(filepath.Join(fakes, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

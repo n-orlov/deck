@@ -12,6 +12,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -54,7 +55,7 @@ func TestReleasedHookBoundsStalledTmuxAndSkipsItForSessionEnd(t *testing.T) {
 	fakeBin := t.TempDir()
 	marker := filepath.Join(home, "tmux-invoked")
 	fakeTmux := filepath.Join(fakeBin, "tmux")
-	if err := os.WriteFile(fakeTmux, []byte("#!/bin/sh\nprintf invoked > \"$DECK_TEST_TMUX_MARKER\"\nexec /bin/sleep 10\n"), 0o700); err != nil {
+	if err := testexec.WriteFile(fakeTmux, []byte("#!/bin/sh\nprintf invoked > \"$DECK_TEST_TMUX_MARKER\"\nexec /bin/sleep 10\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	run := func(payload string) (time.Duration, string, error) {

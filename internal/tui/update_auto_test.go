@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/n-orlov/deck/internal/config"
+	"github.com/n-orlov/deck/internal/testexec"
 	upd "github.com/n-orlov/deck/internal/update"
 )
 
@@ -102,7 +103,7 @@ func autoRunCache(t *testing.T, srv *autoServer, exe, current string, autoUpdate
 func autoBinary(t *testing.T) (string, string) {
 	t.Helper()
 	exe := filepath.Join(t.TempDir(), "deck")
-	if err := os.WriteFile(exe, []byte(ctrlUOldBody), 0o755); err != nil {
+	if err := testexec.WriteFile(exe, []byte(ctrlUOldBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return exe, ctrlUSum([]byte(ctrlUOldBody))

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 var fixedNow = time.Date(2026, 10, 4, 12, 0, 0, 0, time.UTC)
@@ -32,7 +34,7 @@ func fakeTrivy(t *testing.T, code int) (bin, argvLog string) {
 	bin = filepath.Join(dir, "trivy")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argvLog + "'\necho fake trivy report\nexit " +
 		strconv.Itoa(code) + "\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return bin, argvLog
@@ -282,7 +284,7 @@ func flakyDBTrivy(t *testing.T, failures, finalCode int) (bin, countFile string)
 		"if [ \"$n\" -le " + strconv.Itoa(failures) + " ]; then\n" +
 		"  echo 'FATAL run error: DB error: failed to download vulnerability DB: unexpected status code 404 Not Found'\n  exit 1\nfi\n" +
 		"echo fake trivy report\nexit " + strconv.Itoa(finalCode) + "\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return bin, countFile

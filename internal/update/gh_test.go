@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/testnet"
 )
 
@@ -56,7 +57,7 @@ type fakeGh struct{ log string }
 func installFakeGh(t *testing.T, rel *release, auth int) *fakeGh {
 	t.Helper()
 	bin, files := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGhScript), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGhScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for name, data := range map[string][]byte{rel.asset: rel.archive, "checksums.txt": []byte(rel.checksums)} {

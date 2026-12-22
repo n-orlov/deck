@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // TestFitWindowToPaneUnlessResizedLeavesAnotherProcessesResizeAlone covers
@@ -85,7 +87,7 @@ case "$*" in
 esac
 exec tmux "$@"
 `, socket, externalResizes)
-	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	client := Client{Socket: socket, Binary: binary, Timeout: 5 * time.Second}

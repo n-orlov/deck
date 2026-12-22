@@ -13,6 +13,7 @@ import (
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 func deckEnvValue(t *testing.T, env []string, key string) string {
@@ -196,7 +197,7 @@ func TestNewAgentRegistryHoldsEveryShippedKind(t *testing.T) {
 // and persists the kind and the requested permission profile.
 func TestRunNewCreatesACopilotSession(t *testing.T) {
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "copilot"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, "copilot"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	env := tempDeckEnv(t)

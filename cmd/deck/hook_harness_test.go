@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/n-orlov/deck/internal/testexec"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,19 +89,11 @@ func quirkyDeck(t *testing.T, binary string) string {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(dir, "deck")
-	in, err := os.Open(binary)
+	body, err := os.ReadFile(binary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		t.Fatal(err)
-	}
-	if err := out.Close(); err != nil {
+	if err := testexec.WriteFile(dst, body, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return dst

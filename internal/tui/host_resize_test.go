@@ -114,7 +114,7 @@ func TestHostResizeResizesTheAttachedInteractivePaneAndGrid(t *testing.T) {
 			next, _ := m.enterInteractiveBody(false)
 			m = next.(Model)
 			if !m.interactive {
-				t.Fatalf("did not enter interactive mode: %q", m.attachError)
+				t.Fatalf("did not enter interactive mode: %q", m.entryRefusal.reason)
 			}
 			t.Cleanup(func() { m.teardownInteractive(t.Context()) })
 			wantPaneAtPreviewBox(t, m, socket, slug)
@@ -154,7 +154,7 @@ func TestHostResizeToTheCurrentSizeIssuesNoTmuxCall(t *testing.T) {
 		next, _ := m.enterInteractiveBody(false)
 		m = next.(Model)
 		if !m.interactive {
-			t.Fatalf("did not enter interactive mode: %q", m.attachError)
+			t.Fatalf("did not enter interactive mode: %q", m.entryRefusal.reason)
 		}
 		t.Cleanup(func() { m.teardownInteractive(t.Context()) })
 		truncateWireLog(t, wireLog)

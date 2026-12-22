@@ -12,6 +12,7 @@ import (
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/notify"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -294,7 +295,7 @@ func TestEventHookResultIsStoredAgainstTheEvent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newHookDispatchFixture(t, "waiting")
 			script := filepath.Join(f.out, "hook.sh")
-			if err := os.WriteFile(script, []byte("#!/bin/sh\n"+tc.script+"\n"), 0o755); err != nil {
+			if err := testexec.WriteFile(script, []byte("#!/bin/sh\n"+tc.script+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			f.d.Timeout = time.Second
@@ -336,7 +337,7 @@ func eventSeqOf2(t *testing.T, f hookDispatchFixture, kind string) int64 {
 func TestEventHookResultTailIsCappedAndNotStartedIsRecorded(t *testing.T) {
 	f := newHookDispatchFixture(t, "waiting")
 	script := filepath.Join(f.out, "hook.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nyes x | head -c 200000\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(script, []byte("#!/bin/sh\nyes x | head -c 200000\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	seq := eventSeqOf2(t, f, "notification")

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // R490: the settings file holds the eight hooks, each silent and exiting 0 with
@@ -46,7 +48,7 @@ func TestQwenHookCommandIsSilentAndExitsZero(t *testing.T) {
 	stdin := filepath.Join(dir, "stdin")
 	script := func(name, body string) string {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
+		if err := testexec.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		return path

@@ -12,6 +12,7 @@ import (
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/service"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 func TestIsApplyNameRequest(t *testing.T) {
@@ -34,7 +35,7 @@ func deckNewEnv(t *testing.T, agents ...string) []string {
 	t.Helper()
 	bin := t.TempDir()
 	for _, name := range agents {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		if err := testexec.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

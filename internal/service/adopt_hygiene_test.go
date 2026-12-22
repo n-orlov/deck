@@ -11,6 +11,7 @@ import (
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/notify"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // hostileTitle is a title an attacker controls: an escape, a glyph prefix and
@@ -89,7 +90,7 @@ func TestEventHookRenamedCarriesHarnessSource(t *testing.T) {
 	out := t.TempDir()
 	script := filepath.Join(out, "hook.sh")
 	body := "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$1\" \"$DECK_EVENT_REASON\" \"$DECK_SESSION_NAME\" >> " + filepath.Join(out, "runs") + "\n"
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+	if err := testexec.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	svc.EventHook = func() EventHookDispatcher {
@@ -217,7 +218,7 @@ func TestEventHookRenamedMessageRedactsTheAdoptedName(t *testing.T) {
 	out := t.TempDir()
 	script := filepath.Join(out, "hook.sh")
 	body := "#!/bin/sh\nprintf '%s\\n' \"$DECK_EVENT_MESSAGE\" >> " + filepath.Join(out, "msgs") + "\n"
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+	if err := testexec.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	svc.EventHook = func() EventHookDispatcher {

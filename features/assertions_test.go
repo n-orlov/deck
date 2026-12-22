@@ -19,6 +19,7 @@ import (
 
 	"github.com/cucumber/godog"
 	"github.com/n-orlov/deck/internal/racebuild"
+	"github.com/n-orlov/deck/internal/testexec"
 	_ "modernc.org/sqlite"
 )
 
@@ -1165,7 +1166,7 @@ func startClientWithTMuxVersion(ctx context.Context, name, version string) error
 		return fmt.Errorf("create old-tmux PATH: %w", err)
 	}
 	script := "#!/bin/sh\nprintf 'tmux " + version + "\\n'\n"
-	if err := os.WriteFile(filepath.Join(path, "tmux"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(path, "tmux"), []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write old tmux fixture: %w", err)
 	}
 	return startClientWithPath(ctx, h, name, path)

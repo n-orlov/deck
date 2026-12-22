@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 func newReadinessHarness(t *testing.T) (context.Context, *ScenarioHarness) {
@@ -76,7 +78,7 @@ func holdPaneLauncher(t *testing.T, h *ScenarioHarness) (ready string, release f
 	}
 	ready, gate := filepath.Join(h.Home, "env-ready"), filepath.Join(h.Home, "allow-exec")
 	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = FAKE_CLAUDE_COMMANDS=1 ]; then\n printf ready > %q\n while [ ! -e %q ]; do /bin/sleep 0.01; done\nfi\nexec %q \"$@\"\n", ready, gate, realEnv)
-	if err := os.WriteFile(filepath.Join(dir, "env"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(dir, "env"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))

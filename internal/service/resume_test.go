@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // writeStubExecutable creates a trivial, real, executable file named name
@@ -23,7 +24,7 @@ func writeStubExecutable(t *testing.T, dir, name string) string {
 	t.Helper()
 	script := "#!/bin/sh\nsleep 5\n"
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatalf("write stub %s: %v", name, err)
 	}
 	return path

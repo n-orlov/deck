@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 func TestCodex_Capabilities(t *testing.T) {
@@ -251,7 +253,7 @@ func TestCodex_InstrumentCommandExecutesFromAHostileExecutablePath(t *testing.T)
 	}
 	executable := filepath.Join(dir, "deck")
 	stub := "#!/bin/sh\nprintf '%s\\n%s\\n' \"$0\" \"$1\"\n"
-	if err := os.WriteFile(executable, []byte(stub), 0o755); err != nil {
+	if err := testexec.WriteFile(executable, []byte(stub), 0o755); err != nil {
 		t.Fatalf("write stub %q: %v", executable, err)
 	}
 	for _, b := range []string{"'", `"`, `\`, " "} {

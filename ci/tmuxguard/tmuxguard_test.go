@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 func guardScript(t *testing.T) string {
@@ -46,7 +48,7 @@ func runGuard(t *testing.T, env []string, args ...string) (int, []string) {
 	// into the script text: t.TempDir embeds the subtest name, and names
 	// like "$TMUX ..." would otherwise be expanded by the stub's shell.
 	script := "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$GUARD_TEST_RECORD\"\n"
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(stub, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bash, append([]string{guardScript(t)}, args...)...)

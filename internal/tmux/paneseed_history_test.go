@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/mattn/go-runewidth"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // historyMarker is the text every history-producing fixture below prints,
@@ -309,7 +311,7 @@ func countingTmuxShim(t *testing.T) (binary, logPath string) {
 	logPath = filepath.Join(dir, "invocations")
 	binary = filepath.Join(dir, "tmux")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + logPath + "\"\nexec " + realTmux + " \"$@\"\n"
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return binary, logPath

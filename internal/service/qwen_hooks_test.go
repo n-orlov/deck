@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/n-orlov/deck/internal/agent"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // qwenLaunch is a test service whose "qwen" writes the value of
@@ -29,7 +30,7 @@ func newQwenLaunch(t *testing.T, seed string, configEnv map[string]string, hostD
 	t.Setenv("QWEN_RUNTIME_DIR", "")
 	bin := t.TempDir()
 	script := "#!/bin/sh\nprintf '%s' \"${QWEN_CODE_SYSTEM_DEFAULTS_PATH-" + qwenUnset + "}\" > '" + l.dump + ".tmp'\nmv '" + l.dump + ".tmp' '" + l.dump + "'\nexec sleep 60\n"
-	if err := os.WriteFile(filepath.Join(bin, "qwen"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, "qwen"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

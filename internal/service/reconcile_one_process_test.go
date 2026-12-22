@@ -13,6 +13,7 @@ import (
 	"github.com/n-orlov/deck/internal/audit"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -56,7 +57,7 @@ func TestReconcilePassIsOneTmuxProcessWhateverTheSessionCount(t *testing.T) {
 			invocationLog := filepath.Join(shimDir, "invocations")
 			shim := filepath.Join(shimDir, "tmux")
 			script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + invocationLog + "\"\nexec " + realTmux + " \"$@\"\n"
-			if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
+			if err := testexec.WriteFile(shim, []byte(script), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			client.Binary = shim

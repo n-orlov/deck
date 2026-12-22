@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // registerTmuxSpawnBudgetSteps wires features/tmux_spawn_budget.feature
@@ -167,7 +169,7 @@ func (h *ScenarioHarness) ensureTmuxSpawnShim() (string, error) {
 		return "", fmt.Errorf("create tmux spawn shim dir: %w", err)
 	}
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >>" + shellQuote(h.tmuxSpawnLog()) + "\nexec " + shellQuote(next) + " \"$@\"\n"
-	if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(shim, []byte(script), 0o700); err != nil {
 		return "", fmt.Errorf("write tmux spawn shim: %w", err)
 	}
 	return dir, nil

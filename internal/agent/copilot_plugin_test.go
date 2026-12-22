@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // R217: Instrument returns --plugin-dir <dir under DeckHome> and DECK_EXE for
@@ -122,7 +124,7 @@ func TestCopilotPluginHookCommandsAreSilentAndAlwaysExitZero(t *testing.T) {
 	noisy := filepath.Join(dir, "noisy")
 	record := filepath.Join(dir, "record")
 	script := "#!/bin/sh\necho stdout-noise\necho stderr-noise >&2\necho \"$1 $DECK_HOOK_EVENT $(cat)\" >> " + record + "\nexit 3\n"
-	if err := os.WriteFile(noisy, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(noisy, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	hooks := parseCopilotHooks(t)

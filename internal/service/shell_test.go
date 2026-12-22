@@ -14,6 +14,7 @@ import (
 	"github.com/n-orlov/deck/internal/audit"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -208,7 +209,7 @@ func markerShell(t *testing.T, dir, marker string) string {
 	t.Helper()
 	path := filepath.Join(dir, "marker_shell.sh")
 	script := "#!/bin/sh\ntouch " + marker + "\nsleep 5\n"
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path

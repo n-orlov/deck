@@ -10,6 +10,7 @@ import (
 	"github.com/n-orlov/deck/internal/audit"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -38,7 +39,7 @@ func TestRunReconcilerStoppedMidPassReturnsNilNotTheKilledCall(t *testing.T) {
 	entered := filepath.Join(dir, "entered")
 	binary := filepath.Join(dir, "tmux-hangs")
 	script := strings.NewReplacer("@ENTERED@", entered).Replace("#!/bin/sh\n: > '@ENTERED@'\nexec sleep 60\n")
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	service := Service{Store: db, TMux: tmux.Client{Binary: binary, Socket: "midpass"}, Audit: logger, Clock: clock}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -57,7 +58,7 @@ func TestPreviewFitLeavesAWindowAnotherProcessResizedWhileItRan(t *testing.T) {
 	marker := filepath.Join(dir, "resized")
 	binary := filepath.Join(dir, "tmux")
 	script := "#!/bin/sh\ncase \"$*\" in\n*'#{session_attached}'*)\n\tif [ ! -e '" + marker + "' ]; then\n\t\ttouch '" + marker + "'\n\t\ttmux -L \"$2\" resize-window -t '" + target + "' -x 100 -y 27 || exit 1\n\tfi ;;\nesac\nexec tmux \"$@\"\n"
-	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -162,7 +163,7 @@ func TestPreviewFitStandDownKeepsAResizeAnotherProcessMadeBeforeItsUnpin(t *test
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "tmux")
 	script := "#!/bin/sh\ncase \"$*\" in\n*'#{session_attached}'*)\n\ttmux -L \"$2\" resize-window -t '" + target + "' -x 100 -y 27 || exit 1\n\techo 1\n\texit 0 ;;\nesac\nexec tmux \"$@\"\n"
-	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -198,7 +199,7 @@ func TestPreviewFitStandDownKeepsAPinAnotherProcessWroteWithoutChangingTheSize(t
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "tmux")
 	script := "#!/bin/sh\ncase \"$*\" in\n*'#{session_attached}'*)\n\ttmux -L \"$2\" resize-window -t '" + target + "' -x 80 -y 24 || exit 1\n\techo 1\n\texit 0 ;;\nesac\nexec tmux \"$@\"\n"
-	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -237,7 +238,7 @@ func TestPreviewFitStandDownKeepsAnInheritedPinAnotherProcessMadeWindowLocal(t *
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "tmux")
 	script := "#!/bin/sh\ncase \"$*\" in\n*'#{session_attached}'*)\n\ttmux -L \"$2\" resize-window -t '" + target + "' -x 80 -y 24 || exit 1\n\techo 1\n\texit 0 ;;\nesac\nexec tmux \"$@\"\n"
-	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

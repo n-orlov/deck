@@ -11,6 +11,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/service"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -59,7 +60,7 @@ func newReflowPane(t *testing.T, socket string) *reflowPane {
 	p := &reflowPane{t: t, dir: dir, socket: socket}
 	script := filepath.Join(dir, "fake-tmux")
 	body := strings.ReplaceAll(reflowScript, "@DIR@", dir)
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+	if err := testexec.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	p.client = tmux.Client{Binary: script, Socket: socket}

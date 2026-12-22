@@ -17,6 +17,7 @@ import (
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/service"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 func TestParseCtlNewArgs(t *testing.T) {
@@ -303,7 +304,7 @@ func ctlNewFakeClaude(t *testing.T, args ...string) (code int, stdout, stderr st
 	}
 	clearDeckProfile(t)
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexec sleep 120\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexec sleep 120\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	socket := "ctlnewfc" + strings.NewReplacer("/", "", "_", "", "-", "").Replace(strings.ToLower(t.Name()))

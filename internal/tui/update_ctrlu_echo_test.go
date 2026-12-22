@@ -6,11 +6,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/n-orlov/deck/internal/testexec"
 	upd "github.com/n-orlov/deck/internal/update"
 )
 
@@ -47,7 +47,7 @@ func ctrlUEchoMirror(t *testing.T, query, latest, download string) (Model, strin
 	t.Setenv("DECK_UPDATE_URL", "http://"+ln.Addr().String()+query)
 	t.Setenv("PATH", t.TempDir())
 	exe := filepath.Join(t.TempDir(), "deck")
-	if err := os.WriteFile(exe, []byte(ctrlUOldBody), 0o755); err != nil {
+	if err := testexec.WriteFile(exe, []byte(ctrlUOldBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	opts := upd.Options{Exe: exe, Current: ctrlUCurrent, OnlyIfNewer: true}

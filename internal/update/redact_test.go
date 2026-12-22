@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 const sentinel = "unit-mirror-password-sentinel"
@@ -86,7 +88,7 @@ func TestRunAndCheckRedactEveryFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 	exe := filepath.Join(t.TempDir(), "deck")
-	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+	if err := testexec.WriteFile(exe, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", t.TempDir())
@@ -207,7 +209,7 @@ func TestRunAndCheckRedactOddPasswords(t *testing.T) {
 	}))
 	defer srv.Close()
 	exe := filepath.Join(t.TempDir(), "deck")
-	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+	if err := testexec.WriteFile(exe, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", t.TempDir())
@@ -303,7 +305,7 @@ func TestRunAndCheckRedactBreakingSecrets(t *testing.T) {
 	deadURL := dead.URL
 	dead.Close()
 	exe := filepath.Join(t.TempDir(), "deck")
-	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+	if err := testexec.WriteFile(exe, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", t.TempDir())
@@ -388,7 +390,7 @@ func TestRunAndCheckRedactShortSecrets(t *testing.T) {
 	deadURL := dead.URL
 	dead.Close()
 	exe := filepath.Join(t.TempDir(), "deck")
-	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+	if err := testexec.WriteFile(exe, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Dir(exe)

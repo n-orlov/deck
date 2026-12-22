@@ -23,6 +23,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // goRecordTemplate is the recording wrapper. SUITECHECK_GO_RECORD is not
@@ -69,7 +71,7 @@ func recordingGoWrapper(t *testing.T) (string, string) {
 	}
 	wrapperDir := t.TempDir()
 	script := fmt.Sprintf(goRecordTemplate, realGo)
-	if err := os.WriteFile(filepath.Join(wrapperDir, "go"), []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(wrapperDir, "go"), []byte(script), 0o755); err != nil {
 		t.Fatalf("writing go wrapper: %v", err)
 	}
 	return wrapperDir, filepath.Join(t.TempDir(), "go-records.log")

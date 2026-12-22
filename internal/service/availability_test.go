@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/n-orlov/deck/internal/agent"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // TestAvailShellAlwaysAvailableUnderEmptyPath asserts the R111 floor:
@@ -34,7 +35,7 @@ func TestAvailPiUnavailableWhenAbsentFromPath(t *testing.T) {
 func TestAvailPiAvailableWhenPresentOnPath(t *testing.T) {
 	dir := t.TempDir()
 	piPath := filepath.Join(dir, "pi")
-	if err := os.WriteFile(piPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(piPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatalf("write fake pi executable: %v", err)
 	}
 	if !kindAvailable(agent.NewPi(), dir) {
@@ -78,7 +79,7 @@ func TestAvailPiUnavailableWhenModeNonExecutable(t *testing.T) {
 // executable file in one of pathEnv's directories, it returns a nil error.
 func TestLookPathInFindsExecutableOnPath(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "pi"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(dir, "pi"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatalf("write fake pi executable: %v", err)
 	}
 	if err := lookPathIn("pi", dir); err != nil {
@@ -147,11 +148,11 @@ func TestAvailConfigEnvPathWinsOverProcessPath(t *testing.T) {
 	// processDirWithPi holds the only one for the negative half;
 	// configDirWithoutPi never holds one at all.
 	configDirWithPi := t.TempDir()
-	if err := os.WriteFile(filepath.Join(configDirWithPi, "pi"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(configDirWithPi, "pi"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatalf("write fake pi executable on config PATH: %v", err)
 	}
 	processDirWithPi := t.TempDir()
-	if err := os.WriteFile(filepath.Join(processDirWithPi, "pi"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(processDirWithPi, "pi"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatalf("write fake pi executable on process PATH: %v", err)
 	}
 	configDirWithoutPi := t.TempDir() // empty: no pi is ever written here

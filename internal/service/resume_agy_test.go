@@ -12,6 +12,7 @@ import (
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/audit"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 const (
@@ -41,7 +42,7 @@ func newAgyLaunch(t *testing.T, seed string, configEnv map[string]string) agyLau
 	script := "#!/bin/sh\nprintf 'conversation=%s update=%s' \"${DECK_SESSION_CONVERSATION_ID-" + agyUnset + "}\" \"${AGY_CLI_DISABLE_AUTO_UPDATE-" + agyUnset + "}\" > '" + l.dump + ".tmp'\n" +
 		"mv '" + l.dump + ".tmp' '" + l.dump + "'\n[ -e '" + l.exitMarker + "' ] && exit 1\nexec sleep 60\n"
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

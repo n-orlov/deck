@@ -18,6 +18,7 @@ import (
 	"github.com/n-orlov/deck/internal/audit"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 	_ "modernc.org/sqlite"
 )
@@ -602,7 +603,7 @@ case "$3" in
 esac
 exec tmux "$@"
 `, "__LISTS__", lists)
-	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	svc := Service{Store: db, TMux: tmux.Client{Socket: socket, Binary: wrapper}, Audit: logger, Clock: clock}
@@ -746,7 +747,7 @@ func TestReconcileWithinBoundsAStalledTmuxCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	stalled := filepath.Join(home, "stalled-tmux")
-	if err := os.WriteFile(stalled, []byte("#!/bin/sh\nexec sleep 10\n"), 0o700); err != nil {
+	if err := testexec.WriteFile(stalled, []byte("#!/bin/sh\nexec sleep 10\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	svc := Service{Store: db, TMux: tmux.Client{Binary: stalled, Socket: "stalled", Timeout: time.Hour}, Audit: logger, Clock: clock}
@@ -859,7 +860,7 @@ awk -v at="$at" -v slug='@SLUG@' -v rec='@LOG@' '
 ' '@OUT@'
 exit $rc
 `)
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return binary, func() []snapshot {

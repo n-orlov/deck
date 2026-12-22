@@ -18,6 +18,7 @@ import (
 
 	"github.com/cucumber/godog"
 	"github.com/n-orlov/deck/internal/racebuild"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // registerAgentSessionSteps extends the black-box assertion surface with the
@@ -151,7 +152,7 @@ func installFakePiOnPATH(ctx context.Context, longRunning bool) error {
 	if longRunning {
 		script = "#!/bin/sh\nFAKE_PI_COMMANDS=1 exec \"" + realBinary + "\" \"$@\"\n"
 	}
-	if err := os.WriteFile(piWrapper, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(piWrapper, []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write pi fixture wrapper: %w", err)
 	}
 	h.agentPATHDir = dir
@@ -205,7 +206,7 @@ func installFakeCodexOnPATH(ctx context.Context, longRunning bool) error {
 	if longRunning {
 		script = "#!/bin/sh\nFAKE_CODEX_COMMANDS=1 exec \"" + realBinary + "\" \"$@\"\n"
 	}
-	if err := os.WriteFile(codexWrapper, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(codexWrapper, []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write codex fixture wrapper: %w", err)
 	}
 	h.agentPATHDir = dir
@@ -256,7 +257,7 @@ func installFakeCopilotOnPATH(ctx context.Context, screen bool) error {
 		environment += " FAKE_COPILOT_SCREEN=1"
 	}
 	script := "#!/bin/sh\n" + environment + " exec \"" + realBinary + "\" \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "copilot"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(dir, "copilot"), []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write copilot fixture wrapper: %w", err)
 	}
 	h.agentPATHDir = dir
@@ -372,7 +373,7 @@ func installFakeClaudeOnPATH(ctx context.Context, longRunning bool) error {
 		// providing an unsignalled live agent without sleeps or network access.
 		script = "#!/bin/sh\nFAKE_CLAUDE_COMMANDS=1 exec \"" + realBinary + "\" \"$@\"\n"
 	}
-	if err := os.WriteFile(claudeWrapper, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(claudeWrapper, []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write claude fixture wrapper: %w", err)
 	}
 	h.agentPATHDir = dir

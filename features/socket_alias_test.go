@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // Socket aliasing (task cure-01-01, R158).
@@ -92,7 +94,7 @@ if [ "$#" -ge 2 ] && [ "$1" = "-L" ]; then
 fi
 exec "$next" "$@"
 `
-	if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(shim, []byte(script), 0o700); err != nil {
 		return "", fmt.Errorf("write socket-alias fixture tmux: %w", err)
 	}
 	return dir, nil

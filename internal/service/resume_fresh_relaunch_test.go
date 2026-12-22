@@ -10,6 +10,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 const freshRelaunchConversationID = "7f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -174,7 +175,7 @@ func TestRestartTwiceBeforeFirstMessageEndsRunningNotError(t *testing.T) {
 	cwd := t.TempDir()
 	binDir := t.TempDir()
 	stub := "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"--resume\" ]; then echo 'No conversation found' >&2; exit 1; fi\ndone\nsleep 30\n"
-	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(stub), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(binDir, "claude"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))

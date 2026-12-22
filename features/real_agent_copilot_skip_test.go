@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/cucumber/godog"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // writeFakeCopilot installs an executable named copilot, running script, as the
@@ -17,7 +19,7 @@ import (
 func writeFakeCopilot(t *testing.T, script string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "copilot"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(dir, "copilot"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 func TestDiscoverRealTmux(t *testing.T) {
@@ -266,7 +268,7 @@ func TestCapturePaneRejectsUnsafeOrImplicitRange(t *testing.T) {
 
 func TestKillStillReportsRealCommandErrors(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "tmux")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'permission denied' >&2\nexit 1\n"), 0o700); err != nil {
+	if err := testexec.WriteFile(binary, []byte("#!/bin/sh\necho 'permission denied' >&2\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	err := (Client{Binary: binary, Socket: "priv-errors"}).Kill(context.Background(), "valid_slug")
@@ -488,7 +490,7 @@ func TestBootstrapMouseOffLeavesOtherServerOptionsUnchanged(t *testing.T) {
 func versionScript(t *testing.T, version string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tmux")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '%s\\n' '"+version+"'\n"), 0o700); err != nil {
+	if err := testexec.WriteFile(path, []byte("#!/bin/sh\nprintf '%s\\n' '"+version+"'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return path

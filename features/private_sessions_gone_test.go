@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // TestWaitForPrivateSessionsGone pins the batch form of "the private tmux
@@ -70,7 +72,7 @@ func fakeTmuxAnswering(t *testing.T, answers ...string) {
 		fmt.Fprintf(&script, "%s printf '%%b' '%s' ; exit %s ;;\n", pattern, text, status)
 	}
 	script.WriteString("esac\n")
-	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script.String()), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(dir, "tmux"), []byte(script.String()), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -194,7 +196,7 @@ func fakeTmuxSlow(t *testing.T, delay string, status int, text string) {
 	t.Helper()
 	dir := t.TempDir()
 	script := fmt.Sprintf("#!/bin/sh\nsleep %s\nprintf '%%b' '%s'\nexit %d\n", delay, text, status)
-	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))

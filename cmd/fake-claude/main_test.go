@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 func testGetwd(t *testing.T) func() (string, error) {
@@ -90,7 +92,7 @@ func TestPaneCommandsFireEveryInjectedHookWithControllablePayload(t *testing.T) 
 	record := filepath.Join(directory, "hook-record.jsonl")
 	hook := filepath.Join(directory, "injected-hook")
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s|' \"$DECK_SESSION_ID\" >> %q\ncat >> %q\n", record, record)
-	if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(hook, []byte(script), 0o755); err != nil {
 		t.Fatalf("write hook recorder: %v", err)
 	}
 
@@ -217,7 +219,7 @@ func TestPaneResumeCommandFiresSessionEndThenSessionStartWithNewConversation(t *
 	record := filepath.Join(directory, "hook-record.jsonl")
 	hook := filepath.Join(directory, "injected-hook")
 	script := fmt.Sprintf("#!/bin/sh\ncat >> %q\n", record)
-	if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(hook, []byte(script), 0o755); err != nil {
 		t.Fatalf("write hook recorder: %v", err)
 	}
 
@@ -287,7 +289,7 @@ func TestPaneResumeCommandAcceptsAnExplicitNewConversationID(t *testing.T) {
 	record := filepath.Join(directory, "hook-record.jsonl")
 	hook := filepath.Join(directory, "injected-hook")
 	script := fmt.Sprintf("#!/bin/sh\ncat >> %q\n", record)
-	if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+	if err := testexec.WriteFile(hook, []byte(script), 0o755); err != nil {
 		t.Fatalf("write hook recorder: %v", err)
 	}
 

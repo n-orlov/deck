@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 const fakeGH = `#!/bin/sh
@@ -190,7 +192,7 @@ func runInstallAwk(t *testing.T, awkScript string, withGH, badSum bool, api map[
 		fakes["gh"] = fakeGH
 	}
 	for name, body := range fakes {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+		if err := testexec.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

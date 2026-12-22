@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // fakeDeckBuild stands in for `go build`: it writes a small executable to
@@ -35,7 +37,7 @@ func (f *fakeDeckBuild) run(ctx context.Context, dir string, args []string) ([]b
 	if fail != nil {
 		return []byte("compile error"), fail
 	}
-	return nil, os.WriteFile(args[2], []byte("#!/bin/sh\necho "+strings.Join(args, " ")+"\n"), 0o755)
+	return nil, testexec.WriteFile(args[2], []byte("#!/bin/sh\necho "+strings.Join(args, " ")+"\n"), 0o755)
 }
 
 func (f *fakeDeckBuild) count() int {
@@ -130,7 +132,7 @@ func TestScenarioBinaryCopyIsIndependentOfTheMaster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(first, []byte("clobbered"), 0o755); err != nil {
+	if err := testexec.WriteFile(first, []byte("clobbered"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(first); err != nil {

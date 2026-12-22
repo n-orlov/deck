@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // registerEventHookSteps drives SPEC §10's event hook against the released
@@ -86,7 +88,7 @@ func installCaptureScript(h *ScenarioHarness) (string, error) {
 		return "", err
 	}
 	script := filepath.Join(dir, "capture.sh")
-	if err := os.WriteFile(script, []byte(fmt.Sprintf(captureScriptSource, dir)), 0o700); err != nil {
+	if err := testexec.WriteFile(script, []byte(fmt.Sprintf(captureScriptSource, dir)), 0o700); err != nil {
 		return "", fmt.Errorf("write capture script: %w", err)
 	}
 	hold := filepath.Join(dir, "hold")

@@ -69,7 +69,24 @@ func aRealTmuxClientAttachesToDeckSessionAt(ctx context.Context, name string, co
 	}
 	h.rawAttachedTmuxClients[name] = &rawAttachedTmuxClient{terminal: terminal, cmd: cmd, cancel: cancel}
 	client := tmux.Client{Socket: h.Socket, Timeout: 5 * time.Second}
-	return waitForFeatureSessionAttachedCount(ctx, client, target, 1)
+	if err := waitForFeatureSessionAttachedCount(ctx, client, target, 1); err != nil {
+		return err
+	}
+	// The window takes the client's size (less the status line) only after the
+	// client counts as attached, and a passive fit deck started just before the
+	// attach can hold it at the preview box until deck's next tick lets go. The
+	// geometry a later step captures must be the settled one.
+	settled := fmt.Sprintf("%dx%d", cols, rows-1)
+	return pollUntil(5*time.Second, func() error {
+		got, err := privateWindowGeometry(ctx, h, name)
+		if err != nil {
+			return err
+		}
+		if got != settled {
+			return fmt.Errorf("window of session %q is %s with a %dx%d client attached, want %s", name, got, cols, rows, settled)
+		}
+		return nil
+	})
 }
 
 // anotherLiveProcessHoldsOwnershipOfDeckSessionsWindow claims

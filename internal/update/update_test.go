@@ -18,6 +18,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/testrelbin"
 )
 
@@ -121,7 +122,7 @@ func installOld(t *testing.T) (dir, exe string) {
 	t.Helper()
 	dir = t.TempDir()
 	exe = filepath.Join(dir, "deck")
-	if err := os.WriteFile(exe, []byte(oldBody), 0o755); err != nil {
+	if err := testexec.WriteFile(exe, []byte(oldBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return dir, exe

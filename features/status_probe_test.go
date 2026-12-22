@@ -17,6 +17,7 @@ import (
 	"github.com/cucumber/godog"
 
 	"github.com/n-orlov/deck/internal/racebuild"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/theme"
 )
 
@@ -106,7 +107,7 @@ if [ "$capture" = 1 ] && [ "$match" = 1 ] && [ "$sized" = 0 ]; then
 fi
 exec %q "$@"
 `, arm, started, release, claimed, realTMux, realTMux)
-	if err := os.WriteFile(filepath.Join(h.agentPATHDir, "tmux"), []byte(wrapper), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(h.agentPATHDir, "tmux"), []byte(wrapper), 0o700); err != nil {
 		return fmt.Errorf("write probe capture wrapper: %w", err)
 	}
 	h.clientEnv = []string{"DECK_CLOCK=" + probeClock, "DECK_CLOCK_STEP=45s"}

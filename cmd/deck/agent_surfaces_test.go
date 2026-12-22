@@ -14,6 +14,7 @@ import (
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/skill"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // surfaceEnv is a throwaway profile with its own tmux server, and a PATH that
@@ -35,7 +36,7 @@ func surfaceEnv(t *testing.T, installed ...string) (env []string, bin string) {
 	bin = t.TempDir()
 	writeTmuxWrapper(t, bin, tmuxPath, "")
 	for _, kind := range installed {
-		if err := os.WriteFile(filepath.Join(bin, kind), []byte("#!/bin/sh\nexec "+sleepPath+" 30\n"), 0o755); err != nil {
+		if err := testexec.WriteFile(filepath.Join(bin, kind), []byte("#!/bin/sh\nexec "+sleepPath+" 30\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -54,7 +55,7 @@ func writeTmuxWrapper(t *testing.T, bin, tmuxPath, log string) {
 		script += "printf '%s\\n' \"$*\" >>'" + log + "'\n"
 	}
 	script += "PATH='" + os.Getenv("PATH") + "' exec '" + tmuxPath + "' \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil { //nolint:gosec // G703: the test writes into its own temporary directory
+	if err := testexec.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }

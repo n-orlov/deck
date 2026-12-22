@@ -25,6 +25,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/testrelbin"
 	"github.com/n-orlov/deck/internal/tmux"
 	upd "github.com/n-orlov/deck/internal/update"
@@ -119,7 +120,7 @@ func ctrlUInstallModel(t *testing.T, badChecksum bool) (Model, string, string, *
 	t.Setenv("DECK_UPDATE_URL", srv.URL)
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "deck")
-	if err := os.WriteFile(exe, []byte(ctrlUOldBody), 0o755); err != nil {
+	if err := testexec.WriteFile(exe, []byte(ctrlUOldBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var runs atomic.Int32
@@ -465,7 +466,7 @@ func ctrlUMirrorModelURL(t *testing.T, withCreds func(string) string, handler ht
 	t.Setenv("DECK_UPDATE_URL", withCreds(srv.URL))
 	t.Setenv("PATH", t.TempDir())
 	exe := filepath.Join(t.TempDir(), "deck")
-	if err := os.WriteFile(exe, []byte(ctrlUOldBody), 0o755); err != nil {
+	if err := testexec.WriteFile(exe, []byte(ctrlUOldBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	opts := upd.Options{Exe: exe, Current: ctrlUCurrent, OnlyIfNewer: true}

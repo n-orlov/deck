@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // registerCtlNewHooklessSteps drives `-ctl new --wait` against an agent whose
@@ -51,7 +53,7 @@ func ctlHooklessFakeCodexOnPATH(ctx context.Context) error {
 		"  set -- \"$@\" \"$a\"\n" +
 		"done\n" +
 		"FAKE_CODEX_COMMANDS=1 exec \"" + realBinary + "\" \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(h.agentPATHDir, "codex"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(h.agentPATHDir, "codex"), []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write the hookless codex wrapper: %w", err)
 	}
 	return nil
@@ -165,7 +167,7 @@ func ctlHooklessFakeClaudeOnPATH(ctx context.Context) error {
 		"  set -- \"$@\" \"$a\"\n" +
 		"done\n" +
 		"FAKE_CLAUDE_COMMANDS=1 exec \"" + realBinary + "\" \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(h.agentPATHDir, "claude"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(h.agentPATHDir, "claude"), []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write the hookless claude wrapper: %w", err)
 	}
 	return nil
@@ -393,7 +395,7 @@ func ctlWrappedFakeClaude(ctx context.Context, envs, sedExpr string) error {
 		script += "for a; do shift\n  a=$(printf '%s' \"$a\" | sed '" + sedExpr + "')\n  set -- \"$@\" \"$a\"\ndone\n"
 	}
 	script += envs + "FAKE_CLAUDE_COMMANDS=1 exec \"" + realBinary + "\" \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(h.agentPATHDir, "claude"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(h.agentPATHDir, "claude"), []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write the claude wrapper: %w", err)
 	}
 	return nil

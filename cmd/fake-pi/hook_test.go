@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/n-orlov/deck/internal/agent"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // hookScript writes an executable stand-in for the deck binary at a path with
@@ -20,7 +21,7 @@ func hookScript(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "deck")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n[ \"$1\" = _hook ] && [ $# -eq 1 ] || exit 64\n"+body+"\n"), 0o755); err != nil {
+	if err := testexec.WriteFile(path, []byte("#!/bin/sh\n[ \"$1\" = _hook ] && [ $# -eq 1 ] || exit 64\n"+body+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // R196: ci/allure-smoke.sh runs `allure generate` over the formatter fixture's
@@ -60,7 +62,7 @@ func runSmoke(t *testing.T, cases []smokeCase, results, failGenerate bool) (stri
 		t.Fatal(err)
 	}
 	fake := "#!/bin/sh\ncase \"$1\" in\n--version) echo fake-allure;;\ngenerate)\n[ -z \"$FAKE_FAIL\" ] || { echo generate failed >&2; exit 3; }\nmkdir -p \"$5/data/test-cases\"; cp \"$FAKE_CASES\"/*.json \"$5/data/test-cases/\" 2>/dev/null || true;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(bin, "allure"), []byte(fake), 0o755); err != nil {
+	if err := testexec.WriteFile(filepath.Join(bin, "allure"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
