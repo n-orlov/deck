@@ -35,8 +35,9 @@ Creates the group and prints created group "<name>". A name that already exists,
 without regard to ASCII case, is not an error: stdout holds group "<name>" exists
 and nothing changes, exit 0 (so a script can say it twice). --strict makes that
 exit 4. --json prints {"id","name","created"}, created being false for an
-existing group. A name starting with - or #, an over-long or control-character
-name, an empty one, and default in any case are exit 2; nothing is created.
+existing group. A name starting with - or #, an over-long one, one holding a control
+or format character or invalid UTF-8, an empty one, and default in any case
+are exit 2; nothing is created.
   exit 4  --strict and the group exists`
 
 const ctlGroupRenameUsage = `usage: deck [<profile>] -ctl group rename [--json] [--] <old> <new>

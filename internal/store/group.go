@@ -35,11 +35,13 @@ const GroupNameMaxLength = 32
 // identically to the structural default in every list and picker.
 const defaultGroupName = "default"
 
-// validateGroupName rejects name when it carries a control character
+// validateGroupName rejects name when it carries invalid UTF-8, or a control
+// or Unicode format (category Cf: zero-width, direction override) character
 // ANYWHERE -- including leading or trailing, which is why the scan runs on
 // the raw input before any trimming: a group name renders verbatim in the
-// sidebar header and the settings editor, and a control character there
-// could corrupt either frame, so a name carrying one is refused outright
+// sidebar header and the settings editor, a control character there could
+// corrupt either frame and an invisible or reordering one could make the name
+// display as something else (#150), so a name carrying one is refused outright
 // rather than silently repaired into a different name than the operator
 // typed. It then trims surrounding spaces, rejects the result when empty,
 // rejects a result starting with "-" or "#" (R446: the one rule every caller
@@ -50,12 +52,17 @@ const defaultGroupName = "default"
 // trimmed name callers should persist. Case-insensitive uniqueness against
 // other real groups is enforced by the groups.name UNIQUE COLLATE NOCASE
 // constraint (schemaV7) and translated into a plain error by the caller,
-// not re-checked here.
+// not re-checked here. Only new names pass through here, so a stored group
+// with a name this now refuses still loads, renames and deletes by id.
 func validateGroupName(name string) (string, error) {
-	for _, r := range name {
-		if unicode.IsControl(r) {
-			return "", fmt.Errorf("group name %q contains a control character", name)
-		}
+	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return "", fmt.Errorf("group name %q contains a control character", name)
+	}
+	if !utf8.ValidString(name) {
+		return "", fmt.Errorf("group name %q is not valid UTF-8", name)
+	}
+	if strings.IndexFunc(name, isFormatRune) >= 0 {
+		return "", fmt.Errorf("group name %q contains an invisible format character", name)
 	}
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
@@ -72,6 +79,9 @@ func validateGroupName(name string) (string, error) {
 	}
 	return trimmed, nil
 }
+
+// isFormatRune reports a Unicode format character (category Cf).
+func isFormatRune(r rune) bool { return unicode.Is(unicode.Cf, r) }
 
 // ErrGroupNameExists is wrapped by CreateGroup and RenameGroup when another
 // group already holds the name (case-insensitively), so a caller can tell a

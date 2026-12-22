@@ -437,8 +437,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   names (case-insensitively for ASCII letters). `--group default` (in any case), `--group ''` and
   no `--group` all create into the implicit default group (`group_id` NULL). A name that matches no
   group is **created lazily** (R450) once it passes §11's name validator, with `created group "<name>"` on
-  stderr, and the session is made in it; an invalid name (over-long, a control character, starting with `-`
-  or `#`) is exit 2 with nothing created. A control character is refused wherever it sits in the argument,
+  stderr, and the session is made in it; an invalid name (over-long, a control or format character, invalid UTF-8,
+  starting with `-` or `#`) is exit 2 with nothing created. A control character is refused wherever it sits in the argument,
   before any trimming, so `--group $'Ops\t'` is exit 2 even when `Ops` exists (never trimmed into a new
   name, an existing group, `default` or the default group); `group move`'s target name follows the same rule.
   `--json` carries `"group_created"`: true when this call created the
@@ -663,8 +663,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   case-only change (`shells` to `Shells`) works; prints `renamed group "<old>" to "<new>"`; `--json` is
   `{"id","name","previous"}`. `<new>` held by another group is exit 4 and `<old>` that matches no group is
   exit 3. `default` is not a row: `group new default`, `group rename default <x>` and `group rename <x> default`
-  are exit 2, and so is a name the §11 validator refuses (empty, a control character, over 32 characters, or
-  starting with `-` or `#`), with nothing created or changed. **`group delete <name> [--move-to-default |
+  are exit 2, and so is a name the §11 validator refuses (empty, a control or format character, invalid UTF-8, over
+  32 characters, or starting with `-` or `#`), with nothing created or changed. **`group delete <name> [--move-to-default |
   --delete-sessions] [--yes] [--json]`** deletes the group row (`<name>` matched as `rename` matches). An empty
   group needs no flag. A group with members and neither flag is **refused with exit 4, nothing changed**, and
   stderr lists the members. `--move-to-default` sets each member's group to none (a running member keeps
@@ -3767,10 +3767,13 @@ hold them side by side.
     vanishing.
   - **A group name is validated once, in the store (R446).** Settings, both TUI dialogs and
     `-ctl` all create and rename through the store's one validator. A name is refused when it
-    holds a control character anywhere, is empty after surrounding spaces are trimmed, is `default`
-    in any case, is longer than 32 runes, or **starts with `-` or `#`** once trimmed (so `  #x` is
-    refused too; `a-b` and `x#` are accepted). A leading `-` would read as a flag and a leading
-    `#` as a session id reference on the `-ctl` command line.
+    holds a control character or a Unicode format character (category Cf: a zero-width space, a
+    right-to-left override) anywhere, is not valid UTF-8, is empty after surrounding spaces are
+    trimmed, is `default` in any case, is longer than 32 runes, or **starts with `-` or `#`** once
+    trimmed (so `  #x` is refused too; `a-b` and `x#` are accepted). A format character could make
+    a name display as another one; a leading `-` would read as a flag and a leading `#` as a
+    session id reference on the `-ctl` command line. The rule judges new and renamed names only:
+    a group already stored under a refused name still loads, and can be renamed and deleted.
   - **Order is alphabetical, case-insensitive, with `default` last by default** regardless of
     where its name would sort — or **first**, when `[ui] default_group_first` is set (§6.5).
     Rows *within* a group follow the sort order below. Group order
@@ -4699,7 +4702,7 @@ line says what the typed name would do:
   uniqueness compares) shows `existing group`, and `↵` selects that group, so `Shells` joins
   `shells`;
 - a name the group-name validator refuses (a leading `-` or `#`, `default`, an empty or
-  over-long name, a control character) shows the validator's own error in that help line and
+  over-long name, a control or format character, invalid UTF-8) shows the validator's own error in that help line and
   `↵` is refused, the input kept open. The input opens empty, so it opens on the validator's
   `group name is required` until a name is typed;
 - any other name is accepted and the row then reads `<name> (new)`.
