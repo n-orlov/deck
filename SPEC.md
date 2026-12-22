@@ -735,6 +735,16 @@ so that work and home, or two organisations, never share a session list. (It is 
   and with `--json` one array of `{"agent","path","action"}` where `action` is `installed`, `unchanged`, `updated`,
   `refused-modified` or `skipped-no-home` (and, with `--check`, `stale` or `absent`). `--print` still installs
   nothing, beside any other option. Tests: `cmd/deck/ctl_install_skill_targets_test.go`.
+- **A project copy is never written through a symlinked directory (R502).** A cloned repository can plant a link
+  that leads out of it, so `--project` refuses when any directory between the repository root (DIR, when given)
+  and a selected target's `SKILL.md` is a symlink: the agent directory (`.claude`, `.codex`, `.pi`, `.github`),
+  `skills` or `deck`, wherever it points, inside the repository or out of it, dangling or not. The whole command
+  then writes nothing, for no agent, also with `--force` or `--check`: each link is named on stderr, no result
+  line is printed (`--json` prints `[]`) and the exit is 1. `--agent` still installs a target whose path holds no
+  link. The root itself and what lies above it are the user's own paths and may be links, and so may the
+  user-global targets, for example under a symlinked home directory. A `SKILL.md` that is itself a link is not
+  followed on write: the rename replaces the link and leaves its target alone. Auto-update refuses the same three
+  levels of a project copy. Tests: `cmd/deck/ctl_install_skill_symlink_test.go`, `internal/skill/symlink_test.go`.
 - **An installed copy is stamped, and deck replaces it only while it is unmodified (R456).** The stamp is the
   `metadata:` block `install-skill` writes into the frontmatter: `deck_version` (the binary that wrote it),
   `deck_hash: sha256:<hex of the body>` (the body is everything after the frontmatter) and
@@ -767,7 +777,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   bundled skill stamped with this binary's version, through a temporary file and a rename. Only existing files
   are touched: it never creates a copy where none exists, never touches a modified copy (or an unstamped one),
   and leaves a copy whose body is current alone (a different `deck_version` over the same body is not stale
-  here). A path both a global and a project target names is handled once. The result is **one** footer note in the
+  here). A stale project copy behind a symlinked directory (above) is not rewritten and counts as a rewrite that
+  failed, naming the link. A path both a global and a project target names is handled once, as the user-global
+  target. The result is **one** footer note in the
   transient slot (the `[ui]` `note_timeout` ends it): `updated the deck skill (N copies)` when files were
   rewritten, `could not update the deck skill at <path>: <cause>` (plus `(+K more)`) when a rewrite failed, both
   joined by `; ` when both happened, and no note when nothing needed doing. A failure to read or write is only the

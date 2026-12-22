@@ -31,6 +31,10 @@ current directory), for the selected agents, all four with no --agent:
   .claude/skills/deck/SKILL.md   .codex/skills/deck/SKILL.md
   .pi/skills/deck/SKILL.md       .github/skills/deck/SKILL.md
 and nothing into the user-global homes. Outside a repository with no DIR, exit 2.
+When a directory between the repository root and one of those files (the agent
+directory, skills, deck) is a symlink, --project writes nothing at all, names the
+link and exits 1, also with --force or --check. DIR itself and the user-global
+targets may be reached through symlinks.
 --print writes the stamped SKILL.md to stdout and installs nothing. It starts with
 the skill's frontmatter (name: deck) whose metadata: block holds deck_version,
 this binary's version, deck_hash, sha256: and the hex digest of the body, which is
@@ -49,7 +53,8 @@ when any target is stale or modified, else 0.
 --json prints an array of {"agent","path","action"}; action is installed,
 unchanged, updated, refused-modified, skipped-no-home, and with --check also
 stale or absent.
-  exit 1  a named agent's home directory is missing, or a file could not be written
+  exit 1  a named agent's home directory is missing, a file could not be written, or
+          a directory on a --project path is a symlink
   exit 2  a usage error: an unknown option or agent, shell, no repository for --project
   exit 8  an existing SKILL.md was edited and left untouched, or with --check is stale or edited`,
 		run: runCtlInstallSkill,
@@ -187,6 +192,9 @@ func installSkillTargets(args ctlInstallSkillArgs) (results []ctlSkillResult, co
 		return nil, 0, nil, err
 	}
 	results = make([]ctlSkillResult, 0, len(targets))
+	if refused := linkedCauses(targets); len(refused) > 0 {
+		return results, ctlExitFailure, refused, nil
+	}
 	for _, t := range targets {
 		action, c, cause := t.install(args)
 		if action != "" {
@@ -209,11 +217,25 @@ func worseSkillExit(a, b int) int {
 	return max(a, b)
 }
 
+// linkedCauses names the symlinked directories on the targets'
+// paths. Any of them refuses the whole command before a file is written.
+func linkedCauses(targets []skillTarget) []string {
+	var causes []string
+	for _, t := range targets {
+		if t.link != "" {
+			causes = append(causes, "nothing written: "+skill.LinkError(t.link).Error())
+		}
+	}
+	return causes
+}
+
 // skillTarget is one SKILL.md to write. missingHome marks a user-global target
-// whose agent home does not exist, and named whether the user asked for it.
+// whose agent home does not exist, and named whether the user asked for it. link
+// is the symlinked directory on a project target's path, when there is one.
 type skillTarget struct {
 	agent       string
 	path        string
+	link        string
 	missingHome bool
 	named       bool
 }
@@ -246,7 +268,8 @@ func projectSkillTargets(args ctlInstallSkillArgs) ([]skillTarget, error) {
 	}
 	var targets []skillTarget
 	for _, agent := range args.selected() {
-		targets = append(targets, skillTarget{agent: agent, path: skill.ProjectPath(root, agent)})
+		link, _ := skill.ProjectLink(root, agent)
+		targets = append(targets, skillTarget{agent: agent, path: skill.ProjectPath(root, agent), link: link})
 	}
 	return targets, nil
 }
