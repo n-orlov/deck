@@ -34,21 +34,21 @@ func TestUnmodifiedFollowsTheCopysOwnStamp(t *testing.T) {
 func TestStampCountsOnlyAsADirectChildOfMetadata(t *testing.T) {
 	body := "\nold\n"
 	hash := HashOf(body)
-	copyWith := func(front string) string { return "---\n" + front + "---\n" + body }
+	copyWith := func(front string) string { return "---\n" + Frontmatter() + front + "---\n" + body }
 	cases := map[string]struct {
 		front string
 		want  bool
 	}{
-		"metadata child":         {"name: deck\nmetadata:\n  deck_version: v1\n  deck_hash: " + hash + "\n", true},
+		"metadata child":         {"metadata:\n  deck_version: v1\n  deck_hash: " + hash + "\n", true},
 		"blank and comment kept": {"metadata:\n  deck_version: v1\n\n  # stamp\n  deck_hash: " + hash + "\n", true},
-		"top level":              {"name: deck\ndeck_hash: " + hash + "\n", false},
+		"top level":              {"deck_hash: " + hash + "\n", false},
 		"top level after block":  {"metadata:\n  deck_version: v1\ndeck_hash: " + hash + "\n", false},
 		"nested deeper":          {"metadata:\n  deck_version: v1\n  inner:\n    deck_hash: " + hash + "\n", false},
 		"under another key":      {"other:\n  deck_hash: " + hash + "\nmetadata:\n  deck_version: v1\n", false},
 		"two metadata keys":      {"metadata:\n  deck_hash: " + hash + "\nmetadata:\n  deck_version: v1\n", false},
 		"two deck_hash children": {"metadata:\n  deck_hash: " + hash + "\n  deck_hash: " + hash + "\n", false},
 		"flow metadata":          {"metadata: {deck_hash: " + hash + "}\n", false},
-		"empty metadata":         {"metadata:\nname: deck\n", false},
+		"empty metadata":         {"metadata:\nlicense: x\n", false},
 	}
 	for name, c := range cases {
 		if got := Unmodified(copyWith(c.front)); got != c.want {

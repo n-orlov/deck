@@ -3,8 +3,9 @@
 // to drive sibling sessions through `deck -ctl`.
 //
 // The embedded file carries the skill's own frontmatter (name, description).
-// Stamped adds the deck-owned `metadata:` block: the binary's version and the
-// sha256 of the body, which is everything after the frontmatter.
+// Stamped adds the deck-owned `metadata:` block: the binary's version, the
+// sha256 of the body, which is everything after the frontmatter, and the sha256
+// of the frontmatter without that block.
 package skill
 
 import (
@@ -71,7 +72,8 @@ func HashOf(body string) string {
 func Hash() string { return HashOf(Body()) }
 
 // Stamped is the bundled SKILL.md as deck installs it: the frontmatter, then a
-// `metadata:` block with deck_version and deck_hash, then the body.
+// `metadata:` block with deck_version, deck_hash and deck_front_hash, then the
+// body.
 func Stamped(version string) string {
 	var b strings.Builder
 	b.WriteString(fence)
@@ -79,6 +81,7 @@ func Stamped(version string) string {
 	b.WriteString("metadata:\n")
 	b.WriteString("  deck_version: " + version + "\n")
 	b.WriteString("  deck_hash: " + Hash() + "\n")
+	b.WriteString("  deck_front_hash: " + HashOf(Frontmatter()) + "\n")
 	b.WriteString(fence)
 	b.WriteString(Body())
 	return b.String()

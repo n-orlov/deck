@@ -709,8 +709,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   `deck -ctl …` invocation and every `--flag` in the skill and runs them through the real ctl parsers, failing on
   an unknown verb, group subcommand or option (with a negative-control fixture naming `--no-such-flag`).
   **`deck [<profile>] -ctl install-skill --print`** writes the stamped SKILL.md to stdout and installs nothing.
-  It starts with frontmatter naming `deck` whose `metadata:` block holds `deck_version: <binary version>` and
-  `deck_hash: sha256:<hex of the bundled body>`, the body being everything after the frontmatter. An unknown
+  It starts with frontmatter naming `deck` whose `metadata:` block holds `deck_version: <binary version>`,
+  `deck_hash: sha256:<hex of the bundled body>`, the body being everything after the frontmatter, and
+  `deck_front_hash: sha256:<hex of the frontmatter without the metadata: block>`. An unknown
   option is exit 2. Tests: `internal/skill/skill_test.go`, `cmd/deck/ctl_install_skill_test.go`.
 - **`deck [<profile>] -ctl install-skill [--agent KIND]... [--project [DIR]] [--json]` installs the skill into the
   agents' skill directories (R455).** `KIND` is `claude`, `codex`, `pi` or `copilot`; `shell` (and any other kind)
@@ -735,10 +736,15 @@ so that work and home, or two organisations, never share a session list. (It is 
   `refused-modified` or `skipped-no-home` (and, with `--check`, `stale` or `absent`). `--print` still installs
   nothing, beside any other option. Tests: `cmd/deck/ctl_install_skill_targets_test.go`.
 - **An installed copy is stamped, and deck replaces it only while it is unmodified (R456).** The stamp is the
-  `metadata:` block `install-skill` writes into the frontmatter: `deck_version` (the binary that wrote it) and
-  `deck_hash: sha256:<hex of the body>` (the body is everything after the frontmatter). **The unmodified rule:**
-  a copy is unmodified when the sha256 of its own body equals its own `deck_hash`, whichever deck wrote it; it
-  is *modified* when its body was edited, its stamp is missing or its hash differs, or it has no frontmatter.
+  `metadata:` block `install-skill` writes into the frontmatter: `deck_version` (the binary that wrote it),
+  `deck_hash: sha256:<hex of the body>` (the body is everything after the frontmatter) and
+  `deck_front_hash: sha256:<hex of the frontmatter without the metadata: block>`. **The unmodified rule:**
+  a copy is unmodified when the sha256 of its own body equals its own `deck_hash` **and** its frontmatter, the
+  `metadata:` block aside, is what the deck that wrote it wrote: it hashes to the stamp's `deck_front_hash`, or
+  it is the frontmatter v0.2.29 to v0.2.31 wrote, whose stamps carry no `deck_front_hash`. So a copy is
+  *modified* when its body was edited, when a frontmatter key was added, removed or changed outside `metadata:`
+  (a new key, a different `description`), when its stamp is missing or a hash differs, or when it has no
+  frontmatter. A difference inside the `metadata:` block leaves a copy unmodified, unless it destroys the stamp.
   The stamp counts only where deck writes it: a `deck_hash:` key that is a direct child of the frontmatter's one
   top-level `metadata:` block. A `deck_hash` anywhere else (at the top level, nested deeper, under another key),
   an empty one, a second `metadata:` key or a second `deck_hash` in the block is a missing stamp, so that copy is
@@ -752,11 +758,12 @@ so that work and home, or two organisations, never share a session list. (It is 
   (a named agent without a home is still 1). Across targets the exit never depends on their order: any target
   that fails (exit 1: a named agent without a home, a file that cannot be read or written) makes the exit 1, else
   any stale or modified copy makes it 8, else 0. Exit 8 belongs to `install-skill` only (the exit-code table of §3.4).
-  Tests: `cmd/deck/ctl_install_skill_update_test.go`, `internal/skill/stamp_test.go`.
+  Tests: `cmd/deck/ctl_install_skill_update_test.go`, `internal/skill/stamp_test.go`,
+  `internal/skill/frontmatter_test.go`.
 - **Auto-update on TUI start (R457).** When the TUI starts it rewrites a stale copy of the skill, once, off the
   render path: for each user-global target (the same four agent homes as `install-skill`) and each project target
   under the git root of the cwd (none outside a repository) that holds an **unmodified** copy (as defined above: body
-  hash equals its own `deck_hash`) whose `deck_hash` differs from the bundled body, deck replaces the file with the
+  and frontmatter are what deck wrote) whose `deck_hash` differs from the bundled body, deck replaces the file with the
   bundled skill stamped with this binary's version, through a temporary file and a rename. Only existing files
   are touched: it never creates a copy where none exists, never touches a modified copy (or an unstamped one),
   and leaves a copy whose body is current alone (a different `deck_version` over the same body is not stale

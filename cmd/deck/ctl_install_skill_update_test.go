@@ -39,7 +39,7 @@ func installedClaudeSkill(t *testing.T) (skillEnv, string) {
 
 func writeSkill(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil { //nolint:gosec // G703: a path under the test's temporary home
 		t.Fatal(err)
 	}
 }

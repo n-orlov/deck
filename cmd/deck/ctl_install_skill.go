@@ -33,12 +33,15 @@ current directory), for the selected agents, all four with no --agent:
 and nothing into the user-global homes. Outside a repository with no DIR, exit 2.
 --print writes the stamped SKILL.md to stdout and installs nothing. It starts with
 the skill's frontmatter (name: deck) whose metadata: block holds deck_version,
-this binary's version, and deck_hash, sha256: and the hex digest of the body, which
-is everything after the frontmatter.
+this binary's version, deck_hash, sha256: and the hex digest of the body, which is
+everything after the frontmatter, and deck_front_hash, the same digest of the
+frontmatter without the metadata: block.
 An existing copy is replaced only while unmodified: its body still hashes to the
-deck_hash of its own stamp. Such a copy that differs from this binary's is replaced
-and reported updated; one that is identical is unchanged and not rewritten; one
-edited by hand, or without a stamp, is refused-modified (exit 8) and left untouched.
+deck_hash of its own stamp and its frontmatter, the metadata: block aside, is what
+deck wrote. Such a copy that differs from this binary's is replaced and reported
+updated; one that is identical is unchanged and not rewritten; one edited by hand,
+in the body or the frontmatter, or without a stamp, is refused-modified (exit 8)
+and left untouched.
 --force replaces a modified copy too (reported updated).
 --check writes nothing: it reports each target as unchanged (current), stale (an
 unmodified older copy), refused-modified (edited) or absent (no file), and exits 8
