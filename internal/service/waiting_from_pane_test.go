@@ -11,6 +11,7 @@ import (
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/audit"
 	"github.com/n-orlov/deck/internal/config"
+	"github.com/n-orlov/deck/internal/hookrecv"
 	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/tmux"
 )
@@ -221,6 +222,67 @@ func TestAgyWaitingRowTakesTheNextOrdinaryProbesPaneVerdict(t *testing.T) {
 			}
 			if n := r.captures(); n != 1 {
 				t.Fatalf("captures = %d, want 1", n)
+			}
+		})
+	}
+}
+
+// R498: the ordinary probe is only the fallback for a row no hook moved. A
+// hook that sets a status moves a waiting row at once, with no capture and
+// before any probe is due; one that sets none leaves it waiting.
+func TestAgyWaitingRowTakesTheNextStatusHookBeforeAnyProbe(t *testing.T) {
+	const conversation, subAgent = "48f6497e-f46b-45c7-8372-7ff6eeaa639c", "35f49226-a3bc-4b39-97fa-161b105652e0"
+	hook := func(event, id string) string {
+		return `{"hookEventName":"` + event + `","conversationId":"` + id + `","rootConversationId":"` + conversation + `","toolCall":{"name":"run_command"}}`
+	}
+	for name, tc := range map[string]struct {
+		dialog, answered     string
+		hooks                []string
+		status, source, note string
+	}{
+		"folder trust, then the first prompt": {
+			"agy/waiting-trust.txt", "agy/running.txt",
+			[]string{hook("SessionStart", conversation), hook("PreInvocation", conversation)}, "running", "hook", "",
+		},
+		"dialog answered, then another model call": {
+			"agy/waiting-question.txt", "agy/running.txt",
+			[]string{hook("PreInvocation", conversation)}, "running", "hook", "",
+		},
+		"permission approved": {
+			"agy/waiting-permission.txt", "agy/running.txt",
+			[]string{hook("PostToolUse", conversation)}, "running", "hook", "run_command",
+		},
+		"turn finished": {
+			"agy/waiting-permission.txt", "agy/idle.txt",
+			[]string{hook("Stop", conversation)}, "idle", "hook", "",
+		},
+		"session start alone": {
+			"agy/waiting-trust.txt", "agy/idle.txt",
+			[]string{hook("SessionStart", conversation)}, "waiting", "probe", "folder trust",
+		},
+		"a sub-agent's tool and model call": {
+			"agy/waiting-permission.txt", "agy/running.txt",
+			[]string{hook("PostToolUse", subAgent), hook("PreInvocation", subAgent)}, "waiting", "probe", "permission prompt",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newPaneRig(t, "agy", "starting", "tmux").shows(tc.dialog)
+			if got := r.pass(); got.Status != "waiting" || got.StatusSource != "probe" {
+				t.Fatalf("row = %q/%q, want the dialog's waiting/probe", got.Status, got.StatusSource)
+			}
+			r.shows(tc.answered)
+			before := r.captures()
+			for i, payload := range tc.hooks {
+				if _, err := hookrecv.Receive(context.Background(), r.db, []byte(payload), r.row.ID, "", r.now+int64(i)+1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := r.stored()
+			if got.Status != tc.status || got.StatusSource != tc.source || got.StatusReason != tc.note {
+				t.Fatalf("row = %q/%q %q, want %q/%q %q", got.Status, got.StatusSource, got.StatusReason, tc.status, tc.source, tc.note)
+			}
+			if n := r.captures(); n != before {
+				t.Fatalf("captures = %d, want the dialog's %d alone", n, before)
 			}
 		})
 	}
