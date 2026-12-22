@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.1
+     ▀▀▀▀▀▀       someone1@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Hydrogen (High)
+   ▄▀▀    ▀▀▄     /home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Reply with exactly: pong
+
+  pong
+
+────────────────────────────────────────────────────────────
+> Run the shell command: curl -s https://example.com -o ex.html
+⣾  Execution context dictates attempting the command in standard sandbox mode first, despite potential restrictions. ...
+└ Tip: When reviewing a file edit, press f to see the full diff.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                                              auto · Gemini Hydrogen · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

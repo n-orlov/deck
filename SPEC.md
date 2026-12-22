@@ -3115,6 +3115,29 @@ yet a complete JSON object is ignored.
 user's own text from this transcript, it shows only what is inside `<USER_REQUEST>`, and nothing for
 a step without a complete one. `-ctl read` prints the agent's reply alone.
 
+**Pane probe.** No hook says that agy is waiting and none says that a turn was cancelled, so the
+pane probe is the status source for the first and the fallback over a stale hook verdict for the
+second (§7). The composer is the input between two rules with a one-line footer under the lower one;
+a dialog takes the composer's place and draws its key hint, led by `↑/↓ Navigate`, above the footer.
+Verdicts, in this order, the first that holds:
+
+| pane | verdict |
+|---|---|
+| the line above the footer is a dialog's key hint and the pane holds `Requesting permission for:` | `waiting`, reason `permission prompt` |
+| that hint, and the pane holds `Question ` and `esc Skip` | `waiting`, reason `question` |
+| that hint, and the pane holds `Do you trust the contents of this project?` | `waiting`, reason `folder trust` |
+| the last non-blank line starts with `esc to cancel` | `running`, reason `working indicator` |
+| the line above the last non-blank one is a rule: the composer is drawn | `idle`, reason `composer ready` |
+| anything else (a starting screen) | none |
+
+The permission and question dialogs end in the same `esc to cancel` footer as a turn, so `waiting`
+is decided before `running`; the trust dialog has no such footer. Blank lines are not counted, and
+every rule reads by position, so the same words quoted in the transcript or in the composer's draft
+decide nothing. A draft, which leaves only the model's name on the footer, every mode's placeholder
+and an interrupted turn are all `idle`; `--dangerously-skip-permissions` draws no marker, so the pane
+does not show that mode. Goldens: the real captures in `internal/agent/testdata/probes/agy/`
+(`agy-PROVENANCE.md`).
+
 **Capabilities.** Profiles `safe`, `plan`, `edits` and `yolo`; `Resumable` and `HasTranscript` are
 true and `AssignsConversationID` is false, so conversation lock and fresh-once are unavailable, as
 for Codex. The initial message goes on the argv; multi-line text may be pasted. The kind declares

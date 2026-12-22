@@ -73,10 +73,23 @@ var probeGoldens = []struct {
 	{"qwen", "waiting-permission.txt", "waiting", "confirmation dialog"},
 	{"qwen", "waiting-question.txt", "waiting", "confirmation dialog"},
 	{"qwen", "resume-missing.txt", "", ""},
+	// agy: real captures, see testdata/probes/agy-PROVENANCE.md (R497).
+	{"agy", "idle.txt", "idle", "composer ready"},
+	{"agy", "idle-draft.txt", "idle", "composer ready"},
+	{"agy", "idle-plan.txt", "idle", "composer ready"},
+	{"agy", "idle-edits.txt", "idle", "composer ready"},
+	{"agy", "idle-yolo.txt", "idle", "composer ready"},
+	{"agy", "idle-resumed.txt", "idle", "composer ready"},
+	{"agy", "cancelled.txt", "idle", "composer ready"},
+	{"agy", "running.txt", "running", "working indicator"},
+	{"agy", "running-streaming.txt", "running", "working indicator"},
+	{"agy", "waiting-permission.txt", "waiting", "permission prompt"},
+	{"agy", "waiting-question.txt", "waiting", "question"},
+	{"agy", "waiting-trust.txt", "waiting", "folder trust"},
 }
 
 func TestProbeGoldenPaneCorpus(t *testing.T) {
-	adapters := map[string]Adapter{"claude": NewClaude(), "pi": NewPi(), "codex": NewCodex(), "qwen": NewQwen()}
+	adapters := map[string]Adapter{"claude": NewClaude(), "pi": NewPi(), "codex": NewCodex(), "qwen": NewQwen(), "agy": NewAgy()}
 	var tested []string
 	for _, golden := range probeGoldens {
 		t.Run(golden.kind+"/"+golden.file, func(t *testing.T) {

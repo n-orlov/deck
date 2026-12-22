@@ -66,6 +66,15 @@ var probeRules = []probeRule{
 	{kind: "qwen", contains: []string{"esc to cancel)"}, match: qwenWorking, status: "running", reason: "working indicator"},
 	{kind: "qwen", contains: []string{qwenModeHint}, match: qwenComposerDrawn, status: "idle", reason: "composer ready"},
 
+	// R497 (agy_probe.go, testdata/probes/agy-PROVENANCE.md): the permission and
+	// question dialogs keep the running turn's footer, so waiting is decided
+	// before running; the trust dialog has no such footer.
+	{kind: "agy", contains: []string{"Requesting permission for:"}, match: agyDialogOpen, status: "waiting", reason: "permission prompt"},
+	{kind: "agy", contains: []string{"Question ", "esc Skip"}, match: agyDialogOpen, status: "waiting", reason: "question"},
+	{kind: "agy", contains: []string{"Do you trust the contents of this project?"}, match: agyDialogOpen, status: "waiting", reason: "folder trust"},
+	{kind: "agy", contains: []string{agyCancelHint}, match: agyWorking, status: "running", reason: "working indicator"},
+	{kind: "agy", contains: []string{"─"}, match: agyComposerDrawn, status: "idle", reason: "composer ready"},
+
 	// Pi has no verified hook source, so these sampled verdicts are its status
 	// source. Refit against recorded captures of a real pi 0.84.1 binary — see
 	// testdata/probes/pi-PROVENANCE.md for the capture method and for why
