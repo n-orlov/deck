@@ -1,0 +1,40 @@
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+  1 more notice hidden (ctrl+o to expand)
+
+❯ Run the shell command 'sleep 240' with run_in_background true, then reply only: started
+
+  Ran 1 shell command
+
+● started
+
+✻ Cooked for 1s · done 0:02
+
+❯ Write a 300 word essay about tmux, plain text
+
+● tmux, short for "terminal multiplexer," is a tool that lets you run many terminal sessions inside a single window and keep them alive even after you
+  disconnect. It was created by Nicholas Marriott in 2007 as a modern replacement for GNU Screen, and it has become a staple for developers, system
+  administrators, and anyone who spends long hours in a command line.
+
+  The core idea is simple. A tmux server runs in the background and holds one or more sessions. Each session contains windows, which work like tabs, and each
+  window can be split into panes, which divide the screen into smaller terminals. You move between these with keyboard shortcuts, most of which begin with a
+  prefix key, by default Ctrl-b. This structure lets you organize a project into a layout, with an editor on one side, a test runner below it, and a log viewer
+  beside that, all visible at once.
+
+  The feature that makes tmux indispensable for remote work is detachment. You can start a session on a server, detach from it with a keystroke, close your
+  laptop, and later reattach from another machine to find everything exactly as you left it. Long-running builds, database migrations, and downloads survive
+  network drops and closed terminals. This alone saves countless hours for people who work over SSH.
+
+  tmux is also highly scriptable and configurable. A plain text file, usually ~/.tmux.conf, controls key bindings, colors, status bar contents, and default
+  behavior. Users can write scripts that create preset layouts automatically, and plugins extend it further with features like session saving and clipboard
+  integration.
+
+  Learning tmux has a modest initial cost. The commands and shortcuts feel unusual at first, and the vocabulary of sessions, windows, and panes takes time to
+  internalize. Yet once it becomes muscle memory, many people find they cannot work comfortably without it. In an era of graphical IDEs, tmux remains a quiet,
+  powerful reminder that the terminal, when combined with the right tools, is still one of the most efficient places to get work done.
+
+✻ Crunched for 4s · done 0:02 · 1 shell still running
+                                                                                                                        ✔ Update installed · /restart to apply
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · 1 shell · ↓ to manage

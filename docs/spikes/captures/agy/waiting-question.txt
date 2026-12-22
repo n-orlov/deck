@@ -1,0 +1,30 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.1
+     ▀▀▀▀▀▀       someone1@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Hydrogen (High)
+   ▄▀▀    ▀▀▄     /home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Use your ask_question tool to ask me: red or blue?
+
+? Red or blue?
+
+Question
+────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Red or blue?
+
+> 1. Red
+  2. Blue
+  3. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel              Gemini Hydrogen · high · ⚑ 1 needs you · alt+[ agents
+
+
+
+
+
+
+

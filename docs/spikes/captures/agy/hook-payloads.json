@@ -1,0 +1,183 @@
+{
+ "SessionStart": {
+  "artifactDirectoryPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "conversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+  "hookEventName": "SessionStart",
+  "lastUserInput": "Reply with exactly: pong",
+  "modelName": "gemini-4-hydrogen-high",
+  "rootConversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "transcriptPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/inj"
+  ]
+ },
+ "PreInvocation": {
+  "artifactDirectoryPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "conversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+  "hookEventName": "PreInvocation",
+  "initialNumSteps": 1,
+  "invocationNum": 0,
+  "lastUserInput": "Reply with exactly: pong",
+  "modelName": "gemini-4-hydrogen-high",
+  "rootConversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "transcriptPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/inj"
+  ]
+ },
+ "PostInvocation": {
+  "artifactDirectoryPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "conversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+  "hookEventName": "PostInvocation",
+  "initialNumSteps": 1,
+  "invocationNum": 0,
+  "lastUserInput": "Reply with exactly: pong",
+  "modelName": "gemini-4-hydrogen-high",
+  "rootConversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "transcriptPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/inj"
+  ]
+ },
+ "Stop": {
+  "artifactDirectoryPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "continuationActive": false,
+  "conversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+  "error": "",
+  "executionNum": 0,
+  "fullyIdle": true,
+  "hookEventName": "Stop",
+  "lastUserInput": "Reply with exactly: pong",
+  "modelName": "gemini-4-hydrogen-high",
+  "rootConversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "terminationReason": "NO_TOOL_CALL",
+  "transcriptPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/inj"
+  ]
+ },
+ "PreToolUse.run_command": {
+  "artifactDirectoryPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "conversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Run the shell command: curl -s https://example.com -o ex.html",
+  "modelName": "gemini-4-hydrogen-high",
+  "rootConversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "stepIdx": 4,
+  "toolCall": {
+   "args": {
+    "BypassSandbox": false,
+    "CommandLine": "curl -s https://example.com -o ex.html",
+    "WaitMsBeforeAsync": 5000,
+    "toolSummary": "Fetch example.com to ex.html"
+   },
+   "id": "call_7796573925517696990",
+   "name": "run_command"
+  },
+  "transcriptPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/inj"
+  ]
+ },
+ "PostToolUse.run_command": {
+  "artifactDirectoryPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "conversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+  "error": "",
+  "hookEventName": "PostToolUse",
+  "lastUserInput": "Run the shell command: curl -s https://example.com -o ex.html",
+  "modelName": "gemini-4-hydrogen-high",
+  "result": "Command exited with code 6.\n\nNo output from the command.",
+  "rootConversationId": "48f6497e-f46b-45c7-8372-7ff6eeaa639c",
+  "stepIdx": 4,
+  "toolCall": {
+   "args": {
+    "BypassSandbox": false,
+    "CommandLine": "curl -s https://example.com -o ex.html",
+    "WaitMsBeforeAsync": 5000,
+    "toolSummary": "Fetch example.com to ex.html"
+   },
+   "id": "call_7796573925517696990",
+   "name": "run_command"
+  },
+  "transcriptPath": "/home/user01/.gemini/antigravity-cli/brain/48f6497e-f46b-45c7-8372-7ff6eeaa639c/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/inj"
+  ]
+ },
+ "PreToolUse.ask_question": {
+  "artifactDirectoryPath": "/home/user01/.gemini/antigravity-cli/brain/35f49226-a3bc-4b39-97fa-161b105652e0",
+  "conversationId": "35f49226-a3bc-4b39-97fa-161b105652e0",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Use your ask_question tool to ask me: red or blue?",
+  "modelName": "gemini-4-hydrogen-high",
+  "rootConversationId": "35f49226-a3bc-4b39-97fa-161b105652e0",
+  "stepIdx": 2,
+  "toolCall": {
+   "args": {
+    "questions": [
+     {
+      "is_multi_select": false,
+      "options": [
+       "Red",
+       "Blue"
+      ],
+      "question": "Red or blue?"
+     }
+    ]
+   },
+   "id": "call_11879989526411796912",
+   "name": "ask_question"
+  },
+  "transcriptPath": "/home/user01/.gemini/antigravity-cli/brain/35f49226-a3bc-4b39-97fa-161b105652e0/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/inj"
+  ]
+ },
+ "PostToolUse.ask_question": {
+  "artifactDirectoryPath": "/home/user01/.gemini/antigravity-cli/brain/35f49226-a3bc-4b39-97fa-161b105652e0",
+  "conversationId": "35f49226-a3bc-4b39-97fa-161b105652e0",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+  "error": "",
+  "hookEventName": "PostToolUse",
+  "lastUserInput": "Use your ask_question tool to ask me: red or blue?",
+  "modelName": "gemini-4-hydrogen-high",
+  "result": "A1: Red",
+  "rootConversationId": "35f49226-a3bc-4b39-97fa-161b105652e0",
+  "stepIdx": 2,
+  "toolCall": {
+   "args": {
+    "questions": [
+     {
+      "is_multi_select": false,
+      "options": [
+       "Red",
+       "Blue"
+      ],
+      "question": "Red or blue?"
+     }
+    ]
+   },
+   "id": "call_11879989526411796912",
+   "name": "ask_question"
+  },
+  "transcriptPath": "/home/user01/.gemini/antigravity-cli/brain/35f49226-a3bc-4b39-97fa-161b105652e0/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork",
+   "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/inj"
+  ]
+ }
+}

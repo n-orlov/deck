@@ -1,0 +1,30 @@
+
+   ▄▄▄▄▄▄  ▄▄     ▄▄ ▄▄▄▄▄▄▄ ▄▄▄    ▄▄   ┌───────────────────────────────────────────────────────┐
+  ██╔═══██╗██║    ██║██╔════╝████╗  ██║  │ >_ Qwen Code (v0.30.9)                                │
+  ██║   ██║██║ █╗ ██║█████╗  ██╔██╗ ██║  │                                                       │
+  ██║▄▄ ██║██║███╗██║██╔══╝  ██║╚██╗██║  │ API Key | glm-5.4 (Alibaba token plan)                │
+  ╚██████╔╝╚███╔███╔╝███████╗██║ ╚████║  │ /home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work │
+   ╚══▀▀═╝  ╚══╝╚══╝ ╚══════╝╚═╝  ╚═══╝  └───────────────────────────────────────────────────────┘
+
+  Tips: Add a QWEN.md file to give Qwen Code persistent project context.
+  ●︎ Read context files: ../qhome/output-language.md
+
+  > hi there
+  ✕ [API Error: Connection error. (cause: fetch failed)] (Press Ctrl+Y to retry)
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+  >   Type your message or @path/to/file
+  ─────────────────────────────────────────────────── ⏸ Ask permissions (shift + tab to cycle) ──
+  ➜ work · git:(master) · glm-5.4 (Alibaba token plan)

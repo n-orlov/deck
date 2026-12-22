@@ -1,0 +1,30 @@
+  ┌──────────────────────────────────────────────────────────────────────────┐
+  │ >_ Qwen Code (v0.30.9)                                                   │
+  │                                                                          │
+  │ API Key | glm-5.4 (Alibaba token plan) (/model to change)                │
+  │ /home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work                    │
+  └──────────────────────────────────────────────────────────────────────────┘
+  Tips: You can run any shell commands from Qwen Code using ! (e.g. !ls).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────
+  > Line one of a pasted message
+    line two
+    Reply with exactly: got it ​
+  ─────────────────────────────── ⏸ Ask permissions (shift + tab to cycle) ──
+  ➜ work · git:(master) · glm-5.4 (Alibaba token plan)

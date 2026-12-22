@@ -1,0 +1,30 @@
+
+
+● You chose red.
+
+✻ Sautéed for 1s · done 0:03
+
+❯ Run in the foreground: python3 -c 'import time; time.sleep(25)' ; then also
+  start 'sleep 300' in background
+
+  Ran 2 shell commands
+
+● The foreground python3 sleep of 25 seconds finished with no output. The
+  background sleep 300 is running as task bdepq6xel, and I'll be notified when
+  it completes.
+
+✻ Sautéed for 27s · done 0:04
+
+❯ Now run in the foreground: python3 -c 'import time; time.sleep(20)'
+
+  Sleeping 20 seconds in foreground via python · 4s
+  ⎿  $ python3 -c 'import time; time.sleep(20)' (4s)
+     (ctrl+b twice to run in background)
+
+✽ Drizzling… (5s · ↓ 101 tokens)
+  ⎿  Tip: Control this session from the Claude mobile app · run /remote-control
+                                        ✔ Update installed · /restart to apply
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · 2 shells · esc to interrupt · ↓ to manage

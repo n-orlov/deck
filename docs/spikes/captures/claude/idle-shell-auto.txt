@@ -1,0 +1,30 @@
+
+ ▐▛███▛█   Claude Code v2.1.352
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   /home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/cwork
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+  1 more notice hidden (ctrl+o to expand)
+
+❯ Run the shell command 'sleep 240' with run_in_background true, then reply
+  only: started
+
+  Ran 1 shell command
+
+● started
+
+✻ Cooked for 1s · done 0:02 · 1 shell still running
+
+
+
+
+
+
+
+
+
+                                        ✔ Update installed · /restart to apply
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · 1 shell · ↓ to manage

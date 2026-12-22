@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.1
+     ▀▀▀▀▀▀       someone1@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Hydrogen (High)
+   ▄▀▀    ▀▀▄     /home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Reply with exactly: pong
+
+  pong
+
+────────────────────────────────────────────────────────────
+> Run the shell command: curl -s https://example.com -o ex.html
+
+○ Thought for 8.3s (Standard sandbox restrictions prevent network resolution, yielding a host resolution failure du...)
+● Ran 2 commands (curl -s https://example.com -o ex.html ×2) (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────
+> Write a 600 word essay about rivers. No tools.
+
+▸ Thought for 4s, 178 tokens
+  Request specifies an essay length near six hundred words without tool usage. Planning word counts across paragraph...
+
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                            auto · Gemini Hydrogen · high
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,40 @@
+  > Reply with exactly: pong
+
+  ◆︎ pong
+  ●︎ Update successful! The new version will be used on your next run.
+
+  > Run the shell command: sleep 6 && touch zz.txt
+
+  ∴︎ Thought for 2s (click or ctrl+o to expand)
+
+  ◆︎ Running the command now — it sleeps 6 seconds, then creates zz.txt.
+  x Shell {"command":"sleep 6 && touch zz.txt","description":"Sleep 6 seconds then create zz.txt"}
+    Blocked: sleep 6 followed by: touch zz.txt. Run blocking commands in the background with is_background: true. For
+    streaming events (watching logs, polling APIs), use the Monitor tool. Split into two calls: first `sleep N #
+    intentional-sleep: <reason>` (standalone), then the follow-up command.
+
+  › Ran 2 commands · Thought for 4.9s · click to expand
+
+  ◆︎ Done. The command ran as requested: after the 6-second delay, zz.txt was created (empty) in the working
+    directory. Both steps exited with code 0.
+
+  > Use your ask user question tool to ask me whether I prefer red or blue
+
+  ∴︎ Thought for 2s (click or ctrl+o to expand)
+  ? AskUserQuestion Ask user 1 question ←
+
+   Color
+
+   Which color do you prefer: red or blue?
+
+   ❯ 1. Red
+        You prefer the color red.
+     2. Blue
+        You prefer the color blue.
+     3. Type something...
+
+
+   ↑/↓: Navigate | Enter: Select | Esc: Cancel
+
+
+  ⠏ Waiting for user confirmation...

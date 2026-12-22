@@ -1,0 +1,30 @@
+  > Reply with exactly: pong
+
+  ◆︎ pong
+
+  > Run the shell command: sleep 6 && touch zz.txt
+
+  ◆︎ Running the command now — it sleeps 6 seconds, then creates zz.txt.
+  x Shell Sleep 6 seconds then create zz.txt
+    Blocked: sleep 6 followed by: touch zz.txt. Run blocking commands in the
+    background with is_background: true. For streaming events (watching logs,
+    polling APIs), use the Monitor tool. Split into two calls: first `sleep N
+    # intentional-sleep: <reason>` (standalone), then the follow-up command.
+
+  › Ran 2 commands · click to expand
+
+  ◆︎ Done. The command ran as requested: after the 6-second delay, zz.txt was
+    created (empty) in the working directory. Both steps exited with code 0.
+
+  > Use your ask user question tool to ask me whether I prefer red or blue
+  - AskUserQuestion Ask user 1 question
+
+  > Write a 600 word essay about rivers. No tools.
+
+  > Write a 600 word essay about rivers. No tools./clear
+
+  ────────────────────────────────────────────────────────────────────────────
+  *   Type your message or @path/to/file
+  ──────────────────────────────────────── YOLO mode (shift + tab to cycle) ──
+  ➜ work · git:(master) · glm-5.4 (Alibaba token plan) · 1.0m Context 1.4%
+  used

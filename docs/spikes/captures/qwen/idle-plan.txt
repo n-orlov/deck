@@ -1,0 +1,30 @@
+  ┌──────────────────────────────────────────────────────────────────────────┐
+  │ >_ Qwen Code (v0.30.9)                                                   │
+  │                                                                          │
+  │ API Key | glm-5.4 (Alibaba token plan) (/model to change)                │
+  │ /home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work                    │
+  └──────────────────────────────────────────────────────────────────────────┘
+  Tips: You can resume a previous conversation by running qwen --continue or
+  qwen --resume.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────
+  >   Type your message or @path/to/file
+  ──────────────────────────────────────── plan mode (shift + tab to cycle) ──
+  ➜ work · git:(master) · glm-5.4 (Alibaba token plan)

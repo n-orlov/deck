@@ -1,0 +1,40 @@
+   ▄▀▀    ▀▀▄     /home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/awork
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Reply with exactly: pong
+
+  pong
+
+────────────────────────────────────────────────────────────
+> Run the shell command: curl -s https://example.com -o ex.html
+
+○ Thought for 8.3s (Standard sandbox restrictions prevent network resolution, yielding a host resolution failure du...)
+● Ran 2 commands (curl -s https://example.com -o ex.html ×2) (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────
+> Write a 600 word essay about rivers. No tools.
+
+▸ Thought for 4s, 178 tokens
+  Request specifies an essay length near six hundred words without tool usage. Planning word counts across paragraph...
+
+────────────────────────────────────────────────────────────
+> Run the shell command: touch zz.txt
+
+○ Thought for 2.7s (Conflicting instructions present across multiple queued messages within the turn. Initial reque...)
+● Ran 2 commands (touch zz.txt ×2) (ctrl+o to expand)
+
+Command
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Requesting permission for:
+   touch zz.txt
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'touch'
+  3. Yes, and always allow for commands that start with 'touch' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                                                      Gemini Hydrogen · high · ⚑ 1 needs you · alt+[ agents

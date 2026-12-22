@@ -1,0 +1,249 @@
+{
+ "SessionStart.startup": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "SessionStart",
+  "timestamp": "2026-12-21T23:51:30.662Z",
+  "permission_mode": "default",
+  "source": "startup",
+  "model": "glm-5.4"
+ },
+ "UserPromptSubmit": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "UserPromptSubmit",
+  "timestamp": "2026-12-21T23:51:31.205Z",
+  "permission_mode": "default",
+  "prompt_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f########0",
+  "prompt": "Reply with exactly: pong",
+  "submitted_prompt": "Reply with exactly: pong"
+ },
+ "Stop": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "Stop",
+  "timestamp": "2026-12-21T23:51:34.821Z",
+  "permission_mode": "default",
+  "prompt_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f########0",
+  "stop_hook_active": false,
+  "last_assistant_message": "pong",
+  "background_tasks": [],
+  "crons": [],
+  "context_usage": 0.013436,
+  "context_limit": 1000000,
+  "input_tokens": 13436
+ },
+ "Notification.idle_prompt": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "Notification",
+  "timestamp": "2026-12-21T23:51:34.919Z",
+  "permission_mode": "default",
+  "message": "Qwen Code is waiting for your input",
+  "notification_type": "idle_prompt",
+  "title": "Waiting for input"
+ },
+ "PreToolUse.run_shell_command": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "PreToolUse",
+  "timestamp": "2026-12-21T23:51:58.861Z",
+  "permission_mode": "default",
+  "prompt_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f########1",
+  "tool_name": "run_shell_command",
+  "tool_input": {
+   "command": "sleep 6 && touch zz.txt",
+   "description": "Sleep 6 seconds then create zz.txt"
+  },
+  "tool_use_id": "toolu_1797897118860_wmk07na3u",
+  "tool_call_id": "call_ac176244a07d4b42b7addbac"
+ },
+ "PermissionRequest.run_shell_command": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "PermissionRequest",
+  "timestamp": "2026-12-21T23:52:04.169Z",
+  "permission_mode": "default",
+  "prompt_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f########1",
+  "tool_name": "run_shell_command",
+  "tool_input": {
+   "command": "sleep 6 # intentional-sleep: user-requested 6s delay before creating zz.txt",
+   "description": "Wait 6 seconds as requested"
+  }
+ },
+ "Notification.permission_prompt": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "Notification",
+  "timestamp": "2026-12-21T23:52:04.181Z",
+  "permission_mode": "default",
+  "prompt_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f########1",
+  "message": "Qwen Code needs your permission to use run_shell_command",
+  "notification_type": "permission_prompt",
+  "title": "Permission needed"
+ },
+ "PostToolUse.run_shell_command": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "PostToolUse",
+  "timestamp": "2026-12-21T23:52:12.181Z",
+  "permission_mode": "default",
+  "tool_name": "run_shell_command",
+  "tool_input": {
+   "command": "sleep 6 # intentional-sleep: user-requested 6s delay before creating zz.txt",
+   "description": "Wait 6 seconds as requested"
+  },
+  "tool_response": {
+   "llmContent": "Directory: (root)\nOutput (stdout and stderr combined): (empty)\nExecution Error: (none)\nExit Code: 0\nSignal: (none)\nProcess Group PGID: 3573279\n\nIf this command created or rewrote a deliverable file (csv, html, sql, py, md, json, notebook, image, pdf, or an office document), call record_artifact for each one. workspacePath is relative to the current execution directory, and title is required. Do not call it for files already recorded by write_file, edit, or notebook_edit.",
+   "returnDisplay": ""
+  },
+  "tool_use_id": "toolu_1797897123754_451mf6s5n",
+  "tool_call_id": "call_669d90db71fa436684e94c24",
+  "duration_ms": 6059
+ },
+ "PreToolUse.ask_user_question": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "PreToolUse",
+  "timestamp": "2026-12-21T23:52:34.615Z",
+  "permission_mode": "default",
+  "prompt_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f########2",
+  "tool_name": "ask_user_question",
+  "tool_input": {
+   "questions": [
+    {
+     "question": "Which color do you prefer: red or blue?",
+     "header": "Color",
+     "multiSelect": false,
+     "options": [
+      {
+       "label": "Red",
+       "description": "You prefer the color red."
+      },
+      {
+       "label": "Blue",
+       "description": "You prefer the color blue."
+      }
+     ]
+    }
+   ]
+  },
+  "tool_use_id": "toolu_1797897154614_51q56dtb9",
+  "tool_call_id": "call_1f54dcf6f1364b088535e574"
+ },
+ "PermissionRequest.ask_user_question": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "PermissionRequest",
+  "timestamp": "2026-12-21T23:52:35.015Z",
+  "permission_mode": "default",
+  "prompt_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f########2",
+  "tool_name": "ask_user_question",
+  "tool_input": {
+   "questions": [
+    {
+     "question": "Which color do you prefer: red or blue?",
+     "header": "Color",
+     "multiSelect": false,
+     "options": [
+      {
+       "label": "Red",
+       "description": "You prefer the color red."
+      },
+      {
+       "label": "Blue",
+       "description": "You prefer the color blue."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "SessionEnd": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "SessionEnd",
+  "timestamp": "2026-12-21T23:53:14.252Z",
+  "permission_mode": "default",
+  "reason": "prompt_input_exit"
+ },
+ "SessionStart.resume": {
+  "session_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/78ed913b-e135-4ab0-b15d-9f8a7ee2710f.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "SessionStart",
+  "timestamp": "2026-12-21T23:53:36.293Z",
+  "permission_mode": "yolo",
+  "source": "resume",
+  "model": "glm-5.4"
+ },
+ "SessionStart.clear": {
+  "session_id": "9d84c946-f0f9-47c3-976e-3f018df8d837",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/9d84c946-f0f9-47c3-976e-3f018df8d837.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "SessionStart",
+  "timestamp": "2026-12-21T23:53:43.751Z",
+  "permission_mode": "yolo",
+  "prompt_id": "78ed913b-e135-4ab0-b15d-9f8a7ee2710f########5",
+  "source": "clear",
+  "model": "glm-5.4"
+ },
+ "StopFailure": {
+  "session_id": "bf826beb-a972-4744-a06b-122388ede245",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/bf826beb-a972-4744-a06b-122388ede245.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "StopFailure",
+  "timestamp": "2026-12-21T23:57:37.487Z",
+  "permission_mode": "default",
+  "prompt_id": "bf826beb-a972-4744-a06b-122388ede245########0",
+  "error": "unknown",
+  "error_details": "Connection error. (cause: fetch failed)",
+  "last_assistant_message": "[API Error: Connection error. (cause: fetch failed)]"
+ },
+ "PreToolUse.read_file": {
+  "session_id": "17e94fd4-9c87-4c56-809e-bccb9eee8b8a",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/17e94fd4-9c87-4c56-809e-bccb9eee8b8a.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "PreToolUse",
+  "timestamp": "2026-12-22T00:01:56.823Z",
+  "permission_mode": "yolo",
+  "prompt_id": "17e94fd4-9c87-4c56-809e-bccb9eee8b8a#managed-auto-memory-dreamer-a9634d14#1",
+  "tool_name": "read_file",
+  "tool_input": {
+   "file_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work-ae5e084773210f6f/memory/MEMORY.md"
+  },
+  "tool_use_id": "toolu_1797897716823_4odw7h8nw",
+  "tool_call_id": "call_c51bfe6aa03c4bde89b116b4"
+ },
+ "PostToolUse.read_file": {
+  "session_id": "17e94fd4-9c87-4c56-809e-bccb9eee8b8a",
+  "transcript_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work/chats/17e94fd4-9c87-4c56-809e-bccb9eee8b8a.jsonl",
+  "cwd": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work",
+  "hook_event_name": "PostToolUse",
+  "timestamp": "2026-12-22T00:01:56.880Z",
+  "permission_mode": "yolo",
+  "prompt_id": "17e94fd4-9c87-4c56-809e-bccb9eee8b8a#managed-auto-memory-dreamer-a9634d14#1",
+  "tool_name": "read_file",
+  "tool_input": {
+   "file_path": "/home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/qhome/projects/-home-user-projects-deck-spike-xxxxxxxxxxxxxxxxx-work-ae5e084773210f6f/memory/MEMORY.md"
+  },
+  "tool_response": {
+   "llmContent": "",
+   "returnDisplay": ""
+  },
+  "tool_use_id": "toolu_1797897716823_4odw7h8nw",
+  "tool_call_id": "call_c51bfe6aa03c4bde89b116b4",
+  "duration_ms": 12
+ }
+}
