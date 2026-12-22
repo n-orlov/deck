@@ -1,12 +1,13 @@
 // Package main implements ci/shardplan, R471's shard planner.
 //
-//	go run ./ci/shardplan -junit ci-results/junit-merged -target 240 -o ci/shard-plan.json
+//	go run ./ci/shardplan -junit ci-results/junit-merged -target 90 -o ci/shard-plan.json
 //
 // It is stdlib-only. Run from the repository root, it partitions the suite
 // into weighted shards and writes the plan as JSON:
 //
 //   - unit shards partition every package `go list ./...` names (including
-//     features/, for its non-TestFeatures functions);
+//     features/, for its non-TestFeatures functions), a package heavier than
+//     the target cut into parts of its own tests (part.go);
 //   - features shards partition every features/*.feature file present.
 //
 // Weights are recorded seconds from a merged whole-suite JUnit directory
@@ -16,7 +17,7 @@
 // weight is looked up through its own Feature: line. A package or file the
 // JUnit never saw is still placed, with weight 0.
 //
-// Each kind is cut toward -target seconds (default 240) by longest-processing-
+// Each kind is cut toward -target seconds (default 90) by longest-processing-
 // time greedy assignment into ceil(total/target) shards, so no shard exceeds
 // the target by more than its largest single member. The output is
 // deterministic for the same input: members are ordered by weight then name,
@@ -46,18 +47,27 @@ func main() {
 	}
 }
 
-// runFlags parses args and dispatches: -print reads a plan, anything else
-// plans. It returns errors instead of exiting, so the dispatch is testable
+// runFlags parses args and dispatches: -tests names a part's tests, -print
+// reads a plan, anything else plans. It returns errors instead of exiting, so the dispatch is testable
 // in-process; main owns the exit.
 func runFlags(args []string) error {
 	fs := flag.NewFlagSet("shardplan", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	junitDir := fs.String("junit", "", "directory holding junit-go.xml and junit-features.xml of a merged whole-suite run")
-	target := fs.Float64("target", 240, "target shard weight in recorded seconds")
+	target := fs.Float64("target", 90, "target shard weight in recorded seconds")
 	out := fs.String("o", "", "output JSON file (the shard plan)")
 	printPath := fs.String("print", "", "print the named plan JSON as TSV lines (id, kind, comma-separated members) and exit; the Jenkinsfile's Prepare stage reads the plan this way")
+	tests := fs.String("tests", "", "print the go test -run pattern of one package part (<package>#<i>/<n>) and exit; ci/suite.sh and ci/stability.sh select a part this way")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *tests != "" {
+		pattern, err := partPattern(*tests)
+		if err != nil {
+			return err
+		}
+		fmt.Println(pattern)
+		return nil
 	}
 	if *printPath != "" {
 		return printPlan(*printPath)

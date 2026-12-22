@@ -12,8 +12,8 @@ import (
 
 // Shard is one planned shard: its id (unit-NN / features-NN), its kind, its
 // recorded weight in seconds (rounded to milliseconds) and its members --
-// package paths for kind "unit", features/*.feature paths for kind
-// "features".
+// package paths, or one part of a package (part.go), for kind "unit",
+// features/*.feature paths for kind "features".
 type Shard struct {
 	ID      string   `json:"id"`
 	Kind    string   `json:"kind"`
@@ -37,11 +37,22 @@ type member struct {
 // Members the JUnit never saw carry weight 0 and are still placed. When two
 // feature files share a Feature: title, the first in path order carries the
 // recorded weight and the others weigh 0, so the weight is never counted
-// twice.
+// twice. A package heavier than the target is cut into ceil(weight/target)
+// parts, each the only member of its own shard.
 func buildPlan(pkgs []string, feats []featureFile, unitWeights, featureWeights map[string]float64, target float64) Plan {
+	plan := Plan{Target: target}
 	units := make([]member, 0, len(pkgs))
 	for _, p := range pkgs {
-		units = append(units, member{name: p, weight: unitWeights[p]})
+		w := unitWeights[p]
+		n := int(math.Ceil(w / target))
+		if n < 2 {
+			units = append(units, member{name: p, weight: w})
+			continue
+		}
+		for i := 1; i <= n; i++ {
+			part := []member{{name: partMember(p, i, n), weight: w / float64(n)}}
+			plan.Shards = append(plan.Shards, shardOf("unit", len(plan.Shards), part))
+		}
 	}
 	files := make([]member, 0, len(feats))
 	seenTitle := make(map[string]bool, len(feats))
@@ -53,7 +64,6 @@ func buildPlan(pkgs []string, feats []featureFile, unitWeights, featureWeights m
 		}
 		files = append(files, member{name: f.path, weight: w})
 	}
-	plan := Plan{Target: target}
 	for _, g := range partition(units, target) {
 		plan.Shards = append(plan.Shards, shardOf("unit", len(plan.Shards), g))
 	}

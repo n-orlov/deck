@@ -5763,9 +5763,8 @@ in the help view.
   the checked-in `ci/shard-plan.json` (through `ci/shardplan -print`) and decides
   nightly/`EXTENDED`; a Prepare that fails before the plan read still leaves every shard stage
   declared, from the checked-in plan on the controller; then **one parallel map** starts
-  (nightly only) three `Stability` runs at its head -- the map's first entries, with no
-  dependency on the gate -- beside every
-  `unit-NN`/`features-NN` shard the plan names and the `Lint` and `Allure smoke` lanes,
+  with every `unit-NN`/`features-NN` shard the plan names, the `Lint` and `Allure smoke` lanes and
+  (nightly only) one `Stability <shard id>` branch per shard,
   each branch on its own `pmos && docker` node with its own checkout, `git clean -ffdxq`
   and image build. The suite shards additionally run their `ci/suite.sh` selection and
   stash their results in `finally`; the `Lint` lane runs `ci/lint.sh` and the `Allure
@@ -5779,7 +5778,7 @@ in the help view.
   script failure retries on another phone and a failure that persists leaves the build red
   with the final attempt's diagnostics; aborts and timeouts keep their cause classification.
   The stage view is fixed: every stage any build can
-  run -- Prepare, Stability runs 1-3, each plan shard, Lint, Allure smoke, Merge + Quality --
+  run -- Prepare, each plan shard, Lint, Allure smoke, each shard's Stability branch, Merge + Quality --
   is declared in one order on every build, `stage()` its branch's first step before the node
   ask, and a stage outside this build's scope (Prepare failed, the extended lane off,
   `ONLY_STAGES`) still appears with a body echoing why it was skipped. The `ONLY_STAGES`
@@ -5788,8 +5787,10 @@ in the help view.
   build naming it, and such a partial build never merges, never gates and never writes
   `ci-results/release-candidate.json`. Stage bounds cap the harness, never a test's
   assertion: at most 30 minutes per gate shard/lane and on Prepare and Merge + Quality,
-  120 on Stability, 200 on the whole build. Each block's bound lives inside `twoTries`
-  and applies to each try separately; no stage timeout encloses the helper, so an outer
+  60 on a Stability branch, 200 on the whole build. Each block's bound lives inside `twoTries`'
+  node block, so it counts from the moment a try has a phone and a wait for a busy fleet never
+  uses it up, and it applies to each try separately; no stage timeout encloses the helper, so an
+  outer
   bound can never cut the retry's own queue window and execution bound short. Every node
   block runs through one retry
   (`twoTries`, R475): a try that acquired a node and failed runs once more on a different
@@ -5841,16 +5842,15 @@ in the help view.
   result is fully green -- even when the summary work cannot run or complete. The reports
   node and the release-candidate node still red the build on a persistent failure, but both
   run before that final result is fixed.
-  Inside the node block each stage locks its node's ephemeral IO slots (R476): two per
-  node, `deck-io-<NODE_NAME>-0` and `deck-io-<NODE_NAME>-1`, named by `NODE_NAME` and never
-  build-wide, shared across builds and jobs alike. A `features-NN` shard and each Stability
-  run hold BOTH slots at once (exclusive -- the sub-second tmux/SQLite deadlines never share
-  a phone); a `unit-NN` shard, `Lint` and `Allure smoke` hold ONE, the slot its executor names
-  (`EXECUTOR_NUMBER` modulo the slot count), so two shared stages still share a phone while a
-  features shard never shares with anything. The exclusive class locks slot 0 plus the other
-  slot through `extra` in one `lock` step; Prepare, Merge + Quality and the `post` nodes take
-  no slot. The lock is taken inside `twoTries`' node body on both tries, so a retry re-locks
-  on the new phone.
+  The plan cuts the suite into many small shards (R471): the target weight is 90 recorded
+  seconds, and a package heavier than that is split into parts `<package>#<i>/<n>`, each its own
+  shard. Which tests a part runs is worked out when it runs, from the package's sources: the
+  sorted test names are dealt round-robin over the parts, so a test added later is always in
+  exactly one part.
+  Tests keep their files in memory (R476): `ci/run.sh` mounts a tmpfs on the container's `/tmp`.
+  A phone's flash can hold one `fsync` for seconds while another container writes, which would
+  stall every SQLite commit under a sub-second assertion. So shards of this and other jobs share
+  a phone without any lock between them.
   Every node block leaves no workspace behind, and never touches another block's (R477,
   deck-37): both `twoTries` node bodies wrap the stage body in `try`/`finally`, and the
   `finally` (`cleanWorkspace`) removes only this block's own allocation -- `$WORKSPACE` is
@@ -5873,8 +5873,9 @@ in the help view.
   same golangci-lint invocation. A failing test is retried once,
   and a pass on the retry is green but recorded as **flaky**, never hidden.
   `ci/suite.sh` accepts additive shard selectors: `DECK_CI_GO_PACKAGES=none` skips the unit
-  pass, `DECK_CI_FEATURES_PATHS=<comma-separated feature files>` narrows the features pass
-  through `DECK_GODOG_PATHS` and the value `none` skips it; a skipped pass writes none of its
+  pass and `<package>#<i>/<n>` runs one part of a package,
+  `DECK_CI_FEATURES_PATHS=<comma-separated feature files>` narrows the features pass through
+  `DECK_GODOG_PATHS` and the value `none` skips it; a skipped pass writes none of its
   artifacts, including the cross-pass `coverage-merged.out`, and with neither selector set the
   whole suite runs unchanged. The script captures its own `DECK_CI_*` settings and then scrubs
   every inherited `DECK_*` variable before spawning any workload child -- the default
@@ -5904,20 +5905,14 @@ in the help view.
   the operator one Telegram message with the result and the build link; only a red build of
   `main`, or a red nightly, sends it with sound. `main`
   is also built nightly in the extended lane (`-race`, fresh vulnerability databases and three
-  clean-state stability runs -- `ci/stability.sh 1` numbered by `DECK_STABILITY_FIRST_RUN`
-  1/2/3, each a whole `-p=1` suite, never sharded, each on its own exclusive node at the head
-  of the parallel map -- a distinct phone per run, never Prepare's: the successful Prepare
-  attempt records its physical node (`env.PREPARE_NODE`), each run claims its phone at allocation
-  for the whole build and every stability node ask -- first try, retry and the retry's plain-label
-  fallback -- excludes the claimed phones and Prepare's, so two runs
-  never share one phone and no run lands on Prepare's; an allocation that lands on a claimed
-  phone or Prepare's anyway is rejected and re-asked; Merge + Quality unstashes all three runs' `ci-results/stability/` logs
-  and the CI summary lists a verdict for each of the three runs and one `stability: N/3 passed`
-  line computed per run from them -- a run that left no log is listed as a FAIL (no results)
-  verdict and counts against N/3, so a nightly summary always shows three verdicts;
-  a failed run makes the build red; the `EXTENDED` parameter, or an `ONLY_STAGES` naming
-  `extended`
-  or a stability run, asks for it on demand); a wall-clock
+  clean-state stability runs of every shard -- `ci/stability.sh 3` on the shard's selection, `-p=1`
+  and without a rerun, each shard in a branch of its own on whichever phone is free; Merge +
+  Quality unstashes every shard's `ci-results/stability/` logs and `ci/stability-verdicts.sh` adds
+  them up into three whole-suite verdicts: run N passes only when every shard of the plan passed
+  its run N, and a FAIL names the shards that failed or left no log. The CI summary lists the
+  three verdicts and one `stability: N/3 passed` line; a failed run makes the build red; the
+  `EXTENDED` parameter, or an `ONLY_STAGES` naming `extended`
+  or a stability lane, asks for it on demand); a wall-clock
   budget (such as `_hook`'s 20 ms, §3.1) is asserted on normal builds only, never on the
   `-race` build. Every build keeps its reports on its own Jenkins page: the JUnit results, an
   Allure report whose trend carries over from the branch's previous build, and a CI summary

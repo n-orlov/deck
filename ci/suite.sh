@@ -18,7 +18,8 @@
 #   ci/suite.sh /path/to/artifacts               # same, as a positional argument
 #
 # Shard selection (task 003, R472): DECK_CI_GO_PACKAGES=none skips the unit
-# pass (a package list, the existing knob, narrows it);
+# pass (a package list, the existing knob, narrows it, and one package part
+# `<package>#<i>/<n>` narrows it to that part's tests);
 # DECK_CI_FEATURES_PATHS=<comma-separated feature files> narrows pass 2
 # through DECK_GODOG_PATHS (paths are interpreted by features/godog_test.go
 # relative to features/, e.g. `session_groups.feature`), and
@@ -268,6 +269,15 @@ unit_coverprofile="$outdir/coverage-unit.out"
 if [ "$run_unit" -eq 0 ]; then
     echo "ci/suite.sh: unit pass skipped (DECK_CI_GO_PACKAGES=none); writing no unit artifacts"
 elif [ -n "$pkgs" ]; then
+    # A shard holding one part of a big package (`<package>#<i>/<n>`, R471)
+    # runs that part's tests alone; the planner names them from the source.
+    unit_run=""
+    case "$pkgs" in
+    *'#'*)
+        unit_run=$(go run ./ci/shardplan -tests "$pkgs")
+        pkgs=${pkgs%%#*}
+        ;;
+    esac
     : > "$go_flaky"
     mkdir -p "$unit_covdir"
     go_status=0
@@ -277,7 +287,7 @@ elif [ -n "$pkgs" ]; then
         --rerun-fails=1 \
         --rerun-fails-report "$go_rerun_report" \
         --packages "$pkgs" \
-        -- -p=1 -count=1 -skip '^TestFeatures$' "-timeout=$unit_test_timeout" "-covermode=$covermode" -cover -coverpkg=./... $go_extra_flags -args "-test.gocoverdir=$unit_covdir" \
+        -- -p=1 -count=1 -skip '^TestFeatures$' "-timeout=$unit_test_timeout" ${unit_run:+"-run=$unit_run"} "-covermode=$covermode" -cover -coverpkg=./... $go_extra_flags -args "-test.gocoverdir=$unit_covdir" \
         || go_status=$?
 
     # gotestsum's own rerun report lists every test it reran, whether or not

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -40,13 +41,37 @@ func checkPlanMembers(plan shardPlanFile, pkgs, feats []string) error {
 		want []string
 	}{{"unit", pkgs}, {"features", feats}} {
 		seen := make(map[string]int)
+		parts := make(map[string][]string)
 		for _, s := range plan.Shards {
 			if s.Kind != kind.name {
 				continue
 			}
 			for _, m := range s.Members {
-				seen[m]++
+				pkg, part, split := strings.Cut(m, "#")
+				if !split || kind.name != "unit" {
+					seen[m]++
+					continue
+				}
+				// ci/suite.sh takes one -run per `go test`, so a part is alone.
+				if len(s.Members) != 1 {
+					problems = append(problems, fmt.Sprintf("shard %s holds part %q beside other members", s.ID, m))
+				}
+				parts[pkg] = append(parts[pkg], part)
 			}
+		}
+		// A package's parts count as the package once when they are exactly
+		// 1/n .. n/n.
+		for pkg, got := range parts {
+			var want []string
+			for i := range got {
+				want = append(want, fmt.Sprintf("%d/%d", i+1, len(got)))
+			}
+			sort.Strings(got)
+			sort.Strings(want)
+			if !slices.Equal(got, want) {
+				problems = append(problems, fmt.Sprintf("package %q is split into parts %v, want %v", pkg, got, want))
+			}
+			seen[pkg]++
 		}
 		for _, w := range kind.want {
 			switch {
@@ -149,7 +174,7 @@ func TestShardPlanCoversEveryPackageAndFeature(t *testing.T) {
 	plan := readShardPlan(t)
 	if err := checkPlanMembers(plan, goListPackages(t), featureFiles(t)); err != nil {
 		t.Fatalf("ci/shard-plan.json: %v\nregenerate from a green push build's archived junit-merged: "+
-			"ci/run.sh go run ./ci/shardplan -junit ci-results/junit-merged -target 240 -o ci/shard-plan.json", err)
+			"ci/run.sh go run ./ci/shardplan -junit ci-results/junit-merged -target 90 -o ci/shard-plan.json", err)
 	}
 }
 
@@ -160,7 +185,7 @@ func TestShardPlanRejectsMissingPackage(t *testing.T) {
 	pkgs, feats := goListPackages(t), featureFiles(t)
 	removed := ""
 	for i := range plan.Shards {
-		if plan.Shards[i].Kind == "unit" && len(plan.Shards[i].Members) > 0 {
+		if plan.Shards[i].Kind == "unit" && len(plan.Shards[i].Members) > 1 {
 			removed = plan.Shards[i].Members[0]
 			plan.Shards[i].Members = plan.Shards[i].Members[1:]
 			break
@@ -206,7 +231,7 @@ func TestShardPlanRejectsForeignMember(t *testing.T) {
 	pkgs, feats := goListPackages(t), featureFiles(t)
 	foreign := "github.com/n-orlov/deck/internal/does-not-exist"
 	for i := range plan.Shards {
-		if plan.Shards[i].Kind == "unit" {
+		if plan.Shards[i].Kind == "unit" && !strings.Contains(plan.Shards[i].Members[0], "#") {
 			plan.Shards[i].Members = append(plan.Shards[i].Members, foreign)
 			break
 		}
@@ -218,5 +243,26 @@ func TestShardPlanRejectsForeignMember(t *testing.T) {
 	// The unmutated plan still passes, so the controls above mutate copies only.
 	if err := checkPlanMembers(readShardPlan(t), pkgs, feats); err != nil {
 		t.Fatalf("checked-in plan: %v", err)
+	}
+}
+
+// TestShardPlanRejectsMissingPart: dropping one part of a split package
+// leaves its tests in no shard, so the plan must be rejected.
+func TestShardPlanRejectsMissingPart(t *testing.T) {
+	plan := clonePlan(readShardPlan(t))
+	pkg := ""
+	for i, s := range plan.Shards {
+		if p, _, split := strings.Cut(s.Members[0], "#"); split {
+			pkg = p
+			plan.Shards = append(plan.Shards[:i], plan.Shards[i+1:]...)
+			break
+		}
+	}
+	if pkg == "" {
+		t.Fatal("checked-in plan splits no package")
+	}
+	err := checkPlanMembers(plan, goListPackages(t), featureFiles(t))
+	if err == nil || !strings.Contains(err.Error(), pkg) {
+		t.Fatalf("plan missing a part of %q: want a rejection naming it, got %v", pkg, err)
 	}
 }

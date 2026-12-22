@@ -18,8 +18,7 @@
 // one order, stage() first, skipped bodies naming their reason -- the Gate
 // map and the branch factories) and TestJenkinsfileOnlyStagesSelection (the
 // parameter, its resolution and the partial-build guards); the plan-shard,
-// nightly-lane and stage-bound nodes are rewritten for the same change
-// (Stability is now three declared stages, stabilityRunBranch).
+// nightly-lane and stage-bound nodes are rewritten for the same change.
 // Task 008 (R475) extends the task-006 twoTries (kept, never duplicated): the
 // covering nodes are TestJenkinsfileRetryWaitBoundedWithFallback (the bounded
 // RETRY_AGENT_MINUTES second-try wait with its plain-label fallback and
@@ -40,11 +39,8 @@
 // TestJenkinsfileRetryWaitBoundedWithFallback pins the independent queue
 // window (never queue-plus-execution) and TestJenkinsfileStageBounds is
 // rewritten to pin that no stage or factory timeout encloses twoTries.
-// Task 009 (R476) adds the per-node IO exclusion: the covering node is
-// TestJenkinsfilePerNodeIoSlots (two ephemeral deck-io-<NODE_NAME> slots, the
-// exclusive features/stability class holding both in one lock step, the shared
-// unit/Lint/Allure-smoke class holding one executor-named slot, the lock taken
-// inside the node block on both twoTries tries).
+// R476 keeps the tests' files in memory instead of locking a phone: the
+// covering node is TestRunShKeepsTestFilesInMemory.
 // Task 010 (R477, deck-37) adds the per-node workspace cleanup: the covering
 // node is TestJenkinsfileWorkspaceCleanup (both twoTries node bodies carry a
 // finally cleanWorkspace -- so every node block, including the top-level
@@ -53,21 +49,10 @@
 // another block's @2 lease on a shared agent, and never the
 // deck-go-cache-jenkins volume or ~/.cache/deck-allure; a cleanup that cannot
 // finish echoes that and never fails the build).
-// Task 011 (R478) moves the three nightly Stability runs to the HEAD of the
-// parallel map, one per DISTINCT phone: the covering node is
-// TestJenkinsfileStabilityAtHeadOfMap
-// (runs 1-3 are the map's first entries, before the plan's unit-NN/features-NN
-// branches; each run owns its node, checkout, image and stash; a failed run
-// marks the build FAILURE; Merge + Quality unstashes all three and the CI
-// summary lists three verdicts and ONE `stability: N/3 passed` line counted
-// from the unstashed ci-results/stability logs), and
-// TestJenkinsfileStabilityDistinctPhones (the stabilityNodes claim list,
-// claimPhone and nodeLabel: each run claims its phone for the build and every
-// stability node ask excludes the claimed phones, so two runs never share one
-// phone). TestJenkinsfileFixedStageView
-// is rewritten in the same commit for the new declaration order (its covering
-// node is the Gate map's declaration loop: Stability runs 1-3, then the plan's
-// shards, Lint, Allure smoke).
+// R478 runs every plan shard three times in a Stability branch of its own,
+// declared after the gate: TestJenkinsfileFixedStageView pins the order and
+// TestJenkinsfileNightlyLane the branch, its stash and the verdicts added up in
+// Merge + Quality.
 // Task 012 (R479) pins the unchanged reports/badges/release-candidate/Telegram
 // contracts on the new shape, naming their covering nodes: the rewritten
 // TestJenkinsfilePublishesReports (the reports node, twoTries('reports'),
@@ -86,12 +71,6 @@
 // raised to twoTries) and TestJenkinsfileMergeQualityScriptExitsReachTwoTries
 // (both scripts' exits captured without a build result, the merged stash
 // before the failure signal inside the twoTries body).
-// The task-011 review cure reserves Prepare's phone from every stability
-// run: the covering node is TestJenkinsfileStabilityNeverTakesPreparePhone
-// (the successful Prepare attempt records env.PREPARE_NODE; nodeLabel
-// excludes it on the first try, the retry and the retry's plain-label
-// fallback; claimPhone rejects it even after allocation; the sibling claims,
-// both IO slots and the time bounds are unchanged).
 // The reports node's report command is retryable the same way: the covering
 // node is TestJenkinsfileReportExitReachesTwoTries (no inner catchError in
 // the reports body; ci/jenkins-report.sh's exit captured with returnStatus,
@@ -102,7 +81,6 @@ package repocheck
 
 import (
 	"encoding/json"
-	"fmt"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -434,8 +412,8 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 	}
 	for _, w := range []string{
 		"retry(count: 2)",
-		"node(nodeLabel(name, ''))",
-		"nodeLabel(name, quotedLabelAtom(failedNode))",
+		"node(nodeLabel(''))",
+		"nodeLabel(quotedLabelAtom(failedNode))",
 		"node(label)",
 		"failedNode = env.NODE_NAME",
 		"passedNode = env.NODE_NAME",
@@ -451,8 +429,8 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 		t.Fatal("the Jenkinsfile has no nodeLabel helper")
 	}
 	for _, w := range []string{
-		"def label = 'pmos && docker'",
-		"label = '(pmos && docker) && !' + exclude",
+		"'pmos && docker'",
+		"'(pmos && docker) && !' + exclude",
 	} {
 		if !strings.Contains(label, w) {
 			t.Errorf("nodeLabel lacks %q: the base ask and the failed-node exclusion", w)
@@ -476,7 +454,7 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 		"twoTries(shard.id)",
 		"twoTries('Lint')",
 		"twoTries('Allure smoke')",
-		`twoTries("stability run ${run}")`,
+		"twoTries('stability ' + shard.id)",
 		"twoTries('reports')",
 		"twoTries('release candidate')",
 		"twoTries('Telegram')",
@@ -504,10 +482,7 @@ func TestJenkinsfileNodeBlocksRetryOnAnotherNode(t *testing.T) {
 // naming the stage and both labels. The acquired flag tells a schedule
 // timeout (never got a node) from a body that ran past the bound, so no
 // second-try node() wait is unbounded. The covering node is the twoTries
-// helper's second-try loop and blockBoundMinutes. Task 011 (R478) rewrote the
-// labels pin: both labels are built by nodeLabel, which for a stability run
-// also excludes its siblings' claimed phones
-// (TestJenkinsfileStabilityDistinctPhones).
+// helper's second-try loop and blockBoundMinutes.
 func TestJenkinsfileRetryWaitBoundedWithFallback(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	if !strings.Contains(jf, "RETRY_AGENT_MINUTES = 20") {
@@ -523,7 +498,7 @@ func TestJenkinsfileRetryWaitBoundedWithFallback(t *testing.T) {
 		"node(label)",
 		"def acquired = false",
 		"acquired = true",
-		"def labels = [nodeLabel(name, quotedLabelAtom(failedNode)), nodeLabel(name, '')]",
+		"def labels = [nodeLabel(quotedLabelAtom(failedNode)), nodeLabel('')]",
 		"falling back to ' + labels[li + 1]",
 		"error(name + ': no agent could be scheduled for the second try within ' + RETRY_AGENT_MINUTES + ' min on either ' + labels[0] + ' or ' + labels[1])",
 		"if (acquired || !isTimeoutInterruption(err)) {",
@@ -570,7 +545,7 @@ func TestJenkinsfileRetryWaitBoundedWithFallback(t *testing.T) {
 	if !ok {
 		t.Fatal("the Jenkinsfile has no blockBoundMinutes helper")
 	}
-	for _, w := range []string{"return 120", "return 15", "return 30"} {
+	for _, w := range []string{"return 60", "return 15", "return 30"} {
 		if !strings.Contains(bound, w) {
 			t.Errorf("blockBoundMinutes lacks %q: it mirrors the per-block infrastructure bounds", w)
 		}
@@ -678,7 +653,7 @@ func TestJenkinsfileRetriedStagesReported(t *testing.T) {
 	}
 	// The append sits AFTER the second try's body succeeds: only a try that
 	// passes is a recovery, and it is recorded once.
-	iBody := strings.LastIndex(body, "ioExclusion(name) { body([stage: name")
+	iBody := strings.LastIndex(body, "body([stage: name")
 	iAppend := strings.Index(body, "retriedStages << [stage: name")
 	if iBody < 0 || iAppend < 0 || iAppend <= iBody {
 		t.Error("twoTries does not append the recovery after the second try's body succeeds: a failed retry would leave a false recovery")
@@ -687,10 +662,10 @@ func TestJenkinsfileRetriedStagesReported(t *testing.T) {
 	// try's receives null): the 'CI summary' node renders and archives the
 	// record inside its body, so its own recovery reaches the published page
 	// and the archived record through that argument, not a second pass.
-	if !strings.Contains(body, "ioExclusion(name) { body([stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError]) }") {
+	if !strings.Contains(body, "body([stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError])") {
 		t.Error("twoTries does not hand the second try's body its own recovery (stage, failed node, passed node, first error): the publishing block's recovery would never reach the page it renders")
 	}
-	if !strings.Contains(body, "ioExclusion(name) { body(null) }") {
+	if !strings.Contains(body, "body(null)") {
 		t.Error("twoTries does not pass null to the first try's body: a first try is no recovery")
 	}
 	if !strings.Contains(body, "addSummary(") {
@@ -889,9 +864,9 @@ func TestJenkinsfileStageBounds(t *testing.T) {
 	if !ok {
 		t.Fatal("the Jenkinsfile has no blockBoundMinutes helper")
 	}
-	for _, w := range []string{"return 120", "return 15", "return 30"} {
+	for _, w := range []string{"return 60", "return 15", "return 30"} {
 		if !strings.Contains(bound, w) {
-			t.Errorf("blockBoundMinutes lacks %q: the per-block bounds are 120 Stability / 15 Allure smoke / 30 else", w)
+			t.Errorf("blockBoundMinutes lacks %q: the per-block bounds are 60 Stability / 15 Allure smoke / 30 else", w)
 		}
 	}
 	two, ok := groovyFunc(jf, "twoTries")
@@ -901,7 +876,12 @@ func TestJenkinsfileStageBounds(t *testing.T) {
 	if n := strings.Count(two, "timeout(time: bound, unit: 'MINUTES')"); n < 2 {
 		t.Errorf("twoTries applies the block's own bound on %d tries, want both", n)
 	}
-	for _, f := range []string{"shardBranch", "lintBranch", "allureSmokeBranch", "stabilityRunBranch"} {
+	// Waiting for a phone never spends a try's execution time: the first
+	// try's bound sits inside the node too.
+	if i, j := strings.Index(two, "node(nodeLabel(''))"), strings.Index(two, "timeout(time: bound, unit: 'MINUTES')"); i < 0 || j < i {
+		t.Error("the first try's bound encloses its node ask: a busy fleet would time a healthy stage out")
+	}
+	for _, f := range []string{"shardBranch", "lintBranch", "allureSmokeBranch", "stabilityBranch"} {
 		body, ok := groovyFunc(jf, f)
 		if !ok {
 			t.Errorf("the Jenkinsfile has no %s factory", f)
@@ -925,118 +905,6 @@ func TestJenkinsfileStageBounds(t *testing.T) {
 		if m[1] != "200" {
 			t.Errorf("a literal %s-minute timeout survives outside twoTries' per-try bounds and the 200-minute ceiling", m[1])
 		}
-	}
-}
-
-// TestJenkinsfilePerNodeIoSlots (task 009, R476): per-node contention
-// exclusion. Two ephemeral lockable slots per node (deck-io-<NODE_NAME>-0/-1),
-// named by NODE_NAME and never build-wide, shared across builds and jobs. The
-// exclusive class -- the plan's features-NN shards and Stability runs 1-3 --
-// holds BOTH slots in one lock step; the shared class -- the plan's unit-NN
-// shards, Lint and Allure smoke -- holds ONE (the slot its executor names, so
-// two shared stages still share a phone). The lock is taken inside the node
-// block: ioExclusion wraps the body on both twoTries tries. The covering nodes
-// are ioSlotCount, ioExclusion and the twoTries node bodies.
-func TestJenkinsfilePerNodeIoSlots(t *testing.T) {
-	jf := readRepoFile(t, "Jenkinsfile")
-	if !strings.Contains(jf, "IO_SLOTS = 2") {
-		t.Error("IO_SLOTS is not 2: the per-node exclusion has two slots")
-	}
-	count, ok := groovyFunc(jf, "ioSlotCount")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no ioSlotCount helper")
-	}
-	excl, ok := groovyFunc(jf, "ioExclusion")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no ioExclusion helper")
-	}
-	// The exclusive branch returns IO_SLOTS (both slots) for features shards
-	// and stability runs; the shared branch returns 1 for unit shards, Lint
-	// and Allure smoke.
-	iExcl := strings.Index(count, "return IO_SLOTS")
-	iShared := strings.Index(count, "return 1")
-	if iExcl < 0 || iShared < 0 || iExcl >= iShared {
-		t.Fatal("ioSlotCount does not return IO_SLOTS for the exclusive class before 1 for the shared class")
-	}
-	for _, w := range []string{"/features-[0-9]+/", "/stability run [0-9]+/"} {
-		if !strings.Contains(count[:iExcl], w) {
-			t.Errorf("ioSlotCount's exclusive branch lacks %q: features shards and stability runs hold both slots", w)
-		}
-	}
-	for _, w := range []string{"/unit-[0-9]+/", "'Lint'", "'Allure smoke'"} {
-		if !strings.Contains(count[iExcl:iShared], w) {
-			t.Errorf("ioSlotCount's shared branch lacks %q: unit shards, Lint and Allure smoke hold one slot", w)
-		}
-	}
-	// The plan's real shard ids fall in the right class, and Stability runs
-	// 1-3 match the exclusive pattern.
-	var plan struct {
-		Shards []struct {
-			ID   string `json:"id"`
-			Kind string `json:"kind"`
-		} `json:"shards"`
-	}
-	if err := json.Unmarshal([]byte(readRepoFile(t, "ci", "shard-plan.json")), &plan); err != nil {
-		t.Fatalf("parse ci/shard-plan.json: %v", err)
-	}
-	featRE := regexp.MustCompile(`^features-[0-9]+$`)
-	unitRE := regexp.MustCompile(`^unit-[0-9]+$`)
-	nFeat, nUnit := 0, 0
-	for _, s := range plan.Shards {
-		switch s.Kind {
-		case "features":
-			nFeat++
-			if !featRE.MatchString(s.ID) {
-				t.Errorf("plan features shard %q does not match the exclusive pattern features-[0-9]+", s.ID)
-			}
-		case "unit":
-			nUnit++
-			if !unitRE.MatchString(s.ID) {
-				t.Errorf("plan unit shard %q does not match the shared pattern unit-[0-9]+", s.ID)
-			}
-		}
-	}
-	if nFeat == 0 || nUnit == 0 {
-		t.Errorf("ci/shard-plan.json names %d features and %d unit shards: both classes must be present", nFeat, nUnit)
-	}
-	stabRE := regexp.MustCompile(`^stability run [0-9]+$`)
-	for _, n := range []string{"1", "2", "3"} {
-		if !stabRE.MatchString("stability run " + n) {
-			t.Errorf("stability run %s does not match the exclusive pattern stability run [0-9]+", n)
-		}
-	}
-	if !strings.Contains(jf, `twoTries("stability run ${run}")`) {
-		t.Error("stabilityRunBranch does not call twoTries with the stability-run name ioSlotCount classifies")
-	}
-	// The slots are named by NODE_NAME, never build-wide.
-	if !strings.Contains(excl, "'deck-io-' + env.NODE_NAME + '-'") {
-		t.Error("ioExclusion does not name the slots deck-io-<NODE_NAME>-: they must be per-node")
-	}
-	if strings.Contains(excl, "BUILD_NUMBER") || strings.Contains(excl, "BUILD_TAG") {
-		t.Error("ioExclusion names the slots by BUILD_NUMBER/BUILD_TAG: they must be per-node, never build-wide")
-	}
-	// Exclusive: both slots in ONE lock step (slot 0 plus the rest via extra).
-	if !strings.Contains(excl, "lock(resource: slot + 0, extra: rest)") {
-		t.Error("the exclusive class does not lock both slots in one lock step (resource + extra)")
-	}
-	if !strings.Contains(excl, "rest << [resource: slot + i]") {
-		t.Error("ioExclusion does not build the extra slots from the same per-node prefix")
-	}
-	// Shared: a single slot, the one the executor names.
-	if !strings.Contains(excl, "lock(resource: slot + (((env.EXECUTOR_NUMBER ?: '0') as int) % IO_SLOTS))") {
-		t.Error("the shared class does not lock a single executor-named slot")
-	}
-	// The lock is taken inside the node block: ioExclusion wraps the body on
-	// both tries of twoTries, and reads NODE_NAME (set only inside a node).
-	two, ok := groovyFunc(jf, "twoTries")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no twoTries helper")
-	}
-	if n := strings.Count(two, "ioExclusion(name) { body("); n != 2 {
-		t.Errorf("twoTries wraps the body in ioExclusion on %d tries, want both: the lock is taken inside the node block", n)
-	}
-	if !strings.Contains(excl, "env.NODE_NAME") {
-		t.Error("ioExclusion does not read NODE_NAME: the lock must be taken inside the node block")
 	}
 }
 
@@ -1132,16 +1000,16 @@ func TestJenkinsfileWorkspaceCleanup(t *testing.T) {
 	if len(fis) != 2 {
 		t.Fatalf("twoTries carries %d finally cleanWorkspace blocks, want both node bodies (first try and retry)", len(fis))
 	}
-	iFirstNode := strings.Index(two, "node(nodeLabel(name, '')) {")
+	iFirstNode := strings.Index(two, "node(nodeLabel('')) {")
 	iSecondNode := strings.Index(two, "node(label) {")
 	if iFirstNode < 0 || iSecondNode < 0 || iFirstNode >= fis[0][0] || fis[0][1] >= iSecondNode || iSecondNode >= fis[1][0] {
 		t.Error("the finally cleanWorkspace blocks are not inside the two node bodies: each node block must clean its own workspace")
 	}
-	// The cleanup follows the stage body (ioExclusion) on each try, so a
+	// The cleanup follows the stage body on each try, so a
 	// shard's stash / the reports' archives happen before the deletion.
-	bodies := regexp.MustCompile(`ioExclusion\(name\) \{ body\(`).FindAllStringIndex(two, -1)
+	bodies := regexp.MustCompile(`\bbody\((?:null|\[)`).FindAllStringIndex(two, -1)
 	if len(bodies) != 2 || bodies[0][1] >= fis[0][0] || bodies[1][1] >= fis[1][0] || bodies[1][0] <= iSecondNode {
-		t.Error("a node body does not run ioExclusion before its finally cleanWorkspace: the cleanup must follow the body")
+		t.Error("a node body does not run the stage body before its finally cleanWorkspace: the cleanup must follow the body")
 	}
 	// The top-level post's controller nodes carry the same cleanup: they run
 	// through twoTries (whose finally cleans) and ask for no node of their own.
@@ -1183,7 +1051,7 @@ func TestJenkinsfileWorkspaceCleanup(t *testing.T) {
 
 // TestJenkinsfileFixedStageView (task 007, R474 part 2): every stage any
 // build can run is declared in one fixed order -- Prepare, the plan's shards
-// in plan order, Lint, Allure smoke, Stability runs 1-3, Merge + Quality --
+// in plan order, Lint, Allure smoke, each shard's Stability branch, Merge + Quality --
 // on every build, stage() each branch's first step before it asks for a
 // node, and a stage outside this build's scope (Prepare failed, the extended
 // lane off, ONLY_STAGES) still appears with a body that echoes why it was
@@ -1194,23 +1062,22 @@ func TestJenkinsfileFixedStageView(t *testing.T) {
 	if !ok {
 		t.Fatal("the Jenkinsfile has no Gate stage")
 	}
-	// One fixed declaration order (task 011, R478): the three Stability runs
-	// at the head, then the plan's shards, then Lint, then Allure smoke --
-	// never reordered by scope. The covering node is the Gate map's
+	// One fixed declaration order: the plan's shards, Lint, Allure smoke, then
+	// each shard's Stability branch -- never reordered by scope. The covering node is the Gate map's
 	// declaration loop.
 	shards := strings.Index(gate, "for (int i = 0; i < declared.size(); i++)")
 	lint := strings.Index(gate, "branches['Lint'] =")
 	smoke := strings.Index(gate, "branches['Allure smoke'] =")
-	stab := strings.Index(gate, "for (int n = 1; n <= 3; n++)")
-	if shards < 0 || lint < 0 || smoke < 0 || stab < 0 || stab >= shards || shards >= lint || lint >= smoke {
-		t.Errorf("the Gate map does not declare Stability runs 1-3, shards, Lint, Allure smoke in that fixed order (indices %d %d %d %d)", stab, shards, lint, smoke)
+	stab := strings.Index(gate, "def stabName = 'Stability ' + declared[i].id")
+	if shards < 0 || shards >= lint || lint >= smoke || smoke >= stab {
+		t.Errorf("the Gate map does not declare shards, Lint, Allure smoke, Stability in that fixed order (indices %d %d %d %d)", shards, lint, smoke, stab)
 	}
 	// Every lane and run is declared unconditionally: scope decides only
 	// whether the branch runs or skips, never whether it is declared.
 	for _, w := range []string{
 		"branches['Lint'] = whyLint ? skippedBranch('Lint', whyLint) : lintBranch()",
 		"branches['Allure smoke'] = whySmoke ? skippedBranch('Allure smoke', whySmoke) : allureSmokeBranch()",
-		`branches["Stability run ${n}".toString()] = whyRun ? skippedBranch("Stability run ${n}".toString(), whyRun) : stabilityRunBranch(n)`,
+		"branches[stabName] = whyStab ? skippedBranch(stabName, whyStab) : stabilityBranch(declared[i])",
 	} {
 		if !strings.Contains(gate, w) {
 			t.Errorf("the Gate map lacks the unconditional declaration %q", w)
@@ -1220,7 +1087,7 @@ func TestJenkinsfileFixedStageView(t *testing.T) {
 	// node ask, so the stages are created in the map's order, never in the
 	// order agents come free.
 	firstStep := regexp.MustCompile(`return \{\s*stage\(`)
-	for _, f := range []string{"shardBranch", "lintBranch", "allureSmokeBranch", "stabilityRunBranch", "skippedBranch"} {
+	for _, f := range []string{"shardBranch", "lintBranch", "allureSmokeBranch", "stabilityBranch", "skippedBranch"} {
 		body, ok := groovyFunc(jf, f)
 		if !ok {
 			t.Errorf("the Jenkinsfile has no %s factory", f)
@@ -1295,7 +1162,7 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 		"outOfScope([declared[i].id, declared[i].kind, 'gate'], false)",
 		"outOfScope(['lint', 'gate'], false)",
 		"outOfScope(['allure-smoke', 'gate'], false)",
-		`outOfScope(["stability-${n}".toString(), 'stability', 'extended'], true)`,
+		"outOfScope(['stability-' + declared[i].id, 'stability', 'extended'], true)",
 	} {
 		if !strings.Contains(gate, w) {
 			t.Errorf("the Gate map lacks the selection names %q", w)
@@ -1306,11 +1173,9 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 	// selector through List.contains. The resolution cases below carry this
 	// as a GString flag, so an interpolated id without .toString() fails
 	// them exactly as it fails at runtime.
-	stabTok := regexp.MustCompile(`outOfScope\(\[("stability-\$\{n\}"(?:\.toString\(\))?), 'stability', 'extended'\], true\)`).FindStringSubmatch(gate)
-	if stabTok == nil {
-		t.Fatal("the Gate map does not declare the stability runs' selection names")
+	if !strings.Contains(gate, "outOfScope(['stability-' + declared[i].id, 'stability', 'extended'], true)") {
+		t.Fatal("the Gate map does not declare the stability branches' selection names (as plain Strings: List.contains never matches a GString)")
 	}
-	stabPlain := strings.HasSuffix(stabTok[1], ".toString()")
 	var plan struct {
 		Shards []struct {
 			ID   string `json:"id"`
@@ -1323,18 +1188,14 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 	if len(plan.Shards) == 0 {
 		t.Fatal("ci/shard-plan.json names no shards")
 	}
-	type selName struct {
-		text    string
-		gstring bool // interpolated without .toString(): contains never matches
-	}
 	type stage struct {
 		name  string
-		names []selName
+		names []string
 	}
 	var stages []stage
 	var unitIDs, featureIDs, gateNames []string
 	for _, s := range plan.Shards {
-		stages = append(stages, stage{s.ID, []selName{{text: s.ID}, {text: s.Kind}, {text: "gate"}}})
+		stages = append(stages, stage{s.ID, []string{s.ID, s.Kind, "gate"}})
 		gateNames = append(gateNames, s.ID)
 		if s.Kind == "unit" {
 			unitIDs = append(unitIDs, s.ID)
@@ -1342,12 +1203,12 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 			featureIDs = append(featureIDs, s.ID)
 		}
 	}
-	stages = append(stages, stage{"Lint", []selName{{text: "lint"}, {text: "gate"}}}, stage{"Allure smoke", []selName{{text: "allure-smoke"}, {text: "gate"}}})
+	stages = append(stages, stage{"Lint", []string{"lint", "gate"}}, stage{"Allure smoke", []string{"allure-smoke", "gate"}})
 	gateNames = append(gateNames, "Lint", "Allure smoke")
 	var extNames []string
-	for n := 1; n <= 3; n++ {
-		name := fmt.Sprintf("Stability run %d", n)
-		stages = append(stages, stage{name, []selName{{text: fmt.Sprintf("stability-%d", n), gstring: !stabPlain}, {text: "stability"}, {text: "extended"}}})
+	for _, s := range plan.Shards {
+		name := "Stability " + s.ID
+		stages = append(stages, stage{name, []string{"stability-" + s.ID, "stability", "extended"}})
 		extNames = append(extNames, name)
 	}
 	// The pinned stageSelected algorithm, applied to the declared names.
@@ -1360,7 +1221,7 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 				continue
 			}
 			for _, n := range s.names {
-				if !n.gstring && slices.Contains(words, n.text) {
+				if slices.Contains(words, n) {
 					got = append(got, s.name)
 					break
 				}
@@ -1379,9 +1240,7 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 		{plan.Shards[0].ID, []string{plan.Shards[0].ID}},
 		{"lint", []string{"Lint"}},
 		{plan.Shards[0].ID + ",lint", []string{plan.Shards[0].ID, "Lint"}},
-		{"stability-1", []string{"Stability run 1"}},
-		{"stability-2", []string{"Stability run 2"}},
-		{"stability-3", []string{"Stability run 3"}},
+		{"stability-" + plan.Shards[0].ID, []string{"Stability " + plan.Shards[0].ID}},
 		{"stability", extNames},
 	} {
 		if got := resolve(c.only); !slices.Equal(got, c.want) {
@@ -1391,8 +1250,9 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 	// A name no stage answers to fails the build naming it, in Prepare.
 	prep, _ := jenkinsStage(jf, "Prepare")
 	for _, w := range []string{
-		"def known = ['unit', 'features', 'gate', 'extended', 'lint', 'allure-smoke', 'stability', 'stability-1', 'stability-2', 'stability-3']",
+		"def known = ['unit', 'features', 'gate', 'extended', 'lint', 'allure-smoke', 'stability']",
 		"known << shardPlan[i].id",
+		"known << 'stability-' + shardPlan[i].id",
 		"error('ONLY_STAGES names ' + unknown",
 	} {
 		if !strings.Contains(prep, w) {
@@ -1401,7 +1261,7 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 	}
 	// Naming the extended group or a stability run turns the extended lane on.
 	ext, ok := groovyFunc(jf, "onlyStagesNamesExtended")
-	if !ok || !strings.Contains(ext, "only[i] == 'extended'") || !strings.Contains(ext, "only[i] ==~ /stability-[123]/") {
+	if !ok || !strings.Contains(ext, "only[i] == 'extended'") || !strings.Contains(ext, "only[i].startsWith('stability-')") {
 		t.Error("onlyStagesNamesExtended does not turn the extended lane on for extended/stability selections")
 	}
 	if !strings.Contains(prep, "params.EXTENDED || onlyStagesNamesExtended() ||") {
@@ -1426,10 +1286,10 @@ func TestJenkinsfileOnlyStagesSelection(t *testing.T) {
 // (or EXTENDED) build sets DECK_CI_GO_EXTRA_FLAGS=-race pipeline-globally in
 // Prepare, so every shard's ci/run.sh ci/suite.sh inherits it; Merge +
 // Quality drops the cached vulnerability databases before ci/quality.sh and
-// brings the three stability runs' logs back for the N/3 verdict. The three
-// Stability runs are the map's own declared stages (task 007's fixed view),
-// each on its own node with its own checkout, image and stash, running only
-// in the extended lane's scope.
+// adds every shard's stability logs up into the N/3 verdict (R478). Each plan
+// shard has a Stability branch of its own in the map (task 007's fixed view),
+// on its own node with its own checkout, image and stash, running only in the
+// extended lane's scope.
 func TestJenkinsfileNightlyLane(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile")
 	if !strings.Contains(jf, `cron(env.BRANCH_NAME == 'main' ? '17 3 * * *' : '')`) {
@@ -1459,359 +1319,34 @@ func TestJenkinsfileNightlyLane(t *testing.T) {
 		t.Error("Merge + Quality does not drop the cached vulnerability databases before the quality gates on a nightly build")
 	}
 	gate, _ := jenkinsStage(jf, "Gate")
-	if !strings.Contains(gate, "for (int n = 1; n <= 3; n++)") ||
-		!strings.Contains(gate, `branches["Stability run ${n}".toString()] = whyRun ? skippedBranch("Stability run ${n}".toString(), whyRun) : stabilityRunBranch(n)`) {
-		t.Error("the three Stability runs are not declared as the map's own stages on every build")
+	if !strings.Contains(gate, "stabilityBranch(declared[i])") {
+		t.Error("the plan's shards have no Stability branches")
 	}
-	if !strings.Contains(gate, `outOfScope(["stability-${n}".toString(), 'stability', 'extended'], true)`) {
-		t.Error("a Stability run is not scoped to the extended lane (nightly/EXTENDED)")
-	}
-	stability, ok := groovyFunc(jf, "stabilityRunBranch")
+	stability, ok := groovyFunc(jf, "stabilityBranch")
 	if !ok {
-		t.Fatal("the Jenkinsfile has no stabilityRunBranch factory")
+		t.Fatal("the Jenkinsfile has no stabilityBranch factory")
 	}
 	for _, w := range []string{
-		`stage("Stability run ${run}")`,
-		`twoTries("stability run ${run}")`,
-		"stabilityRun(run)",
-		`stash name: "stability-${run}"`,
+		"stage('Stability ' + shard.id)",
+		"catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')",
+		"withEnv(shardSelection(shard) + ['STABILITY_SHARD=' + shard.id])",
+		`TMPDIR="$PWD/$DECK_CI_OUT/stability/$STABILITY_SHARD" ci/stability.sh 3`,
+		"stash name: 'stability-' + shard.id, includes: 'ci-results/stability/**'",
 	} {
 		if !strings.Contains(stability, w) {
-			t.Errorf("the Stability run branch lacks %q: three runs, each on its own node, logs stashed back", w)
+			t.Errorf("the Stability branch lacks %q: a shard's three runs, on its own node, logs stashed back", w)
 		}
 	}
-	for _, w := range []string{`unstash "stability-${n}"`, "/3 passed"} {
+	if strings.Contains(stability, "ci/suite.sh") {
+		t.Error("the Stability branch runs ci/suite.sh, whose rerun would hide a flaky test")
+	}
+	if fi, si := strings.Index(stability, "finally {"), strings.Index(stability, "stash name:"); fi < 0 || si < fi {
+		t.Error("the Stability branch does not stash its logs in finally")
+	}
+	for _, w := range []string{"unstash 'stability-' + shardPlan[i].id", `ci/stability-verdicts.sh "$DECK_CI_OUT" ci/shard-plan.json`} {
 		if !strings.Contains(merge, w) {
-			t.Errorf("Merge + Quality lacks %q: the three stability verdicts are reported from the unstashed logs", w)
+			t.Errorf("Merge + Quality lacks %q: the three verdicts are added up from every shard's logs", w)
 		}
-	}
-	if !strings.Contains(jf, "DECK_STABILITY_FIRST_RUN=${n} TMPDIR=\"\\$PWD/\\$DECK_CI_OUT/stability\" ci/stability.sh 1") {
-		t.Error("stabilityRun does not run one numbered ci/stability.sh run into $DECK_CI_OUT/stability")
-	}
-}
-
-// TestJenkinsfileStabilityAtHeadOfMap (task 011, R478): the three nightly
-// Stability runs are the FIRST entries of the Gate parallel map -- declared
-// before the plan's unit-NN/features-NN gate branches (the plan is parsed
-// from ci/shard-plan.json) and before Lint and Allure smoke, so they start
-// at the head with no dependency on the gate. Run 1 never reuses Prepare's
-// node: each run goes through twoTries (whose node ask goes through nodeLabel
-// and claimPhone, so the three runs land on three DISTINCT phones --
-// TestJenkinsfileStabilityDistinctPhones) with its own checkout scm, git clean, ci/jenkins-image.sh, ONE numbered
-// ci/stability.sh 1 run (DECK_STABILITY_FIRST_RUN, a whole suite, never
-// sharded) and a stash of ci-results/stability/** in finally; catchError
-// marks a failed run's build FAILURE. Merge + Quality unstashes all three
-// stashes, and the CI summary page (ci/summary-page.sh) lists a verdict for
-// EACH of the three expected runs -- a run that wrote no summary.log gets a
-// FAIL (no results) row -- and ONE `stability: N/3 passed` line counted per
-// run from the unstashed ci-results/stability logs -- never one line per
-// run. The covering nodes are
-// the Gate map's declaration order, stabilityRunBranch/stabilityRun, the
-// Merge unstash loop and summary-page.sh's stability section.
-func TestJenkinsfileStabilityAtHeadOfMap(t *testing.T) {
-	jf := readRepoFile(t, "Jenkinsfile")
-	gate, ok := jenkinsStage(jf, "Gate")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no Gate stage")
-	}
-	// The gate branches the runs must precede come from the checked-in plan.
-	var plan struct {
-		Shards []struct {
-			ID   string `json:"id"`
-			Kind string `json:"kind"`
-		} `json:"shards"`
-	}
-	if err := json.Unmarshal([]byte(readRepoFile(t, "ci", "shard-plan.json")), &plan); err != nil {
-		t.Fatalf("parse ci/shard-plan.json: %v", err)
-	}
-	nUnit, nFeat := 0, 0
-	for _, s := range plan.Shards {
-		switch s.Kind {
-		case "unit":
-			nUnit++
-		case "features":
-			nFeat++
-		}
-	}
-	if nUnit == 0 || nFeat == 0 {
-		t.Fatalf("ci/shard-plan.json names %d unit and %d features shards: both classes must be present", nUnit, nFeat)
-	}
-	if !strings.Contains(gate, "def declared = shardPlan") || !strings.Contains(gate, "branches[declared[i].id]") {
-		t.Fatal("the Gate map does not key its shard branches by the plan's own ids")
-	}
-	// Head placement: the FIRST branches[ assignment in the map is the
-	// Stability declaration, before the plan-driven shard loop and the lanes.
-	stab := strings.Index(gate, `branches["Stability run ${n}".toString()]`)
-	shards := strings.Index(gate, "branches[declared[i].id]")
-	lint := strings.Index(gate, "branches['Lint'] =")
-	smoke := strings.Index(gate, "branches['Allure smoke'] =")
-	first := strings.Index(gate, "branches[")
-	if stab < 0 || shards < 0 || lint < 0 || smoke < 0 {
-		t.Fatalf("the Gate map lacks a branch assignment (indices %d %d %d %d)", stab, shards, lint, smoke)
-	}
-	if first != stab {
-		t.Error("the Stability runs are not the first entries of the parallel map: the first branch assigned is not a Stability run")
-	}
-	if stab >= shards || shards >= lint || lint >= smoke {
-		t.Errorf("the Gate map does not declare Stability runs 1-3 before the plan's unit-NN/features-NN branches, Lint and Allure smoke (indices %d %d %d %d)", stab, shards, lint, smoke)
-	}
-	// Each run owns its node: twoTries asks 'pmos && docker', the branch
-	// never asks a node itself and never relies on Prepare's workspace.
-	stability, ok := groovyFunc(jf, "stabilityRunBranch")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no stabilityRunBranch factory")
-	}
-	for _, w := range []string{
-		`twoTries("stability run ${run}")`,
-		"checkout scm",
-		"sh 'git clean -ffdxq'",
-		"sh 'ci/jenkins-image.sh'",
-		"stabilityRun(run)",
-		`stash name: "stability-${run}", includes: 'ci-results/stability/**'`,
-	} {
-		if !strings.Contains(stability, w) {
-			t.Errorf("the Stability run branch lacks %q: each run owns its node, checkout, image and stash", w)
-		}
-	}
-	if strings.Contains(stability, "node(") {
-		t.Error("stabilityRunBranch asks for a node itself; twoTries owns the node ask")
-	}
-	two, ok := groovyFunc(jf, "twoTries")
-	if !ok || !strings.Contains(two, "node(nodeLabel(name, ''))") || !strings.Contains(two, "claimPhone(name)") {
-		t.Error("twoTries does not ask its node through nodeLabel and claimPhone: each Stability run must get its own DISTINCT phone")
-	}
-	fi, si := strings.Index(stability, "finally {"), strings.Index(stability, "stash name:")
-	if fi < 0 || si < fi {
-		t.Error("a Stability run does not stash its logs in finally")
-	}
-	// A failed run makes the build FAILURE: catchError wraps the whole
-	// twoTries block, so both tries failing marks the build red.
-	ce := strings.Index(stability, "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')")
-	tt := strings.Index(stability, `twoTries("stability run ${run}")`)
-	if ce < 0 || tt < ce {
-		t.Error("a failed Stability run does not mark the build FAILURE (catchError must wrap twoTries)")
-	}
-	// One whole numbered ci/stability.sh run, never sharded.
-	run, ok := groovyFunc(jf, "stabilityRun")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no stabilityRun helper")
-	}
-	if !strings.Contains(run, "DECK_STABILITY_FIRST_RUN=${n}") || !strings.Contains(run, "ci/stability.sh 1") {
-		t.Error("stabilityRun does not run one ci/stability.sh 1 run numbered by DECK_STABILITY_FIRST_RUN")
-	}
-	for _, w := range []string{"ci/suite.sh", "DECK_CI_GO_PACKAGES", "DECK_CI_FEATURES_PATHS"} {
-		if strings.Contains(stability, w) || strings.Contains(run, w) {
-			t.Errorf("a Stability run names %q: each run is a whole suite, never sharded", w)
-		}
-	}
-	// Merge + Quality unstashes all three stashes and echoes N/3 from the
-	// unstashed logs.
-	merge, _ := jenkinsStage(jf, "Merge + Quality")
-	if !strings.Contains(merge, `unstash "stability-${n}"`) {
-		t.Error("Merge + Quality does not unstash the three stability stashes")
-	}
-	if !strings.Contains(merge, `"$DECK_CI_OUT"/stability/*/summary.log`) || !strings.Contains(merge, "/3 passed") {
-		t.Error("Merge + Quality does not count the N/3 verdict from the unstashed ci-results/stability logs")
-	}
-	// The CI summary lists a verdict for EACH of the three expected runs and
-	// ONE N/3 line computed per run from the same unstashed logs (the merged
-	// stash carries ci-results/stability). A nightly build (CI_NIGHTLY true,
-	// ONLY_STAGES empty) expects runs 1, 2 and 3 even when no log survived:
-	// a run that wrote no summary.log gets a FAIL (no results) row and counts
-	// against N/3 -- the table never silently shrinks to the runs with logs.
-	// Behaviour pinned by ci/repocheck/stabilityreport_test.go, which runs
-	// the real script over fixture logs.
-	report := readRepoFile(t, "ci", "summary-page.sh")
-	if !strings.Contains(report, `"$outdir"/stability/*/summary.log`) {
-		t.Error("ci/summary-page.sh does not read the unstashed ci-results/stability logs")
-	}
-	for _, w := range []string{
-		`if [ "${CI_NIGHTLY:-false}" = "true" ] && [ -z "${ONLY_STAGES:-}" ]; then`,
-		"for n in 1 2 3; do",
-		`grep -E "^=== RUN $n: (PASS|FAIL)"`,
-		"(no results: run %s wrote no summary.log)",
-		"stab_pass=$((stab_pass + 1))",
-	} {
-		if !strings.Contains(report, w) {
-			t.Errorf("ci/summary-page.sh's stability section lacks %q: three verdicts (a missing log is a FAIL, no-results verdict) and one per-run PASS count", w)
-		}
-	}
-	if n := strings.Count(report, "stability: %s/3 passed"); n != 1 {
-		t.Errorf("ci/summary-page.sh prints the `stability: N/3 passed` line %d times, want exactly one computed from the logs", n)
-	}
-}
-
-// TestJenkinsfileStabilityDistinctPhones (task 011, R478): the three nightly
-// Stability runs land on three DISTINCT phones -- never two runs allocated to
-// one phone and merely serialized there by the IO lock (the IO lock is taken
-// only AFTER allocation, so it cannot make the phones distinct). The covering
-// nodes are the stabilityNodes claim list, claimPhone, nodeLabel and both
-// twoTries node asks: a stability run claims its phone at allocation (an
-// atomic check-and-append -- plain Groovy with no pipeline step between check
-// and append, and parallel branches interleave only at step boundaries, so
-// two runs never both claim one phone), keeps the claim for the whole build,
-// and every stability node ask -- the first try, the retry's exclusion label
-// and the retry's fallback -- excludes every claimed phone. An ask that still
-// lands on a sibling's claimed phone (the claim raced the label evaluation)
-// releases the node and re-asks with fresh exclusions, on both tries; the
-// retry's re-ask stays inside its own queue window (acquired stays false
-// until a phone is claimed). Gate shards and lanes never claim: nodeLabel
-// gives them the plain label and claimPhone always passes them, so R476's IO
-// slots keep arbitrating their sharing.
-func TestJenkinsfileStabilityDistinctPhones(t *testing.T) {
-	jf := readRepoFile(t, "Jenkinsfile")
-	if !strings.Contains(jf, "@Field def stabilityNodes = []") {
-		t.Fatal("the Jenkinsfile has no build-wide stabilityNodes claim list")
-	}
-	claim, ok := groovyFunc(jf, "claimPhone")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no claimPhone helper")
-	}
-	for _, w := range []string{
-		"/stability run [0-9]+/",
-		"stabilityNodes.contains(env.NODE_NAME)",
-		"stabilityNodes << env.NODE_NAME",
-	} {
-		if !strings.Contains(claim, w) {
-			t.Errorf("claimPhone lacks %q: a stability run claims its phone for the build", w)
-		}
-	}
-	// The check and the append are adjacent plain Groovy: no pipeline step
-	// between them, so the claim is atomic against the sibling branches.
-	iCheck := strings.Index(claim, "stabilityNodes.contains(env.NODE_NAME)")
-	iAppend := strings.Index(claim, "stabilityNodes << env.NODE_NAME")
-	if iCheck < 0 || iAppend < iCheck {
-		t.Fatal("claimPhone does not check-then-append the claimed phone")
-	}
-	between := claim[iCheck:iAppend]
-	for _, step := range []string{"sh ", "echo ", "node(", "lock(", "sleep(", "timeout("} {
-		if strings.Contains(between, step) {
-			t.Errorf("claimPhone has a %q step between the check and the append: parallel branches interleave at steps, so the claim would race", step)
-		}
-	}
-	label, ok := groovyFunc(jf, "nodeLabel")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no nodeLabel helper")
-	}
-	for _, w := range []string{
-		"def label = 'pmos && docker'",
-		"/stability run [0-9]+/",
-		"stabilityNodes.size()",
-		"quotedLabelAtom(stabilityNodes[i])",
-	} {
-		if !strings.Contains(label, w) {
-			t.Errorf("nodeLabel lacks %q: a stability ask excludes every claimed phone", w)
-		}
-	}
-	two, ok := groovyFunc(jf, "twoTries")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no twoTries helper")
-	}
-	// First try: ask through nodeLabel, claim the phone BEFORE the body, and
-	// re-ask when a sibling already claimed the allocated phone.
-	iAsk := strings.Index(two, "node(nodeLabel(name, ''))")
-	iClaim := strings.Index(two, "if (claimPhone(name))")
-	iBody := strings.Index(two, "ioExclusion(name) { body(null) }")
-	if iAsk < 0 || iClaim < iAsk || iBody < iClaim {
-		t.Error("the first try does not ask through nodeLabel and claim the phone before running the body")
-	}
-	if !strings.Contains(two, "while (!claimed)") {
-		t.Error("a stability ask that lands on a claimed phone does not release it and re-ask")
-	}
-	if !strings.Contains(two, "already claimed by a sibling run") {
-		t.Error("a claim collision is not surfaced on the console")
-	}
-	// Second try: BOTH labels go through nodeLabel (so the retry and its
-	// fallback exclude the claimed phones too), and a collision re-asks with
-	// fresh exclusions inside the same queue window.
-	if !strings.Contains(two, "def labels = [nodeLabel(name, quotedLabelAtom(failedNode)), nodeLabel(name, '')]") {
-		t.Error("the second try's labels do not go through nodeLabel: a retry could land on a sibling's claimed phone")
-	}
-	if !strings.Contains(two, "label = nodeLabel(name, li == 0 ? quotedLabelAtom(failedNode) : '')") {
-		t.Error("the second try does not re-ask with fresh claimed-phone exclusions after a collision")
-	}
-	// The runs still go through the ONE twoTries helper, never a private node.
-	stability, ok := groovyFunc(jf, "stabilityRunBranch")
-	if !ok || !strings.Contains(stability, `twoTries("stability run ${run}")`) || strings.Contains(stability, "node(") {
-		t.Error("stabilityRunBranch does not run through twoTries alone: the claim must live in the one helper every node block uses")
-	}
-}
-
-// TestJenkinsfileStabilityNeverTakesPreparePhone (task-011 review cure,
-// R478): Prepare's phone is reserved for the build -- no stability run may
-// land on it. The covering nodes are the Prepare twoTries body (the
-// successful attempt records its physical node as env.PREPARE_NODE),
-// nodeLabel (every stability ask -- first try, retry and the retry's
-// plain-label fallback, all built by this one helper -- excludes that node)
-// and claimPhone (an allocation that lands on Prepare's phone anyway is
-// rejected after allocation and re-asked). The sibling claims, both IO slots
-// and the time bounds stay as they were: this test pins the reservation
-// beside them, never instead of them.
-func TestJenkinsfileStabilityNeverTakesPreparePhone(t *testing.T) {
-	jf := readRepoFile(t, "Jenkinsfile")
-	prepare, ok := jenkinsStage(jf, "Prepare")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no Prepare stage")
-	}
-	iTwo := strings.Index(prepare, "twoTries('Prepare')")
-	iRecord := strings.Index(prepare, "env.PREPARE_NODE = env.NODE_NAME")
-	if iTwo < 0 || iRecord < iTwo {
-		t.Error("the successful Prepare attempt does not record its physical node (env.PREPARE_NODE = env.NODE_NAME inside the twoTries body): the build has no Prepare phone to exclude")
-	}
-	label, ok := groovyFunc(jf, "nodeLabel")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no nodeLabel helper")
-	}
-	iStab := strings.Index(label, "/stability run [0-9]+/")
-	iPrep := strings.Index(label, "quotedLabelAtom(env.PREPARE_NODE)")
-	if iStab < 0 || iPrep < iStab {
-		t.Error("nodeLabel does not exclude Prepare's phone from a stability ask: the first try, the retry and the plain-label fallback could all schedule there")
-	}
-	if !strings.Contains(label, "if (env.PREPARE_NODE)") {
-		t.Error("nodeLabel's Prepare exclusion is not guarded by the recorded node: an unset record must leave the label alone")
-	}
-	claim, ok := groovyFunc(jf, "claimPhone")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no claimPhone helper")
-	}
-	iReject := strings.Index(claim, "env.NODE_NAME == env.PREPARE_NODE")
-	iAppend := strings.Index(claim, "stabilityNodes << env.NODE_NAME")
-	if iReject < 0 || iAppend < iReject {
-		t.Error("claimPhone does not reject Prepare's phone after allocation: a stability body could run on the Prepare node")
-	}
-	// The rejection is a false return BEFORE the claim append, and no pipeline
-	// step sits between the sibling check and the append (the claim stays
-	// atomic against the sibling branches).
-	if iReject >= 0 {
-		iFalse := strings.Index(claim[iReject:], "return false")
-		if iFalse < 0 || iReject+iFalse > iAppend {
-			t.Error("the Prepare rejection does not return false before the claim append")
-		}
-	}
-	// Both second-try labels go through nodeLabel, so the retry AND its
-	// fallback carry the Prepare exclusion; a collision re-asks through it too.
-	two, ok := groovyFunc(jf, "twoTries")
-	if !ok {
-		t.Fatal("the Jenkinsfile has no twoTries helper")
-	}
-	if !strings.Contains(two, "def labels = [nodeLabel(name, quotedLabelAtom(failedNode)), nodeLabel(name, '')]") {
-		t.Error("the retry and its fallback labels are not both built by nodeLabel: one of them could drop the Prepare exclusion")
-	}
-	if !strings.Contains(two, "label = nodeLabel(name, li == 0 ? quotedLabelAtom(failedNode) : '')") {
-		t.Error("a claim collision on the retry does not re-ask through nodeLabel: the re-ask could drop the Prepare exclusion")
-	}
-	// The reservation changes no bound and no slot: stability keeps its 120
-	// minutes and BOTH IO slots, and the retry keeps its own queue window.
-	bound, ok := groovyFunc(jf, "blockBoundMinutes")
-	if !ok || !strings.Contains(bound, "return 120") {
-		t.Error("the stability execution bound is no longer 120 minutes")
-	}
-	if !strings.Contains(jf, "RETRY_AGENT_MINUTES = 20") {
-		t.Error("the retry queue window is no longer RETRY_AGENT_MINUTES = 20")
-	}
-	slots, ok := groovyFunc(jf, "ioSlotCount")
-	if !ok || !strings.Contains(slots, "name ==~ /stability run [0-9]+/") || !strings.Contains(slots, "return IO_SLOTS") {
-		t.Error("a stability run no longer holds both IO slots")
 	}
 }
 
@@ -2332,5 +1867,17 @@ func TestJenkinsReportEscapesQuotesInLinks(t *testing.T) {
 	}
 	if strings.Contains(out, `"onfocus`) || strings.Contains(out, "'x'") {
 		t.Error("an unescaped quote reached the HTML: " + out)
+	}
+}
+
+// TestRunShKeepsTestFilesInMemory (R476): ci/run.sh gives the container a
+// memory /tmp, so a neighbour's disk writes on a shared phone cannot stall a
+// test's fsync, and the shards need no lock to share a phone.
+func TestRunShKeepsTestFilesInMemory(t *testing.T) {
+	if !strings.Contains(readRepoFile(t, "ci", "run.sh"), `--tmpfs "/tmp:rw,exec,`) {
+		t.Error("ci/run.sh does not mount an in-memory /tmp")
+	}
+	if strings.Contains(readRepoFile(t, "Jenkinsfile"), "lock(") {
+		t.Error("the Jenkinsfile locks a phone: a stage waiting for the lock holds an executor idle")
 	}
 }

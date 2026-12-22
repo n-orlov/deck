@@ -1,17 +1,18 @@
 // deck CI on the homelab Jenkins: multibranch job deck/ci (see docs/ci.md).
 //
 // agent none: Prepare on one phone builds the CI image and reads
-// ci/shard-plan.json, then ONE parallel map fans the suite out into the plan's unit-NN and
-// features-NN shards beside the Lint and Allure smoke lanes (and, nightly,
-// three Stability runs at its head, one per DISTINCT phone), each branch on its own node with its own checkout,
-// clean, image build and result stash. Merge + Quality unstashes every
-// shard's results, unions them with ci/merge.sh and gates the union with
-// ci/quality.sh, so the build finishes near its slowest shard plus a short
-// merge instead of the summed sequential suite.
+// ci/shard-plan.json, then ONE parallel map fans the suite out into the
+// plan's many small unit-NN and features-NN shards beside the Lint and Allure
+// smoke lanes (and, nightly, one Stability branch per shard), each branch on
+// whichever phone is free with its own checkout, clean, image build and
+// result stash. Merge + Quality unstashes every shard's results, unions them
+// with ci/merge.sh and gates the union with ci/quality.sh, so the build
+// finishes near its slowest shard plus a short merge instead of the summed
+// sequential suite.
 //
 // The stage view is fixed: every stage any build can run -- Prepare,
-// Stability runs 1-3, each plan shard, Lint, Allure smoke, Merge + Quality -- is
-// declared in one order on every build, stage() its branch's first step
+// each plan shard, Lint, Allure smoke, each shard's Stability branch, Merge +
+// Quality -- is declared in one order on every build, stage() its branch's first step
 // before it asks for a node. A stage outside this build's scope (Prepare
 // failed, the extended lane off, ONLY_STAGES) still appears, its body
 // echoing why it was skipped. ONLY_STAGES runs chosen stages alone; such a
@@ -19,7 +20,7 @@
 // candidate.
 //
 // main also runs nightly (03:17) in the extended lane (-race on every shard,
-// fresh vulnerability databases, three clean-state stability runs), which the
+// fresh vulnerability databases, three clean-state stability runs of every shard), which the
 // EXTENDED parameter asks for on demand. A fully green main build archives
 // ci-results/release-candidate.json, which the separate deck/release job
 // (Jenkinsfile.release) releases from; this job never releases. Reports are
@@ -37,16 +38,14 @@
 // Every node block runs through twoTries (R475): a try that acquired a node
 // and failed runs once more on a DIFFERENT phone, so one bad phone cannot
 // fail the same block twice; an abort or a first try that never acquired a
-// node is never retried. The block's own bound applies per try inside the
-// helper; the retry's wait for another phone has its own RETRY_AGENT_MINUTES
+// node is never retried. The block's own bound applies per try and counts from
+// the moment the try has a phone, so a busy fleet makes a build slower, never
+// red; the retry's wait for another phone has its own RETRY_AGENT_MINUTES
 // queue deadline with a plain-label fallback.
 //
-// Per-node IO exclusion (R476): inside the node block, a features shard or a
-// stability run locks BOTH of its node's two ephemeral IO slots at once
-// (exclusive -- the sub-second tmux/SQLite deadlines never share a phone),
-// while a unit shard, Lint or Allure smoke locks ONE (the slot its executor
-// names), so two shared stages still share a phone. The slots are named by
-// NODE_NAME, never build-wide, and are shared across builds and jobs alike.
+// Shards share phones freely, with each other and with other projects' jobs:
+// ci/run.sh keeps every test's files in memory (R476), so a neighbour's disk
+// writes cannot stall a test.
 //
 // Per-node workspace cleanup (R477, deck-37): every node block leaves no
 // workspace behind, and never touches another block's. Both twoTries node
@@ -92,20 +91,6 @@ import groovy.transform.Field
 // own bound, and the stages that passed only on their second try.
 @Field def RETRY_AGENT_MINUTES = 20
 @Field def retriedStages = []
-// R476: the per-node IO slot count. Two ephemeral lockable slots per node
-// (deck-io-<NODE_NAME>-0/-1), shared across builds and jobs alike.
-@Field def IO_SLOTS = 2
-// R478: the phones this build's stability runs have claimed. A stability run
-// claims its phone at allocation (claimPhone) and keeps the claim for the
-// whole build, and every stability node ask excludes the claimed phones
-// (nodeLabel), so the three runs land on three DISTINCT phones -- never two
-// runs serialized on one phone by the IO lock. Gate shards and lanes do not
-// claim: they share phones through R476's IO slots. Prepare's own phone
-// (env.PREPARE_NODE, recorded by the successful Prepare attempt) is reserved
-// the same way: no stability run schedules there on its first try, its retry
-// or the retry's plain-label fallback, and an allocation that lands there
-// anyway is rejected (claimPhone) and re-asked.
-@Field def stabilityNodes = []
 
 pipeline {
   agent none
@@ -126,7 +111,7 @@ pipeline {
     booleanParam(name: 'EXTENDED', defaultValue: false,
                  description: 'Extended CI: -race, fresh vulnerability databases, stability runs')
     string(name: 'ONLY_STAGES', defaultValue: '',
-           description: 'Run only these stages (Prepare always runs): comma or space separated shard ids (unit-02, features-01), the selections unit / features, lane ids (lint, allure-smoke, stability-1..3, stability), or the groups gate / extended. Naming extended or a stability run turns the extended lane on. A name no stage answers to fails the build. A partial build never writes release-candidate.json. Empty: every stage the build runs anyway')
+           description: 'Run only these stages (Prepare always runs): comma or space separated shard ids (unit-02, features-01), the selections unit / features, lane ids (lint, allure-smoke, stability, stability-<shard id>), or the groups gate / extended. Naming extended or a stability lane turns the extended lane on. A name no stage answers to fails the build. A partial build never writes release-candidate.json. Empty: every stage the build runs anyway')
   }
 
   triggers {
@@ -148,12 +133,6 @@ pipeline {
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
           script {
             twoTries('Prepare') {
-              // R478: the successful attempt's physical node, recorded for
-              // the build: every stability run excludes it (nodeLabel) and
-              // rejects it after allocation (claimPhone). A failed attempt's
-              // record is overwritten by the retry's; a Prepare that fails
-              // both tries skips every stability run anyway.
-              env.PREPARE_NODE = env.NODE_NAME
               def scmVars = checkout scm
               // The workspace persists between builds: start from the checkout alone.
               sh 'git clean -ffdxq'
@@ -183,9 +162,10 @@ pipeline {
               echo shardPlan.size() + ' shards in the plan'
               // A selection that names nothing this build knows is a typing
               // mistake, never a green empty build.
-              def known = ['unit', 'features', 'gate', 'extended', 'lint', 'allure-smoke', 'stability', 'stability-1', 'stability-2', 'stability-3']
+              def known = ['unit', 'features', 'gate', 'extended', 'lint', 'allure-smoke', 'stability']
               for (int i = 0; i < shardPlan.size(); i++) {
                 known << shardPlan[i].id
+                known << 'stability-' + shardPlan[i].id
               }
               def named = onlyStages()
               def unknown = []
@@ -218,13 +198,11 @@ pipeline {
 
     // ONE parallel map: every plan shard plus the fixed lanes, all started
     // together. Every stage any build can run is declared here in one fixed
-    // order -- the nightly Stability runs 1-3 at the head (R478: the first
-    // entries, no dependency on the gate), then the plan's shards, Lint
-    // and Allure smoke -- whether or not this build runs it: a stage out of
-    // scope (outOfScope,
-    // skippedBranch) still appears with a body saying why. Each running
+    // order -- the plan's shards, Lint, Allure smoke, then one Stability
+    // branch per shard -- whether or not this build runs it: a stage out of
+    // scope (outOfScope, skippedBranch) still appears with a body saying why. Each running
     // branch is self-contained (shardBranch/lintBranch/allureSmokeBranch/
-    // stabilityRunBranch below), stage() its first step before the node ask.
+    // stabilityBranch below), stage() its first step before the node ask.
     stage('Gate') {
       steps {
         script {
@@ -243,18 +221,6 @@ pipeline {
             echo 'Prepare failed: every stage of the map is declared and skipped'
           }
           def branches = [:]
-          // R478: the three Stability runs are the map's FIRST entries --
-          // inserted before the plan's shard branches and the lanes, so
-          // they start at the head of the map with no dependency on the
-          // gate (each asks its own exclusive node right away).
-          for (int n = 1; n <= 3; n++) {
-            // .toString(): the selectors are plain Strings, and Groovy's
-            // List.contains uses String.equals, which never matches an
-            // interpolated GString -- "stability-${n}" alone would select
-            // no run however ONLY_STAGES spells it.
-            def whyRun = outOfScope(["stability-${n}".toString(), 'stability', 'extended'], true)
-            branches["Stability run ${n}".toString()] = whyRun ? skippedBranch("Stability run ${n}".toString(), whyRun) : stabilityRunBranch(n)
-          }
           for (int i = 0; i < declared.size(); i++) {
             def why = outOfScope([declared[i].id, declared[i].kind, 'gate'], false)
             branches[declared[i].id] = why ? skippedBranch(declared[i].id, why) : shardBranch(declared[i])
@@ -263,6 +229,13 @@ pipeline {
           branches['Lint'] = whyLint ? skippedBranch('Lint', whyLint) : lintBranch()
           def whySmoke = outOfScope(['allure-smoke', 'gate'], false)
           branches['Allure smoke'] = whySmoke ? skippedBranch('Allure smoke', whySmoke) : allureSmokeBranch()
+          for (int i = 0; i < declared.size(); i++) {
+            // Plain String concatenation: List.contains never matches an
+            // interpolated GString, so "${...}" here would select nothing.
+            def whyStab = outOfScope(['stability-' + declared[i].id, 'stability', 'extended'], true)
+            def stabName = 'Stability ' + declared[i].id
+            branches[stabName] = whyStab ? skippedBranch(stabName, whyStab) : stabilityBranch(declared[i])
+          }
           parallel branches
         }
       }
@@ -319,16 +292,16 @@ pipeline {
               // and reach the helper's cause classification unchanged.
               def mergeStatus = sh(script: 'ci/run.sh ci/merge.sh "$DECK_CI_OUT" ' + dirs.join(' '), returnStatus: true)
               if (env.CI_NIGHTLY == 'true') {
-                // The three stability runs' logs join the summary (they are
-                // not shards and never join the merge args).
-                for (int n = 1; n <= 3; n++) {
+                // Every shard's stability logs join the summary (they are not
+                // suite results and never join the merge args).
+                for (int i = 0; i < shardPlan.size(); i++) {
                   try {
-                    unstash "stability-${n}"
+                    unstash 'stability-' + shardPlan[i].id
                   } catch (err) {
-                    echo "stability run ${n}: no logs to unstash (${err.message})"
+                    echo "stability ${shardPlan[i].id}: no logs to unstash (${err.message})"
                   }
                 }
-                sh 'echo "stability: $(cat "$DECK_CI_OUT"/stability/*/summary.log 2>/dev/null | grep -c "^=== RUN [0-9]*: PASS")/3 passed"'
+                sh 'ci/stability-verdicts.sh "$DECK_CI_OUT" ci/shard-plan.json'
               }
               if (env.CI_NIGHTLY == 'true') {
                 // Nightly vulnerability rescan (R190): drop the cached databases.
@@ -526,50 +499,10 @@ def quotedLabelAtom(String name) {
   return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
 }
 
-// The label a block asks its node with (R478): 'pmos && docker', minus the
-// failed node on a second try (exclude, already a quotedLabelAtom), minus
-// every phone a sibling stability run has claimed, and minus Prepare's own
-// phone -- a stability run never shares its phone with another stability run
-// or with Prepare, on the first try, the retry or the retry's plain-label
-// fallback (both second-try labels are built here). Every other block asks
-// the plain label: R476's IO slots arbitrate their sharing.
-def nodeLabel(String name, String exclude) {
-  def label = 'pmos && docker'
-  if (exclude) {
-    label = '(pmos && docker) && !' + exclude
-  }
-  if (name ==~ /stability run [0-9]+/) {
-    for (int i = 0; i < stabilityNodes.size(); i++) {
-      label = '(' + label + ') && !' + quotedLabelAtom(stabilityNodes[i])
-    }
-    if (env.PREPARE_NODE) {
-      label = '(' + label + ') && !' + quotedLabelAtom(env.PREPARE_NODE)
-    }
-  }
-  return label
-}
-
-// Claim this node for a stability run (R478): true when the phone is this
-// run's to keep, false when a sibling run already claimed it or it is
-// Prepare's phone (rejected even after allocation, so a label that somehow
-// scheduled there still never runs a stability body on it). The check and
-// the append are plain Groovy with no pipeline step between them, and
-// parallel branches interleave only at step boundaries, so two runs never
-// both claim one phone. The claim lasts the build: a finished run's phone is
-// never reused by a sibling. Non-stability blocks always claim -- they share
-// phones through the IO slots, not through this list.
-def claimPhone(String name) {
-  if (!(name ==~ /stability run [0-9]+/)) {
-    return true
-  }
-  if (env.PREPARE_NODE && env.NODE_NAME == env.PREPARE_NODE) {
-    return false
-  }
-  if (stabilityNodes.contains(env.NODE_NAME)) {
-    return false
-  }
-  stabilityNodes << env.NODE_NAME
-  return true
+// The label a block asks its node with: any CI phone, minus the failed node on
+// a second try (exclude, already a quotedLabelAtom).
+def nodeLabel(String exclude) {
+  return exclude ? '(pmos && docker) && !' + exclude : 'pmos && docker'
 }
 
 // The words of a comma or space separated parameter, as a List built by
@@ -590,7 +523,7 @@ def splitWords(String v) {
 
 // ONLY_STAGES: the stage names a build is limited to, comma or space
 // separated. Each names a shard id, a selection (unit, features), a lane id
-// (lint, allure-smoke, stability-1..3, stability) or a group (gate,
+// (lint, allure-smoke, stability, stability-<shard id>) or a group (gate,
 // extended). Empty: every stage the build would run anyway.
 def onlyStages() {
   return splitWords(params.ONLY_STAGES ?: '')
@@ -611,12 +544,12 @@ def stageSelected(List names) {
   return false
 }
 
-// A selection naming the extended group or a stability run turns the
+// A selection naming the extended group or a stability lane turns the
 // extended lane on for this build, as EXTENDED does.
 def onlyStagesNamesExtended() {
   def only = onlyStages()
   for (int i = 0; i < only.size(); i++) {
-    if (only[i] == 'extended' || only[i] == 'stability' || only[i] ==~ /stability-[123]/) {
+    if (only[i] == 'extended' || only[i] == 'stability' || only[i].startsWith('stability-')) {
       return true
     }
   }
@@ -624,7 +557,7 @@ def onlyStagesNamesExtended() {
 }
 
 // Why a map stage does not run in this build ('' when it does): Prepare
-// failed, the extended lane is off (a stability run outside nightly/EXTENDED
+// failed, the extended lane is off (a stability lane outside nightly/EXTENDED
 // and an ONLY_STAGES that names it), or ONLY_STAGES leaves it out. `names`
 // are the stage's id, its selection and its group, as stageSelected reads
 // them.
@@ -702,16 +635,19 @@ def firstLine(err) {
 // normal failure like the first try's conversion: it fails the block, never
 // aborts the build; only a user abort passes through as an interruption.
 //
-// The block's own bound (blockBoundMinutes) lives HERE and applies to each
-// try separately -- no stage timeout encloses the helper, so nothing outside
-// can interrupt the retry before its own windows are spent. The second try's
-// wait for a node has its OWN deadline: a queue-deadline branch races the
-// node ask (parallel, failFast), its timeout wrapping only the wait for the
-// acquired flag, never the node step or the body. So RETRY_AGENT_MINUTES (20) bounds
-// the queue wait alone, independent of the execution bound the body keeps
-// once a node is acquired. If the exclusion label cannot be scheduled in
-// that window the helper falls back once to the plain label; if that cannot
-// be scheduled either it fails naming the stage and both labels -- no
+// The block's own bound (blockBoundMinutes) lives HERE, inside the node, and
+// applies to each try separately: it counts from the moment the try has a
+// phone, so a first try waits for a busy fleet as long as the build's own
+// ceiling allows and never spends its execution time in the queue. No stage
+// timeout encloses the helper, so nothing outside can interrupt the retry
+// before its own windows are spent. The second try's wait for a node has its
+// OWN deadline: a queue-deadline branch races the node ask (parallel,
+// failFast), its timeout wrapping only the wait for the acquired flag, never
+// the node step or the body. So RETRY_AGENT_MINUTES (20) bounds the queue wait
+// alone, independent of the execution bound the body keeps once a node is
+// acquired. If the exclusion label cannot be scheduled in that window the
+// helper falls back once to the plain label; if that cannot be scheduled
+// either it fails naming the stage and both labels -- no
 // second-try node wait is unbounded. The acquired flag tells a schedule
 // timeout (never got a node) from a body that ran past the bound.
 //
@@ -737,26 +673,14 @@ def twoTries(String name, Closure body) {
     def passedNode = ''
     if (attempt == 1) {
       try {
-        timeout(time: bound, unit: 'MINUTES') {
-          // R478: a stability run keeps asking until it lands on a phone no
-          // sibling run has claimed and not Prepare's (the ask excludes every
-          // claimed phone and Prepare's); every other block claims its node
-          // at once.
-          def claimed = false
-          while (!claimed) {
-            node(nodeLabel(name, '')) {
-              if (claimPhone(name)) {
-                claimed = true
-                failedNode = env.NODE_NAME
-                try {
-                  ioExclusion(name) { body(null) }
-                } finally {
-                  cleanWorkspace(name)
-                }
-              } else {
-                echo 'deck stability: ' + name + ' landed on ' + env.NODE_NAME + ', already claimed by a sibling run or left to Prepare; asking for another phone'
-              }
+        node(nodeLabel('')) {
+          failedNode = env.NODE_NAME
+          try {
+            timeout(time: bound, unit: 'MINUTES') {
+              body(null)
             }
+          } finally {
+            cleanWorkspace(name)
           }
         }
       } catch (err) {
@@ -779,7 +703,7 @@ def twoTries(String name, Closure body) {
       // Second try: the exclusion label first, then the plain label once.
       // The queue-deadline branch bounds the WAIT for a node alone; the ask
       // branch keeps the block's own execution bound inside the node.
-      def labels = [nodeLabel(name, quotedLabelAtom(failedNode)), nodeLabel(name, '')]
+      def labels = [nodeLabel(quotedLabelAtom(failedNode)), nodeLabel('')]
       def done = false
       for (int li = 0; li < labels.size() && !done; li++) {
         def label = labels[li]
@@ -788,30 +712,15 @@ def twoTries(String name, Closure body) {
           parallel(
             failFast: true,
             'node-ask': {
-              // R478: the same claim as the first try -- a stability retry
-              // that lands on a sibling's claimed phone or Prepare's releases
-              // it and re-asks with fresh exclusions, inside the same queue
-              // window.
-              def claimed = false
-              while (!claimed) {
-                node(label) {
-                  if (claimPhone(name)) {
-                    claimed = true
-                    acquired = true
-                    passedNode = env.NODE_NAME
-                    try {
-                      timeout(time: bound, unit: 'MINUTES') {
-                        ioExclusion(name) { body([stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError]) }
-                      }
-                    } finally {
-                      cleanWorkspace(name)
-                    }
-                  } else {
-                    echo 'deck stability: ' + name + ' landed on ' + env.NODE_NAME + ', already claimed by a sibling run or left to Prepare; asking for another phone'
+              node(label) {
+                acquired = true
+                passedNode = env.NODE_NAME
+                try {
+                  timeout(time: bound, unit: 'MINUTES') {
+                    body([stage: name, failedNode: failedNode, passedNode: passedNode, firstError: firstError])
                   }
-                }
-                if (!claimed) {
-                  label = nodeLabel(name, li == 0 ? quotedLabelAtom(failedNode) : '')
+                } finally {
+                  cleanWorkspace(name)
                 }
               }
             },
@@ -856,64 +765,18 @@ def twoTries(String name, Closure body) {
 }
 
 // The block's own bound in minutes, by the name twoTries is called with:
-// twoTries applies it to EACH try (the first try's node ask and body, the
-// second try's body once a node is acquired), and the second try's queue
-// wait adds RETRY_AGENT_MINUTES on top through its own deadline -- a retry
+// twoTries applies it to EACH try's body once a node is acquired, and the
+// second try's queue wait adds RETRY_AGENT_MINUTES on top through its own deadline -- a retry
 // never shrinks the body's own bound, and no outer stage timeout cuts it
 // short (TestJenkinsfileStageBounds).
 def blockBoundMinutes(String name) {
-  if (name ==~ /stability run [0-9]+/) {
-    return 120
+  if (name.startsWith('stability ')) {
+    return 60
   }
   if (name == 'Allure smoke') {
     return 15
   }
   return 30
-}
-
-// How many of its node's IO slots a stage holds (R476): both for the
-// exclusive class (the plan's features-NN shards and the stability runs), one
-// for the shared class (the plan's unit-NN shards, Lint and Allure smoke),
-// none for every other block (Prepare, Merge + Quality, reports, release
-// candidate, Telegram, CI summary). The name is the one twoTries is called with.
-def ioSlotCount(String name) {
-  if (name ==~ /features-[0-9]+/ || name ==~ /stability run [0-9]+/) {
-    return IO_SLOTS
-  }
-  if (name ==~ /unit-[0-9]+/ || name == 'Lint' || name == 'Allure smoke') {
-    return 1
-  }
-  return 0
-}
-
-// Wrap a node block's body in its per-node IO lock (R476), taken inside the
-// node where NODE_NAME and EXECUTOR_NUMBER are set. The slots are ephemeral
-// lockable resources deck-io-<NODE_NAME>-0/-1, one set per node, never
-// build-wide, so builds and jobs alike see them. An exclusive stage locks
-// slot 0 plus every other slot through `extra` in ONE lock step; a shared
-// stage locks the single slot its executor names (EXECUTOR_NUMBER modulo the
-// slot count), so two shared stages on one phone take different slots and
-// still share it, while an exclusive stage never shares its phone.
-def ioExclusion(String name, Closure body) {
-  def slots = ioSlotCount(name)
-  if (slots <= 0) {
-    body()
-    return
-  }
-  def slot = 'deck-io-' + env.NODE_NAME + '-'
-  if (slots >= IO_SLOTS) {
-    def rest = []
-    for (int i = 1; i < IO_SLOTS; i++) {
-      rest << [resource: slot + i]
-    }
-    lock(resource: slot + 0, extra: rest) {
-      body()
-    }
-  } else {
-    lock(resource: slot + (((env.EXECUTOR_NUMBER ?: '0') as int) % IO_SLOTS)) {
-      body()
-    }
-  }
 }
 
 // R477 (deck-37): leave no workspace behind, without touching another
@@ -1087,42 +950,32 @@ def allureSmokeBranch() {
   }
 }
 
-// Nightly only: three clean-state runs (R145), the map's FIRST entries
-// (R478: at the head, no dependency on the gate) -- declared on every
-// build, skipped with a reason when the extended lane is off or
-// ONLY_STAGES leaves it out -- each on its own node (never Prepare's, and
-// never a sibling run's: twoTries claims each run's phone for the build,
-// R478) with its own checkout, clean and image, stashing ci-results/stability/ back
-// in `finally`. Merge + Quality unstashes all three and prints `N/3
-// passed`; the CI summary lists the three verdicts and one `stability:
-// N/3 passed` line from the same logs; a failed run makes the build red.
-// Each is `ci/stability.sh 1` on the agent itself (not in ci/run.sh: the
-// script starts its own ci/run.sh siblings).
-def stabilityRunBranch(int run) {
+// Nightly only: one shard's three clean-state stability runs (R145, R478), on
+// one phone with its own checkout, clean and image, its logs stashed in
+// `finally`. ci/stability.sh runs on the agent itself (it starts a ci/run.sh
+// sibling per run) and never reruns a failed test, so a flaky one shows. A
+// failure reruns this shard alone. Merge + Quality and the CI summary add the
+// shards up into three whole-suite verdicts (ci/stability-verdicts.sh).
+def stabilityBranch(Map shard) {
   return {
-    stage("Stability run ${run}") {
+    stage('Stability ' + shard.id) {
       catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-        twoTries("stability run ${run}") {
+        twoTries('stability ' + shard.id) {
           try {
             checkout scm
             sh 'git clean -ffdxq'
             sh 'ci/jenkins-image.sh'
-            stabilityRun(run)
+            withEnv(shardSelection(shard) + ['STABILITY_SHARD=' + shard.id]) {
+              sh '''
+                mkdir -p "$DECK_CI_OUT/stability/$STABILITY_SHARD"
+                TMPDIR="$PWD/$DECK_CI_OUT/stability/$STABILITY_SHARD" ci/stability.sh 3
+              '''
+            }
           } finally {
-            stash name: "stability-${run}", includes: 'ci-results/stability/**', allowEmpty: true
+            stash name: 'stability-' + shard.id, includes: 'ci-results/stability/**', allowEmpty: true
           }
         }
       }
     }
   }
-}
-
-// One clean-state ci/stability.sh run, numbered n in its log and summary
-// (DECK_STABILITY_FIRST_RUN), into $DECK_CI_OUT/stability/ on this node.
-def stabilityRun(int n) {
-  sh """
-    mkdir -p "\$DECK_CI_OUT/stability"
-    echo "stability run ${n} on \$NODE_NAME"
-    DECK_STABILITY_FIRST_RUN=${n} TMPDIR="\$PWD/\$DECK_CI_OUT/stability" ci/stability.sh 1
-  """
 }

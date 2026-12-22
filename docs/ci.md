@@ -27,8 +27,8 @@ Both live in the Jenkins folder `deck/`:
 - **`deck/release`**: a parameterized pipeline job running
   `Jenkinsfile.release` from `main`, started by hand. See "Release" below.
 - **Agent:** `deck/ci` runs on label `pmos && docker`, the arm64 postmarketOS
-  phones that admit `deck/` jobs (the five OnePlus 8s: `echo`, `kilo`, `hotel`,
-  `foxtrot`, `golf`, two executors each); `deck/release` stays on `linux && amd64 && docker`.
+  phones that admit `deck/` jobs (eleven at the time of writing, two executors each on all but one,
+  shared with other projects' jobs); `deck/release` stays on `linux && amd64 && docker`.
   Either way the agent user can run Docker. That makes the agent
   root-equivalent on its host, which is fine only because every job on it is
   trusted code.
@@ -43,7 +43,7 @@ The pipeline is `agent none`: three top-level stages, then the reports in
 | stage | what it does |
 |---|---|
 | Prepare | One `pmos && docker` phone (through `twoTries`, below): `checkout scm`, `git clean -ffdxq`, then runs `ci/jenkins-image.sh` FIRST (`docker build -t deck-ci:local -f ci/Dockerfile ci`, then makes sure the Go cache volume `deck-go-cache-jenkins` belongs to the agent's uid; the image owns `/go-cache` as 1000:1000, the volume is chowned once) -- the plan reader below runs through `ci/run.sh`, which exits 1 without the image, so a fresh agent must build it before anything else. Then reads `ci/shard-plan.json` through `ci/run.sh go run ./ci/shardplan -print ci/shard-plan.json` (one TSV line per shard: id, kind, comma-separated members -- the CI image carries no JSON parser), validates `ONLY_STAGES` (below) and makes the nightly/`EXTENDED` decision. A Prepare that fails before the plan read still leaves Gate every shard name: Gate falls back to the checked-in plan on the controller (`trustedPlanIds`, no node needed). 30 minutes. |
-| Gate | ONE `parallel` map with a **fixed stage view**: every stage any build can run is declared in one order on every build -- `Stability run 1`..`3` at the head (R478: the first entries, started with no dependency on the gate), then the plan's `unit-NN` and `features-NN` shards in plan order, then `Lint`, `Allure smoke` -- whether or not this build runs it. A stage outside this build's scope (Prepare failed, the extended lane off, `ONLY_STAGES`) still appears, its body echoing why it was skipped (`skipped: not in this build's scope (<reason>)`). `stage()` is every branch's first step, before it asks for a node, so the view never reorders with agent availability. Each running shard branch is self-contained: its own `pmos && docker` node (through `twoTries`, below), `checkout scm`, `git clean -ffdxq`, `ci/jenkins-image.sh`, its `ci/run.sh ci/suite.sh` selection (below) and a `stash` of `ci-results/**` in `finally`, passed or failed. The suite fans out, so the build finishes near its slowest shard plus a short merge instead of the summed sequential runtime. 30 minutes per shard and per lane. |
+| Gate | ONE `parallel` map with a **fixed stage view**: every stage any build can run is declared in one order on every build -- the plan's `unit-NN` and `features-NN` shards in plan order, then `Lint`, `Allure smoke`, then one `Stability <shard id>` per shard -- whether or not this build runs it. A stage outside this build's scope (Prepare failed, the extended lane off, `ONLY_STAGES`) still appears, its body echoing why it was skipped (`skipped: not in this build's scope (<reason>)`). `stage()` is every branch's first step, before it asks for a node, so the view never reorders with agent availability. Each running shard branch is self-contained: its own `pmos && docker` node (through `twoTries`, below), `checkout scm`, `git clean -ffdxq`, `ci/jenkins-image.sh`, its `ci/run.sh ci/suite.sh` selection (below) and a `stash` of `ci-results/**` in `finally`, passed or failed. The suite fans out, so the build finishes near its slowest shard plus a short merge instead of the summed sequential runtime. 30 minutes per shard and per lane. |
 | Merge + Quality | Its own phone (through `twoTries`, below): unstashes every shard's stash into `shards/<id>/`, unions them with `ci/run.sh ci/merge.sh ci-results <shard dirs...>` (R473), prints `N/M shards passed`, and runs `ci/run.sh ci/quality.sh ci-results` on the merged union (R187; every gate in `ci/quality.json` is on). A shard that never stashed contributes nothing and its packages fail the coverage gate. Both scripts' exits are captured without setting a build result (`sh` `returnStatus`): the attempt's available diagnostics are stashed under `merged` and any nonzero exit is then raised to `twoTries`, so a transient script failure retries on another phone (below) and a failure that persists leaves the build red with the final attempt's diagnostics; aborts and timeouts keep their cause classification. Extended only: unstashes the three stability logs and prints `stability: N/3 passed` (the CI summary lists the three verdicts and the same one N/3 line from those logs), and drops the cached trivy and govulncheck databases before the gates (R190). Skipped with a reason, before asking for a node, when Prepare failed or `ONLY_STAGES` selects a partial build -- the gates read the union of every shard, so a partial build never merges or gates. 30 minutes. |
 
 The lanes inside the map:
@@ -59,43 +59,33 @@ The lanes inside the map:
   and `ci/allure-smoke.sh` over it (R196): the pinned Allure CLI must still
   render its steps and `@gh-61` link. Like Lint, it runs no `ci/suite.sh`
   and stashes no results. 15 minutes.
-- **Stability run 1..3** (extended only) -- three clean-state repetitions
-  (R145), the FIRST entries of the map (R478: at the head of the fixed
-  order, started with no dependency on the gate; skipped with a reason when
-  the extended lane is off), each `ci/stability.sh 1` numbered
-  by `DECK_STABILITY_FIRST_RUN`, each on its own `pmos && docker` node
-  (never Prepare's, and never a sibling run's: the successful Prepare
-  attempt records its physical node as `env.PREPARE_NODE`, each run claims
-  its phone at allocation and keeps the claim for the build, and every
-  stability node ask -- first try, retry and the retry's plain-label
-  fallback -- excludes the claimed phones and Prepare's, so the three runs
-  land on three DISTINCT phones, none of them Prepare's; an ask that still
-  lands on a claimed phone or Prepare's is rejected after allocation
-  (`claimPhone`), releases it and re-asks) with its own checkout, clean and
-  CI image, stashing
-  `ci-results/stability/` back in `finally`. Merge + Quality unstashes all
-  three and prints `stability: N/3 passed`; the CI summary lists a verdict
-  for each of the three runs and one `stability: N/3 passed` line computed
-  per run from the unstashed logs -- a run that exhausted both tries before
-  writing a log still gets a FAIL (no results) verdict and counts against
-  N/3, so a nightly summary always shows three verdicts even when no log
-  survived; a failed run makes the build red. On the agent itself
-  because the script starts its own `ci/run.sh` siblings. 120 minutes each.
+- **Stability `<shard id>`** (extended only, R145, R478) -- three clean-state
+  runs of that one shard: `ci/stability.sh 3` with the shard's selection
+  (below), `-p=1` and no rerun of a failed test, so a flaky one shows. It
+  takes whichever phone is free, with its own checkout, clean and CI image,
+  and stashes `ci-results/stability/` back in `finally`; a failure reruns
+  this shard alone. It runs on the agent itself because the
+  script starts its own `ci/run.sh` siblings. 60 minutes. Merge + Quality
+  unstashes every shard's logs and `ci/stability-verdicts.sh` adds them up
+  into three whole-suite verdicts: run N passes only when every shard of the
+  plan passed its run N, and a FAIL names the shards that failed or left no
+  log. The CI summary shows the three verdicts and `stability: N/3 passed`; a
+  failed run makes the build red.
 
 Stage bounds are infrastructure: they cap the harness, never a test's
 assertion -- at most 30 minutes per gate shard/lane and on Prepare and
-Merge + Quality, 120 on Stability, and a 200-minute ceiling on the whole
-build. Each block's bound lives inside `twoTries` and applies to each try
-separately; no stage timeout encloses the helper, so an outer bound can
+Merge + Quality, 60 on a Stability branch, and a 200-minute ceiling on the whole
+build. Each block's bound lives inside `twoTries`' node block: it counts from
+the moment a try has a phone, so a wait for a busy fleet makes a build slower,
+never red. It applies to each try separately; no stage timeout encloses the helper, so an outer bound can
 never cut the retry's own queue window and execution bound short.
 
 **One retry on another phone (R475):** every node block of the build --
-Prepare, each shard and lane, each stability run, Merge + Quality and the
+Prepare, each shard and lane, each Stability branch, Merge + Quality and the
 four `post` nodes -- runs through the one `twoTries` helper: at most two
 tries, and a try that acquired a node and failed runs the block once more on
 a DIFFERENT phone (the second try's label is `(pmos && docker) && !"<first
-try's node>"`, built by `nodeLabel`, which for a stability run also excludes
-the phones its sibling runs have claimed and Prepare's own phone), so one phone with a broken network or a lost agent cannot
+try's node>"`, built by `nodeLabel`), so one phone with a broken network or a lost agent cannot
 fail the same block twice. A user abort is never retried, and a first try
 that never acquired a node fails without a second try. Jenkins raises
 `FlowInterruptedException` for a user abort, a step timeout and a lost agent
@@ -117,8 +107,7 @@ timeout wraps only the wait for the node, never the body, so an
 unschedulable label falls back after exactly the queue window -- never
 queue-plus-execution. The exclusion label is tried first; if it cannot be
 scheduled in that window the helper falls back once to the plain
-`pmos && docker` label (for a stability run, still minus its siblings'
-claimed phones and Prepare's), and if that cannot be scheduled either it fails
+`pmos && docker` label, and if that cannot be scheduled either it fails
 naming the stage and both labels -- no second-try node wait is unbounded.
 Once a node is acquired the body runs under the block's own bound
 (`blockBoundMinutes`), on top of the queue window. An `acquired` flag tells
@@ -180,20 +169,13 @@ green -- even when the summary work cannot run or complete. The reports node
 (`post { always }`) and the release-candidate node still red the build on a
 persistent failure, but both run before that final result is fixed.
 
-**Per-node IO exclusion (R476):** inside the node block, each stage locks its
-node's ephemeral IO slots before it runs. Every node has two slots,
-`deck-io-<NODE_NAME>-0` and `deck-io-<NODE_NAME>-1`, named by `NODE_NAME` and
-never build-wide, so builds and jobs alike see the same locks. A `features-NN`
-shard and each Stability run hold BOTH slots at once (exclusive: the
-sub-second tmux/SQLite deadlines the features suite asserts never share a
-phone); a `unit-NN` shard, `Lint` and `Allure smoke` hold ONE -- the slot its
-executor names (`EXECUTOR_NUMBER` modulo the slot count) -- so two shared
-stages still share a phone while a features shard never shares with anything.
-The exclusive class locks slot 0 plus the other slot through `extra` in one
-`lock` step; the shared class locks its single executor-named slot. Prepare,
-Merge + Quality and the `post` nodes take no slot. The lock is taken inside
-`twoTries`' node body on both tries (`ioExclusion`), so a retry re-locks on the
-new phone.
+**Test files in memory (R476):** `ci/run.sh` mounts a tmpfs on the
+container's `/tmp` (3 GB by default, `DECK_CI_TMPFS_SIZE`), where every test
+keeps its databases, sockets and built binaries. On a phone's flash one
+`fsync` can take several seconds while another container writes, and deck
+commits to SQLite before its first frame, so a neighbour's image build used to
+fail tests that wait 500 ms to 5 s. With the files in memory, shards share a
+phone with each other and with other projects' jobs, and no stage locks one.
 
 **Per-node workspace cleanup (R477, deck-37):** every node block leaves no
 workspace behind, and never touches another block's. Both `twoTries` node
@@ -211,7 +193,7 @@ on a shared agent that sibling is another concurrent node block's live
 workspace. This runs on pass, failure and abort alike, after the body's own
 `finally` has stashed or archived everything the merge and the reports read.
 That covers every node the build allocates: Prepare, each shard and lane,
-each Stability run, Merge + Quality, and the four `post` nodes (reports,
+each Stability branch, Merge + Quality, and the four `post` nodes (reports,
 release candidate, Telegram, CI summary) -- the controller nodes of the build, cleaned
 the same way through the same helper. The per-agent caches are never
 removed: the `deck-go-cache-jenkins` Docker volume and `~/.cache/deck-allure`
@@ -223,9 +205,9 @@ echoes `deck cleanup: removed <workspace> and its @tmp/@libs siblings`.
 **Extended lane (nightly):** `main` is built every day at 03:17 (`cron`, on
 `main` only) in the extended lane, and any build started with the `EXTENDED`
 parameter (off by default) -- or an `ONLY_STAGES` naming `extended` or a
-stability run -- is too: Prepare sets `DECK_CI_GO_EXTRA_FLAGS=-race`
+stability lane -- is too: Prepare sets `DECK_CI_GO_EXTRA_FLAGS=-race`
 pipeline-globally, so every shard's suite run inherits it; Merge + Quality
-drops the vulnerability databases and the three Stability runs execute.
+drops the vulnerability databases and the Stability branches run.
 Its build description says "extended".
 
 **`ONLY_STAGES` (run chosen stages alone):** a string parameter, empty by
@@ -234,10 +216,10 @@ to it:
 
 - a shard id (`unit-02`, `features-01`) -- that one shard;
 - a selection, `unit` or `features` -- every shard of that kind;
-- a lane id: `lint`, `allure-smoke`, `stability-1`..`stability-3`, or
-  `stability` (all three runs);
+- a lane id: `lint`, `allure-smoke`, `stability-<shard id>`
+  (`stability-unit-02`), or `stability` (all of those);
 - a group: `gate` (every plan shard plus Lint and Allure smoke) or
-  `extended` (the three Stability runs; naming it turns the extended lane
+  `extended` (every Stability branch; naming it turns the extended lane
   on, as `EXTENDED` does).
 
 Prepare always runs. A name no stage answers to fails the build in Prepare,
@@ -272,7 +254,7 @@ arrive silently. `deck/release` posts every result, with sound.
 into a shard plan. Run from the repository root:
 
 ```
-ci/run.sh go run ./ci/shardplan -junit ci-results/junit-merged -target 240 -o ci/shard-plan.json
+ci/run.sh go run ./ci/shardplan -junit ci-results/junit-merged -target 90 -o ci/shard-plan.json
 ```
 
 Its flags:
@@ -280,9 +262,10 @@ Its flags:
 | flag | meaning |
 |---|---|
 | `-junit <dir>` | the merged JUnit directory of a full suite run; it reads `junit-go.xml` and `junit-features.xml` from it. Both files must exist. |
-| `-target <seconds>` | the target recorded weight of one shard; default 240. Must be positive. |
+| `-target <seconds>` | the target recorded weight of one shard; default 90. Must be positive. |
 | `-o <file>` | the JSON plan file it writes. |
 | `-print <file>` | reads a plan JSON and prints one TSV line per shard (`id`, `kind`, comma-separated members) instead of planning. The Jenkinsfile's Prepare stage reads the checked-in plan this way -- the CI image carries no JSON parser -- and a malformed or empty plan fails Prepare loudly. |
+| `-tests <package>#<i>/<n>` | prints the `go test -run` pattern of one part of a package (below) instead of planning. |
 
 The plan's `shards` each carry an `id` (`unit-NN` / `features-NN`), a `kind`, a
 `weight` in recorded seconds (rounded to milliseconds) and their `members`:
@@ -294,7 +277,14 @@ godog names its suites by the `Feature:` title line, so each feature file is
 matched to its suite through its own `Feature:` title. A package or file the
 JUnit never saw is still placed, with weight 0.
 
-Each kind is cut toward the target by longest-processing-time-first greedy
+A package heavier than the target is split into `ceil(weight/target)` parts,
+written `<package>#<i>/<n>`, each alone in its own shard. The plan does not list
+a part's tests: `ci/suite.sh` and `ci/stability.sh` ask `-tests` when the shard
+runs, which reads the package's test files, sorts the test names and deals them
+round-robin over the parts. So a test added after the plan was made is always in
+exactly one part, and the plan needs no regeneration for it.
+
+The rest of each kind is cut toward the target by longest-processing-time-first greedy
 assignment into `ceil(total/target)` shards (at most one per member), so no
 shard exceeds the target by more than its largest single member. Equal-load
 ties go to the shard with the fewest members, so weight-0 members spread
@@ -302,7 +292,7 @@ over the still-empty shards and every shard in the plan is nonempty. The
 output is deterministic for the same input: a second run on the same JUnit
 is byte-identical.
 
-The plan is checked in as `ci/shard-plan.json`, generated at `-target 240`
+The plan is checked in as `ci/shard-plan.json`, generated at `-target 90`
 from the archived `ci-results/junit-merged/` of a green `deck/ci` main push
 build, and the Jenkinsfile's Prepare stage reads it on every build: the Gate
 parallel map declares one branch per shard it names, never a hand-written
@@ -312,7 +302,8 @@ build's artifact page) into the gitignored `ci-results/junit-merged/` and
 run the command above; the same input reproduces the file byte-for-byte.
 The `ci/repocheck` shard-plan test pins the plan to the live repository:
 every package `go list ./...` names and every `features/*.feature` file
-present must appear exactly once in the plan of its kind, and a member the
+present must appear exactly once in the plan of its kind (a split package as
+all of its parts, once each), and a member the
 repository does not have is rejected. Weights are scheduling estimates,
 never a gate; only a missing or duplicated member is a defect.
 
@@ -324,7 +315,7 @@ whole suite exactly as before:
 
 | selector | effect |
 |---|---|
-| `DECK_CI_GO_PACKAGES` | narrows the unit pass's package list (the existing knob); the literal value `none` skips the unit pass entirely. |
+| `DECK_CI_GO_PACKAGES` | narrows the unit pass's package list (the existing knob); one package part `<package>#<i>/<n>` runs that part's tests alone; the literal value `none` skips the unit pass entirely. |
 | `DECK_CI_FEATURES_PATHS` | a comma-separated list of feature files, handed verbatim to the features pass as `DECK_GODOG_PATHS` (paths are interpreted by `features/godog_test.go` relative to `features/`, e.g. `session_groups.feature`); the literal value `none` skips the features pass. |
 
 A skipped pass writes none of its own artifacts: no per-pass JUnit
@@ -367,6 +358,9 @@ digit-leading, empty and purely numeric suffixes alongside ordinary
 names, and `ci/merge.sh`'s and `ci/quality.sh`'s own scrub tests
 (`ci/suitecheck`'s merge test, `ci/qualitycheck`'s e2e cases) pin the same
 rule for their workload children.
+
+`ci/stability.sh` takes the same two selectors for a Stability branch; with
+neither set every run is the whole suite.
 
 ## Controller-side merge (`ci/merge.sh`, R473)
 
@@ -423,8 +417,8 @@ node block (`post { cleanup }`, after Telegram) from those inputs:
   before every use.
 - **CI summary**: `ci/summary.sh`'s counts, flaky tests, slowest packages and
   coverage table, the nightly stability verdicts (three runs, one
-  `stability: N/3 passed` line counted per run from the unstashed logs; a
-  run that left no log is a FAIL, no-results verdict) and the
+  `stability: N/3 passed` line from `ci/stability-verdicts.sh`; a run with a
+  shard that left no log is a FAIL) and the
   quality gate report,
   rendered as HTML by `ci/summary-page.sh` -- once, in the build's last node
   block (`twoTries('CI summary')`, `post { cleanup }` after Telegram), from

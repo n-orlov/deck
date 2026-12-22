@@ -2,7 +2,8 @@
 // stability section (ci/summary-page.sh, from ci/jenkins-report.sh's inputs)
 // must show a verdict for EACH of the three expected runs
 // -- 1, 2 and 3 -- and ONE `stability: N/3 passed` line counted per run from
-// the unstashed ci-results/stability logs. A run can exhaust both tries
+// the ci-results/stability logs (ci/stability-verdicts.sh adds the shards'
+// logs up into one). A run can exhaust both tries
 // before ci/stability.sh writes a summary.log (ci/jenkins-image.sh fails,
 // the node is lost): its verdict row is then FAIL (no results) and it counts
 // against N/3. A missing log never silently shrinks the table to the runs
@@ -90,7 +91,7 @@ func TestJenkinsReportStabilityVerdictForEveryExpectedRun(t *testing.T) {
 	writeStabilityLog(t, outdir, 1, "PASS")
 	writeStabilityLog(t, outdir, 2, "FAIL")
 	page := runStabilityReport(t, outdir)
-	if !strings.Contains(page, "<h2>Nightly stability (three parallel ci/stability.sh runs)</h2>") {
+	if !strings.Contains(page, "<h2>Nightly stability (three runs of every shard)</h2>") {
 		t.Fatal("the CI summary has no nightly stability section")
 	}
 	for _, w := range []string{
@@ -116,7 +117,7 @@ func TestJenkinsReportStabilityVerdictForEveryExpectedRun(t *testing.T) {
 // section, three FAIL (no results) verdicts and `stability: 0/3 passed`.
 func TestJenkinsReportStabilityNoLogsStillThreeVerdicts(t *testing.T) {
 	page := runStabilityReport(t, t.TempDir(), "CI_NIGHTLY=true")
-	if !strings.Contains(page, "<h2>Nightly stability (three parallel ci/stability.sh runs)</h2>") {
+	if !strings.Contains(page, "<h2>Nightly stability (three runs of every shard)</h2>") {
 		t.Fatal("a nightly build with no stability logs has no stability section: the three expected verdicts vanished")
 	}
 	for n := 1; n <= 3; n++ {
@@ -151,7 +152,7 @@ func TestJenkinsReportStabilityAllThreePass(t *testing.T) {
 // line -- and a partial nightly build (ONLY_STAGES set, never merged) makes
 // none either.
 func TestJenkinsReportStabilitySilentOutsideNightly(t *testing.T) {
-	for _, env := range [][]string{nil, {"CI_NIGHTLY=true", "ONLY_STAGES=stability-1"}} {
+	for _, env := range [][]string{nil, {"CI_NIGHTLY=true", "ONLY_STAGES=stability-unit-01"}} {
 		page := runStabilityReport(t, t.TempDir(), env...)
 		if strings.Contains(page, "Nightly stability") || strings.Contains(page, "stability: ") {
 			t.Errorf("a build with no merged stability results (env %v) claims stability verdicts: %s", env, page)

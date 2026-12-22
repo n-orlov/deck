@@ -150,19 +150,45 @@ func checkKind(t *testing.T, plan Plan, kind string, weights map[string]float64,
 			shards = append(shards, s)
 		}
 	}
+	// A package heavier than the target is cut into ceil(weight/target)
+	// parts, each alone in its shard; the rest are packed together.
+	parts := 0
+	if kind == "unit" {
+		whole := make(map[string]float64)
+		for m, w := range weights {
+			n := int(math.Ceil(w / target))
+			if n < 2 {
+				whole[m] = w
+				continue
+			}
+			for i := 1; i <= n; i++ {
+				whole[partMember(m, i, n)] = w / float64(n)
+			}
+			parts += n
+		}
+		weights = whole
+	}
+	for _, s := range shards {
+		if strings.Contains(s.Members[0], "#") && len(s.Members) != 1 {
+			t.Errorf("%s: a package part shares its shard: %v", s.ID, s.Members)
+		}
+	}
 	total := 0.0
-	for _, w := range weights {
-		total += w
+	for m, w := range weights {
+		if !strings.Contains(m, "#") {
+			total += w
+		}
 	}
 	wantCount := int(math.Ceil(total / target))
 	if wantCount < 1 {
 		wantCount = 1
 	}
-	if wantCount > len(weights) {
-		wantCount = len(weights)
+	if rest := len(weights) - parts; wantCount > rest {
+		wantCount = rest
 	}
+	wantCount += parts
 	if len(shards) != wantCount {
-		t.Errorf("%s: got %d shards, want %d (ceil(total/target) capped at one per member)", kind, len(shards), wantCount)
+		t.Errorf("%s: got %d shards, want %d (the parts, plus ceil(rest/target) capped at one per member)", kind, len(shards), wantCount)
 	}
 	seen := make(map[string]bool)
 	for i, s := range shards {

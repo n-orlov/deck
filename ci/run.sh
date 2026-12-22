@@ -68,11 +68,16 @@ export DECK_TEST_TMUX_GUARD_LOG="${DECK_TEST_TMUX_GUARD_LOG:-/tmp/tmux-guard.log
 export PATH="$guard_dir:$PATH"
 exec "$@"'
 
+# /tmp is memory, not the agent's disk (R476). Tests keep their state stores and
+# tmux sockets there, and one fsync on a phone's flash can stall for seconds
+# while a neighbouring job writes -- longer than any test's own deadline. The
+# size is a cap, not a reservation; DECK_CI_TMPFS_SIZE changes it.
 set -- "$@" docker run --rm \
     --user "$(id -u):$(id -g)" \
     --workdir /w \
     --mount "type=bind,src=$workspace,dst=/w" \
     --mount "type=volume,src=$volume,dst=/go-cache" \
+    --tmpfs "/tmp:rw,exec,nosuid,nodev,mode=1777,size=${DECK_CI_TMPFS_SIZE:-3g}" \
     ${RALPHD_RUN_ID:+--label ralphd.run=$RALPHD_RUN_ID} \
     ${RALPHD_RUN_ID:+--label ralphd.role=sibling} \
     "$image" sh -c "$guard_setup" sh

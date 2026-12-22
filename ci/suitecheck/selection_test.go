@@ -76,6 +76,10 @@ func runSelectFixtureSeeded(t *testing.T, seed map[string]string, extraEnv ...st
 	copyFile(t, filepath.Join(root, "ci", "junitflaky", "main.go"), filepath.Join(module, "ci", "junitflaky", "main.go"), 0o644)
 	copyFile(t, filepath.Join(root, "ci", "junit2allure", "main.go"), filepath.Join(module, "ci", "junit2allure", "main.go"), 0o644)
 
+	for _, src := range []string{"junit.go", "main.go", "part.go", "plan.go"} {
+		copyFile(t, filepath.Join(root, "ci", "shardplan", src), filepath.Join(module, "ci", "shardplan", src), 0o644)
+	}
+
 	run := selectFixtureRun{
 		module: module,
 		outdir: filepath.Join(module, "out"),
@@ -438,5 +442,27 @@ func TestSuiteScriptFeaturesOnlyShardIgnoresSeededUnitJUnit(t *testing.T) {
 	}
 	if string(raw) != seededUnitJUnit {
 		t.Errorf("features-only run rewrote the stale seeded junit-merged/junit-go.xml; a skipped pass must leave it untouched")
+	}
+}
+
+// TestSuiteScriptRunsOnePackagePart: `<package>#<i>/<n>` (R471) runs that
+// part's tests and no others. The fixture's single test is part 1 of 2, and
+// part 2 is empty.
+func TestSuiteScriptRunsOnePackagePart(t *testing.T) {
+	const pkg = "deckci.fixture/select/unit"
+	run := runSelectFixture(t, "DECK_CI_GO_PACKAGES="+pkg+"#1/2", "DECK_CI_FEATURES_PATHS=none")
+	if run.err != nil {
+		t.Fatalf("part 1/2 exited non-zero: %v\n%s", run.err, run.out)
+	}
+	readProbe(t, run, "unit-deck-seed")
+
+	run = runSelectFixture(t, "DECK_CI_GO_PACKAGES="+pkg+"#2/2", "DECK_CI_FEATURES_PATHS=none")
+	if _, err := os.Stat(filepath.Join(run.probes, "unit-deck-seed")); err == nil {
+		t.Errorf("part 2/2 ran part 1's test:\n%s", run.out)
+	}
+
+	run = runSelectFixture(t, "DECK_CI_GO_PACKAGES="+pkg+"#3/2", "DECK_CI_FEATURES_PATHS=none")
+	if run.err == nil {
+		t.Errorf("a malformed part exited 0: its tests would silently not run\n%s", run.out)
 	}
 }

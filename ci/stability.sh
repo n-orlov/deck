@@ -5,7 +5,8 @@
 #   ci/stability.sh        # 10 runs (default)
 #   ci/stability.sh 5      # 5 runs
 #   DECK_STABILITY_FIRST_RUN=3 ci/stability.sh 1   # one run, labelled RUN 3
-#                          # (the Jenkinsfile spreads runs over nodes)
+#   DECK_CI_GO_PACKAGES=... DECK_CI_FEATURES_PATHS=... ci/stability.sh 3
+#                          # one plan shard, selected as for ci/suite.sh
 #
 # Gotcha this script exists to avoid: piping `go test` into `tee` and then
 # checking `$?` observes tee's exit status, not go test's, so a real test
@@ -59,6 +60,45 @@ case "$first" in
         exit 2
         ;;
 esac
+
+# Shard selection, the same two variables ci/suite.sh takes (R472, R478): one
+# plan shard's three runs instead of the whole suite's. With neither set every
+# run is `go test ./...`. They are dropped here, so no test sees them.
+packages=${DECK_CI_GO_PACKAGES:-}
+features=${DECK_CI_FEATURES_PATHS:-}
+unset DECK_CI_GO_PACKAGES DECK_CI_FEATURES_PATHS
+run_pattern=""
+if [ "$packages" = none ]; then
+    if [ -z "$features" ] || [ "$features" = none ]; then
+        echo "ci/stability.sh: DECK_CI_GO_PACKAGES=none needs DECK_CI_FEATURES_PATHS to name feature files" >&2
+        exit 2
+    fi
+    export DECK_GODOG_PATHS="$features"
+elif [ -n "$packages" ]; then
+    if [ "$features" != none ]; then
+        echo "ci/stability.sh: a package selection needs DECK_CI_FEATURES_PATHS=none" >&2
+        exit 2
+    fi
+    case "$packages" in
+    *'#'*)
+        run_pattern=$(cd "$repo_root" && ci/run.sh go run ./ci/shardplan -tests "$packages") || exit 1
+        packages=${packages%%#*}
+        ;;
+    esac
+fi
+
+# suite_run runs the selection once, as `go test` with the given flags.
+suite_run() {
+    if [ -z "$packages" ]; then
+        "$repo_root/ci/run.sh" go test "$@" ./...
+    elif [ "$packages" = none ]; then
+        "$repo_root/ci/run.sh" go test "$@" -run '^TestFeatures$' ./features/
+    else
+        # shellcheck disable=SC2086 # a space-separated package list
+        "$repo_root/ci/run.sh" go test "$@" -skip '^TestFeatures$' ${run_pattern:+"-run=$run_pattern"} $packages
+    fi
+}
+
 i=$first
 last=$((first + runs - 1))
 while [ "$i" -le "$last" ]; do
@@ -89,7 +129,7 @@ while [ "$i" -le "$last" ]; do
         # features_test_timeout (DECK_CI_FEATURES_TEST_TIMEOUT there);
         # this direct invocation never goes through that script, so the
         # flag is repeated here rather than shared.
-        (cd "$repo_root" && "$repo_root/ci/run.sh" go test -p=1 -count=1 "-timeout=${DECK_CI_FEATURES_TEST_TIMEOUT:-25m}" ./...) > "$run_log" 2>&1
+        (cd "$repo_root" && suite_run -p=1 -count=1 "-timeout=${DECK_CI_FEATURES_TEST_TIMEOUT:-25m}") > "$run_log" 2>&1
         status=$?
     fi
 
