@@ -13,12 +13,13 @@ var nameCapsRows = map[string]NameCaps{
 	"codex":   {LaunchName: NameLaunchSendKeysAfterReady, AutoTitle: true, PushRename: NamePushSendKeys, ObserveName: []string{ObserveSQLite, ObservePaneTitle}},
 	"copilot": {LaunchName: NameLaunchFlagNewSessionOnly, AutoTitle: true, PushRename: NamePushSendKeys, ObserveName: []string{ObserveHook, ObserveYAML}},
 	"pi":      {LaunchName: NameLaunchFlag, PushRename: NamePushSendKeys, ObserveName: []string{ObserveExtension}},
+	"qwen":    {},
 	"shell":   {},
 }
 
 func nameCapsAdapters() map[string]Adapter {
 	return map[string]Adapter{
-		"claude": NewClaude(), "codex": NewCodex(), "copilot": NewCopilot(), "pi": NewPi(), "shell": NewShell(),
+		"claude": NewClaude(), "codex": NewCodex(), "copilot": NewCopilot(), "pi": NewPi(), "qwen": NewQwen(), "shell": NewShell(),
 	}
 }
 

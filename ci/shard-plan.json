@@ -109,6 +109,7 @@
         "features/preview.feature",
         "features/profile_default_unchanged.feature",
         "features/profiles.feature",
+        "features/qwen_lifecycle.feature",
         "features/seam_focus.feature",
         "features/status_probe.feature",
         "features/status_recovery.feature",

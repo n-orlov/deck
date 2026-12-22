@@ -17,6 +17,7 @@ func allKindsRegistry() *agent.Registry {
 	registry.Register(agent.NewPi())
 	registry.Register(agent.NewCodex())
 	registry.Register(agent.NewCopilot())
+	registry.Register(agent.NewQwen())
 	return registry
 }
 
@@ -61,7 +62,7 @@ func profilesByCycling(m Model) []string {
 
 // R220.1: the create dialog offers copilot, and for it exactly safe, edits, yolo.
 func TestCreateDialogOffersCopilotWithSafeEditsAndYolo(t *testing.T) {
-	m := openCreateDialog(t, config.Settings{AllowYolo: true}, []string{"claude", "codex", "copilot", "pi", "shell"})
+	m := openCreateDialog(t, config.Settings{AllowYolo: true}, []string{"claude", "codex", "copilot", "pi", "qwen", "shell"})
 	if !contains(m.createAvailableAgentKinds, "copilot") {
 		t.Fatalf("Agent field offers %v, want copilot among them", m.createAvailableAgentKinds)
 	}
@@ -134,7 +135,7 @@ func TestCopilotRowBadgeAndDetailAgentLineRenderCopilot(t *testing.T) {
 // R220.4: a host with no copilot on PATH reports it unavailable the way a
 // missing codex is, and the dialog never offers a launch that cannot start.
 func TestCreateDialogDoesNotOfferCopilotWhenItIsNotOnPath(t *testing.T) {
-	m := openCreateDialog(t, config.Settings{AllowYolo: true}, []string{"claude", "codex", "pi", "shell"})
+	m := openCreateDialog(t, config.Settings{AllowYolo: true}, []string{"claude", "codex", "pi", "qwen", "shell"})
 	if contains(m.createAvailableAgentKinds, "copilot") {
 		t.Fatalf("Agent field offers %v although copilot is not on PATH", m.createAvailableAgentKinds)
 	}
@@ -149,7 +150,7 @@ func TestCreateDialogDoesNotOfferCopilotWhenItIsNotOnPath(t *testing.T) {
 		}
 	}
 	// The mirror image: codex missing, copilot present -> the same sentence for codex.
-	m = openCreateDialog(t, config.Settings{}, []string{"claude", "copilot", "pi", "shell"})
+	m = openCreateDialog(t, config.Settings{}, []string{"claude", "copilot", "pi", "qwen", "shell"})
 	if row := agentFieldRow(t, m); !strings.HasSuffix(row.help, "; not on PATH: codex") {
 		t.Fatalf("Agent help = %q, want it to end %q", row.help, "; not on PATH: codex")
 	}
@@ -159,7 +160,7 @@ func TestCreateDialogDoesNotOfferCopilotWhenItIsNotOnPath(t *testing.T) {
 // were already there -- their offered profiles, badge, detail Agent line and
 // not-on-PATH wording are pinned here as literals.
 func TestExistingKindsCreateDialogBadgeAndAvailabilityAreUnchanged(t *testing.T) {
-	m := openCreateDialog(t, config.Settings{AllowYolo: true}, []string{"claude", "codex", "copilot", "pi", "shell"})
+	m := openCreateDialog(t, config.Settings{AllowYolo: true}, []string{"claude", "codex", "copilot", "pi", "qwen", "shell"})
 	wantProfiles := map[string][]string{
 		"claude": {"safe", "plan", "edits", "yolo"},
 		"codex":  {"safe", "edits", "yolo"},
@@ -199,7 +200,7 @@ func TestExistingKindsCreateDialogBadgeAndAvailabilityAreUnchanged(t *testing.T)
 
 	// Availability wording for the older kinds is the same sentence as before.
 	only := openCreateDialog(t, config.Settings{}, []string{"shell"})
-	if row := agentFieldRow(t, only); row.help != "which coding agent adapter launches this session; not on PATH: claude, codex, copilot, pi" {
+	if row := agentFieldRow(t, only); row.help != "which coding agent adapter launches this session; not on PATH: claude, codex, copilot, pi, qwen" {
 		t.Fatalf("nothing installed: Agent help = %q", row.help)
 	}
 	if got := only.createAvailableAgentKinds; !reflect.DeepEqual(got, []string{"shell"}) {

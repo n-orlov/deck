@@ -29,6 +29,12 @@ type Caps struct {
 	// Resumable reports whether Resume is meaningful for this adapter at
 	// all. A shell has no conversation to resume.
 	Resumable bool
+	// FreshRelaunchWhenLocked reports that FreshRelauncher.RelaunchFresh
+	// also applies to a row locked to its conversation (SPEC §9.1): the
+	// relaunch keeps the locked id either way, so starting it again under
+	// that id is what the lock asks for. false (the zero value, which
+	// claude declares) means a locked row is always resumed.
+	FreshRelaunchWhenLocked bool
 	// HasTranscript declares whether this adapter has any transcript
 	// convention at all. false (shell) means TranscriptPaths must always
 	// decline outright: there is no notion of a transcript to locate, as

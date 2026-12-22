@@ -389,20 +389,22 @@ func (s Service) resumeArgv(session store.Session, adapter agent.Adapter, caps a
 // relaunchFresh reports whether a non-fresh-once relaunch must Launch instead
 // of Resume: its agent has not written a transcript yet and so cannot resume
 // its own id (R207), or it mints its own id and never reported one (R486). Only an adapter that declares
-// agent.FreshRelauncher is ever asked, and a pinned conversation is never
-// relaunched fresh: a pin names a conversation some other launch made, so
-// the absence of a transcript for the row's own id says nothing about it.
+// agent.FreshRelauncher is ever asked, and a pinned conversation is relaunched
+// fresh only for an adapter that declares Caps.FreshRelaunchWhenLocked: any
+// other's pin names a conversation some other launch made, which is resumed.
 // A home directory that cannot be resolved is handed over empty, so an adapter
 // that needs it to find a transcript answers false (resume).
 func (s Service) relaunchFresh(session store.Session, adapter agent.Adapter, conversationID string) bool {
 	relauncher, ok := adapter.(agent.FreshRelauncher)
-	if !ok || (session.ResumeState == "pinned" && session.ResumePin != "") {
+	caps := adapter.Capabilities()
+	locked := session.ResumeState == "pinned" && session.ResumePin != ""
+	if !ok || (locked && !caps.FreshRelaunchWhenLocked) {
 		return false
 	}
 	home, _ := os.UserHomeDir() // "" when unknown
 	return relauncher.RelaunchFresh(agent.TranscriptInput{
 		Home: home, CWD: session.CWD, ConversationID: conversationID,
-		Env: s.transcriptEnv(adapter.Capabilities().TranscriptEnvKeys, session),
+		Env: s.transcriptEnv(caps.TranscriptEnvKeys, session),
 	})
 }
 

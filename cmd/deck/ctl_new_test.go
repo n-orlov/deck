@@ -450,7 +450,7 @@ func TestCtlNewWaitPrintOfATypedShellPrintsItsPane(t *testing.T) {
 // With nothing to read, the reason is the source's own.
 func TestCtlNewReplySourceMatchesPlainRead(t *testing.T) {
 	settings := config.Settings{Socket: "ctlnew-no-such-server", Env: map[string]string{}}
-	for _, kind := range []string{"shell", "claude", "codex", "copilot", "pi"} {
+	for _, kind := range []string{"shell", "claude", "codex", "copilot", "pi", "qwen"} {
 		t.Run(kind, func(t *testing.T) {
 			row := store.Session{Name: "n", Agent: kind, Slug: "n"}
 			args := ctlNewArgs{wait: true, print: true}

@@ -94,6 +94,7 @@ func newAgentRegistry() *agent.Registry {
 	registry.Register(agent.NewPi())
 	registry.Register(agent.NewCodex())
 	registry.Register(agent.NewCopilot())
+	registry.Register(agent.NewQwen())
 	return registry
 }
 

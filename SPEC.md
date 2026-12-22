@@ -931,7 +931,7 @@ CREATE TABLE sessions (
   slug               TEXT NOT NULL UNIQUE,  -- tmux session = deck_<slug>
   cwd                TEXT NOT NULL,         -- create-time (the cleaned path), never overwritten; NOT unique (R2)
   last_cwd           TEXT,                  -- pane's cwd at the last capture (§9.4); resume target
-  agent              TEXT NOT NULL,         -- claude | pi | codex | copilot | shell
+  agent              TEXT NOT NULL,         -- claude | pi | codex | copilot | qwen | shell
   launch_args        TEXT NOT NULL DEFAULT '[]', -- JSON array, extra agent args
   env                TEXT NOT NULL DEFAULT '{}', -- JSON map, per-session overrides
   env_dirty          INTEGER NOT NULL DEFAULT 0, -- env edited while running → restart to apply (§6.2)
@@ -1129,12 +1129,12 @@ the user's `~/.codex/config.toml` can — and on real installations do — set `
 inherit full access. A profile named `safe` that depends on the user's config not being
 permissive is not a profile, it is a wish.
 
-| deck profile | Claude Code | Pi | Codex | Copilot CLI | shell |
-|---|---|---|---|---|---|
-| `safe` (default) | **no flag** — Claude's own default mode | default | `-a on-request -s workspace-write` (explicit, never the CLI default) | **no flag** | n/a |
-| `plan` | `--permission-mode plan` | n/a → falls back to `safe`, shown in UI | n/a → falls back to `safe`, shown in UI | n/a → falls back to `safe`, shown in UI | n/a |
-| `edits` | `--permission-mode acceptEdits` | `--approve` | `-a never -s workspace-write` | `--allow-tool=write` | n/a |
-| `yolo` | `--permission-mode bypassPermissions` | `--approve` | `-a never -s danger-full-access` | `--allow-all` | n/a |
+| deck profile | Claude Code | Pi | Codex | Copilot CLI | Qwen Code | shell |
+|---|---|---|---|---|---|---|
+| `safe` (default) | **no flag** — Claude's own default mode | default | `-a on-request -s workspace-write` (explicit, never the CLI default) | **no flag** | `--approval-mode default` (explicit, §8.5) | n/a |
+| `plan` | `--permission-mode plan` | n/a → falls back to `safe`, shown in UI | n/a → falls back to `safe`, shown in UI | n/a → falls back to `safe`, shown in UI | `--approval-mode plan` | n/a |
+| `edits` | `--permission-mode acceptEdits` | `--approve` | `-a never -s workspace-write` | `--allow-tool=write` | `--approval-mode auto-edit` | n/a |
+| `yolo` | `--permission-mode bypassPermissions` | `--approve` | `-a never -s danger-full-access` | `--allow-all` | `--approval-mode yolo` | n/a |
 
 - Prefer the structured mode flag over a `--dangerously-*` flag where both exist: same
   effect, less flag-name churn. Unsupported profiles degrade to the nearest safe one and
@@ -2154,7 +2154,7 @@ adding an agent kind is one file plus one registry entry and no TUI change (R1).
 
 ```go
 type Adapter interface {
-    Kind() string                                      // claude | pi | codex | copilot | shell
+    Kind() string                                      // claude | pi | codex | copilot | qwen | shell
     Capabilities() Caps                                // declared, never assumed
     Launch(in LaunchInput) (argv []string, err error)
     Resume(in ResumeInput) (argv []string, err error)
@@ -2354,7 +2354,7 @@ for claude and pi, `SessionStart` then `UserPromptSubmit` for codex, `userPrompt
 `sessionStart` and `agentStop` for copilot) fire with the text verbatim.
 
 **A conversation id is one path component.** A conversation id reaches deck in a hook payload, so
-it is untrusted. Claude's, Codex's, Copilot's and Pi's `TranscriptPaths` decline (`ok = false`, no file
+it is untrusted. Claude's, Codex's, Copilot's, Pi's and Qwen's `TranscriptPaths` decline (`ok = false`, no file
 opened) for an id that is empty, is `.` or `..`, contains a path separator (`/` or `\`), or contains a glob character (`*`,
 `?` or `[`, R460); the hook receiver likewise stores no such `session_id` as a row's conversation id
 (the row keeps the id it had). Codex's rollout lookup matches the file name by a plain
@@ -2921,6 +2921,48 @@ A launch whose plugin directory cannot be written is **not failed**: it starts w
 `--plugin-dir`, records a `note` event on the session naming the cause, and the row's status
 then comes from the probe alone (§7).
 
+### 8.5 Qwen Code
+
+Qwen Code is the agent kind `qwen` (executable `qwen`). Deck assigns the conversation id, a UUID.
+
+**Argv.** `qwen --session-id <conversation-id> --approval-mode <mode>`, then the row's `launch_args`
+verbatim, then `-i <message>` (two elements) when the session is created with an initial message.
+A resume is the same argv with `--resume <conversation-id>` in place of `--session-id
+<conversation-id>`, and no message. The approval mode is always passed, because without the flag
+Qwen takes it from the user's own settings:
+
+| profile | `--approval-mode` |
+|---|---|
+| `safe` | `default` |
+| `plan` | `plan` |
+| `edits` | `auto-edit` |
+| `yolo` | `yolo` |
+
+`Launch` and `Resume` refuse, with a deck-side error and no argv, a `launch_args` entry that sets
+the session, the resume target, the approval mode or the initial message: `--session-id`,
+`--resume`, `-r`, `--continue`, `-c`, `--approval-mode`, `--yolo`, `-y`, `--prompt-interactive` or
+`-i`, bare or in `flag=value` form. Every other extra argument is appended unchanged.
+
+**Relaunch.** Qwen saves a conversation with its first prompt: `--resume` of one that never
+received a prompt exits 1, and `--session-id` of a saved one exits 1. So a relaunch (`r`, `R`,
+§9.1) of a row whose transcript does not exist uses `--session-id` with the same conversation id,
+and one whose transcript exists uses `--resume`. A row locked to its conversation follows the same
+rule, because the id stays the same (`Caps.FreshRelaunchWhenLocked`). When the transcript's
+location cannot be worked out, deck resumes: no home directory and no root override, a relative
+root, no working directory, a conversation id that is not one path component, or a lookup that
+fails for any reason other than "does not exist".
+
+**Transcript path.** `<root>/projects/<slug>/chats/<conversation-id>.jsonl`, where `<root>` is
+`QWEN_RUNTIME_DIR`, else `QWEN_HOME`, else `~/.qwen`, each of those and `HOME` resolved from the
+session's own layering (§6.1), and `<slug>` is the cleaned working directory with every character
+outside `[a-zA-Z0-9]` replaced by `-`. A working directory reached through a symlink is also looked
+up under the slug of the directory it resolves to. Deck only reads there.
+
+**Capabilities.** Profiles `safe`, `plan`, `edits` and `yolo`; `AssignsConversationID`, `Resumable`
+and `HasTranscript` are true; the initial message goes on the argv; multi-line text may be pasted.
+The kind declares no launch name, no name observation and no rename push: deck passes Qwen no name,
+adopts none from it and types no rename into it.
+
 ## 9. Lifecycle
 
 ### 9.1 Resume, on demand
@@ -2995,6 +3037,8 @@ every session reads `stopped · resumable`, and `r` brings one back:
   4. `CLAUDE_CONFIG_DIR` is set (the transcript location cannot be known) → `--resume`.
   5. The home directory is unknown → `--resume`.
   6. Codex, Copilot and Pi → their resume argv from the table in §8, whatever the transcript state. Copilot's resume argv is its launch argv (§8.4), so a copilot session restarted before its first message comes back on the same conversation id and is never relaunched fresh.
+  7. Qwen Code, locked or not, with **no transcript file** (§8.5) → `--session-id <the same id>`; with one, or
+     when its location cannot be worked out, → `--resume <id>`.
   Where an adapter reads a transcript from a cwd-derived path, the stored cwd is cleaned first: Pi's transcript directory (`$HOME/.pi/agent/sessions/--<cwd>--`) is encoded from the cleaned cwd, so a trailing slash, a doubled slash or a `.`/`..` element finds the same transcript. Codex (located by a plain suffix match on the conversation id) and Copilot (`session-state/<id>/events.jsonl`) never read the cwd, so its spelling cannot change their result.
 
   `resume_state = fresh-once` is unchanged: it launches a new conversation id once.

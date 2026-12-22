@@ -87,7 +87,7 @@ func (Claude) RelaunchFresh(in TranscriptInput) bool {
 	return state == transcriptAbsent
 }
 
-// transcriptState is the outcome of looking for a Claude transcript file.
+// transcriptState is the outcome of looking for a transcript file.
 type transcriptState int
 
 const (
@@ -115,22 +115,28 @@ func claudeTranscriptLookup(in TranscriptInput) (string, transcriptState) {
 	}
 	project := strings.ReplaceAll(cwd, string(filepath.Separator), "-")
 	path := filepath.Join(in.Home, ".claude", "projects", project, in.ConversationID+".jsonl")
+	return path, transcriptStateAt(path)
+}
+
+// transcriptStateAt classifies what is at a transcript's expected path (see
+// claudeTranscriptLookup).
+func transcriptStateAt(path string) transcriptState {
 	if _, err := os.Lstat(path); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return path, transcriptAbsent
+			return transcriptAbsent
 		}
-		return path, transcriptUnknown
+		return transcriptUnknown
 	}
 	info, err := os.Stat(path)
 	switch {
 	case err == nil && info.IsDir():
-		return path, transcriptAbsent
+		return transcriptAbsent
 	case err == nil:
-		return path, transcriptPresent
+		return transcriptPresent
 	default:
 		// The entry exists but cannot be read (a dangling symlink, a
 		// permission or I/O error on its target): never absent.
-		return path, transcriptUnknown
+		return transcriptUnknown
 	}
 }
 
