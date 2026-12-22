@@ -15,6 +15,7 @@ import (
 // registerQwenSessionSteps binds the steps of the qwen lifecycle scenarios.
 func registerQwenSessionSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^a long-running fake "qwen" binary is on PATH for future deck clients$`, longRunningFakeQwenOnPATHForFutureClients)
+	sc.Step(`^a long-running fake "qwen" binary rendering its screen is on PATH for future deck clients$`, longRunningFakeQwenScreenOnPATHForFutureClients)
 	sc.Step(`^the private tmux pane for session "([^"]+)" shows "([^"]+)"$`, privateTMuxPaneForSessionShows)
 	sc.Step(`^the first prompt "([^"]+)" is typed into the qwen pane of session "([^"]+)"$`, typePromptIntoQwenPane)
 	sc.Step(`^the fake qwen transcript of session "([^"]+)" holds the prompt "([^"]+)"$`, fakeQwenTranscriptHoldsPrompt)
@@ -94,6 +95,17 @@ func noEventOrDeckLogHolds(ctx context.Context, text string) error {
 // for input. Its transcripts go under the fixture HOME's .qwen, never the
 // operator's.
 func longRunningFakeQwenOnPATHForFutureClients(ctx context.Context) error {
+	return fakeQwenOnPATH(ctx, "FAKE_QWEN_COMMANDS=1")
+}
+
+// longRunningFakeQwenScreenOnPATHForFutureClients is the same fixture drawing
+// Qwen's TUI (composer, working line, dialogs), for scenarios that read the pane.
+func longRunningFakeQwenScreenOnPATHForFutureClients(ctx context.Context) error {
+	return fakeQwenOnPATH(ctx, "FAKE_QWEN_COMMANDS=1 FAKE_QWEN_SCREEN=1")
+}
+
+// fakeQwenOnPATH installs the wrapper that runs cmd/fake-qwen with environment.
+func fakeQwenOnPATH(ctx context.Context, environment string) error {
 	h, err := scenarioHarness(ctx)
 	if err != nil {
 		return err
@@ -113,7 +125,7 @@ func longRunningFakeQwenOnPATHForFutureClients(ctx context.Context) error {
 	if output, err := memoGoBuild(ctx, root, realBinary, "./cmd/fake-qwen"); err != nil {
 		return fmt.Errorf("build fake qwen fixture: %w\n%s", err, output)
 	}
-	script := "#!/bin/sh\nFAKE_QWEN_COMMANDS=1 exec \"" + realBinary + "\" \"$@\"\n"
+	script := "#!/bin/sh\n" + environment + " exec \"" + realBinary + "\" \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "qwen"), []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write qwen fixture wrapper: %w", err)
 	}

@@ -1,0 +1,30 @@
+  ┌──────────────────────────────────────────────────────────────────────────┐
+  │ >_ Qwen Code (v0.30.9)                                                   │
+  │                                                                          │
+  │ API Key | glm-5.4 (Alibaba token plan) (/model to change)                │
+  │ /home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work                    │
+  └──────────────────────────────────────────────────────────────────────────┘
+  Tips: Type / to open the command popup; Tab autocompletes slash commands and
+   saved prompts.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────
+  >   Type your message or @path/to/file
+  ──────────────────────────────── auto-accept edits (shift + tab to cycle) ──
+  ➜ work · git:(master) · glm-5.4 (Alibaba token plan)

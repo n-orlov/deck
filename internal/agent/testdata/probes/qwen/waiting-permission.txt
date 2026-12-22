@@ -1,0 +1,40 @@
+  ██║   ██║██║ █╗ ██║█████╗  ██╔██╗ ██║  │                                                          │
+  ██║▄▄ ██║██║███╗██║██╔══╝  ██║╚██╗██║  │ API Key | glm-5.4 (Alibaba token plan)                   │
+  ╚██████╔╝╚███╔███╔╝███████╗██║ ╚████║  │ /home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work    │
+   ╚══▀▀═╝  ╚══╝╚══╝ ╚══════╝╚═╝  ╚═══╝  └──────────────────────────────────────────────────────────┘
+
+  Tips: You can resume a previous conversation by running qwen --continue or qwen --resume.
+  ●︎ Extensions changed on disk. Run /reload-plugins to apply updates.
+  ●︎ Read context files: ../qhome/output-language.md
+
+  > Reply with exactly: pong
+
+  ◆︎ pong
+  ●︎ Update successful! The new version will be used on your next run.
+
+  > Run the shell command: sleep 6 && touch zz.txt
+
+  ∴︎ Thought for 2s (click or ctrl+o to expand)
+
+  ◆︎ Running the command now — it sleeps 6 seconds, then creates zz.txt.
+  x Shell {"command":"sleep 6 && touch zz.txt","description":"Sleep 6 seconds then create zz.txt"}
+    Blocked: sleep 6 followed by: touch zz.txt. Run blocking commands in the background with is_background: true. For
+    streaming events (watching logs, polling APIs), use the Monitor tool. Split into two calls: first `sleep N #
+    intentional-sleep: <reason>` (standalone), then the follow-up command.
+
+  ∴︎ Thought for 2s (click or ctrl+o to expand)
+
+  ◆︎ The tool requires the sleep to be a standalone call, so I'll split it: first the delay, then the file creation.
+  ? Shell sleep 6 # intentional-sleep: user-requested 6s delay before creating zz.txt (Wait 6 seconds as requested) ←
+
+     sleep 6 # intentional-sleep: user-requested 6s delay before creating zz.txt
+
+   Allow execution of: 'sleep'?
+
+   › 1. Yes, allow once
+     2. Always allow run 'sleep *' commands in this project
+     3. Always allow run 'sleep *' commands for this user
+     4. No, suggest changes (esc)
+
+
+  ⠏ Waiting for user confirmation...

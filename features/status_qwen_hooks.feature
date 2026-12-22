@@ -55,3 +55,27 @@ Feature: Qwen Code hook status truth
     When the first prompt "/quit" is typed into the qwen pane of session "qwen clears"
     Then the state database session "qwen clears" has hook status "stopped" with reason "prompt_input_exit"
     When deck client "A" exits cleanly
+
+  Scenario: A turn and a dialog cancelled with Esc return to idle from the pane probe
+    # Qwen Code fires no Stop for a turn or dialog cancelled with Esc (R491), so
+    # only the pane can end the hook's running or waiting verdict (R492).
+    Given the deck config probes agent panes quickly
+    And a long-running fake "qwen" binary rendering its screen is on PATH for future deck clients
+    And deck client "A" is started
+    When deck client "A" creates qwen session "qwen escapes" with permission profile "safe"
+    And the fake qwen of session "qwen escapes" is told {"command":"prompt","text":"a very long job","hold":true}
+    Then the state database session "qwen escapes" has probe status "running" with reason "working indicator"
+    And session "qwen escapes" has a "user_prompt_submitted" event
+
+    When the fake qwen of session "qwen escapes" is told {"command":"esc"}
+    Then the state database session "qwen escapes" has probe status "idle" with reason "composer ready"
+    And session "qwen escapes" has no "stop" event
+    And within 3 seconds deck client "A" row "qwen escapes" contains "sampled"
+
+    When the fake qwen of session "qwen escapes" is told {"command":"prompt","text":"make a file","hold":true}
+    And the fake qwen of session "qwen escapes" is told {"command":"dialog","kind":"permission","text":"touch zz.txt"}
+    Then the state database session "qwen escapes" has probe status "waiting" with reason "confirmation dialog"
+    When the fake qwen of session "qwen escapes" is told {"command":"esc"}
+    Then the state database session "qwen escapes" has probe status "idle" with reason "composer ready"
+    And session "qwen escapes" has no "stop" event
+    When deck client "A" exits cleanly

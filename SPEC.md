@@ -3009,6 +3009,25 @@ other kind it is an unsupported event, and nothing is stored. After `/clear` Qwe
 returns the row to idle once the hook verdict is stale. A prompt's text (`prompt`,
 `submitted_prompt`) is withheld from the stored event (§3.4).
 
+**Pane probe.** The probe is the status source of a launch without hooks and the fallback over a
+stale hook verdict (§7). The composer is the input between two rules, the lower one carrying the mode
+and `(shift + tab to cycle)`. Verdicts, the first that holds:
+
+| pane | verdict |
+|---|---|
+| the last non-blank line is `Waiting for user confirmation...`, with or without its spinner: a permission or question dialog, which takes the composer's place | `waiting`, reason `confirmation dialog` |
+| the composer is drawn and the line straight above its top rule ends in a parenthetical closed by `esc to cancel)` | `running`, reason `working indicator` |
+| the composer is drawn | `idle`, reason `composer ready` |
+| anything else (a `--resume` of an unknown id that exited, a starting screen) | none |
+
+The composer stays on screen during a turn, so `running` is decided before `idle`. Every rule reads
+by position, so the same words quoted in the transcript (a blank line separates it from the composer)
+or in the composer's draft decide nothing; a rule line inside a draft, which is indented further than
+the frame's, is not taken for the composer's top. A draft in the composer, any of the modes and a
+failed turn (`✕ [API Error:` above the composer, which takes a retry) are all `idle`: the
+`StopFailure` hook is what reports the failure, and an `error` row is never probed. Goldens: the real
+captures in `internal/agent/testdata/probes/qwen/` (`qwen-PROVENANCE.md`).
+
 ## 9. Lifecycle
 
 ### 9.1 Resume, on demand
@@ -5902,7 +5921,8 @@ features/
                                 gate, degradation
   status_claude_hooks.feature   R6 — waiting/running/idle/error via hook payloads, live badge
   status_qwen_hooks.feature     §8.5 — fake-qwen runs deck's hooks: a full turn, an approved
-                                permission, /clear and exit
+                                permission, /clear and exit; a turn and a dialog cancelled with
+                                Esc return to idle from the pane probe
   status_probe.feature          R6 — sampled badge, staleness, precedence over probe
   crash.feature                 §7 — error + crash tail + event hook, and never auto-relaunch
   environment.feature           §6 — layering, env↻, restart applies (and only restart)

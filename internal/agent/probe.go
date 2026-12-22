@@ -58,6 +58,14 @@ var probeRules = []probeRule{
 	{kind: "claude", contains: []string{" on"}, match: claudeFooterIdle, status: "idle", reason: "idle footer"},
 	{kind: "claude", contains: []string{"Starting Claude Code"}, status: "starting", reason: "startup"},
 
+	// R492 (qwen_probe.go, testdata/probes/qwen-PROVENANCE.md): a dialog is
+	// waiting, and the composer stays on screen during a turn, so running is
+	// decided before idle. A failed turn's pane is idle: its composer takes a
+	// retry, and the StopFailure hook is what reports the failure.
+	{kind: "qwen", contains: []string{"Waiting for user confirmation"}, match: qwenDialogWaiting, status: "waiting", reason: "confirmation dialog"},
+	{kind: "qwen", contains: []string{"esc to cancel)"}, match: qwenWorking, status: "running", reason: "working indicator"},
+	{kind: "qwen", contains: []string{qwenModeHint}, match: qwenComposerDrawn, status: "idle", reason: "composer ready"},
+
 	// Pi has no verified hook source, so these sampled verdicts are its status
 	// source. Refit against recorded captures of a real pi 0.84.1 binary — see
 	// testdata/probes/pi-PROVENANCE.md for the capture method and for why

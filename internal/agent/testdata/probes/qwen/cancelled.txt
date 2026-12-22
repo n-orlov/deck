@@ -1,0 +1,40 @@
+   ▄▄▄▄▄▄  ▄▄     ▄▄ ▄▄▄▄▄▄▄ ▄▄▄    ▄▄   ┌──────────────────────────────────────────────────────────┐
+  ██╔═══██╗██║    ██║██╔════╝████╗  ██║  │ >_ Qwen Code (v0.29.6)                                   │
+  ██║   ██║██║ █╗ ██║█████╗  ██╔██╗ ██║  │                                                          │
+  ██║▄▄ ██║██║███╗██║██╔══╝  ██║╚██╗██║  │ API Key | glm-5.4 (Alibaba token plan)                   │
+  ╚██████╔╝╚███╔███╔╝███████╗██║ ╚████║  │ /home/user/projects/deck-spike/xxxxxxxxxxxxxxxxx/work    │
+   ╚══▀▀═╝  ╚══╝╚══╝ ╚══════╝╚═╝  ╚═══╝  └──────────────────────────────────────────────────────────┘
+
+  Tips: Type / to open the command popup; Tab autocompletes slash commands and saved prompts.
+  ●︎ Extensions changed on disk. Run /reload-plugins to apply updates.
+  ●︎ Read context files: ../qhome/output-language.md
+
+  > Reply with exactly: pong
+
+  ◆︎ pong
+  ●︎ Update successful! The new version will be used on your next run.
+
+  > Run the shell command: sleep 6 && touch zz.txt
+
+  ∴︎ Thought for 2s (click or ctrl+o to expand)
+
+  ◆︎ Running the command now — it sleeps 6 seconds, then creates zz.txt.
+  x Shell {"command":"sleep 6 && touch zz.txt","description":"Sleep 6 seconds then create zz.txt"}
+    Blocked: sleep 6 followed by: touch zz.txt. Run blocking commands in the background with is_background: true. For
+    streaming events (watching logs, polling APIs), use the Monitor tool. Split into two calls: first `sleep N #
+    intentional-sleep: <reason>` (standalone), then the follow-up command.
+
+  › Ran 2 commands · Thought for 4.9s · click to expand
+
+  ◆︎ Done. The command ran as requested: after the 6-second delay, zz.txt was created (empty) in the working
+    directory. Both steps exited with code 0.
+
+  > Use your ask user question tool to ask me whether I prefer red or blue
+
+  ∴︎ Thought for 2s (click or ctrl+o to expand)
+  - AskUserQuestion Ask user 1 question
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  > Write a 600 word essay about rivers. No tools. ​
+  ─────────────────────────────────────────────────────────────────────── ⏸ Ask permissions (shift + tab to cycle) ──
+  ➜ work · git:(master) · glm-5.4 (Alibaba token plan) · 1.0m Context 1.4% used

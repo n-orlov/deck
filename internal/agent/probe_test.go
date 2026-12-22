@@ -58,10 +58,25 @@ var probeGoldens = []struct {
 	{"codex", "idle.txt", "idle", "turn complete"},
 	{"codex", "error.txt", "error", "terminal error"},
 	{"codex", "retrying.txt", "running", "working indicator"},
+	// qwen: real captures, see testdata/probes/qwen-PROVENANCE.md (R492).
+	{"qwen", "idle.txt", "idle", "composer ready"},
+	{"qwen", "idle-draft.txt", "idle", "composer ready"},
+	{"qwen", "idle-plan.txt", "idle", "composer ready"},
+	{"qwen", "idle-edits.txt", "idle", "composer ready"},
+	{"qwen", "idle-yolo.txt", "idle", "composer ready"},
+	{"qwen", "cancelled.txt", "idle", "composer ready"},
+	{"qwen", "error.txt", "idle", "composer ready"},
+	{"qwen", "running.txt", "running", "working indicator"},
+	{"qwen", "running-80.txt", "running", "working indicator"},
+	{"qwen", "running-streaming.txt", "running", "working indicator"},
+	{"qwen", "running-tool.txt", "running", "working indicator"},
+	{"qwen", "waiting-permission.txt", "waiting", "confirmation dialog"},
+	{"qwen", "waiting-question.txt", "waiting", "confirmation dialog"},
+	{"qwen", "resume-missing.txt", "", ""},
 }
 
 func TestProbeGoldenPaneCorpus(t *testing.T) {
-	adapters := map[string]Adapter{"claude": NewClaude(), "pi": NewPi(), "codex": NewCodex()}
+	adapters := map[string]Adapter{"claude": NewClaude(), "pi": NewPi(), "codex": NewCodex(), "qwen": NewQwen()}
 	var tested []string
 	for _, golden := range probeGoldens {
 		t.Run(golden.kind+"/"+golden.file, func(t *testing.T) {
@@ -182,6 +197,9 @@ func TestProbeRuleTableHasOneRulePerGolden(t *testing.T) {
 		}
 	}
 	for _, golden := range probeGoldens {
+		if golden.status == "" {
+			continue // a pane that must get no verdict has no rule
+		}
 		key := golden.kind + "/" + golden.status + "/" + golden.reason
 		if !got[key] {
 			t.Errorf("golden %s has no table rule", key)
