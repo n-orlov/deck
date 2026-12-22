@@ -576,17 +576,18 @@ func (h *ScenarioHarness) KillTMuxServer(ctx context.Context) error {
 // writes into DECK_HOME before it reports the directory as not removable. The
 // kill signals the pane's process group asynchronously, and an agent such as
 // the real Copilot CLI runs its sessionEnd hook while it dies, so a removal
-// that races that write sees "directory not empty". Only a removal that still
-// fails after the window is a leak.
+// that races that write sees "directory not empty", or succeeds and finds the
+// directory made again. Only one still there after the window is a leak.
 const scenarioHomeSettle = 3 * time.Second
 
-// removeHomeSettling calls remove on home, repeating while it fails and window
-// has not passed, and returns the last error.
+// removeHomeSettling calls remove on home, repeating while it fails or home is
+// there again and window has not passed, and returns the last error.
 func removeHomeSettling(remove func(string) error, home string, window time.Duration) error {
 	deadline := time.Now().Add(window)
 	for {
 		err := remove(home)
-		if err == nil || time.Now().After(deadline) {
+		_, statErr := os.Lstat(home)
+		if (err == nil && errors.Is(statErr, os.ErrNotExist)) || time.Now().After(deadline) {
 			return err
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -822,6 +823,21 @@ func TestRemoveHomeSettlingWaitsForTheLastWriteOnly(t *testing.T) {
 	never := func(string) error { return syscall.ENOTEMPTY }
 	if err := removeHomeSettling(never, "/x", 120*time.Millisecond); !errors.Is(err, syscall.ENOTEMPTY) {
 		t.Fatalf("a removal that never succeeds returned %v, want ENOTEMPTY", err)
+	}
+	home := filepath.Join(t.TempDir(), "home")
+	calls = 0
+	remade := func(home string) error {
+		calls++
+		if err := os.RemoveAll(home); err != nil || calls > 1 {
+			return err
+		}
+		return os.MkdirAll(filepath.Join(home, "log"), 0o700) // the dying agent's own MkdirAll
+	}
+	if err := removeHomeSettling(remade, home, time.Second); err != nil || calls != 2 {
+		t.Fatalf("a home made again after its removal: err=%v after %d calls, want success on the second", err, calls)
+	}
+	if _, err := os.Lstat(home); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the home made again is still there: %v", err)
 	}
 }
 
