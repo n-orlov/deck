@@ -571,7 +571,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   `message.role` is `assistant` and that has any. `thinking` and `toolCall` blocks are not text, so a message that
   only calls tools, or that ended in an error with no content, is not the answer, and neither is a `toolResult` or
   a `user` message; a last line that is not yet a complete JSON object is ignored. Qwen Code's adapter reads the
-  conversation's transcript by the rule of §8.5. A session whose transcript cannot be located or read, one whose transcript holds no
+  conversation's transcript by the rule of §8.5, and Antigravity CLI's by the rule of §8.6. A session whose transcript cannot be located or read, one whose transcript holds no
   assistant message yet, and one whose agent has no transcript reader are exit 1 with the reason on
   stderr and nothing on stdout, never an empty success. `--json` prints exactly one object
   `{"session","source","text"}`, `session` being the session's name and `source` `"transcript"`.
@@ -3071,6 +3071,18 @@ that is not one path component, or a lookup that fails for any reason other than
 **Transcript path.**
 `<home>/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl`,
 where `<home>` is `HOME` resolved from the session's own layering (§6.1). Deck only reads there.
+A conversation id that is not one safe path component is refused, and a transcript that is not there
+is reported as not located; deck does not guess another file.
+
+**Last reply.** `-ctl read` (§3.4) reads the transcript, one JSON object per step with a `type` and
+usually a `content`. The reply is the `content` of the last `PLANNER_RESPONSE` step that has any: a
+step that only calls tools has none, and no other type is the agent's reply. A last line that is not
+yet a complete JSON object is ignored.
+
+**The user's own text.** A `USER_INPUT` step's `content` holds what the user typed inside
+`<USER_REQUEST>…</USER_REQUEST>`, followed by metadata blocks nobody typed. Where deck shows the
+user's own text from this transcript, it shows only what is inside `<USER_REQUEST>`, and nothing for
+a step without a complete one. `-ctl read` prints the agent's reply alone.
 
 **Capabilities.** Profiles `safe`, `plan`, `edits` and `yolo`; `Resumable` and `HasTranscript` are
 true and `AssignsConversationID` is false, so conversation lock and fresh-once are unavailable, as
