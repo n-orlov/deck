@@ -20,6 +20,8 @@ import (
 func registerCtlNewHooklessSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the long-running fake "codex" agent whose prompt and stop hooks never reach deck is on PATH for deck runs$`, ctlHooklessFakeCodexOnPATH)
 	sc.Step(`^the deck config probes and captures agent panes every second$`, ctlConfigCapturesEverySecond)
+	sc.Step(`^the fake "claude" agent that shows the folder-trust dialog is on PATH for deck runs$`, ctlTrustingFakeClaudeOnPATH)
+	sc.Step(`^the fake "claude" agent's folder-trust dialog received no key$`, ctlFakeClaudeTrustDialogGotNoKey)
 	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent's pane ends its turn once the session is running$`, ctlRunNewPaneEndsTurn)
 	sc.Step(`^the long-running fake "claude" agent whose prompt and stop hooks never reach deck is on PATH for deck runs$`, ctlHooklessFakeClaudeOnPATH)
 	sc.Step(`^the long-running fake "claude" agent that writes its reply only when its Stop hook fires is on PATH for deck runs$`, ctlReplyOnStopFakeClaudeOnPATH)
@@ -377,6 +379,29 @@ func ctlReplyOnStopFakeClaudeOnPATH(ctx context.Context) error {
 // launch, as a turn that ran between two probe samples.
 func ctlStopLessFakeClaudeOnPATH(ctx context.Context) error {
 	return ctlWrappedFakeClaude(ctx, "", "s/\"Stop\"/\"StopUnwired\"/")
+}
+
+// ctlTrustingFakeClaudeOnPATH installs a fake claude that starts on its
+// folder-trust dialog (R514) and records what is typed at it.
+func ctlTrustingFakeClaudeOnPATH(ctx context.Context) error {
+	return ctlWrappedFakeClaude(ctx, "FAKE_CLAUDE_TRUST=1 ", "")
+}
+
+// ctlFakeClaudeTrustDialogGotNoKey reads the fake's key record: it exists (the
+// dialog was shown) and is empty.
+func ctlFakeClaudeTrustDialogGotNoKey(ctx context.Context) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	keys, err := os.ReadFile(filepath.Join(h.Home, "log", "fake-claude-trust-keys.log"))
+	if err != nil {
+		return fmt.Errorf("read the trust dialog's key record: %w", err)
+	}
+	if len(keys) != 0 {
+		return fmt.Errorf("the trust dialog received %d key bytes: %q", len(keys), keys)
+	}
+	return nil
 }
 
 // ctlWrappedFakeClaude installs the long-running fake claude, run with envs

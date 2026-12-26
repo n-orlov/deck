@@ -33,6 +33,7 @@ func registerCtlNewOptionSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent fires "([A-Za-z]+)" which leaves the session idle, then "([A-Za-z]+)"$`, ctlRunNewIdleBeforeTurnEnds)
 	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" on a terminal and detach once the session is attached$`, ctlRunNewAttached)
 	sc.Step(`^the deck stdout JSON object has "([^"]+)" equal to the new-session directory$`, ctlStdoutFieldIsNewCWD)
+	sc.Step(`^deck stdout lists "([^"]+)" as agent "([^"]+)", status "([^"]+)", source "([^"]+)" in the new-session directory$`, ctlStdoutListsNewSession)
 	sc.Step(`^the state database session "([^"]+)" has the id the deck stdout JSON object names$`, ctlSessionHasStdoutID)
 	sc.Step(`^deck stdout is exactly "([^"]*)"$`, ctlStdoutIsExactly)
 }
@@ -302,6 +303,21 @@ func ctlStdoutFieldIsNewCWD(ctx context.Context, key string) error {
 		return err
 	}
 	return ctlStdoutObjectField(ctx, key, cwd)
+}
+
+// ctlStdoutListsNewSession passes when the last run's stdout holds the plain
+// `list` line of a session created in the new-session directory: name, agent,
+// status, status source and cwd, and nothing else.
+func ctlStdoutListsNewSession(ctx context.Context, name, kind, status, source string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	cwd, err := ctlNewCWD(h)
+	if err != nil {
+		return err
+	}
+	return ctlStdoutLineFields(ctx, strings.Join([]string{name, kind, status, source, cwd}, ","))
 }
 
 func ctlSessionHasStdoutID(ctx context.Context, name string) error {

@@ -160,6 +160,10 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 	if err != nil {
 		return 0, err
 	}
+	if getenv(trustEnvironment) == "1" {
+		return 0, showTrustDialog(stdin, stdout, getenv, getwd)
+	}
+
 	encoded, err := json.Marshal(args)
 	if err != nil {
 		return 0, fmt.Errorf("encode argv: %w", err)

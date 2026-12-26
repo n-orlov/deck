@@ -108,3 +108,39 @@ func claudeChoiceDialog(pane string) bool {
 	}
 	return false
 }
+
+// claudeTrustOption starts the option that grants Claude's folder trust (R514).
+const claudeTrustOption = "Yes, I trust this"
+
+// claudeFolderTrust reports either of Claude's folder-trust dialogs: the newer
+// wording (claudeTrustDialog), or `Do you trust the files in this folder` in the
+// live region (R311) of a pane whose composer and footer it replaced.
+func claudeFolderTrust(pane string) bool {
+	if claudeTrustDialog(pane) {
+		return true
+	}
+	return claudeInputReplaced(pane) && strings.Contains(claudeLiveRegion(pane), "Do you trust the files in this folder")
+}
+
+// claudeTrustDialog reports Claude's folder-trust dialog in the composer's and
+// footer's place: a title starting `Trust this ` and ending `?` with an option
+// starting `Yes, I trust this` below it, wherever the cursor is, and no
+// transcript line after them.
+func claudeTrustDialog(pane string) bool {
+	if !claudeInputReplaced(pane) {
+		return false
+	}
+	titled, offered := false, false
+	for _, line := range strings.Split(pane, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case hasAnyPrefix(line, "●", "⎿"):
+			titled, offered = false, false
+		case strings.HasPrefix(line, "Trust this ") && strings.HasSuffix(line, "?"):
+			titled = true
+		case strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(line, "❯")), claudeTrustOption):
+			offered = offered || titled
+		}
+	}
+	return offered
+}

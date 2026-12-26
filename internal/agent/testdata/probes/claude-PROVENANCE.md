@@ -9,6 +9,10 @@
 at 80 columns (160 where the name says so), copied unchanged from `docs/spikes/captures/claude/` (see its
 `README.md`); paths in them were replaced with same-length placeholders.
 
+`claude/waiting-trust-folder.txt` and `waiting-trust-folder-160.txt` are byte captures of the folder-trust dialog
+(`Trust this folder?`, cursor on `No, exit`) at 80 and 160 columns, copied unchanged from
+`docs/spikes/captures/claude/` (R514).
+
 ## Hand-written footer goldens (R310)
 
 `claude/idle-scrolled.txt`, `idle-draft.txt` and `idle-altscreen.txt` **reproduce the pane shapes observed in the

@@ -45,7 +45,8 @@ var probeRules = []probeRule{
 	// evidence, so there is deliberately no rule for it.
 	{kind: "claude", contains: []string{"Do you want to make this edit", "Yes"}, live: true, match: claudeInputReplaced, status: "waiting", reason: "file edit confirmation"},
 	{kind: "claude", contains: []string{"Do you want to create", "Yes"}, live: true, match: claudeInputReplaced, status: "waiting", reason: "file create confirmation"},
-	{kind: "claude", contains: []string{"Do you trust the files in this folder", "Yes"}, live: true, match: claudeInputReplaced, status: "waiting", reason: "folder trust"},
+	// R312, R514: both folder-trust wordings (claudeFolderTrust).
+	{kind: "claude", contains: []string{" trust ", "Yes"}, match: claudeFolderTrust, status: "waiting", reason: "folder trust"},
 	// R484: the question and plan approval dialogs may draw rules of their own,
 	// which would cut a live region short; the missing composer and footer are
 	// what place them.

@@ -31,7 +31,8 @@ read from the state database; while it waits, wait runs the liveness reconcile
 and pane probe the TUI runs, for this one session only, capturing its pane no
 more often than capture_min_interval.
   exit 0  the session reached idle (a shell session: its pane is alive)
-  exit 6  the session is waiting for an answer
+  exit 6  the session is waiting for an answer (deck does not answer the dialog:
+          open the session to answer it)
   exit 7  the session stopped or errored
   exit 5  --timeout (Go duration syntax, default none) elapsed first
 --json prints one JSON object with the keys session, id, status and outcome
@@ -40,6 +41,10 @@ A session that matches nothing is exit 3. wait writes no event.`,
 		run: runCtlWait,
 	})
 }
+
+// ctlWaitingCause is the exit 6 line of `wait` and `new --wait`: the dialog is
+// the user's to answer (SPEC §3.4).
+const ctlWaitingCause = "session %q is waiting for an answer: deck does not answer the dialog: open the session to answer it"
 
 // ctlWaitView is the document `wait --json` prints.
 type ctlWaitView struct {
@@ -349,7 +354,7 @@ func finishCtlWait(inv ctlInvocation, s store.Session, outcome string, asJSON bo
 	}
 	switch outcome {
 	case "waiting":
-		ctlFail(inv, code, "session %q is waiting for an answer", s.Name)
+		ctlFail(inv, code, ctlWaitingCause, s.Name)
 	case "stopped", "error":
 		ctlFail(inv, code, "session %q is %s", s.Name, s.Status)
 	case "timeout":

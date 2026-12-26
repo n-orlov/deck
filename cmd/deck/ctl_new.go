@@ -62,7 +62,9 @@ instead of the name.
   exit 2  a usage error, such as an unknown option or kind
   exit 4  a multi-line message for an agent that cannot take one typed
   exit 5  --wait --timeout elapsed before the first turn ended
-  exit 6  --wait: the session is waiting for an answer
+  exit 6  --wait: the session is waiting for an answer, such as claude's
+          folder-trust dialog (deck does not answer the dialog: open the
+          session to answer it)
   exit 7  --wait: the session stopped or errored (also a typed session that did
           before it was ready, with or without --wait: its message was not typed)
   exit 1  the session could not be created (an unknown profile or a missing agent
@@ -701,7 +703,7 @@ func failCtlNewOutcome(inv ctlInvocation, turn ctlTurn) int {
 	row := turn.row
 	switch turn.outcome {
 	case "waiting":
-		return ctlFail(inv, ctlExitWaiting, "session %q is waiting for an answer", row.Name)
+		return ctlFail(inv, ctlExitWaiting, ctlWaitingCause, row.Name)
 	case "stopped", "error":
 		return ctlFail(inv, ctlExitStopped, "session %q is %s", row.Name, row.Status)
 	case "timeout":

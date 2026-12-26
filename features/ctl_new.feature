@@ -122,6 +122,23 @@ Feature: `deck -ctl new` creates a session and delivers its first prompt (SPEC ¬
     And deck stdout is exactly "turn-idle-early\n"
     And the state database session "turn-idle-early" has status "idle"
 
+  Scenario: --wait exits 6 on claude's folder-trust dialog and deck does not answer it
+    Given the fake "claude" agent that shows the folder-trust dialog is on PATH for deck runs
+    And the deck config probes and captures agent panes every second
+    When I run deck -ctl new for a "claude" session named "untrusted" with the arguments "--wait --timeout 30s 'summarise the repo'"
+    Then deck exits with code 6
+    And deck stdout is exactly "untrusted\n"
+    And deck stderr contains "deck does not answer the dialog: open the session to answer it"
+    And the state database session "untrusted" has probe status "waiting" with reason "folder trust"
+    And the pane of session "untrusted" shows the line " ‚ùØ No, exit"
+    When I run deck with the arguments "-ctl list" and a pipe on stdin
+    Then deck exits with code 0
+    And deck stdout lists "untrusted" as agent "claude", status "waiting", source "sampled" in the new-session directory
+    When I run deck with the arguments "-ctl wait untrusted" and a pipe on stdin
+    Then deck exits with code 6
+    And deck stderr contains "deck does not answer the dialog: open the session to answer it"
+    And the fake "claude" agent's folder-trust dialog received no key
+
   Scenario: --wait --print waits out an idle row before printing the reply
     Given the long-running fake "claude" agent is on PATH for deck runs
     When I run deck -ctl new for a "claude" session named "print-idle-early" with the arguments "--wait --print 'one more task'" and the agent fires "SessionStart" which leaves the session idle, then "Stop"

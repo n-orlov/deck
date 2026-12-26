@@ -19,6 +19,8 @@ var probeGoldens = []struct {
 	{"claude", "waiting-edit.txt", "waiting", "file edit confirmation"},
 	{"claude", "waiting-create.txt", "waiting", "file create confirmation"},
 	{"claude", "waiting-trust.txt", "waiting", "folder trust"},
+	{"claude", "waiting-trust-folder.txt", "waiting", "folder trust"},
+	{"claude", "waiting-trust-folder-160.txt", "waiting", "folder trust"},
 	{"claude", "idle-scrolled.txt", "idle", "idle footer"},
 	{"claude", "idle-draft.txt", "idle", "idle footer"},
 	{"claude", "idle-altscreen.txt", "idle", "idle footer"},

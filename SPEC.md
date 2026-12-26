@@ -418,6 +418,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   `<name>: idle (status running)`), or with `--json` one object with the keys
   `session`, `id`, `status` (the row's status when the wait ended) and `outcome` (`idle`,
   `waiting`, `stopped`, `error` or `timeout`); for 5, 6 and 7 the cause is also one line on stderr.
+  The line for 6, of `wait` and of `new`, ends `is waiting for an answer: deck does not answer the
+  dialog: open the session to answer it`, and `-ctl wait --help` and `-ctl new --help` say the same
+  of exit 6: deck never answers a dialog on its own, Claude's folder-trust dialog included (§8.1).
   `wait` is a read-only verb and writes no `events` row and no audit line: the verdicts its
   scoped reconcile reaches (a vanished pane, a promoted shell, a probe verdict) are written to
   the session row only, with no event, no audit transition line, no permission-profile reason
@@ -462,6 +465,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   **`--wait`** blocks, after the message is delivered, until the session's first turn has ended, exactly
   as `wait` does (the same scoped reconcile and pane probe): exit 0 when the session reaches
   `idle` (a shell: when its pane is alive), 6 when it is `waiting`, 7 when it stopped or errored.
+  A directory Claude does not trust yet shows its folder-trust dialog before the session starts
+  (§8.1): the row reads `waiting` with reason `folder trust` once the probe samples it, `--wait`
+  exits 6 with no key sent, and the first message runs once the user answers `Yes` in the session.
   An agent's `idle` ends it only once the turn of the message just delivered has ended, because a
   row can read `idle` before that turn has run (Claude and Codex's SessionStart; Copilot's
   sessionStart, which follows its prompt). The turn has begun at its first sign: the session's
@@ -1898,10 +1904,14 @@ Rules:
   `Do you want to make this edit` (`file edit confirmation`, `waiting-edit.txt`);
   `Do you want to create` (`file create confirmation`, `waiting-create.txt`);
   `Do you trust the files in this folder` (`folder trust`, `waiting-trust.txt`), each in the live region (R311)
-  and with `Yes` on screen; and, with the selection cursor on a numbered option,
+  and with `Yes` on screen; Claude's newer folder-trust wording (also `folder trust`,
+  `waiting-trust-folder.txt` and `waiting-trust-folder-160.txt`): a title line starting `Trust this ` and ending
+  `?` with, below it, an option starting `Yes, I trust this`, whichever option the cursor is on and with no `●`
+  or `⎿` line after them. Its cursor is an unnumbered `❯`, which reads as an echoed turn, so this shape is not
+  cut to a live region; and, with the selection cursor on a numbered option,
   `enter to select` with `esc to cancel` (`question`, the AskUserQuestion choice list, `waiting-question.txt`);
   `Would you like to proceed?` with `Yes` (`plan approval`, `waiting-plan.txt`). The last two may draw rules of
-  their own, so they are not cut to a live region. The edit, create and trust markers are the ones
+  their own, so they are not cut to a live region. The edit, create and `Do you trust` markers are the ones
   `claude_gate.go` already lists; their goldens are hand-written reproductions, not captures
   (`claude-PROVENANCE.md`). There is no rule for a **write**-file confirmation wording: the repository holds no
   capture, fixture, report or code that states its text, so until one is established the hook side
@@ -2487,13 +2497,23 @@ push reads the pane's visible screen and sends the plan only when the composer i
 is focused, whatever status the row stores (a stored `running` or `idle` can be stale while a
 permission prompt is up). A dialog is focused when the screen shows a permission or trust prompt
 (`Do you want to proceed?`, `Do you trust the files in this folder`, `Esc to cancel`), a numbered option
-under the selection cursor, or a pane the probe classifies as waiting. The composer is ready when the
+under the selection cursor, or a pane the probe classifies as waiting (which is how the `Trust this …?` folder
+dialog below is focused while it is up, and not when a transcript only quotes it above a composer or footer). The composer is ready when the
 last line that starts with the prompt glyph (`❯` or `>`, after any box border) holds nothing, or only
 Claude's `Try "..."` placeholder: earlier such lines are echoed turns, a draft after the glyph is
 unsent text, and a screen with no such line (startup) has no composer. Because the plan opens with
 `Ctrl-U`, this keeps a user's half-typed prompt from being discarded. A refused push sends no key,
 records one `harness_rename_refused` event naming why, and shows the footer note, as for any other
 refusal.
+
+**Folder-trust dialog (R514).** In a directory it does not trust, Claude asks before its session starts, so no
+hook has fired: a title (`Trust this folder?`, `Trust this repository?`, `Trust this repository and your home
+folder?`), the directory, and the options `No, exit` and `Yes, I trust this …`, with an unnumbered `❯` on one of
+them, in the composer's and the footer's place. The pane probe (§7) is what says so: the row is `waiting` with
+reason `folder trust`, shown wherever a waiting reason is, and `-ctl list` shows `waiting` like any other.
+`-ctl wait` and `-ctl new --wait` exit 6 (§3.4) and `-ctl send` refuses the row as it refuses every `waiting`
+one. Deck never answers the dialog on its own; once the user answers `Yes` in the session, the launch's first
+message runs.
 
 Subscribed events — a handful per turn, never per tool call:
 
@@ -6060,6 +6080,8 @@ in the help view.
   the permission and question dialogs, the folder-trust prompt (`FAKE_COPILOT_TRUST=1` starts on it) and a `✗`
   error line, each with the substrings §8.4's probe rules match; it redraws at the new size on `SIGWINCH`, and
   `Ctrl-C` during a turn aborts it back to the idle footer **without firing any hook**, as Copilot does),
+  `fake-claude` shows Claude's folder-trust dialog instead of starting with `FAKE_CLAUDE_TRUST=1` (it records
+  every byte typed at it in `DECK_HOME/log/fake-claude-trust-keys.log`);
   `fake-claude` keeps a session name the way Claude does: `--name`, a typed `/rename <name>` line and the
   `rename` pane command append a `custom-title` and a paired `agent-name` record (`sessionId` keyed) to the
   transcript and set the pane title `✳ <name>` with `OSC 0` (a `--name` on a conversation with no transcript
