@@ -33,7 +33,13 @@ const (
 	trustUnanswered trustChoice = iota // stdin ended with the dialog up
 	trustAccepted
 	trustDeclined
+	trustNotShown // the launch did not start on the dialog
 )
+
+// proceeds reports whether the launch goes on to start its session.
+func (c trustChoice) proceeds() bool {
+	return c == trustAccepted || c == trustNotShown
+}
 
 // trustOptionLabels are the dialog's options in screen order; the cursor
 // starts on the first.

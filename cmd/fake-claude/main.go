@@ -162,13 +162,11 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 	if err != nil {
 		return 0, err
 	}
-	if getenv(trustEnvironment) == "1" {
-		choice, err := showTrustDialog(stdin, stdout, getenv, getwd)
-		if err != nil || choice != trustAccepted {
-			return trustExitCode(choice), err
-		}
-		options.trusted = true
+	choice, err := passTrustDialog(stdin, stdout, getenv, getwd)
+	if err != nil || !choice.proceeds() {
+		return trustExitCode(choice), err
 	}
+	options.trusted = choice == trustAccepted
 
 	encoded, err := json.Marshal(args)
 	if err != nil {
@@ -187,6 +185,13 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		return 0, err
 	}
 
+	reportReplay(stdout, replay, replayErr)
+
+	return configuredExitCode(getenv(exitCodeEnvironment))
+}
+
+// reportReplay renders the history a resume replays, or says why there is none.
+func reportReplay(stdout io.Writer, replay resumeReplay, replayErr error) {
 	if replayErr != nil {
 		// Transcript persistence is best-effort scaffolding around the fixture's
 		// real observable contract (the banner, argv record, and exit status);
@@ -194,11 +199,9 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		// caller) must not turn an otherwise-accepted invocation into a fixture
 		// crash.
 		fmt.Fprintln(os.Stderr, "fake-claude: transcript unavailable:", replayErr)
-	} else {
-		replay.render(stdout)
+		return
 	}
-
-	return configuredExitCode(getenv(exitCodeEnvironment))
+	replay.render(stdout)
 }
 
 // runNamedSession applies the launch name, serves the pane commands when they
@@ -241,6 +244,15 @@ func runFirstTurn(options options, stdout, stderr io.Writer, getenv func(string)
 		return nil
 	}
 	return endTrustedTurn(options, stdout, stderr)
+}
+
+// passTrustDialog shows the folder-trust dialog when this launch is to start on
+// it, and returns how it ended.
+func passTrustDialog(stdin io.Reader, stdout io.Writer, getenv func(string) string, getwd func() (string, error)) (trustChoice, error) {
+	if getenv(trustEnvironment) != "1" {
+		return trustNotShown, nil
+	}
+	return showTrustDialog(stdin, stdout, getenv, getwd)
 }
 
 // trustExitCode is the exit of a dialog that was not accepted: `No, exit`
