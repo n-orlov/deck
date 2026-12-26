@@ -369,6 +369,8 @@ type Model struct {
 	// (update_install.go).
 	updateInstall    updateInstaller
 	updateConfirming bool
+	// versionLine is what `deck version` prints, set by WithVersionLine.
+	versionLine string
 	// updateImmPlan is what the open ctrl+u confirmation told the user about
 	// the release's immutability (upd.ImmutableReported / Required /
 	// Refused), set when the dialog opened (#104).
@@ -9952,11 +9954,24 @@ func helpText(ascii bool) string {
 	return helpTextFor(ascii, false)
 }
 
-// helpBody is the `?` overlay's text for this model: helpText plus, with the
-// bookmarks setting on, the bookmark keys (R277); nothing about bookmarks
-// appears while it is off.
+// WithVersionLine sets the running build's `deck version` output, which the
+// `?` overlay names on its first line.
+func (m Model) WithVersionLine(line string) Model {
+	m.versionLine = line
+	return m
+}
+
+// helpTitle is the first line of helpText.
+const helpTitle = "deck help"
+
+// helpBody is the `?` overlay's text for this model: helpText with the running
+// version on its first line (R513) plus, with the bookmarks setting on, the
+// bookmark keys (R277); nothing about bookmarks appears while it is off.
 func (m Model) helpBody() string {
 	text := helpTextFor(m.settings.ASCII, m.settings.Bookmarks)
+	if m.versionLine != "" {
+		text = strings.Replace(text, helpTitle, helpTitle+" ("+m.versionLine+")", 1)
+	}
 	if m.updateOffered() {
 		text = strings.Replace(text, bookmarkHelpAnchor, updateHelpLines+bookmarkHelpAnchor, 1)
 	}

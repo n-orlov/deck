@@ -323,6 +323,8 @@ func newDeckModel(db *store.Store, settings config.Settings, sessions service.Se
 	// parameter list from growing a 22nd entry for a dependency of a
 	// genuinely different shape.
 	model = model.WithTmuxClient(client)
+	// R513: the `?` overlay's first line names the running version.
+	model = model.WithVersionLine(versionLine())
 	// R305: deck-caused resizes, attaches and forwarded keys are discounted
 	// by the same output clock the reconcile callback feeds.
 	if sessions.Output != nil {

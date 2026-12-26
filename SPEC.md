@@ -4175,6 +4175,11 @@ group under the cursor, `←`/`→` fold/unfold explicitly (§11) · `,` setting
 (§11.5) · `t` theme picker (§11.6) · `|` cycle layout mode, `<`/`>` sidebar width (§11.2) ·
 `?` help · `q` quit.
 
+The first line of the `?` help overlay names the running version as `deck version` prints it,
+`deck help (deck <version> <os>/<arch>)`: the release tag, or `dev-<revision>` for a
+development build that carries a vcs revision (`dev` for one that does not). It is there
+whether or not an update is offered.
+
 **Bookmarks (R275).** With the `bookmarks` setting on (§11.5), the list binds ten numbered
 session slots. `Alt+0`…`Alt+9` jump to the session held in that slot: the jump moves the
 selection only, and attaching stays a separate action. A slot is set to the session under the

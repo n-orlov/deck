@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"runtime"
 	"runtime/debug"
@@ -8,7 +9,7 @@ import (
 
 // version is the release tag baked in at build time by the release build
 // (ci/release-build.sh, Jenkinsfile.release) via -ldflags "-X main.version=vX.Y.Z". A
-// plain `go build` leaves it "dev", and printVersion then falls back to the
+// plain `go build` leaves it "dev", and buildVersion then falls back to the
 // module's own vcs revision when the binary carries one.
 var version = "dev"
 
@@ -26,19 +27,29 @@ func isVersionRequest(args []string) bool {
 	return false
 }
 
-// printVersion writes "deck <version> <os>/<arch>" to w, e.g.
-// "deck v0.1.0 linux/amd64". A "dev" build adds the short vcs revision when
-// the Go toolchain stamped one (go build from a git checkout does).
+// readBuildInfo is debug.ReadBuildInfo, replaced by tests: a test binary
+// carries no vcs revision.
+var readBuildInfo = debug.ReadBuildInfo
+
+// printVersion writes versionLine to w.
 func printVersion(w io.Writer) {
-	sayf(w, "deck %s %s/%s\n", buildVersion(), runtime.GOOS, runtime.GOARCH)
+	sayf(w, "%s\n", versionLine())
 }
 
-// buildVersion is the version string printVersion reports: the release tag,
+// versionLine is "deck <version> <os>/<arch>", e.g. "deck v0.1.0 linux/amd64":
+// what `deck version` prints and what the `?` help overlay names. A "dev"
+// build adds the short vcs revision when the Go toolchain stamped one (go
+// build from a git checkout does).
+func versionLine() string {
+	return fmt.Sprintf("deck %s %s/%s", buildVersion(), runtime.GOOS, runtime.GOARCH)
+}
+
+// buildVersion is the version string versionLine reports: the release tag,
 // or "dev-<short vcs revision>" for a dev build that carries one.
 func buildVersion() string {
 	v := version
 	if v == "dev" {
-		if info, ok := debug.ReadBuildInfo(); ok {
+		if info, ok := readBuildInfo(); ok {
 			for _, s := range info.Settings {
 				if s.Key == "vcs.revision" && len(s.Value) >= 12 {
 					v = "dev-" + s.Value[:12]
