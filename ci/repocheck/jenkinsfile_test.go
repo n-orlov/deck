@@ -1581,7 +1581,7 @@ func TestJenkinsfileReleasePublishesTheCandidate(t *testing.T) {
 			`params.VERSION ==~ /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/`,
 			"projectName: '/deck/ci/main', filter: 'ci-results/release-candidate.json'",
 			"specific(params.CI_BUILD) : lastSuccessful(stable: true)",
-			`env.RELEASE_SHA ==~ /^[0-9a-f]{40}$/`,
+			`sha ==~ /^[0-9a-f]{40}$/`,
 		},
 		"Checkout": {"checkout scm", `git checkout --quiet --detach "$RELEASE_SHA"`},
 		"Version check": {

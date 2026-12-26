@@ -12,7 +12,8 @@ import (
 
 // releasetip_test.go probes R502.2 (#153): deck/release ships only the tip of
 // main, and the CI build URL, read from a file a CI agent wrote, is escaped
-// where it goes into HTML.
+// where it goes into HTML. R518.5 (#217): the commit from that file is kept,
+// and so reaches that HTML, only once it has passed the full-sha check.
 
 // TestJenkinsfileReleaseRefusesNotTipOfMain runs the Checkout stage's real
 // shell script, under sh -xe as Jenkins does, in a clone of a repository whose
@@ -133,5 +134,48 @@ func TestJenkinsfileReleaseEscapesBuildURL(t *testing.T) {
 	}
 	if strings.ContainsAny(out, `<>"'`) || html.UnescapeString(out) != hostile {
 		t.Errorf("htmlEscape turns %q into %q", hostile, out)
+	}
+}
+
+// TestJenkinsfileReleaseKeepsOnlyACheckedSha: post { always } puts
+// env.RELEASE_SHA into the summary's HTML whether or not Candidate passed, so
+// the one write to it follows directly on the full-sha check that error()s out
+// of the stage, and the value checked is the value written.
+func TestJenkinsfileReleaseKeepsOnlyACheckedSha(t *testing.T) {
+	jf := readRepoFile(t, "Jenkinsfile.release")
+	write := regexp.MustCompile(`(^|[^$\w{])RELEASE_SHA['"]?\]?\s*=($|[^=~])|setProperty\([^)]*RELEASE_SHA`)
+	var writes []string
+	for _, l := range jenkinsfileLines(jf) {
+		if write.MatchString(l) {
+			writes = append(writes, l)
+		}
+	}
+	if want := []string{"env.RELEASE_SHA = sha"}; !slices.Equal(writes, want) {
+		t.Fatalf("Jenkinsfile.release writes RELEASE_SHA with %q, want only %q", writes, want)
+	}
+
+	stage, ok := jenkinsStage(jf, "Candidate")
+	if !ok {
+		t.Fatal("Jenkinsfile.release has no Candidate stage")
+	}
+	lines := jenkinsfileLines(stage)
+	at := slices.Index(lines, writes[0])
+	if at < 3 {
+		t.Fatalf("the Candidate stage does not check the sha before %q", writes[0])
+	}
+	check := regexp.MustCompile(`^if \(!\(sha ==~ /(.*)/\)\) \{$`).FindStringSubmatch(lines[at-3])
+	if check == nil || !strings.HasPrefix(lines[at-2], "error(") || lines[at-1] != "}" {
+		t.Fatalf("%q does not follow a full-sha check that error()s: %q", writes[0], lines[at-3:at])
+	}
+	// ==~ matches the whole string, so the pattern is anchored here too.
+	full := regexp.MustCompile(`^(?:` + check[1] + `)$`)
+	sha := strings.Repeat("0123456789", 4)
+	if !full.MatchString(sha) {
+		t.Errorf("the check %q refuses the full sha %s", check[1], sha)
+	}
+	for _, bad := range []string{"", sha[:39], sha + "0", sha + "\n<b>", `<a href="https://evil.invalid">x</a>`, sha[:39] + "<"} {
+		if full.MatchString(bad) {
+			t.Errorf("the check %q accepts %q", check[1], bad)
+		}
 	}
 }

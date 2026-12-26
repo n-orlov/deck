@@ -960,7 +960,8 @@ Stages (`Jenkinsfile.release`):
 1. **Candidate** -- copies `ci-results/release-candidate.json` from
    `deck/ci/main` (build `CI_BUILD`, or the last stable one). A build without
    that file was not a fully green whole-suite build -- red, unstable, or an
-   `ONLY_STAGES` partial build -- and the release stops there.
+   `ONLY_STAGES` partial build -- and the release stops there. Its commit must
+   be a full 40-hex sha, or the stage fails.
 2. **Checkout** -- checks out `main`, refuses a candidate commit that is not the
    tip of `origin/main`, and detaches at that commit. Everything after this runs
    that commit's own scripts and `ci/Dockerfile`.
@@ -1010,7 +1011,9 @@ keeps `deck-ci:local`.
 
 The build is named after the version, archives `dist/*`, and its summary
 names the version, the commit, the `deck/ci` build and the release link. The
-build URL comes from the candidate file, so it is HTML-escaped there.
+commit and the build URL come from the candidate file: the commit is kept only
+once it has passed the full-sha check (a build that fails it has no such
+summary), and the URL is HTML-escaped there.
 
 **Integrity check.** Releases carry no build attestation (GitHub's needs an
 Actions OIDC token). `install.sh` and `deck update` verify the archive's

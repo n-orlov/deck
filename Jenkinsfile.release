@@ -78,15 +78,18 @@ pipeline {
             error('no release candidate in deck/ci main ' + (params.CI_BUILD ? '#' + params.CI_BUILD : 'last successful build') +
                   ': only a fully green main build is releasable (' + err.getMessage() + ')')
           }
-          env.RELEASE_SHA = sh(returnStdout: true, script: '''
+          def sha = sh(returnStdout: true, script: '''
             python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$CANDIDATE"
           ''').trim()
           env.CI_BUILD_URL = sh(returnStdout: true, script: '''
             python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["build_url"])' "$CANDIDATE"
           ''').trim()
-          if (!(env.RELEASE_SHA ==~ /^[0-9a-f]{40}$/)) {
-            error('release candidate commit "' + env.RELEASE_SHA + '" is not a full sha')
+          // Checked before it is kept: post { always } puts env.RELEASE_SHA into
+          // the summary's HTML, also when this stage failed.
+          if (!(sha ==~ /^[0-9a-f]{40}$/)) {
+            error('release candidate commit "' + sha + '" is not a full sha')
           }
+          env.RELEASE_SHA = sha
           echo 'Releasing ' + env.RELEASE_SHA + ' from ' + env.CI_BUILD_URL
         }
       }
