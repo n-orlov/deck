@@ -518,7 +518,9 @@ func preFrameTombstoneSweep(ctx context.Context, db *store.Store, settings confi
 // draining on the FIRST tick after store open -- still the same open/startup
 // cycle -- instead of one bounded batch per real hour; once caught up, the
 // hourly throttle re-engages exactly as before for anything that arrives
-// afterwards.
+// afterwards. Last comes R517's thinning of old repeated probe events, under
+// its own hourly claim: it runs from here only, never on store open, so it
+// cannot delay the first frame.
 func newTUIReconcile(db *store.Store, sessions service.Service, settings config.Settings) func(context.Context) error {
 	if sessions.Output == nil {
 		sessions.Output = service.NewOutputClock(settings.OutputBucket)
@@ -531,7 +533,11 @@ func newTUIReconcile(db *store.Store, sessions service.Service, settings config.
 		if err := db.EnforceEventRetention(ctx, settings.EventRetentionDays, settings.Clock.Now().UnixMilli()); err != nil {
 			return err
 		}
-		return db.DrainExpiredTombstones(ctx, settings.DeleteGrace, settings.Clock.Now().UnixMilli())
+		if err := db.DrainExpiredTombstones(ctx, settings.DeleteGrace, settings.Clock.Now().UnixMilli()); err != nil {
+			return err
+		}
+		_, err := db.ThinProbeEvents(ctx, settings.Clock.Now().UnixMilli())
+		return err
 	}
 }
 

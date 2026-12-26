@@ -5796,6 +5796,22 @@ kept whole rather than trimmed to a row count, because a row-count cap silently 
 newest evidence of exactly the incident that produced the burst. `VACUUM` is never automatic:
 freed pages are reused, and reclaiming file space is an explicit operator action.
 
+**Thinning of repeated probe events.** Deck writes an event for every probe verdict, since the
+waits (§3.4), the unverified marker (§7) and the event hook (§10) read recent ones. An hourly
+pass deletes the redundant old ones. An event is redundant when it is a `probe.*` event older
+than 24 hours with no event-hook result on it, and the session's event just before it and the
+one just after it, in moment order (`at`, then `seq`), are both `probe.*` events with its kind
+and reason. So the first and the last event of every run stay, and so does every other event;
+thinning changes nothing in what is written, in the retention window or in the schema. The pass
+runs from the TUI's reconcile, never on store open, under its own hourly claim in `ui_state`:
+a client takes it atomically before it starts, so of several clients one runs it, and the
+retention pass on open does not use it up. It works in small steps through indexes: each step
+is one transaction that examines at most one retention batch of events after a stored cursor,
+in moment order, and deletes the redundant ones among them, and a pass runs at most the
+retention batch count of steps. The next pass, by any client, goes on where the cursor stands;
+once it has reached the newest event older than 24 hours it starts again from the oldest. A
+large existing backlog may take many passes. `VACUUM` stays the operator's action.
+
 ---
 
 ## 13. Testing
