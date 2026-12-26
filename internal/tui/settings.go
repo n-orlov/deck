@@ -1214,11 +1214,10 @@ func (m Model) settingsRightInner() int {
 }
 
 // settingsEditStyle is how the shared editor is drawn in the takeover: the
-// clip marks follow DECK_ASCII and an offered value carries the theme's
-// selection background (none under NO_COLOR).
+// clip marks follow DECK_ASCII. An offered value is underlined by the value
+// style (settingsEditorText), not marked by the editor.
 func (m Model) settingsEditStyle() lineedit.Style {
-	sel, _ := m.backgroundSGR(theme.Selection)
-	return lineedit.Style{ASCII: m.settings.ASCII, Selection: sel}
+	return lineedit.Style{ASCII: m.settings.ASCII}
 }
 
 // settingsGroupLabel is the prompt drawn before the group-name field.
@@ -1462,12 +1461,12 @@ func (m Model) settingsEnvFieldStyle(keyPart bool) lineedit.Style {
 	return st
 }
 
-// settingsEnvKeyText is the key field's drawn text.
+// settingsEnvKeyText is the key field's drawn value.
 func (m Model) settingsEnvKeyText() string {
-	return m.settingsEnvKeyEdit.View(m.settingsEnvFieldWidth(true), m.settingsEnvFieldStyle(true))
+	return m.settingsEditorText(m.settingsEnvKeyEdit, m.settingsEnvFieldWidth(true), m.settingsEnvFieldStyle(true))
 }
 
-// settingsEnvValueText is the value field's drawn text, caret included while it
+// settingsEnvValueText is the value field's drawn value, caret included while it
 // is the focused field. A secret-shaped key's value stays masked until the
 // reveal toggle is on (§6.4): the editor then draws the fixed placeholder,
 // never the real text or its length, with the offered-value treatment kept.
@@ -1480,7 +1479,7 @@ func (m Model) settingsEnvValueText() string {
 			ed = lineedit.New(masked)
 		}
 	}
-	return ed.View(m.settingsEnvFieldWidth(false), m.settingsEnvFieldStyle(false))
+	return m.settingsEditorText(ed, m.settingsEnvFieldWidth(false), m.settingsEnvFieldStyle(false))
 }
 
 // settingsEnvCommitEdit stages the currently-edited [env] entry into
@@ -2037,13 +2036,8 @@ func settingsToggleValueDisplay(f config.Field, cfg config.FileConfig) string {
 	if v {
 		text = "On"
 	}
-	// steer 017 item 2: yolo_default=true with allow_yolo=false is a
-	// stated, visible inconsistency in THIS row's own text -- never a
-	// silent override of either key in either direction (allow_yolo
-	// does not flip on because of this, and this does not get silently
-	// cleared/ignored either).
-	if f.FullKey() == "yolo_default" && v && !cfg.AllowYolo {
-		text += " (inert: allow_yolo is off, so this has no effect yet)"
+	if note := settingsFieldOwnNote(f, cfg); note != "" {
+		text += " " + note
 	}
 	return text
 }
@@ -2059,8 +2053,8 @@ func settingsIntegerValueDisplay(f config.Field, cfg config.FileConfig) string {
 	if f.Unit != "" {
 		text += " " + f.Unit
 	}
-	if bounds := settingsIntegerBoundsText(f); bounds != "" {
-		text += " (" + bounds + ")"
+	if note := settingsFieldOwnNote(f, cfg); note != "" {
+		text += " " + note
 	}
 	return text
 }
@@ -2368,9 +2362,9 @@ func settingsCategoryWidth(width int) int {
 }
 
 // settingsRowSegment pairs one run of text with the theme token it renders
-// in, so settingsRenderRow can compose a "label: value" row (SPEC
-// requirement 34: labels in `hint`, values in `text`) as several
-// differently-coloured runs on one line.
+// in, so settingsRenderRow can compose a row (SPEC requirement 34: labels in
+// `hint`) as several differently-coloured runs on one line. Values are drawn
+// by settingsValueText (settings_value_style.go).
 type settingsRowSegment struct {
 	Text string
 	Tok  theme.Token
@@ -2539,9 +2533,9 @@ func (m Model) settingsRightContentLine(width int, l settingsListLine, focused b
 // and overlay" with one geometry, not two — but colour comes from the
 // settingsLeft*/settingsRight*/settingsRenderRow helpers above so the two
 // lists' focus cue (border_focus/border, selection/selection_idle, SPEC
-// requirement 42) and the field rows' label/value distinction (`hint`/
-// `text`, requirement 34) render from theme tokens rather than the
-// colourless placeholder tasks 013-018 left in place.
+// requirement 42) and the field rows' label/value distinction (`hint` label,
+// value in the §11.4 value style, requirement 34 and R512) render from theme
+// tokens.
 func (m Model) settingsView() string {
 	width, height := m.frameSize()
 	leftWidth := settingsCategoryWidth(width)
@@ -2639,37 +2633,17 @@ func (m Model) settingsFieldLines(categories []settingsCategory, rightWidth, con
 // settingsFieldLines.
 func (m Model) settingsFieldRowLine(f config.Field, fileValue string, selected bool, fieldSelTok theme.Token) settingsListLine {
 	marker := "  "
+	fieldBg := theme.Token("")
 	if selected {
 		marker = "> "
+		fieldBg = fieldSelTok
 	}
-	valueText := fileValue
-	if envVar, ok := settingsFieldEnvOverride(f, m.settings); ok {
-		runningValue := settingsFieldRunningValueDisplay(f, m.settings, fileValue)
-		// Kept short ("overridden by ENVVAR, running: VALUE", not the
-		// longer detail-line phrasing) so it never exceeds the field
-		// panel's own row budget (66 visible cells at the harness's
-		// 100-column default) and gets silently truncated away by
-		// padTrunc -- the fuller statement lives in the detail lines
-		// below, which have wrapText's whole multi-line budget. Appended
-		// onto valueText (one segment, one Tok) rather than a second
-		// settingsRowSegment: settingsRenderRow opens a fresh SGR escape
-		// per segment even when consecutive segments share the same
-		// theme.Token, which would otherwise split "Off (file value..."
-		// across an escape boundary invisible to a human but fatal to a
-		// plain substring assertion against the coloured view.
-		valueText += " (file value; overridden by " + envVar + ", running: " + runningValue + ")"
-	}
-	segs := []settingsRowSegment{
+	head := m.settingsRenderRowOpen([]settingsRowSegment{
 		{Text: marker, Tok: theme.Text},
 		{Text: settingsFieldLabel(f), Tok: theme.Hint},
 		{Text: ": ", Tok: theme.Text},
-		{Text: valueText, Tok: theme.Text},
-	}
-	fieldBg := theme.Token("")
-	if selected {
-		fieldBg = fieldSelTok
-	}
-	return settingsListLine{text: m.settingsRenderRowOpen(segs), bg: fieldBg}
+	})
+	return settingsListLine{text: head + m.settingsFieldValueText(f, fileValue, selected), bg: fieldBg}
 }
 
 // settingsFooterLine names every key the takeover currently binds:
@@ -2814,8 +2788,8 @@ func (m Model) settingsEnvViewLines(categories []settingsCategory, leftWidth, ri
 			valueBg = theme.Selection
 		}
 		rightLines = []settingsListLine{
-			{text: m.settingsRenderRowOpen([]settingsRowSegment{{Text: keyMarker + "Key: " + m.settingsEnvKeyText(), Tok: theme.Text}}), bg: keyBg},
-			{text: m.settingsRenderRowOpen([]settingsRowSegment{{Text: valueMarker + "Value: " + m.settingsEnvValueText(), Tok: theme.Text}}), bg: valueBg},
+			{text: m.settingsRenderRowOpen([]settingsRowSegment{{Text: keyMarker + "Key: ", Tok: theme.Text}}) + m.settingsEnvKeyText(), bg: keyBg},
+			{text: m.settingsRenderRowOpen([]settingsRowSegment{{Text: valueMarker + "Value: ", Tok: theme.Text}}) + m.settingsEnvValueText(), bg: valueBg},
 		}
 		rightLines = append(rightLines, m.settingsEditKeyRows(rightWidth-4)...)
 	} else {
@@ -2832,13 +2806,13 @@ func (m Model) settingsEnvViewLines(categories []settingsCategory, leftWidth, ri
 				{Text: marker, Tok: theme.Text},
 				{Text: k, Tok: theme.Hint},
 				{Text: "=", Tok: theme.Text},
-				{Text: m.maskEnvValue(k, m.settingsEdits.Env[k], m.settingsEnvReveal), Tok: theme.Text},
 			}
 			bg := theme.Token("")
 			if selected {
 				bg = theme.Selection
 			}
-			rightLines = append(rightLines, settingsListLine{text: m.settingsRenderRowOpen(segs), bg: bg})
+			value := m.maskEnvValue(k, m.settingsEdits.Env[k], m.settingsEnvReveal)
+			rightLines = append(rightLines, settingsListLine{text: m.settingsRenderRowOpen(segs) + m.settingsValueText(value, false), bg: bg})
 		}
 		addMarker := "  "
 		addSelected := m.settingsEnvIndex == len(keys)
@@ -2898,8 +2872,9 @@ func (m Model) settingsStringEditViewLines(categories []settingsCategory, leftWi
 	// has the keystrokes). A value wider than the row scrolls inside it with
 	// clip marks, the caret always in view, so the row never wraps.
 	rightLines = append(rightLines, settingsListLine{
-		text: m.settingsRenderRowOpen([]settingsRowSegment{{Text: "> " + m.settingsStringEdit.View(m.settingsStringFieldWidth(), m.settingsEditStyle()), Tok: theme.Text}}),
-		bg:   theme.Selection,
+		text: m.settingsRenderRowOpen([]settingsRowSegment{{Text: "> ", Tok: theme.Text}}) +
+			m.settingsEditorText(m.settingsStringEdit, m.settingsStringFieldWidth(), m.settingsEditStyle()),
+		bg: theme.Selection,
 	})
 	rightLines = append(rightLines, m.settingsEditKeyRows(innerWidth)...)
 	if haveField {
@@ -3082,7 +3057,9 @@ func (m Model) settingsGroupsSelectedBlock(innerWidth int, noteLines []string) [
 	if editing {
 		block = append(block, m.settingsGroupsRow("", theme.Text, ""))
 		label := m.settingsGroupLabel()
-		block = append(block, m.settingsGroupsRow(label+m.settingsGroupEdit.View(m.settingsGroupFieldWidth(), m.settingsEditStyle()), theme.Text, theme.Selection))
+		row := m.settingsGroupsRow(label, theme.Text, theme.Selection)
+		row.text += m.settingsEditorText(m.settingsGroupEdit, m.settingsGroupFieldWidth(), m.settingsEditStyle())
+		block = append(block, row)
 		block = m.settingsGroupsRows(block, wrapText(textFieldEditKeysLine, innerWidth), theme.Dimmed)
 	}
 	if confirming {

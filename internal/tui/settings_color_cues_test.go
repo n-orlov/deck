@@ -123,18 +123,18 @@ func tokenHex(t *testing.T, m Model, tok theme.Token) string {
 	return hex
 }
 
-// TestSettingsFieldRowLabelIsHintValueIsText proves SPEC requirement 34 for
-// the settings field list: the selected field row's label renders in the
-// `hint` token and its value renders in `text`, read per-cell off a real
+// TestSettingsFieldRowLabelIsHintValueIsTitle proves SPEC requirement 34 and
+// R512 for the settings field list: the selected field row's label renders in
+// the `hint` token and its value in `title`, read per-cell off a real
 // vt.Emulator grid rather than grepped from raw escape bytes -- and the
-// two colours are asserted DISTINCT first, so a theme whose hint and text
+// two colours are asserted DISTINCT first, so a theme whose hint and title
 // happen to coincide could never make this pass by accident.
-func TestSettingsFieldRowLabelIsHintValueIsText(t *testing.T) {
+func TestSettingsFieldRowLabelIsHintValueIsTitle(t *testing.T) {
 	m := settingsColorTestModel(t)
 	hintHex := tokenHex(t, m, theme.Hint)
-	textHex := tokenHex(t, m, theme.Text)
-	if hintHex == textHex {
-		t.Skip("this theme's hint and text tokens happen to share a colour; the distinctness assertion below would be vacuous")
+	titleHex := tokenHex(t, m, theme.Title)
+	if hintHex == titleHex {
+		t.Skip("this theme's hint and title tokens happen to share a colour; the distinctness assertion below would be vacuous")
 	}
 
 	// allow_yolo is General's first field (category 0, field 0) --
@@ -158,13 +158,13 @@ func TestSettingsFieldRowLabelIsHintValueIsText(t *testing.T) {
 		value = "Off"
 	}
 	valueCol := findCol(t, term, row, ": "+value)
-	valueCol += len(": ") // skip the ": " separator itself (rendered in `text` too, but the field's own value column is the unambiguous proof point)
+	valueCol += len(": ") // skip the ": " separator, drawn in `text`
 	valueFg, ok := cellFgHex(t, term, valueCol, row)
 	if !ok {
 		t.Fatalf("value %q at row %d col %d has no foreground colour", value, row, valueCol)
 	}
-	if valueFg != textHex {
-		t.Fatalf("field value %q foreground = %s, want text token %s", value, valueFg, textHex)
+	if valueFg != titleHex {
+		t.Fatalf("field value %q foreground = %s, want title token %s", value, valueFg, titleHex)
 	}
 	if valueFg == hintHex {
 		t.Fatalf("field value %q foreground %s matches the LABEL's hint colour -- label/value are not distinguished", value, valueFg)

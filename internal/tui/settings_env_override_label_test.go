@@ -15,7 +15,7 @@ import (
 // onto that field so the tests below can assert its label, detail text
 // and the write-does-not-pretend-to-change-the-running-value behaviour
 // requirement 21 asks for.
-func settingsEnvOverrideTestModel(t *testing.T) (model Model, configFile string) {
+func settingsEnvOverrideTestModel(t *testing.T) Model {
 	t.Helper()
 	dir := t.TempDir()
 	getenv := func(name string) string {
@@ -55,7 +55,7 @@ func settingsEnvOverrideTestModel(t *testing.T) (model Model, configFile string)
 	// full text is present, not merely that some row was too narrow to
 	// hold it.
 	m.width, m.height = 160, 30
-	return m, loaded.Paths.ConfigFile
+	return m
 }
 
 // TestSettingsLabelsAnEnvOverriddenFieldAndDoesNotLie proves requirement
@@ -66,7 +66,7 @@ func settingsEnvOverrideTestModel(t *testing.T) (model Model, configFile string)
 // pretends the running value changed while the environment variable that
 // overrode it is still set.
 func TestSettingsLabelsAnEnvOverriddenFieldAndDoesNotLie(t *testing.T) {
-	m, _ := settingsEnvOverrideTestModel(t)
+	m := settingsEnvOverrideTestModel(t)
 
 	// Re-aimed for task 003 (requirement 21): the row's own parenthetical
 	// dropped the word "environment" to fit the field panel's row budget
@@ -80,13 +80,9 @@ func TestSettingsLabelsAnEnvOverriddenFieldAndDoesNotLie(t *testing.T) {
 	// right now (On, via DECK_ASCII) -- the detail text below states the
 	// fuller sentence this test used to pin, now checked separately.
 	view := m.settingsView()
-	// Checked without the "Ascii: " label prefix: settingsRenderRow opens a
-	// fresh colour escape per segment (label, ": ", value) even between
-	// segments sharing one theme.Token, so a substring spanning the label/
-	// value boundary would never match the coloured view -- see settings.go's
-	// valueText comment for why file-value and override text are merged into
-	// ONE segment (so THAT boundary is safe to span).
-	if !strings.Contains(view, "Off (file value; overridden by DECK_ASCII, running: On)") {
+	// The value and its note are drawn in different tokens (R512), so the row
+	// is read with the colour escapes stripped.
+	if !strings.Contains(stripANSI(view), "Off (file value; overridden by DECK_ASCII, running: On)") {
 		t.Fatalf("settings view = %q, want the ascii row to state both the file value and the running value it disagrees with", view)
 	}
 	if !strings.Contains(view, "Overridden by environment: DECK_ASCII") {

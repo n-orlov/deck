@@ -4879,6 +4879,16 @@ the TUI must be the place it is edited.
 - **`adopt_harness_names` is a toggle** in the General category, on by default, global scope. It
   applies to the running client on save (§6.5), so it does not say *restart-to-apply*; a
   session's own override (§11.4) beats it in both directions.
+- **Values are drawn in the field style of §11.4.** A field's value, an `[env]` entry's value
+  and a value being typed (the text editor, the entry editor's key and value, a group's name)
+  are `title`, bold, on a `selection` block exactly as wide as the value; an offered value
+  (§11.11) is underlined, and `NO_COLOR` adds no attribute. A field with nothing to change (a
+  *link* row) stays `text`, and the placeholder for an empty value (`(not set)`, `(default)`,
+  `(none)`, `(empty)`) has no block. What follows a value on its row (an integer's bounds, why
+  a toggle is inert, `file value; overridden by …`) is `dimmed`, as is that placeholder; on the
+  selected row both are `hint`, since `dimmed` on `selection` is below 3:1 in `parchment`. The
+  selected row keeps its full-width band (`selection`, or `selection_idle` while the other
+  list has focus). A secret-shaped key's value stays masked (§6.4).
 - Navigation, spelled out because the takeover is not a §11.4 dialog and the main view has
   no `tab` binding for it to echo (§11.3): `tab`/`←`/`→` switch between the category list
   and the field list, `↑`/`↓` move within the focused list, `/` searches, `ctrl+s` saves,
@@ -5661,9 +5671,10 @@ know:
   blank. No field draws an `_` or any other stand-in.
 - **An offered value is one the field starts with but the user has not chosen** — §11.7's
   last-used `cwd`, and the current value a rename, a settings edit or the env editor opens on.
-  It is drawn as a selection, the whole text in `selection` with the caret at its end (in the
-  field style of §11.4, where every changeable value sits on `selection`, it is the underlined
-  one; a wrapped row keeps the hanging indent §11.4 states). While it
+  It is drawn underlined, the whole text, with the caret at its end; in the field style of
+  §11.4, which settings values take too (§11.5), it sits on `selection` like every changeable
+  value, and the underline is what tells it apart (a wrapped row keeps the hanging indent
+  §11.4 states). While it
   is offered, a **printable keystroke or a paste replaces it wholesale**, and any **caret or
   editing key accepts it** and then acts on it as ordinary text: `←` steps into it, `backspace`
   deletes its last character. A value is either offered or not; there is no per-field variant
