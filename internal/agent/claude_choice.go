@@ -32,15 +32,15 @@ type claudeChoice struct {
 
 // claudeStandingChoice reads the numbered-option dialog on screen: the last
 // numbered option under the cursor is its, and its options start at the nearest
-// `1.` from there up. Such an option above a standing `Trust this …?` dialog is
-// history.
+// `1.` from there up. Such an option above a standing `Trust this …?` dialog, or
+// above newer output, is history.
 func claudeStandingChoice(pane string) (claudeChoice, bool) {
 	if !claudeInputReplaced(pane) || claudeTrustDialog(pane) {
 		return claudeChoice{}, false
 	}
 	lines := strings.Split(strings.ReplaceAll(pane, "\r\n", "\n"), "\n")
 	cursor := lastMatch(lines, claudeOptionCursor)
-	if cursor < 0 {
+	if cursor < 0 || newerOutput(lines[cursor+1:]) {
 		return claudeChoice{}, false
 	}
 	first := lastMatch(lines[:cursor+1], claudeFirstOption)
@@ -48,6 +48,17 @@ func claudeStandingChoice(pane string) (claudeChoice, bool) {
 		first = cursor
 	}
 	return claudeChoice{above: lines[:first], options: lines[first:]}, true
+}
+
+// newerOutput reports a message, an echoed turn or a bare prompt in column 0,
+// which no dialog draws under its options.
+func newerOutput(lines []string) bool {
+	for _, line := range lines {
+		if hasAnyPrefix(line, "●", "⎿", "❯", ">") {
+			return true
+		}
+	}
+	return false
 }
 
 // lastMatch is the index of the last line that re matches, or -1.

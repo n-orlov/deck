@@ -231,6 +231,18 @@ func TestClaudeQuotedTrustNeverOffersYes(t *testing.T) {
 	}
 }
 
+// TestClaudeAnsweredChoiceAboveNewerOutputIsHistory (R311): a numbered dialog
+// left on the screen above newer output does not stand, so the region is cut at
+// the bare prompt and the newer output decides.
+func TestClaudeAnsweredChoiceAboveNewerOutputIsHistory(t *testing.T) {
+	for _, dialog := range []string{"waiting.txt", "waiting-question.txt", "waiting-plan.txt"} {
+		pane := readClaudeGolden(t, dialog) + readClaudeGolden(t, "starting.txt") + readClaudeGolden(t, "error.txt")
+		if status, reason := NewClaude().Probe(pane); status != "error" || reason != "api error" {
+			t.Errorf("%s: Probe = (%q, %q), want (error, api error)", dialog, status, reason)
+		}
+	}
+}
+
 // TestClaudeTrustDialogQuotedLastInAMessage (R514): a message that ends with the
 // quoted dialog and its indented rule is not the dialog, even on a pane whose
 // composer is not on the screen.

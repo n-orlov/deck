@@ -1953,6 +1953,7 @@ Rules:
   error is `error`. A pane with no transcript line is live throughout. Under a dialog (no composer, no mode footer,
   and the selection cursor on a numbered option) there is no composer to cut: a rule quoted inside the dialog's
   text, or an indented `❯` in it (an echoed user turn starts in column 0), leaves the dialog's own marker live.
+  A `●`, `⎿`, `❯` or `>` in column 0 below such options is newer output: that dialog is history.
 - **Claude waiting dialogs (R312, R484, probe half of R309).** A dialog takes the composer's and the footer's
   place, so **no dialog marker counts on a pane that draws a composer or a mode footer**: a transcript that quotes
   a dialog's words above a live footer stays `idle`. On a pane that draws neither, the Claude probe reads these as
