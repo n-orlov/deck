@@ -227,10 +227,14 @@ func (rule probeRule) matches(pane, tail string) bool {
 // turn). The composer is the chrome claudeComposerStart finds. Anything above
 // the last transcript line has been followed by newer output, so a marker
 // there (an old `API Error:`, an answered `Do you want to proceed?`) is
-// history. A pane with no transcript line is live throughout.
+// history. A pane with no transcript line is live throughout. Under a dialog
+// with numbered options (claudeChoiceDialog) there is no composer to cut: a
+// rule the dialog's text quotes is part of the dialog.
 func claudeLiveRegion(pane string) string {
 	lines := strings.Split(strings.ReplaceAll(pane, "\r\n", "\n"), "\n")
-	lines = lines[:claudeComposerStart(lines)]
+	if !claudeChoiceDialog(pane) {
+		lines = lines[:claudeComposerStart(lines)]
+	}
 	start := 0
 	for i := len(lines) - 1; i >= 0; i-- {
 		if isClaudeTranscriptLine(lines[i]) {

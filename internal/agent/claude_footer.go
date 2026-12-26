@@ -112,6 +112,13 @@ func claudeChoiceDialog(pane string) bool {
 // claudeTrustOption starts the option that grants Claude's folder trust (R514).
 const claudeTrustOption = "Yes, I trust this"
 
+// claudeTrustHint starts the key hint that ends Claude's `Trust this …?`
+// dialog, and claudeTrustFullHint is that hint as the captures draw it.
+const (
+	claudeTrustHint     = "enter to confirm"
+	claudeTrustFullHint = claudeTrustHint + " · esc to cancel"
+)
+
 // claudeFolderTrust reports either of Claude's folder-trust dialogs: the newer
 // wording (claudeTrustDialog), or `Do you trust the files in this folder` in the
 // live region (R311) of a pane whose composer and footer it replaced.
@@ -122,25 +129,75 @@ func claudeFolderTrust(pane string) bool {
 	return claudeInputReplaced(pane) && strings.Contains(claudeLiveRegion(pane), "Do you trust the files in this folder")
 }
 
-// claudeTrustDialog reports Claude's folder-trust dialog in the composer's and
-// footer's place: a title starting `Trust this ` and ending `?` with an option
-// starting `Yes, I trust this` below it, wherever the cursor is, and no
-// transcript line after them.
+// claudeTrustDialog reports Claude's folder-trust dialog standing in the
+// composer's and footer's place: the last content on the screen is its key
+// hint, the option block above the hint offers `Yes, I trust this …` (wherever
+// the cursor is), and the dialog is headed by a title starting `Trust this `
+// and ending `?`. The same text quoted above or inside another dialog is that
+// dialog's text: the other dialog's options or hint are what end the screen.
 func claudeTrustDialog(pane string) bool {
 	if !claudeInputReplaced(pane) {
 		return false
 	}
-	titled, offered := false, false
-	for _, line := range strings.Split(pane, "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case hasAnyPrefix(line, "●", "⎿"):
-			titled, offered = false, false
-		case strings.HasPrefix(line, "Trust this ") && strings.HasSuffix(line, "?"):
-			titled = true
-		case strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(line, "❯")), claudeTrustOption):
-			offered = offered || titled
+	lines := strings.Split(pane, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	hint := claudeClosingHint(lines)
+	if hint < 0 {
+		return false
+	}
+	title := claudeDialogHead(lines[:hint])
+	return strings.HasPrefix(title, "Trust this ") && strings.HasSuffix(title, "?") &&
+		claudeTrustOffered(blockAbove(pane, claudeTrustHint))
+}
+
+// claudeClosingHint is the index of the trust dialog's key hint when it is the
+// last content of the trimmed lines, whole or wrapped by a narrow pane, and -1
+// when anything else ends the screen.
+func claudeClosingHint(lines []string) int {
+	tail := ""
+	for i := len(lines) - 1; i >= 0; i-- {
+		if lines[i] == "" {
+			if tail == "" {
+				continue
+			}
+			break
+		}
+		tail = strings.TrimSpace(lines[i] + " " + tail)
+		if strings.HasPrefix(lines[i], claudeTrustHint) {
+			if tail == lines[i] || tail == claudeTrustFullHint {
+				return i
+			}
+			break
 		}
 	}
-	return offered
+	return -1
+}
+
+// claudeDialogHead is the line that heads the dialog ending below the trimmed
+// lines: the first non-blank one under the last rule, or on the screen when its
+// rule has scrolled off. A later transcript line (`●`, `⎿`) takes its place,
+// for what is below that is no longer the same dialog.
+func claudeDialogHead(lines []string) string {
+	head := ""
+	for _, line := range lines {
+		switch {
+		case isSeparatorLine(line):
+			head = ""
+		case head == "" || hasAnyPrefix(line, "●", "⎿"):
+			head = line
+		}
+	}
+	return head
+}
+
+// claudeTrustOffered reports an option block that offers folder trust.
+func claudeTrustOffered(options []string) bool {
+	for _, line := range options {
+		if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(line, "❯")), claudeTrustOption) {
+			return true
+		}
+	}
+	return false
 }
