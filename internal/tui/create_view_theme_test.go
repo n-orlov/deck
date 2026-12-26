@@ -136,7 +136,7 @@ func task016GhostModel(t *testing.T) (Model, string) {
 
 // TestCreateCWDGhostValueCarriesNoSGRBytes closes task 016's own
 // validation finding: the cwd field's ghost completion used to be coloured
-// inside createCWDDisplayValue, so createFieldRows()[1].value came back as
+// inside the cwd field's value, so createFieldRows()[1].value came back as
 // `.../uni\x1b[38;2;...mque-directory/\x1b[0m` and createBody -- the body
 // wrapDialogLines/dialogMaxScroll measure -- carried SGR bytes that count
 // as display width. The ghost path is the ONE field value produced by a
@@ -147,15 +147,14 @@ func TestCreateCWDGhostValueCarriesNoSGRBytes(t *testing.T) {
 	m, ghost := task016GhostModel(t)
 
 	rows := m.createFieldRows()
-	value := rows[1].value
-	if strings.ContainsRune(withoutCaretSGR(value), 0x1b) {
-		t.Fatalf("createFieldRows()[1].value contains an escape byte: %q", value)
+	if got, want := withoutCaretSGR(rows[createFieldCWD].value), m.createText(createFieldCWD); got != want {
+		t.Fatalf("createFieldRows()[1].value = %q, want the plain typed text %q", got, want)
 	}
-	if want := m.createText(createFieldCWD) + ghost; withoutCaretSGR(value) != want {
-		t.Fatalf("createFieldRows()[1].value = %q, want the plain typed text plus its plain ghost %q", value, want)
+	if got := withoutCaretSGR(rows[createFieldCWD].ghost); got != ghost {
+		t.Fatalf("createFieldRows()[1].ghost = %q, want the plain ghost %q", got, ghost)
 	}
 	for i, row := range rows {
-		for _, field := range []struct{ what, s string }{{"label", row.label}, {"value", row.value}, {"help", row.help}} {
+		for _, field := range []struct{ what, s string }{{"label", row.label}, {"value", row.value}, {"ghost", row.ghost}, {"note", row.note}, {"help", row.help}} {
 			if strings.ContainsRune(withoutCaretSGR(field.s), 0x1b) {
 				t.Fatalf("createFieldRows()[%d].%s contains an escape byte: %q", i, field.what, field.s)
 			}

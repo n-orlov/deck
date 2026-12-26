@@ -9502,7 +9502,7 @@ func contains(options []string, value string) bool {
 // directory-deck-started-in fallback (no history, not cycling, not
 // ambiguous) carries no label at all.
 // createCWDGhostSuffix is the cwd field's ghost completion (task 010) as
-// the PLAIN trailing suffix of createCWDDisplayValue's value: non-empty
+// PLAIN text, drawn right after the typed value: non-empty
 // only when a unique directory match exists AND the cwd field is actually
 // focused -- "cursor at end of field" only means something while this
 // field is the one being edited, so a ghost is never shown, and right/end
@@ -9530,18 +9530,11 @@ func (m Model) createCWDGhostSuffix() string {
 	return ghost
 }
 
-// createCWDDisplayValue is the cwd field's rendered value: the editor's
-// view of the typed text plus its ghost completion -- see
-// createCWDGhostSuffix for where the ghost's `hint` token is applied.
-func (m Model) createCWDDisplayValue() string {
-	return m.createFieldText(createFieldCWD) + m.createCWDGhostView()
-}
-
 // createCWDGhostView is the ghost as drawn: the caret sits on its first
 // character, a reverse-video cell (§11.11), exactly where it would sit if the
 // completion were already typed, so the ghost is never pushed along by a
-// reversed blank between it and the text. It ends the row's value, and is ""
-// whenever createCWDGhostSuffix is.
+// reversed blank between it and the text. It is the row's own part, never
+// joined to the value, and is "" whenever createCWDGhostSuffix is.
 func (m Model) createCWDGhostView() string {
 	ghost := m.createCWDGhostSuffix()
 	if ghost == "" {
@@ -9594,7 +9587,7 @@ func (m Model) createCWDHelp() string {
 	help := "the session's cwd; must exist and be a directory; Ctrl+P/Ctrl+N cycles recent history; right/end completes a shown directory match"
 	// Ambiguous-match counting (task 011, requirement 15) only applies
 	// while this field is actually focused and being typed into, exactly
-	// like createCWDDisplayValue's ghost: "the cursor is at end of field"
+	// like createCWDGhostSuffix's ghost: "the cursor is at end of field"
 	// only means something during an edit of THIS field, so another
 	// field's rendering of this same row never shows a stale count left
 	// over from before the user tabbed away.
@@ -9643,6 +9636,7 @@ func (m Model) createNameReuseWarning() string {
 type createRow struct {
 	label, value, note, help string
 	lead                     string // drawn as label, between it and the value
+	ghost                    string // the completion shown after the value (§11.7)
 }
 
 // createFieldRows describes the create modal's field set: label, current
@@ -9674,14 +9668,14 @@ func (m Model) createFieldRows() []createRow {
 	}
 	return []createRow{
 		text(createFieldName, "the display name; also the source of the session's tmux slug"),
-		{label: "Working directory", value: m.createCWDDisplayValue(), help: m.createCWDHelp()},
-		{label: "Agent", value: m.createAgent, note: cycleNote(m.createAvailableAgentKinds), help: m.createAgentHelp()},
-		{label: "Permission profile", value: m.createProfile, note: cycleNote(profileOptions), help: profileHelp},
+		{label: createFieldLabels[createFieldCWD], value: m.createFieldText(createFieldCWD), ghost: m.createCWDGhostView(), help: m.createCWDHelp()},
+		{label: createFieldLabels[createFieldAgent], value: m.createAgent, note: cycleNote(m.createAvailableAgentKinds), help: m.createAgentHelp()},
+		{label: createFieldLabels[createFieldProfile], value: m.createProfile, note: cycleNote(profileOptions), help: profileHelp},
 		text(createFieldLaunchArgs, "extra arguments appended verbatim after the adapter's own argv"),
 		text(createFieldEnv, m.createEnvHelp()),
 		text(createFieldPreLaunch, "a command run in the pane before the agent starts, e.g. to load secrets"),
 		text(createFieldPostDestroy, "a command run after this session's own Archive or Delete durably succeeds; a non-zero exit or timeout never blocks teardown (fail-open)"),
-		{label: "Login shell", value: loginShell, note: "(space toggles)", help: "makes captured_path advisory only (not applied): runs via $SHELL -lc instead of the agent argv, so the login shell sets PATH"},
+		{label: createFieldLabels[createFieldLoginShell], value: loginShell, note: "(space toggles)", help: "makes captured_path advisory only (not applied): runs via $SHELL -lc instead of the agent argv, so the login shell sets PATH"},
 		{label: createFieldLabels[createFieldEventHook], value: eventHookModeName(m.createEventHook), note: cycleNote([]string{"inherit", "on", "off"}), help: "whether the event hook (event_hook) runs for this session; inherit follows event_hook_default"},
 		text(createFieldEventHookEvents, "kinds offered to the hook, e.g. waiting, error, ended; replaces the global list; empty inherits it, none offers nothing"),
 		m.createGroupRow(groupNames, groupHelp),
@@ -9726,23 +9720,19 @@ func (m Model) createLayout() (lines []formLine, rows [createFieldCount][2]int) 
 	return lines, rows
 }
 
-// createFormField is one create row as the shared renderer takes it. The cwd
-// value's ghost completion is passed apart from the typed text, and a text
-// field's offer is told to the renderer, which draws it.
+// createFormField is one create row as the shared renderer takes it: every
+// part drawn is the row's own, and the model adds only the focus and whether a
+// text field still holds an offer.
 func (m Model) createFormField(field int, row createRow) formField {
-	f := formField{
-		label:   m.createFieldLabel(field) + row.lead,
+	return formField{
+		label:   m.createDrawnLabel(field, row.label) + row.lead,
 		value:   row.value,
+		ghost:   row.ghost,
 		note:    row.note,
 		help:    row.help,
 		focused: field == m.createField,
 		offered: createFieldIsText(field) && m.createEdits[field].Offered(),
 	}
-	if field == createFieldCWD {
-		f.ghost = m.createCWDGhostView()
-		f.value = strings.TrimSuffix(f.value, f.ghost)
-	}
-	return f
 }
 
 // createFieldNote is the extra line a field carries below its help: the

@@ -26,7 +26,8 @@ const (
 	createFieldGroup
 )
 
-// createFieldLabels are the twelve rows' labels, in field order.
+// createFieldLabels are the twelve rows' labels, in field order: what
+// createFieldRows supplies and createFieldWidth budgets a text field against.
 var createFieldLabels = [createFieldCount]string{
 	"Name", "Working directory", "Agent", "Permission profile", "Launch args (JSON array)",
 	"Env (key=value, comma-separated)", "Pre-launch command", "Post-destroy command", "Login shell",
@@ -43,17 +44,17 @@ func (m *Model) setCreateText(field int, text string) {
 	m.createEdits[field] = lineedit.New(text).Fit(m.createFieldWidth(field), m.createEditStyle(field))
 }
 
-// createFieldLabel is a row's drawn label (marker included), whose width is
-// what a text field's own cells are budgeted against.
-func (m Model) createFieldLabel(field int) string {
-	return fmt.Sprintf("%s%s: ", m.createFieldMarker(field), createFieldLabels[field])
+// createDrawnLabel is a row's label as drawn, focus marker included: up to the
+// value's first column.
+func (m Model) createDrawnLabel(field int, label string) string {
+	return fmt.Sprintf("%s%s: ", m.createFieldMarker(field), label)
 }
 
 // createFieldWidth is the number of cells a text field has inside the dialog's
 // box once its label has been drawn: the editor scrolls within it, so the row
 // never wraps.
 func (m Model) createFieldWidth(field int) int {
-	w := m.dialogWidth() - 4 - stringWidth(m.createFieldLabel(field))
+	w := m.dialogWidth() - 4 - stringWidth(m.createDrawnLabel(field, createFieldLabels[field]))
 	if w < 1 {
 		w = 1
 	}

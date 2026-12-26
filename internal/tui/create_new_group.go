@@ -232,12 +232,12 @@ func (m Model) groupedAgentCreate() func(context.Context, service.AgentCreateInp
 // while the name input is open, the input and what the typed name would do.
 func (m Model) createGroupRow(groupNames []string, help string) createRow {
 	if m.createGroupNaming {
-		return createRow{label: "Group", lead: createGroupNameLead, value: m.createGroupNameRow(), help: m.createGroupNameHelp()}
+		return createRow{label: createFieldLabels[createFieldGroup], lead: createGroupNameLead, value: m.createGroupNameRow(), help: m.createGroupNameHelp()}
 	}
 	value, note := m.createGroupName(m.createGroupID), cycleNote(groupNames)
 	if m.createGroupPendingName() != "" {
 		// "<name> (new)": the mark is a note after the value, not part of it.
 		value, note = m.createGroupNew, "(new) "+note
 	}
-	return createRow{label: "Group", value: value, note: note, help: help}
+	return createRow{label: createFieldLabels[createFieldGroup], value: value, note: note, help: help}
 }

@@ -122,6 +122,31 @@ func assertUnfocusedProfileField(t *testing.T, m Model, term *vt.Emulator) {
 	assertCells(t, m, term, help, helpFrom, helpTo, quietStyle, "unfocused help")
 }
 
+// The parts createFieldRows supplies are the parts drawn: a row whose label,
+// value, note and help name no field of the dialog is drawn with exactly those,
+// and every row of the dialog starts with its own label.
+func TestCreateRowSuppliesEveryPartDrawn(t *testing.T) {
+	m := fieldStyleModel(t)
+	for field, own := range m.createFieldRows() {
+		marker := "  "
+		if field == m.createField {
+			marker = "> "
+		}
+		row := createRow{label: "Some label", lead: "lead ", value: "val", ghost: "ue", note: "(a note)", help: "some help"}
+		var got []string
+		for _, l := range m.formFieldLines(m.createFormField(field, row)) {
+			got = append(got, l.plain())
+		}
+		if want := []string{marker + "Some label: lead value (a note)", "    some help"}; !slices.Equal(got, want) {
+			t.Fatalf("field %d drawn as %q, want the row's own parts %q", field, got, want)
+		}
+		lines, rows := m.createLayout()
+		if first := lines[rows[field][0]].plain(); !strings.HasPrefix(first, marker+own.label+": ") {
+			t.Fatalf("field %d starts %q, want its row's label %q", field, first, own.label)
+		}
+	}
+}
+
 // A value that cannot be changed is `text` with no block, and an empty value's
 // placeholder is `dimmed` with no block, focused or not.
 func TestFormFieldFixedValueAndPlaceholder(t *testing.T) {
