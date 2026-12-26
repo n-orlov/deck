@@ -192,7 +192,7 @@ func TestCreateCWDGhostValueCarriesNoSGRBytes(t *testing.T) {
 // (dimmed/surface) on every built-in. On EVERY built-in, read per-cell off a
 // real emulator grid: the ghost's foreground is `dimmed`, its background is
 // `surface` and clears the floor against it, the typed text before it stays
-// `text` on `selection`, and the caret (reverse video, §11.11) is still the
+// the value's `title` on `selection`, and the caret (reverse video, §11.11) is still the
 // ghost's first cell.
 func TestCreateViewGhostRendersDimmedAtRenderTime(t *testing.T) {
 	for _, bt := range theme.Builtins() {
@@ -255,10 +255,10 @@ func assertCreateGhostIsDimmedOnSurface(t *testing.T, m Model, ghost string) {
 	t.Helper()
 	dimmed := tokenHex(t, m, theme.Dimmed)
 	surface := tokenHex(t, m, theme.Surface)
-	textHex := tokenHex(t, m, theme.Text)
+	titleHex := tokenHex(t, m, theme.Title)
 	selection := tokenHex(t, m, theme.Selection)
-	if dimmed == textHex {
-		t.Fatalf("theme.Dimmed and theme.Text resolve to the same colour %s -- the ghost would not be distinct", dimmed)
+	if dimmed == titleHex {
+		t.Fatalf("theme.Dimmed and theme.Title resolve to the same colour %s -- the ghost would not be distinct", dimmed)
 	}
 	term := renderSettingsToEmulator(t, m.createView(), m.width, m.height)
 	row := findRowContaining(t, term, ghost)
@@ -281,8 +281,8 @@ func assertCreateGhostIsDimmedOnSurface(t *testing.T, m Model, ghost string) {
 	}
 	typedFg, ok := cellFgHex(t, term, ghostCol-1, row)
 	typedBg, bok := cellBgHex(t, term, ghostCol-1, row)
-	if !ok || typedFg != textHex || !bok || typedBg != selection {
-		t.Fatalf("typed cwd text = fg %q bg %q, want text %s on selection %s -- the dimmed span must cover the ghost only", typedFg, typedBg, textHex, selection)
+	if !ok || typedFg != titleHex || !bok || typedBg != selection {
+		t.Fatalf("typed cwd text = fg %q bg %q, want title %s on selection %s -- the dimmed span must cover the ghost only", typedFg, typedBg, titleHex, selection)
 	}
 }
 
@@ -448,15 +448,14 @@ func TestCreateViewSubmitLineReachableViaPgDown(t *testing.T) {
 	}
 }
 
-// TestCreateViewLabelHintValueTextTitleDimmed proves SPEC.md:1355's token
+// TestCreateViewLabelHintValueTitleDimmed proves SPEC.md:1355's token
 // mapping for the create modal (task 016): the title in `title`, a
-// field's label in `hint`, its value in `text`, and its help line in
+// field's label in `hint`, its value in `title`, and its help line in
 // `dimmed`, read per-cell off a real vt.Emulator grid.
-func TestCreateViewLabelHintValueTextTitleDimmed(t *testing.T) {
+func TestCreateViewLabelHintValueTitleDimmed(t *testing.T) {
 	m := task016CreateTestModel(t)
 	titleHex := tokenHex(t, m, theme.Title)
 	hintHex := tokenHex(t, m, theme.Hint)
-	textHex := tokenHex(t, m, theme.Text)
 	dimmedHex := tokenHex(t, m, theme.Dimmed)
 
 	view := m.createView()
@@ -477,8 +476,8 @@ func TestCreateViewLabelHintValueTextTitleDimmed(t *testing.T) {
 		t.Fatalf("Agent label foreground = %q ok=%v, want hint token %s", fg, ok, hintHex)
 	}
 	valueCol := findCol(t, term, agentRow, "shell")
-	if fg, ok := cellFgHex(t, term, valueCol, agentRow); !ok || fg != textHex {
-		t.Fatalf("Agent value foreground = %q ok=%v, want text token %s", fg, ok, textHex)
+	if fg, ok := cellFgHex(t, term, valueCol, agentRow); !ok || fg != titleHex {
+		t.Fatalf("Agent value foreground = %q ok=%v, want title token %s", fg, ok, titleHex)
 	}
 
 	helpRow := findRowContaining(t, term, "which coding agent adapter")

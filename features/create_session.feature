@@ -128,8 +128,9 @@ Feature: The create modal's §11.7 cwd prefill (requirement 12)
     # fields) clears the default 100x30 harness geometry's budget; the
     # extra rows give framedDialogScrollable (internal/tui/panel.go) enough
     # room to show the rejection without scrolling the typed Name row out
-    # of view, rather than trimming any field's own content to fit.
-    And deck client "A" terminal is resized to 100x38
+    # of view, rather than trimming any field's own content to fit. Wrapped
+    # help lines keep their indent (§11.4), which adds a line or two.
+    And deck client "A" terminal is resized to 100x42
     When deck client "A" creates shell session "cv-slug original" with a fresh working directory labelled "slug-original"
     And deck client "A" attempts to create shell session "cv-slug  original" with a fresh working directory labelled "slug-second", expecting rejection
     Then deck client "A" screen contains "collides with existing slug"

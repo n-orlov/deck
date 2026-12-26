@@ -62,7 +62,7 @@ func assertCreateGroup(t *testing.T, m Model, wantID int64, wantName string, wan
 		t.Fatalf("createGroupLastUsed = %v, want %v", m.createGroupLastUsed, wantLastUsed)
 	}
 	row := groupFieldRow(t, m)
-	if !strings.HasPrefix(row.value, wantName+" ") {
+	if row.value != wantName || !strings.HasPrefix(row.note, "(left/right cycles: ") {
 		t.Fatalf("Group row value = %q, want it to open on %q", row.value, wantName)
 	}
 	if got := strings.Contains(row.help, "(last used)"); got != wantLastUsed {

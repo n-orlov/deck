@@ -44,6 +44,11 @@ var (
 	rawSGRLiteralRe    = regexp.MustCompile(`\\x1b\[([0-9;]+)m`)
 )
 
+// attributeSGRCodes are the codes that select no colour: the reset, reverse
+// video (7/27), bold (1/22) and underline (4/24). §11.4's field style uses
+// bold and underline; neither under NO_COLOR.
+var attributeSGRCodes = map[string]bool{"0": true, "1": true, "4": true, "7": true, "22": true, "24": true, "27": true}
+
 func TestNoColorLiterals(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -75,8 +80,8 @@ func TestNoColorLiterals(t *testing.T) {
 		}
 		for _, m := range rawSGRLiteralRe.FindAllStringSubmatch(src, -1) {
 			code := m[1]
-			if code == "0" || code == "7" || code == "27" {
-				continue // bare reset / reverse-video on/off: attributes, not a colour selection
+			if attributeSGRCodes[code] {
+				continue // bare reset and text attributes on/off: not a colour selection
 			}
 			t.Errorf("%s: raw SGR colour escape literal %q found -- colour must be emitted through colorToken/bgColorToken from a theme token, not a hardcoded escape sequence", name, m[0])
 		}

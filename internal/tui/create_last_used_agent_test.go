@@ -27,7 +27,7 @@ func openStoreForLastCreateAgent(t *testing.T) *store.Store {
 // agentFieldRow returns createFieldRows' Agent row (index 2), failing the
 // test outright if that ever drifts so a mislabelled assertion below never
 // silently passes against the wrong field.
-func agentFieldRow(t *testing.T, m Model) struct{ label, value, help string } {
+func agentFieldRow(t *testing.T, m Model) createRow {
 	t.Helper()
 	rows := m.createFieldRows()
 	if len(rows) < 3 || rows[2].label != "Agent" {

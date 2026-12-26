@@ -228,11 +228,11 @@ func dialogSurfaceChecks() []struct {
 // file's own AST rather than keeping a second copy of the set, so the
 // floor table and its completeness proofs cannot drift: renaming or
 // emptying this variable fails them outright.
-// Both sites compose only a field's label (hint) and its value (text)
-// onto that background; no
-// current dialog puts dimmed (per-field help), key (a footer keycap) or
-// error (a validation line) on theme.Selection, so R84's "every text
-// token" is, in practice, these two.
+// Both sites compose only a field's label (hint) and its value (title in
+// the shared form-field style of §11.4, text in the dialogs not yet drawn
+// with it) onto that background; no dialog puts dimmed (options and help),
+// key (a footer keycap) or error (a validation line) on theme.Selection, so
+// R84's "every text token" is, in practice, these three.
 //
 // text/selection is already hard-enforced (no allowlist) by
 // TestBuiltinContrastFloor's own contrastChecks; it is repeated here so
@@ -248,7 +248,7 @@ func dialogSurfaceChecks() []struct {
 // finding (task 1208), alongside the sidebar's own pre-existing sub-floor
 // dimmed/selection marker (tui.go:4292) which sits outside R84's dialog
 // scope entirely.
-var dialogSelectionTokens = []Token{Hint, Text}
+var dialogSelectionTokens = []Token{Hint, Text, Title}
 
 // dialogSelectionChecks pairs every dialogSelectionTokens entry against
 // theme.Selection, the one background a dialog's focused field row
@@ -278,7 +278,7 @@ func dialogSelectionChecks() []struct {
 // obligation (task 106, tightened by task 1204): the pairs a themed
 // dialog (R82) actually draws that neither TestBuiltinContrastFloor nor
 // TestSessionRowTokensClearContrastFloorOnSurface cover -- hint/surface,
-// key/surface, error/surface (dialogSurfaceChecks), and hint/text over
+// key/surface, error/surface (dialogSurfaceChecks), and hint/text/title over
 // theme.Selection (dialogSelectionChecks, see dialogSelectionTokens's own
 // doc comment for exactly which tokens and why SelectionIdle is out of
 // scope) -- over both the theme's authored hex palette and its 16-colour

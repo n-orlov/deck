@@ -122,7 +122,7 @@ Feature: Permission profile mapping, degradation and the yolo gate
     # nothing forces a change; either satisfies the >=100 threshold.
     And deck client "A" is started with terminal size 220x30
     When deck client "A" opens the create modal for agent "claude"
-    Then deck client "A" screen contains "yolo is not offered because allow_yolo is not enabled in config.toml"
+    Then deck client "A" screen contains, allowing word-wrap, "yolo is not offered because allow_yolo is not enabled in config.toml"
     And deck client "A" screen does not contain "yolo (left/right cycles"
     When deck client "A" closes the create modal
     And deck client "A" exits cleanly

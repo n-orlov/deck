@@ -22,15 +22,17 @@ const newGroupOptionLabel = "+ new group…"
 // dialog's own confirm. No real groups.id is negative.
 const newGroupOptionID int64 = -1
 
-// createGroupNameRow is the Group row's value while the name input is open:
-// the option's own label, then the editor.
+// createGroupNameLead is drawn before the name input's editor: the option's
+// own label.
+const createGroupNameLead = newGroupOptionLabel + ": "
+
+// createGroupNameRow is the Group row's value while the name input is open.
 func (m Model) createGroupNameRow() string {
-	prefix := newGroupOptionLabel + ": "
-	width := m.createFieldWidth(createFieldGroup) - stringWidth(prefix)
+	width := m.createFieldWidth(createFieldGroup) - stringWidth(createGroupNameLead)
 	if width < 1 {
 		width = 1
 	}
-	return prefix + m.createGroupEdit.View(width, m.createEditStyle(createFieldGroup))
+	return m.createGroupEdit.View(width, m.createEditStyle(createFieldGroup))
 }
 
 // openCreateGroupName starts the name input, prefilled with a name already
@@ -228,9 +230,14 @@ func (m Model) groupedAgentCreate() func(context.Context, service.AgentCreateInp
 
 // createGroupRow is the Group row: the selected option and the cycle set, or,
 // while the name input is open, the input and what the typed name would do.
-func (m Model) createGroupRow(groupNames []string, help string) struct{ label, value, help string } {
+func (m Model) createGroupRow(groupNames []string, help string) createRow {
 	if m.createGroupNaming {
-		return struct{ label, value, help string }{"Group", m.createGroupNameRow(), m.createGroupNameHelp()}
+		return createRow{label: "Group", lead: createGroupNameLead, value: m.createGroupNameRow(), help: m.createGroupNameHelp()}
 	}
-	return struct{ label, value, help string }{"Group", m.createGroupName(m.createGroupID) + " (left/right cycles: " + strings.Join(groupNames, ", ") + ")", help}
+	value, note := m.createGroupName(m.createGroupID), cycleNote(groupNames)
+	if m.createGroupPendingName() != "" {
+		// "<name> (new)": the mark is a note after the value, not part of it.
+		value, note = m.createGroupNew, "(new) "+note
+	}
+	return createRow{label: "Group", value: value, note: note, help: help}
 }

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/n-orlov/deck/internal/theme"
 	"github.com/n-orlov/deck/internal/tui/lineedit"
 )
 
@@ -62,11 +61,11 @@ func (m Model) createFieldWidth(field int) int {
 }
 
 // createEditStyle is how the shared editor is drawn here: the clip marks
-// follow DECK_ASCII and an offered value carries the theme's selection
-// background (none under NO_COLOR). Only the focused field draws a caret.
+// follow DECK_ASCII and only the focused field draws a caret. The editor
+// paints no background: the form renderer draws the value's block and marks an
+// offered value itself.
 func (m Model) createEditStyle(field int) lineedit.Style {
-	sel, _ := m.backgroundSGR(theme.Selection)
-	return lineedit.Style{ASCII: m.settings.ASCII, Selection: sel, Blurred: field != m.createField}
+	return lineedit.Style{ASCII: m.settings.ASCII, Blurred: field != m.createField}
 }
 
 // createFieldText is a text field's drawn value: the editor's view, with the

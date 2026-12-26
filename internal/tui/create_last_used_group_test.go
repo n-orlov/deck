@@ -28,7 +28,7 @@ func openStoreForLastCreateGroup(t *testing.T) *store.Store {
 // appended it there), failing outright if that ever drifts so a
 // mislabelled assertion below never silently passes against the wrong
 // field.
-func groupFieldRow(t *testing.T, m Model) struct{ label, value, help string } {
+func groupFieldRow(t *testing.T, m Model) createRow {
 	t.Helper()
 	rows := m.createFieldRows()
 	last := len(rows) - 1
@@ -94,7 +94,7 @@ func TestCreateGroupDefaultDegradesWhenRememberedGroupDeleted(t *testing.T) {
 	}
 
 	row := groupFieldRow(t, m)
-	if strings.TrimSpace(row.value) == "" || !strings.HasPrefix(row.value, "default ") {
+	if row.value != "default" || !strings.HasPrefix(row.note, "(left/right cycles: ") {
 		t.Fatalf("Group row value = %q, want it to open on %q, not blank", row.value, "default")
 	}
 	if strings.Contains(row.help, "(last used)") {
@@ -263,7 +263,7 @@ func TestCreateIntoDefaultGroupForgetsTheRememberedNamedGroup(t *testing.T) {
 		t.Fatalf("createGroupName(createGroupID) = %q, want %q -- never blank", got, "default")
 	}
 	row := groupFieldRow(t, m)
-	if !strings.HasPrefix(row.value, "default ") {
+	if row.value != "default" || !strings.HasPrefix(row.note, "(left/right cycles: ") {
 		t.Fatalf("Group row value = %q, want it to open on %q", row.value, "default")
 	}
 

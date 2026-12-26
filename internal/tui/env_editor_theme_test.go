@@ -274,7 +274,7 @@ func TestEnvViewNoteIsError(t *testing.T) {
 // own bound-key words (SPEC.md:1355's "the keys in a footer legend in
 // `key`") render distinctly from the surrounding prose, and that the prose
 // itself is `hint` -- R82's "footer keys -> key with the rest in hint",
-// the same split styledCreateBody's colorFooterLine already applies -- in
+// the same split the create dialog's renderFormFooter applies -- in
 // both the browsing and the editing variant of that line.
 func TestEnvViewClosingHintKeysAreKeyToken(t *testing.T) {
 	m := task017EnvTestModel(t)

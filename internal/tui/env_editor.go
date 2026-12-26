@@ -264,7 +264,7 @@ func (m Model) envHintLine() string {
 // that name a bound key, so styledEnvBody's colorLegendLine can single
 // them out for `key` and leave the surrounding prose `hint` -- the split
 // R82 states for a dialog footer legend ("footer keys -> key with the rest
-// in hint"), which is also what styledCreateBody's own colorFooterLine
+// in hint"), which is also what the create dialog's renderFormFooter
 // does one file over.
 var envBrowseLegendKeys = map[string]bool{"j/k": true, "Enter": true, "r": true, "Esc": true}
 var envEditLegendKeys = map[string]bool{"Enter": true, "Esc": true}

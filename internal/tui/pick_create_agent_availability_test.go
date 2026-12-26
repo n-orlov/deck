@@ -47,7 +47,7 @@ func TestPickCreateAgentFallsBackWhenLastUsedIsUnavailable(t *testing.T) {
 	}
 
 	row := agentFieldRow(t, nm)
-	if !strings.HasPrefix(row.value, "shell ") {
+	if row.value != "shell" || !strings.HasPrefix(row.note, "(left/right cycles: ") {
 		t.Fatalf("Agent row value = %q, want it to read %q", row.value, "shell")
 	}
 	if strings.Contains(row.help, "(last used)") {
@@ -69,7 +69,7 @@ func TestPickCreateAgentFallsBackWhenLastUsedIsUnavailable(t *testing.T) {
 		t.Fatalf("createAgent = %q, want %q", nm2.createAgent, "pi")
 	}
 	row2 := agentFieldRow(t, nm2)
-	if !strings.HasPrefix(row2.value, "pi ") {
+	if row2.value != "pi" || !strings.HasPrefix(row2.note, "(left/right cycles: ") {
 		t.Fatalf("Agent row value = %q, want it to read %q", row2.value, "pi")
 	}
 	if !strings.Contains(row2.help, "(last used)") {

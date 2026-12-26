@@ -83,6 +83,10 @@ type Model struct {
 	// line away. Reset to 0 every time `n` opens the modal, same as the
 	// other two never sticking across a close/reopen.
 	createScroll int
+	// createViewMoved records that the user has moved the create modal's view
+	// (a focus move or a page key) since it opened or since an error was set,
+	// so an error no longer holds the view at the bottom.
+	createViewMoved bool
 	// createEdits holds the create modal's six text fields (name, cwd, launch
 	// args, env, pre-launch, post-destroy) in the shared line editor (§11.11),
 	// indexed by the field's own position (createFieldName ... createFieldPostDestroy);
@@ -3540,6 +3544,7 @@ func (m Model) onDetailDroppedHookLoaded(msg detailDroppedHookLoaded) (tea.Model
 func (m Model) onShellCreated(msg shellCreated) (tea.Model, tea.Cmd) {
 	if msg.err != nil {
 		m.createError = msg.err.Error()
+		m.showCreateError()
 		return m, nil
 	}
 	m.creating, m.createError = false, ""
@@ -9058,7 +9063,21 @@ func parseCreateEnv(raw string) (map[string]string, error) {
 	return env, nil
 }
 
+// updateCreate handles a key of the create modal and, when it moved the focus,
+// scrolls the focused field into view.
 func (m Model) updateCreate(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	field, scroll := m.createField, m.createEffectiveScroll()
+	updated, cmd := m.updateCreateKey(msg)
+	next, ok := updated.(Model)
+	if !ok || !next.creating || next.createField == field {
+		return updated, cmd
+	}
+	next.createScroll, next.createViewMoved = scroll, true
+	next.createScroll = next.createScrollToFocus()
+	return next, cmd
+}
+
+func (m Model) updateCreateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.createGroupNaming {
 		return m.updateCreateGroupName(msg), nil
 	}
@@ -9178,10 +9197,12 @@ func (m *Model) updateCreateExtraKey(msg tea.KeyMsg) bool {
 		// like the three no-fields overlays already do -- measured off
 		// m.createBody(), the plain body, never the coloured one, so a
 		// theme change can never move where a page boundary falls.
-		m.createScroll = m.dialogScrollByPage(m.createScroll, m.createBody(), -1)
+		m.createScroll = m.dialogScrollByPage(m.createEffectiveScroll(), m.createBody(), -1)
+		m.createViewMoved = true
 		return true
 	case "pgdown":
-		m.createScroll = m.dialogScrollByPage(m.createScroll, m.createBody(), 1)
+		m.createScroll = m.dialogScrollByPage(m.createEffectiveScroll(), m.createBody(), 1)
+		m.createViewMoved = true
 		return true
 	}
 	return false
@@ -9262,6 +9283,14 @@ func (m *Model) createCWDEdited(before lineedit.Editor) {
 	}
 }
 
+// showCreateError puts the view back where a rejection shows: at the bottom,
+// wherever the focus had scrolled it (createEffectiveScroll).
+func (m *Model) showCreateError() {
+	if m.createError != "" {
+		m.createScroll, m.createViewMoved = 0, false
+	}
+}
+
 // submitCreate implements the create modal's enter (SPEC §11.4 submit): it
 // validates, resolves the cwd, dispatches the right create call for the
 // chosen agent, and reports every rejection in-dialog via m.createError,
@@ -9269,6 +9298,7 @@ func (m *Model) createCWDEdited(before lineedit.Editor) {
 // shared §11.4 contract (dialogContract.Submit) took over dispatching the
 // key itself.
 func (m *Model) submitCreate() tea.Cmd {
+	defer m.showCreateError()
 	if msg := m.validateCreateFields(); msg != "" {
 		m.createError = msg
 		return nil
@@ -9608,18 +9638,24 @@ func (m Model) createNameReuseWarning() string {
 	return "this name belongs to a deleted session; reuse discards its undo"
 }
 
+// createRow is one row of the create modal with its parts apart (R509): the
+// label, the value, the options and other notes after it, and the help.
+type createRow struct {
+	label, value, note, help string
+	lead                     string // drawn as label, between it and the value
+}
+
 // createFieldRows describes the create modal's field set: label, current
-// value renderer and a one-line explanation of what the field does. Keeping
+// value, options and a one-line explanation of what the field does. Keeping
 // this as one table (rather than scattered Fprintf calls) is what lets a
 // keyboard-only PTY test assert every label and its explanation are
 // rendered together (task 015).
-func (m Model) createFieldRows() []struct{ label, value, help string } {
+func (m Model) createFieldRows() []createRow {
 	loginShell := "off"
 	if m.createLoginShell {
 		loginShell = "on"
 	}
 	profileOptions := m.createProfileOptionsFor(m.createAgent, m.settings.AllowYolo)
-	profileValue := m.createProfile + " (left/right cycles: " + strings.Join(profileOptions, ", ") + ")"
 	profileHelp := "how much the agent may do without asking; an unsupported profile degrades to safe"
 	if !m.settings.AllowYolo {
 		profileHelp += "; yolo is not offered because allow_yolo is not enabled in config.toml"
@@ -9633,20 +9669,28 @@ func (m Model) createFieldRows() []struct{ label, value, help string } {
 	if m.createGroupLastUsed {
 		groupHelp = "(last used) " + groupHelp
 	}
-	return []struct{ label, value, help string }{
-		{createFieldLabels[createFieldName], m.createFieldText(createFieldName), "the display name; also the source of the session's tmux slug"},
-		{"Working directory", m.createCWDDisplayValue(), m.createCWDHelp()},
-		{"Agent", m.createAgent + " (left/right cycles: " + strings.Join(m.createAvailableAgentKinds, ", ") + ")", m.createAgentHelp()},
-		{"Permission profile", profileValue, profileHelp},
-		{createFieldLabels[createFieldLaunchArgs], m.createFieldText(createFieldLaunchArgs), "extra arguments appended verbatim after the adapter's own argv"},
-		{createFieldLabels[createFieldEnv], m.createFieldText(createFieldEnv), m.createEnvHelp()},
-		{createFieldLabels[createFieldPreLaunch], m.createFieldText(createFieldPreLaunch), "a command run in the pane before the agent starts, e.g. to load secrets"},
-		{createFieldLabels[createFieldPostDestroy], m.createFieldText(createFieldPostDestroy), "a command run after this session's own Archive or Delete durably succeeds; a non-zero exit or timeout never blocks teardown (fail-open)"},
-		{"Login shell", loginShell + " (space toggles)", "makes captured_path advisory only (not applied): runs via $SHELL -lc instead of the agent argv, so the login shell sets PATH"},
-		{createFieldLabels[createFieldEventHook], eventHookModeName(m.createEventHook) + " (left/right cycles: inherit, on, off)", "whether the event hook (event_hook) runs for this session; inherit follows event_hook_default"},
-		{createFieldLabels[createFieldEventHookEvents], m.createFieldText(createFieldEventHookEvents), "kinds offered to the hook, e.g. waiting, error, ended; replaces the global list; empty inherits it, none offers nothing"},
+	text := func(field int, help string) createRow {
+		return createRow{label: createFieldLabels[field], value: m.createFieldText(field), help: help}
+	}
+	return []createRow{
+		text(createFieldName, "the display name; also the source of the session's tmux slug"),
+		{label: "Working directory", value: m.createCWDDisplayValue(), help: m.createCWDHelp()},
+		{label: "Agent", value: m.createAgent, note: cycleNote(m.createAvailableAgentKinds), help: m.createAgentHelp()},
+		{label: "Permission profile", value: m.createProfile, note: cycleNote(profileOptions), help: profileHelp},
+		text(createFieldLaunchArgs, "extra arguments appended verbatim after the adapter's own argv"),
+		text(createFieldEnv, m.createEnvHelp()),
+		text(createFieldPreLaunch, "a command run in the pane before the agent starts, e.g. to load secrets"),
+		text(createFieldPostDestroy, "a command run after this session's own Archive or Delete durably succeeds; a non-zero exit or timeout never blocks teardown (fail-open)"),
+		{label: "Login shell", value: loginShell, note: "(space toggles)", help: "makes captured_path advisory only (not applied): runs via $SHELL -lc instead of the agent argv, so the login shell sets PATH"},
+		{label: createFieldLabels[createFieldEventHook], value: eventHookModeName(m.createEventHook), note: cycleNote([]string{"inherit", "on", "off"}), help: "whether the event hook (event_hook) runs for this session; inherit follows event_hook_default"},
+		text(createFieldEventHookEvents, "kinds offered to the hook, e.g. waiting, error, ended; replaces the global list; empty inherits it, none offers nothing"),
 		m.createGroupRow(groupNames, groupHelp),
 	}
+}
+
+// cycleNote is the options list drawn after a selection's value.
+func cycleNote(options []string) string {
+	return "(left/right cycles: " + strings.Join(options, ", ") + ")"
 }
 
 // createFieldMarker is the create modal's own ">"/"  " focus marker
@@ -9660,48 +9704,71 @@ func (m Model) createFieldMarker(field int) string {
 	return "  "
 }
 
-// createBody builds the create modal's PLAIN, unstyled content -- byte
-// for byte what createView rendered directly before task 016 added a
-// themed rendering pass. It stays the one text scroll math measures
-// (dialogScrollByPage in updateCreate's new pgup/pgdown cases, mirroring
-// helpText/eventLogBody's own plain body passed to their PgUp/PgDn
-// handlers) so a colour token this task adds can never move where a page
-// boundary falls. styledCreateBody (below) is createView's only other
-// caller, and never re-derives this structure independently -- both walk
-// createFieldRows/createNameReuseWarning/createCWDCandidates in the same
-// order, so the two can never drift into a different physical line count.
-func (m Model) createBody() string {
-	var b strings.Builder
-	b.WriteString(m.createTitle() + "\n")
+// createLayout is the create modal as lines of role-tagged spans, with each
+// field's line range [from, to) (its row, help and notes). createBody and
+// styledCreateBody are its plain and coloured readings, so the two have the
+// same lines with the same text (R510).
+func (m Model) createLayout() (lines []formLine, rows [createFieldCount][2]int) {
+	lines = m.formPlainLines(roleTitle, m.createTitle())
 	for field, row := range m.createFieldRows() {
-		fmt.Fprintf(&b, "%s%s\n    %s\n", m.createFieldLabel(field), row.value, row.help)
-		if field == 0 {
-			// The reuse warning (PRD R77 / SPEC §11.4) gets its own
-			// dedicated line rather than being folded into the Name
-			// row's own one-line explanation above: that explanation is
-			// already long enough on its own that appending this to it
-			// risks framedDialog's word-wrap splitting the warning's own
-			// sentence across two physical lines at a point that varies
-			// with dialogWidth, whereas a short, dedicated line stays
-			// intact.
-			if warning := m.createNameReuseWarning(); warning != "" {
-				fmt.Fprintf(&b, "    %s\n", warning)
-			}
+		from := len(lines)
+		lines = append(lines, m.formFieldLines(m.createFormField(field, row))...)
+		if note := m.createFieldNote(field); note != "" {
+			lines = append(lines, m.formHelpLines(note)...)
 		}
-		if field == 3 {
-			// The degrade sentence gets its own dedicated line for exactly
-			// the reason the name-reuse warning above does: folding it into
-			// the Permission profile row's already long one-line help would
-			// leave framedDialog's word-wrap splitting it at a point that
-			// varies with dialogWidth.
-			if note := m.createProfileDegradeNote(); note != "" {
-				fmt.Fprintf(&b, "    %s\n", note)
-			}
-		}
+		rows[field] = [2]int{from, len(lines)}
 	}
-	m.writeCreateCandidates(&b)
-	b.WriteString(m.createFooterLine() + "\n")
-	m.writeCreateError(&b)
+	lines = append(lines, m.createCandidateLines()...)
+	lines = append(lines, m.formPlainLines(roleFooter, m.createFooterLine())...)
+	if message := m.createErrorLine(); message != "" {
+		lines = append(lines, m.formPlainLines(roleError, message)...)
+	}
+	return lines, rows
+}
+
+// createFormField is one create row as the shared renderer takes it. The cwd
+// value's ghost completion is passed apart from the typed text, and a text
+// field's offer is told to the renderer, which draws it.
+func (m Model) createFormField(field int, row createRow) formField {
+	f := formField{
+		label:   m.createFieldLabel(field) + row.lead,
+		value:   row.value,
+		note:    row.note,
+		help:    row.help,
+		focused: field == m.createField,
+		offered: createFieldIsText(field) && m.createEdits[field].Offered(),
+	}
+	if field == createFieldCWD {
+		f.ghost = m.createCWDGhostView()
+		f.value = strings.TrimSuffix(f.value, f.ghost)
+	}
+	return f
+}
+
+// createFieldNote is the extra line a field carries below its help: the
+// name-reuse warning (PRD R77 / SPEC §11.4) or the profile degrade note. Each
+// has its own line rather than being folded into the row's help, so a wrap
+// never splits it at a point that varies with the dialog's width.
+func (m Model) createFieldNote(field int) string {
+	switch field {
+	case createFieldName:
+		return m.createNameReuseWarning()
+	case createFieldProfile:
+		return m.createProfileDegradeNote()
+	}
+	return ""
+}
+
+// createBody builds the create modal's PLAIN, unstyled content: the one text
+// scroll math measures (dialogScrollByPage in updateCreate's pgup/pgdown
+// cases, mirroring helpText/eventLogBody), so a colour token can never move
+// where a page boundary falls.
+func (m Model) createBody() string {
+	lines, _ := m.createLayout()
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString(l.plain() + "\n")
+	}
 	return b.String()
 }
 
@@ -9712,37 +9779,33 @@ func (m Model) createTitle() string {
 	return "Create session"
 }
 
-// writeCreateCandidates lists the cwd field's tab-completion candidates, if
-// any are open.
-func (m Model) writeCreateCandidates(b *strings.Builder) {
+// createCandidateLines lists the cwd field's tab-completion candidates, if any
+// are open: directly under the field set (not buried in the one-line help), so
+// both the candidate set and the highlighted one are on screen.
+func (m Model) createCandidateLines() []formLine {
 	if len(m.createCWDCandidates) == 0 {
-		return
+		return nil
 	}
-	// task 012's tab-completion listing branch: rendered directly under
-	// the field set (not buried in the one-line help text, unlike
-	// "N matches" -- an actually navigable list needs its own lines) so
-	// a scenario can assert both the candidate set and which one is
-	// highlighted.
-	b.WriteString("  candidates (up/down selects, enter or tab accepts, esc closes):\n")
+	lines := m.formPlainLines(roleHint, "  candidates (up/down selects, enter or tab accepts, esc closes):")
 	for i, name := range m.createCWDCandidates {
 		marker := "    "
 		if i == m.createCWDCandidateIndex {
 			marker = "  > "
 		}
-		fmt.Fprintf(b, "%s%s/\n", marker, name)
+		lines = append(lines, m.formPlainLines(roleText, marker+name+"/")...)
 	}
+	return lines
 }
 
-// writeCreateError appends the create modal's failure line, if there is one.
-func (m Model) writeCreateError(b *strings.Builder) {
-	if m.createError == "" {
-		return
+// createErrorLine is the create modal's failure line, "" if there is none.
+func (m Model) createErrorLine() string {
+	switch {
+	case m.createError == "":
+		return ""
+	case strings.Contains(m.createError, "collides with existing slug"):
+		return "Cannot create session: name collides with existing slug."
 	}
-	if strings.Contains(m.createError, "collides with existing slug") {
-		b.WriteString("Cannot create session: name collides with existing slug.\n")
-		return
-	}
-	fmt.Fprintf(b, "Cannot create session: %s\n", m.createError)
+	return "Cannot create session: " + m.createError
 }
 
 // createFooterKeyTokens is the create modal's footer legend vocabulary
@@ -9751,8 +9814,8 @@ func (m Model) writeCreateError(b *strings.Builder) {
 // own footer line ("↑/↓ field · Left/Right/Space cycles ·
 // Enter submits · Esc cancels"), used only to decide which already-
 // wrapped word gets theme.Key instead of theme.Hint -- see
-// styledCreateBody's colorFooterLine for why this runs word-by-word on
-// the PLAIN, already-wrapped line rather than colouring before wrapping.
+// renderFormFooter, which runs word-by-word on the PLAIN, already-wrapped
+// line rather than colouring before wrapping.
 var createFooterKeyTokens = map[string]bool{
 	"\u2191/\u2193":    true,
 	"Left/Right/Space": true,
@@ -9799,239 +9862,48 @@ func (m Model) renderCreateGhost(ghost string) string {
 	return m.bgColorToken(theme.Surface, m.colorToken(theme.Dimmed, ghost))
 }
 
-// styledCreateBody re-derives createBody's exact structure -- same field
-// loop, same reuse-warning/candidate/footer/error branches, in the same
-// order -- but colours each finished PHYSICAL line rather than the
-// logical one: every call below wraps a plain (uncoloured) string via
-// wrap (m.wrapDialogLines) FIRST, and only ever colours the strings that
-// call already returned. A colour token this task adds can therefore
-// never straddle a word-wrap boundary wrapDialogLines hasn't drawn yet --
-// the failure mode SPEC.md:1355's "colour is applied where the frame is
-// drawn and never baked into the strings the model holds" warns against,
-// and the reason createBody above stays the one plain body every scroll
-// measurement uses. Token mapping is SPEC.md:1355 verbatim: the title in
-// `title`, a field's label in `hint` and its value in `text`, its help in
-// `dimmed`, the footer legend's keys in `key`, a validation message in
-// `error`, and the focused field in `selection` (renderCreateRowSegments).
-// The one-line reuse warning (R77) is not itself a validation message --
-// it renders before any submit is attempted -- so it takes `dimmed`,
-// matching every other inline explanatory caveat in this dialog.
+// styledCreateBody is createLayout's lines coloured in §11.4's tokens, at the
+// frame: the title in `title`, each field through the shared form renderer
+// (label `hint`, value `title` bold on `selection`, options and help
+// `dimmed`), the footer legend's keys in `key` and a validation message in
+// `error`.
 func (m Model) styledCreateBody() string {
-	w := &styledCreateWriter{m: m}
-
-	title := "Create session"
-	if m.createAgent == "shell" {
-		title = "Create shell session"
+	lines, _ := m.createLayout()
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		out = append(out, m.renderFormLine(l))
 	}
-	w.colorWhole(theme.Title, title)
-
-	w.fieldRows()
-	w.candidateLines()
-	w.colorFooterLine(m.createFooterLine())
-	w.errorLines()
-	return strings.Join(w.out, "\n")
+	return strings.Join(out, "\n")
 }
 
-// styledCreateWriter accumulates styledCreateBody's coloured physical lines.
-// It is a value copy of the Model it renders (never mutated), so it carries
-// exactly what the closures in the pre-split styledCreateBody captured.
-type styledCreateWriter struct {
-	m   Model
-	out []string
-}
-
-func (w *styledCreateWriter) wrap(line string) []string {
-	return w.m.wrapDialogLines(line)
-}
-
-func (w *styledCreateWriter) colorWhole(tok theme.Token, line string) {
-	for _, l := range w.wrap(line) {
-		w.out = append(w.out, w.m.colorToken(tok, l))
-	}
-}
-
-// fieldRows renders every field row, its help line and the per-field notes
-// (name-reuse warning under field 0, profile degrade note under field 3).
-func (w *styledCreateWriter) fieldRows() {
-	m := w.m
-	for field, row := range m.createFieldRows() {
-		labelPrefix := m.createFieldLabel(field)
-		// Field 1 is the cwd row (createFieldRows' own order): the one row
-		// whose value can end in a ghost completion rather than typed text.
-		ghost := ""
-		if field == 1 {
-			ghost = m.createCWDGhostView()
-		}
-		w.colorLabelValue(labelPrefix, labelPrefix+row.value, ghost, field == m.createField)
-		w.colorWhole(theme.Dimmed, "    "+row.help)
-		if field == 0 {
-			if warning := m.createNameReuseWarning(); warning != "" {
-				w.colorWhole(theme.Dimmed, "    "+warning)
-			}
-		}
-		if field == 3 {
-			// createBody's own dedicated degrade line, coloured like the
-			// name-reuse warning it mirrors (both are explanatory prose
-			// about a field's value, not an error that blocked a submit --
-			// createError below is what carries those).
-			if note := m.createProfileDegradeNote(); note != "" {
-				w.colorWhole(theme.Dimmed, "    "+note)
-			}
-		}
-	}
-}
-
-// candidateLines renders the open tab-completion candidate list, if any.
-func (w *styledCreateWriter) candidateLines() {
-	m := w.m
-	if len(m.createCWDCandidates) == 0 {
-		return
-	}
-	w.colorWhole(theme.Hint, "  candidates (up/down selects, enter or tab accepts, esc closes):")
-	for i, name := range m.createCWDCandidates {
-		marker := "    "
-		if i == m.createCWDCandidateIndex {
-			marker = "  > "
-		}
-		w.colorWhole(theme.Text, marker+name+"/")
-	}
-}
-
-// errorLines renders the validation message, if any.
-func (w *styledCreateWriter) errorLines() {
-	m := w.m
-	if m.createError == "" {
-		return
-	}
-	if strings.Contains(m.createError, "collides with existing slug") {
-		w.colorWhole(theme.Error, "Cannot create session: name collides with existing slug.")
-	} else {
-		w.colorWhole(theme.Error, "Cannot create session: "+m.createError)
-	}
-}
-
-// colorLabelValue colours one field row's already-wrapped label/value
-// line. ghost is the plain trailing suffix of plainLine that is a ghost
-// completion rather than typed text (createCWDGhostSuffix; "" for every
-// row but the focused cwd one): those bytes take `dimmed` while the typed
-// part keeps `text`, which is how the ghost stays visibly provisional
-// now that the suffix itself reaches here uncoloured. The ghost's token
-// is `dimmed`, as SPEC §11.7 specifies. `dimmed` is below R84's 3.0:1
-// floor against theme.Selection on cobalt/empire/parchment, so
-// renderCreateGhost does not compose the ghost over Selection: the
-// selection band ends at the ghost, which is drawn on theme.Surface,
-// where internal/theme holds dimmed to the floor on every built-in.
-func (w *styledCreateWriter) colorLabelValue(labelPrefix, plainLine, ghost string, focused bool) {
-	lines := w.wrap(plainLine)
-	ghostSpan := ghostSpans(lines, ghost)
-	for i, l := range lines {
-		w.out = append(w.out, w.labelValueLine(labelPrefix, l, ghostSpan[i], focused))
-	}
-}
-
-// ghostSpans returns, per physical line, how many TRAILING bytes of that line
-// belong to the ghost. Walking the physical lines backwards, consuming the
-// ghost from its own end, attributes it correctly even when wrapping splits it
-// across two lines. A line whose tail does not match the ghost's remaining
-// tail byte for byte (wrapping dropped a space at the break) stops the walk
-// instead of guessing: the affected line then renders wholly as `text`, never
-// as a mis-aligned colour span.
-func ghostSpans(lines []string, ghost string) []int {
-	ghostSpan := make([]int, len(lines))
-	for i, rem := len(lines)-1, ghost; i >= 0 && rem != ""; i-- {
-		n := len(rem)
-		if n > len(lines[i]) {
-			n = len(lines[i])
-		}
-		if !strings.HasSuffix(lines[i], rem[len(rem)-n:]) {
-			break
-		}
-		ghostSpan[i] = n
-		rem = rem[:len(rem)-n]
-	}
-	return ghostSpan
-}
-
-// labelValueLine renders one physical line of a field row, whose last n bytes
-// are the ghost completion.
-func (w *styledCreateWriter) labelValueLine(labelPrefix, l string, n int, focused bool) string {
-	var segs []settingsRowSegment
-	value := l
-	if strings.HasPrefix(l, labelPrefix) {
-		segs = append(segs, settingsRowSegment{Text: labelPrefix, Tok: theme.Hint})
-		value = strings.TrimPrefix(l, labelPrefix)
-	}
-	// Otherwise this is a physical continuation line (the value
-	// overflowed onto its own line): no label prefix left to split
-	// out, so the whole line is the value's own overflow.
-	if n > len(value) {
-		n = len(value)
-	}
-	if typed := value[:len(value)-n]; typed != "" {
-		segs = append(segs, settingsRowSegment{Text: typed, Tok: theme.Text})
-	}
-	ghostText := value[len(value)-n:]
-	if len(segs) == 0 && ghostText == "" {
-		segs = []settingsRowSegment{{Text: l, Tok: theme.Text}}
-	}
-	// The ghost is NOT a segment of the focused row's selection
-	// band: see renderCreateGhost.
-	var rendered string
-	if len(segs) > 0 {
-		rendered = w.m.renderCreateRowSegments(focused, segs)
-	}
-	return rendered + w.m.renderCreateGhost(ghostText)
-}
-
-// colorFooterLine colours createBody's already-wrapped footer legend
-// line word by word (never before wrap: see styledCreateBody's own doc
-// comment) -- safe because every createFooterKeyTokens entry and its
-// one-word meaning ("↑/↓ field", "Enter submits", ...) is
-// exactly two whitespace-delimited words, so no colour span this adds
-// ever covers more than one word, and rejoining strings.Fields' output
-// with single spaces reproduces createBody's own single-space-and-
-// " · "-separated layout exactly.
-func (w *styledCreateWriter) colorFooterLine(line string) {
-	for _, l := range w.wrap(line) {
-		fields := strings.Fields(l)
-		for i, f := range fields {
-			if createFooterKeyTokens[f] {
-				fields[i] = w.m.colorToken(theme.Key, f)
-			} else {
-				fields[i] = w.m.colorToken(theme.Hint, f)
-			}
-		}
-		w.out = append(w.out, strings.Join(fields, " "))
-	}
-}
-
-// createView renders the create modal through framedDialogScrollable
-// (task 016) rather than the unbounded framedDialog: its own field set
-// alone already reaches 29 lines untouched (framedDialogScrollable's doc
-// comment), well past an 80x24 frame's budget, and this task's theming
-// pass adds no new content but must not regress that -- PgUp/PgDn
-// (updateCreate) scroll m.createScroll so the submit line stays reachable
-// instead of ever silently truncated off the bottom.
-//
-// A rejection is the one case that must not wait for a manual PgDn: every
-// existing validation/collision test in this package (predating this
-// task, e.g. create_validation_test.go) submits, then reads createView's
-// OWN string for the rejection reason with no scroll keystroke in
-// between -- exactly the SPEC.md requirement-15 contract ("names the
-// specific problem in-dialog"). So whenever an error is set and the user
-// has not already scrolled away from the top (m.createScroll == 0, its
-// value the instant `n`/submit opened or last redrew this dialog), the
-// view scrolls itself to the bottom -- where every error/collision line
-// this file ever appends always lands, since createBody appends them
-// last -- rather than requiring a page-down to see why the submit
-// failed. A user who has already scrolled elsewhere keeps their own
-// position; this only ever overrides the untouched default.
+// createView renders the create modal height-bounded and scrollable: its field
+// set alone reaches well past an 80x24 frame. PgUp/PgDn (updateCreate) scroll
+// it, and moving between fields keeps the focused one in view.
 func (m Model) createView() string {
-	scroll := m.createScroll
-	if m.createError != "" && scroll == 0 {
-		scroll = m.dialogMaxScroll(m.createBody())
+	return m.framedFormDialogScrollable(m.styledCreateBody(), m.createEffectiveScroll())
+}
+
+// createEffectiveScroll is the offset the create modal is drawn at. A
+// rejection must not wait for a manual PgDn: while the user has not moved the
+// view since it was set, it shows the bottom, where the error line is
+// (SPEC requirement 15, "names the specific problem in-dialog").
+func (m Model) createEffectiveScroll() int {
+	if m.createError != "" && m.createScroll == 0 && !m.createViewMoved {
+		return m.dialogMaxScroll(m.createBody())
 	}
-	return m.framedDialogScrollable(m.styledCreateBody(), scroll)
+	return m.createScroll
+}
+
+// createScrollToFocus is the stored offset moved just far enough to show the
+// focused field; the first field takes the title with it.
+func (m Model) createScrollToFocus() int {
+	_, rows := m.createLayout()
+	from, to := rows[m.createField][0], rows[m.createField][1]
+	if m.createField == 0 {
+		from = 0
+	}
+	budget := m.dialogContentBudget() - len(m.fieldCopyNoteBodyLines())
+	return followScroll(m.createScroll, from, to, budget)
 }
 
 // helpView renders the `?` help overlay (SPEC requirement 16: bordered like

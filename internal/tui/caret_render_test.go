@@ -397,15 +397,19 @@ func TestOfferedValueCarriesTheSelectionBackground(t *testing.T) {
 				if tc.name != "create cwd prefill" {
 					return
 				}
-				// The same unfocused cwd holding the user's own text is not a
-				// selection: only an offer is drawn as one.
+				// In the form-field style every value sits on the selection
+				// block, so the offer is the underlined one; the same
+				// unfocused cwd holding the user's own text is not underlined.
+				if got := underlined(term, first, row); got != color {
+					t.Fatalf("offered cwd underlined = %v with color = %v", got, color)
+				}
 				own := task016CreateTestModel(t)
 				own.settings.Color = color
 				term = frameOf(t, own)
 				row = findRowContaining(t, term, "Working directory: ")
 				col := findCol(t, term, row, "Working directory: ") + len([]rune("Working directory: "))
-				if bg, ok := cellBgHex(t, term, col, row); ok && bg == selection {
-					t.Fatalf("the user's own cwd text carries the selection background %s", bg)
+				if underlined(term, col, row) {
+					t.Fatal("the user's own cwd text is drawn as an offer (underlined)")
 				}
 			})
 		})
@@ -436,4 +440,10 @@ func TestRenameJoiningPasteKeepsAVisibleCaretOnABoundary(t *testing.T) {
 			}
 		})
 	}
+}
+
+// underlined reports whether the cell at (col, row) carries an underline.
+func underlined(term *vt.Emulator, col, row int) bool {
+	cell := term.CellAt(col, row)
+	return cell != nil && cell.Style.Underline != uv.UnderlineNone
 }

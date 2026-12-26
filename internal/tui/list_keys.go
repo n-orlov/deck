@@ -444,7 +444,7 @@ func (m Model) keyThemePicker(_ tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) keyNewSession(_ tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if !m.help {
 		m.creating, m.createError, m.createField = true, "", 0
-		m.createScroll = 0
+		m.createScroll, m.createViewMoved = 0, false
 		m.createEnvReveal = false
 		m.createEdits = [createFieldCount]lineedit.Editor{}
 		prefill, lastUsed := m.prefillCreateCWD()

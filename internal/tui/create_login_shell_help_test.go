@@ -16,8 +16,9 @@ func TestCreateModalLoginShellHelpStatesCapturedPathIsAdvisory(t *testing.T) {
 	// Task 030: framedDialog's width is now 80% of the viewport (clamped to
 	// [26, 80]), not grown to fit content, so a wide-enough viewport is
 	// needed to keep this long help sentence's asserted phrases on one
-	// wrapped line rather than split across a word-wrap boundary.
-	model.width = 100
+	// wrapped line rather than split across a word-wrap boundary. It is also
+	// tall enough for the row's help to be on the first page.
+	model.width, model.height = 100, 40
 	view := model.createView()
 	if !strings.Contains(view, "Login shell") {
 		t.Fatalf("createView missing Login shell field:\n%s", view)
