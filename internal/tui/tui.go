@@ -7187,6 +7187,14 @@ var cycleConfirmFooterKeyTokens = map[string]bool{
 	"Esc":        true,
 }
 
+// profileSwitchFields is the `P` dialog's two rows: the profile the session
+// has, which cannot be changed there, and the one to change it to.
+func (m Model) profileSwitchFields(session store.Session, options []string) []formLine {
+	return append(
+		m.formFieldLines(formField{label: "Current:   ", value: session.PermissionProfile, fixed: true}),
+		m.formFieldLines(formField{label: "New:       ", value: m.profileSwitchValue, note: cycleNote(options), focused: true})...)
+}
+
 // profileSwitchBody builds profileSwitchView's text before framedDialog's
 // box-width padTrunc gets anywhere near it, the same split
 // deleteConfirmBody/deleteConfirmView draws: a plain function a test (or
@@ -7198,8 +7206,7 @@ func (m Model) profileSwitchBody() string {
 	options := m.createProfileOptionsFor(session.Agent, m.settings.AllowYolo)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Change permission profile for %s\n\n", session.Name)
-	fmt.Fprintf(&b, "%s\n", m.detailField("Current:   ", session.PermissionProfile))
-	fmt.Fprintf(&b, "%s\n", m.detailField("New:       ", fmt.Sprintf("%s (left/right cycles: %s)", m.profileSwitchValue, strings.Join(options, ", "))))
+	fmt.Fprintf(&b, "%s\n", formText(m.profileSwitchFields(session, options)))
 	b.WriteString("\nThis applies on the session's next launch/restart; it does not change a\nrunning pane's mode.\n")
 	b.WriteString("\nLeft/Right cycles · Enter confirms · Esc cancels\n")
 	if m.profileSwitchNote != "" {
@@ -7216,23 +7223,17 @@ func (m Model) profileSwitchBody() string {
 // straddle a word-wrap boundary wrapDialogLines has not drawn yet. Token
 // mapping is SPEC.md:1355: the title in `title`, the explanatory
 // restart-to-apply sentence in `dimmed`, the footer legend's keys in
-// `key` and the rest in `hint`, a failed-submit note in `error`, and --
-// this task's own addition -- the "New:" row (the only field this dialog
-// ever lets left/right cycle) carrying the same `selection` treatment a
-// selected list row does (renderCreateRowSegments, reused verbatim: task
-// 020, like task 017's env editor, has one row that is always "focused"
-// since there is no Tab between fields here). The "Current:" row is not a
-// cycle target, so it renders through the ordinary unfocused branch of
-// the same helper -- label in `hint`, value in `text`, matching
-// detailField's own pre-existing split so the two rows read consistently.
+// `key` and the rest in `hint`, a failed-submit note in `error`, and the two
+// rows in §11.4's field style (profileSwitchFields): "New:" is always the
+// focused field, there being no Tab between fields here, and "Current:" is a
+// value the dialog cannot change.
 func (m Model) styledProfileSwitchBody() string {
 	session, _ := m.selectedSession()
 	options := m.createProfileOptionsFor(session.Agent, m.settings.AllowYolo)
 	d := m.newCycleDialogBody()
 	d.whole(theme.Title, fmt.Sprintf("Change permission profile for %s", session.Name))
 	d.blank()
-	d.field("Current:   ", session.PermissionProfile, false)
-	d.field("New:       ", fmt.Sprintf("%s (left/right cycles: %s)", m.profileSwitchValue, strings.Join(options, ", ")), true)
+	d.fields(m.profileSwitchFields(session, options))
 	d.blank()
 	d.whole(theme.Dimmed, "This applies on the session's next launch/restart; it does not change a\nrunning pane's mode.")
 	d.blank()
@@ -7251,7 +7252,7 @@ func (m Model) styledProfileSwitchBody() string {
 // profileSwitchBody itself, the same split styledArchiveConfirmBody/
 // styledDeleteConfirmBody already draw for their own dialogs.
 func (m Model) profileSwitchView() string {
-	return m.framedDialog(m.styledProfileSwitchBody())
+	return m.framedFormDialog(m.styledProfileSwitchBody())
 }
 
 // resumeModeOptions lists the SPEC §8/§9.3 resume_state choices the `p`
@@ -7320,19 +7321,26 @@ func (m Model) updatePinDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// pinFields is the lock chooser's two rows: the mode the session has, which
+// cannot be changed there, and the one to change it to.
+func (m Model) pinFields(session store.Session) []formLine {
+	state := session.ResumeState
+	if state == "" {
+		state = "auto"
+	}
+	return append(
+		m.formFieldLines(formField{label: "Current:   ", value: resumeModeLabel(state), fixed: true}),
+		m.formFieldLines(formField{label: "New:       ", value: resumeModeLabel(m.pinValue), note: cycleNote(resumeModeOptionLabels()), focused: true})...)
+}
+
 // pinBody builds pinView's text before framedDialog's box-width padTrunc
 // gets anywhere near it, the same plain/styled split profileSwitchBody
 // draws one section up.
 func (m Model) pinBody() string {
 	session, _ := m.selectedSession()
-	state := session.ResumeState
-	if state == "" {
-		state = "auto"
-	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Change resume mode for %s\n\n", session.Name)
-	fmt.Fprintf(&b, "%s\n", m.detailField("Current:   ", resumeModeLabel(state)))
-	fmt.Fprintf(&b, "%s\n", m.detailField("New:       ", fmt.Sprintf("%s (left/right cycles: %s)", resumeModeLabel(m.pinValue), strings.Join(resumeModeOptionLabels(), ", "))))
+	fmt.Fprintf(&b, "%s\n", formText(m.pinFields(session)))
 	b.WriteString("\n" + resumeModeExplanation + "\n")
 	b.WriteString("\nLeft/Right cycles · Enter confirms · Esc cancels\n")
 	if m.pinNote != "" {
@@ -7366,23 +7374,9 @@ func (d *cycleDialogBody) whole(tok theme.Token, line string) {
 	}
 }
 
-// field renders a "label value" row, the label in hint colour.
-func (d *cycleDialogBody) field(label, value string, focused bool) {
-	for _, l := range d.wrap(label + value) {
-		var segs []settingsRowSegment
-		rest := l
-		if strings.HasPrefix(l, label) {
-			segs = append(segs, settingsRowSegment{Text: label, Tok: theme.Hint})
-			rest = strings.TrimPrefix(l, label)
-		}
-		if rest != "" {
-			segs = append(segs, settingsRowSegment{Text: rest, Tok: theme.Text})
-		}
-		if len(segs) == 0 {
-			segs = []settingsRowSegment{{Text: l, Tok: theme.Text}}
-		}
-		d.out = append(d.out, d.m.renderCreateRowSegments(focused, segs))
-	}
+// fields draws field lines in §11.4's field style.
+func (d *cycleDialogBody) fields(lines []formLine) {
+	d.out = append(d.out, d.m.renderFormLines(lines)...)
 }
 
 // footer renders the key legend, key words in the key token and the rest in
@@ -7403,22 +7397,16 @@ func (d *cycleDialogBody) footer(line string) {
 
 // styledPinBody re-derives pinBody's exact structure -- see
 // styledProfileSwitchBody's own doc comment one section up for the shape
-// this mirrors line for line, including the same "New:" row selection
-// treatment for the dialog's one cycle target and the "Current:" row's
-// unfocused rendering. Token mapping is SPEC.md:1355: title in `title`,
+// this mirrors line for line, with the two rows in the field style
+// (pinFields). Token mapping is SPEC.md:1355: title in `title`,
 // the pinned/fresh-once explanatory sentence in `dimmed`, footer keys in
 // `key` over `hint` prose, a failed-submit note in `error`.
 func (m Model) styledPinBody() string {
 	session, _ := m.selectedSession()
-	state := session.ResumeState
-	if state == "" {
-		state = "auto"
-	}
 	d := m.newCycleDialogBody()
 	d.whole(theme.Title, fmt.Sprintf("Change resume mode for %s", session.Name))
 	d.blank()
-	d.field("Current:   ", resumeModeLabel(state), false)
-	d.field("New:       ", fmt.Sprintf("%s (left/right cycles: %s)", resumeModeLabel(m.pinValue), strings.Join(resumeModeOptionLabels(), ", ")), true)
+	d.fields(m.pinFields(session))
 	d.blank()
 	d.whole(theme.Dimmed, resumeModeExplanation)
 	d.blank()
@@ -7436,7 +7424,7 @@ func (m Model) styledPinBody() string {
 // reverts to auto; neither ever touches a live pane. Task 020: the body is
 // now styledPinBody, never pinBody itself.
 func (m Model) pinView() string {
-	return m.framedDialog(m.styledPinBody())
+	return m.framedFormDialog(m.styledPinBody())
 }
 
 // restartChoiceOptions lists task 023's `R` choice for a shell session:
@@ -7498,7 +7486,12 @@ func (m Model) updateRestartChoice(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // inject exports the pending change into the SAME already-running shell
 // process without ever killing it.
 func (m Model) restartChoiceView() string {
-	return m.framedDialog(m.styledRestartChoiceBody())
+	return m.framedFormDialog(m.styledRestartChoiceBody())
+}
+
+// restartChoiceFields is the `R` choice's one row, always the focused one.
+func (m Model) restartChoiceFields() []formLine {
+	return m.formFieldLines(formField{label: "Choice:     ", value: m.restartChoiceValue, note: cycleNote(restartChoiceOptions), focused: true})
 }
 
 // restartChoiceBody builds restartChoiceView's text before framedDialog's
@@ -7508,7 +7501,7 @@ func (m Model) restartChoiceBody() string {
 	session, _ := m.selectedSession()
 	var b strings.Builder
 	fmt.Fprintf(&b, "Restart or inject for %s\n\n", session.Name)
-	fmt.Fprintf(&b, "%s\n", m.detailField("Choice:     ", fmt.Sprintf("%s (left/right cycles: %s)", m.restartChoiceValue, strings.Join(restartChoiceOptions, ", "))))
+	fmt.Fprintf(&b, "%s\n", formText(m.restartChoiceFields()))
 	b.WriteString("\nrestart kills this session's pane and relaunches it with the resume argv\n(same conversation id), losing whatever state the running shell had.\n")
 	b.WriteString("inject exports the pending environment change into the SAME live shell\nprocess via export -- the pane is never killed or relaunched.\n")
 	b.WriteString("\nLeft/Right cycles · Enter confirms · Esc cancels\n")
@@ -7522,9 +7515,8 @@ func (m Model) restartChoiceBody() string {
 // see styledProfileSwitchBody's own doc comment for the shape this
 // mirrors: title/field/prose/footer/note order, coloured per finished
 // PHYSICAL line after m.wrapDialogLines. Unlike profileSwitchBody/pinBody
-// this dialog has only one field row ("Choice:"), so it is always the
-// focused/cycle target and always carries the `selection` treatment --
-// there is no unfocused "Current:" counterpart here. Token mapping is
+// this dialog has only one field row ("Choice:", restartChoiceFields), so it
+// is always the focused one -- there is no "Current:" counterpart here. Token mapping is
 // SPEC.md:1355: title in `title`, both consequence-stating sentences
 // (what restart does, what inject does) in `dimmed` -- neither is a
 // warning about an irreversible loss the way archive's live-agent
@@ -7536,7 +7528,7 @@ func (m Model) styledRestartChoiceBody() string {
 	d := m.newCycleDialogBody()
 	d.whole(theme.Title, fmt.Sprintf("Restart or inject for %s", session.Name))
 	d.blank()
-	d.field("Choice:     ", fmt.Sprintf("%s (left/right cycles: %s)", m.restartChoiceValue, strings.Join(restartChoiceOptions, ", ")), true)
+	d.fields(m.restartChoiceFields())
 	d.blank()
 	d.whole(theme.Dimmed, "restart kills this session's pane and relaunches it with the resume argv\n(same conversation id), losing whatever state the running shell had.")
 	d.whole(theme.Dimmed, "inject exports the pending environment change into the SAME live shell\nprocess via export -- the pane is never killed or relaunched.")
@@ -7897,7 +7889,14 @@ func (m Model) deleteConfirmView() string {
 	if len(m.marked) > 0 {
 		return m.bulkDeleteConfirmView()
 	}
-	return m.framedDialog(m.styledDeleteConfirmBody())
+	return m.framedFormDialog(m.styledDeleteConfirmBody())
+}
+
+// deletePurgeFields is a delete confirm's `Purge` choice, single or bulk:
+// the one choice the confirm has, drawn unfocused as the confirm moves no
+// focus.
+func (m Model) deletePurgeFields(value string) []formLine {
+	return m.formFieldLines(formField{label: "Purge:      ", value: value, note: cycleNote(deletePurgeOptions)})
 }
 
 // deleteConfirmBody builds deleteConfirmView's text before framedDialog's
@@ -7926,7 +7925,7 @@ func (m Model) deleteConfirmBody() string {
 	b.WriteString("This kills the live pane (if any) and removes the session from the\nlist. It survives, untouched:\n")
 	fmt.Fprintf(&b, "%s\n", m.detailField("Conversation:       ", session.ConversationID))
 	fmt.Fprintf(&b, "%s\n", m.detailField("Working directory:  ", session.CWD))
-	fmt.Fprintf(&b, "\n%s\n", m.detailField("Purge:      ", fmt.Sprintf("%s (left/right cycles: %s)", m.deletePurgeValue, strings.Join(deletePurgeOptions, ", "))))
+	fmt.Fprintf(&b, "\n%s\n", formText(m.deletePurgeFields(m.deletePurgeValue)))
 	switch {
 	case m.deletePurgeValue == "purge" && m.deletePurgeOK:
 		fmt.Fprintf(&b, "%s\n", m.detailField("Will delete: ", m.deletePurgePath))
@@ -7975,8 +7974,8 @@ func (m Model) deleteConfirmFooterLines(line string) []string {
 // every explanatory sentence (the archived-row note, the survives-text,
 // and purge's own decline sentence -- none of these is a warning about a
 // consequence the way archive's live-agent sentence is) in `dimmed`, each
-// field's label/value pair via detailField (hint/text, task 022,
-// untouched), the footer legend's keys in `key` and the rest in `hint`,
+// unchangeable field's label/value pair via detailField (hint/text, task
+// 022), the Purge choice in §11.4's field style, the footer legend's keys in `key` and the rest in `hint`,
 // and a failed-submit note in `error`.
 func (m Model) styledDeleteConfirmBody() string {
 	session, _ := m.selectedSession()
@@ -8000,7 +7999,7 @@ func (m Model) styledDeleteConfirmBody() string {
 	out = append(out, m.detailField("Conversation:       ", session.ConversationID))
 	out = append(out, m.detailField("Working directory:  ", session.CWD))
 	out = append(out, "")
-	out = append(out, m.detailField("Purge:      ", fmt.Sprintf("%s (left/right cycles: %s)", m.deletePurgeValue, strings.Join(deletePurgeOptions, ", "))))
+	out = append(out, m.renderFormLines(m.deletePurgeFields(m.deletePurgeValue))...)
 	switch {
 	case m.deletePurgeValue == "purge" && m.deletePurgeOK:
 		out = append(out, m.detailField("Will delete: ", m.deletePurgePath))
@@ -8058,7 +8057,9 @@ func (m Model) bulkDeleteConfirmRegions(scrollHint bool) (head, list, tail []str
 	head = append(head, fmt.Sprintf("Delete %d marked sessions", len(sessions)), "")
 	head = append(head, bulkDeleteExplanationLines...)
 	head = append(head, "")
-	head = append(head, fmt.Sprintf("Purge:      %s (left/right cycles: %s)", m.bulkDeletePurgeValue, strings.Join(deletePurgeOptions, ", ")))
+	for _, l := range m.deletePurgeFields(m.bulkDeletePurgeValue) {
+		head = append(head, l.plain())
+	}
 	if m.bulkDeletePurgeValue == "purge" {
 		if n := m.bulkDeleteEligibleTranscriptCount(sessions); n > 0 {
 			head = append(head, fmt.Sprintf("Will purge %d of %d marked sessions' transcripts; the rest have none.", n, len(sessions)))
@@ -8235,9 +8236,16 @@ func (m Model) styledBulkDeleteConfirmRegions() (head, list, tail []string) {
 	}
 
 	plainHead, plainList, plainTail := m.bulkDeleteConfirmRegions(m.bulkDeleteConfirmScrolls())
-	// plainHead is title, blank, survives-text..., blank.
+	// plainHead is title, blank, survives-text..., blank, the Purge choice and
+	// what it would do.
+	purge := m.deletePurgeFields(m.bulkDeletePurgeValue)
+	purgeAt := len(bulkDeleteExplanationLines) + 3
 	head = colorWhole(head, theme.Title, plainHead[0])
-	for _, line := range plainHead[1:] {
+	for _, line := range plainHead[1:purgeAt] {
+		head = colorWhole(head, theme.Dimmed, line)
+	}
+	head = append(head, m.renderFormLines(purge)...)
+	for _, line := range plainHead[purgeAt+len(purge):] {
 		head = colorWhole(head, theme.Dimmed, line)
 	}
 	for _, line := range plainList {
@@ -8278,7 +8286,7 @@ func (m Model) bulkDeleteConfirmView() string {
 	lines = append(lines, head...)
 	lines = append(lines, visible...)
 	lines = append(lines, tail...)
-	return m.framedDialogScrollable(strings.Join(lines, "\n"), 0)
+	return m.framedFormDialogScrollable(strings.Join(lines, "\n"), 0)
 }
 
 // detailBody builds the selected session's full detail text (detailView's
@@ -8506,8 +8514,8 @@ func (m Model) renderCrashTail(tail string) string {
 	return strings.Join(visible, "\n")
 }
 
-// detailField renders one `label: value` line shared by detailView,
-// pinView and profileSwitchView (task 022, SPEC requirement 34): the label
+// detailField renders one `label: value` line shared by detailView and the
+// archive and delete confirms (task 022, SPEC requirement 34): the label
 // (including its trailing alignment spaces, exactly as it always rendered)
 // in the `hint` token, the value in `text` — mirroring settings.go's own
 // settingsRowSegment label/value split rather than inventing a second
@@ -9813,28 +9821,16 @@ var createFooterKeyTokens = map[string]bool{
 	"Esc":              true,
 }
 
-// renderCreateRowSegments composes segs onto one already-wrapped physical
-// line (task 016): a plain colorToken call per segment for an unfocused
-// row (each self-resetting, exactly like every other themed line
-// styledCreateBody builds), or -- for the one row m.createField currently
-// names -- SPEC.md:1355's "focused field carrying the same selection
-// treatment a selected list row does": composed through
+// renderCreateRowSegments composes segs, one field's band on an
+// already-wrapped physical line, over SPEC.md:1355's `selection`: through
 // settingsRenderRowOpen (settings.go), which opens each segment's own
 // foreground colour but never closes it, wrapped in exactly one
 // bgColorToken(theme.Selection, ...) reset at the very end. A per-segment
 // colorToken reset would double as clearing that outer background the
 // instant the first segment's own text ended (foregroundSGR's own doc
-// comment on theme_color.go), which is why a focused row cannot reuse the
-// unfocused branch's plain per-segment colorToken calls.
-func (m Model) renderCreateRowSegments(focused bool, segs []settingsRowSegment) string {
-	if focused {
-		return m.bgColorToken(theme.Selection, m.settingsRenderRowOpen(segs))
-	}
-	var b strings.Builder
-	for _, s := range segs {
-		b.WriteString(m.colorToken(s.Tok, s.Text))
-	}
-	return b.String()
+// comment on theme_color.go).
+func (m Model) renderCreateRowSegments(segs []settingsRowSegment) string {
+	return m.bgColorToken(theme.Selection, m.settingsRenderRowOpen(segs))
 }
 
 // renderCreateGhost draws the cwd ghost completion, SPEC §11.7's "theme's

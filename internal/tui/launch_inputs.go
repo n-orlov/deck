@@ -105,20 +105,36 @@ func parseLaunchInputsArgs(raw string) ([]string, error) {
 // also states their own fail-closed/fail-open contract (SPEC §9.1/§9.2)
 // so a reader never has to leave this dialog to find out what a hook
 // failing here actually does.
-func (m Model) launchInputsFieldRows() []struct{ label, value, help string } {
+func (m Model) launchInputsFieldRows() []createRow {
 	loginShell := "off"
 	if m.launchInputsLoginShell {
 		loginShell = "on"
 	}
-	return []struct{ label, value, help string }{
-		{launchInputsLabels[0], m.launchInputsFieldText(launchInputsFieldPreLaunch), "runs before the agent starts on every launch and must be idempotent; a non-zero exit blocks the launch (fail-closed) -- restart-to-apply"},
-		{launchInputsLabels[1], m.launchInputsFieldText(launchInputsFieldPostDestroy), "runs after Archive or Delete durably succeeds; a non-zero exit or timeout never blocks teardown (fail-open) -- restart-to-apply"},
-		{launchInputsLabels[2], m.launchInputsFieldText(launchInputsFieldLaunchArgs), "extra arguments appended verbatim after the adapter's own argv -- restart-to-apply"},
-		{launchInputsLabels[3], loginShell + " (space toggles)", "runs the pane command through $SHELL -lc, letting rc files rewrite PATH -- restart-to-apply"},
-		{launchInputsLabels[4], eventHookModeName(m.launchInputsEventHook) + " (left/right cycles: inherit, on, off)", "whether the event hook (event_hook) runs for this session; inherit follows event_hook_default -- applies immediately, no restart"},
-		{launchInputsLabels[5], m.launchInputsFieldText(launchInputsFieldEventHookEvents), "kinds offered to the hook, e.g. waiting, error, ended; replaces the global list; empty inherits it, none offers nothing -- applies immediately, no restart"},
-		{launchInputsLabels[6], eventHookModeName(m.launchInputsAdopt) + " (left/right cycles: inherit, on, off)", "whether deck adopts the harness's session name and pushes renames into it; inherit follows adopt_harness_names; off means neither -- applies immediately, no restart"},
+	modes := cycleNote([]string{"inherit", "on", "off"})
+	text := func(field int, help string) createRow {
+		return createRow{label: launchInputsLabels[field], value: m.launchInputsFieldText(field), help: help}
 	}
+	return []createRow{
+		text(launchInputsFieldPreLaunch, "runs before the agent starts on every launch and must be idempotent; a non-zero exit blocks the launch (fail-closed) -- restart-to-apply"),
+		text(launchInputsFieldPostDestroy, "runs after Archive or Delete durably succeeds; a non-zero exit or timeout never blocks teardown (fail-open) -- restart-to-apply"),
+		text(launchInputsFieldLaunchArgs, "extra arguments appended verbatim after the adapter's own argv -- restart-to-apply"),
+		{label: launchInputsLabels[launchInputsFieldLoginShell], value: loginShell, note: "(space toggles)", help: "runs the pane command through $SHELL -lc, letting rc files rewrite PATH -- restart-to-apply"},
+		{label: launchInputsLabels[launchInputsFieldEventHook], value: eventHookModeName(m.launchInputsEventHook), note: modes, help: "whether the event hook (event_hook) runs for this session; inherit follows event_hook_default -- applies immediately, no restart"},
+		text(launchInputsFieldEventHookEvents, "kinds offered to the hook, e.g. waiting, error, ended; replaces the global list; empty inherits it, none offers nothing -- applies immediately, no restart"),
+		{label: launchInputsLabels[launchInputsFieldAdoptNames], value: eventHookModeName(m.launchInputsAdopt), note: modes, help: "whether deck adopts the harness's session name and pushes renames into it; inherit follows adopt_harness_names; off means neither -- applies immediately, no restart"},
+	}
+}
+
+// launchInputsFields is one row of the editor and its help, as drawn.
+func (m Model) launchInputsFields(field int, row createRow) []formLine {
+	return m.formFieldLines(formField{
+		label:   m.launchInputsFieldLabel(field),
+		value:   row.value,
+		note:    row.note,
+		help:    row.help,
+		focused: field == m.launchInputsField,
+		offered: launchInputsFieldIsText(field) && m.launchInputsEdits[field].Offered(),
+	})
 }
 
 // launchInputsFieldMarker is this dialog's own ">"/"  " focus marker,
@@ -151,11 +167,11 @@ func (m Model) launchInputsFieldWidth(field int) int {
 }
 
 // launchInputsEditStyle is how the shared editor is drawn here: the clip marks
-// follow DECK_ASCII and an offered value carries the theme's selection
-// background (none under NO_COLOR). Only the focused field draws a caret.
+// follow DECK_ASCII and only the focused field draws a caret. The editor paints
+// no background: the form renderer draws the value's block and marks an offered
+// value itself.
 func (m Model) launchInputsEditStyle(field int) lineedit.Style {
-	sel, _ := m.backgroundSGR(theme.Selection)
-	return lineedit.Style{ASCII: m.settings.ASCII, Selection: sel, Blurred: field != m.launchInputsField}
+	return lineedit.Style{ASCII: m.settings.ASCII, Blurred: field != m.launchInputsField}
 }
 
 // launchInputsFieldText is a text field's drawn value: the editor's view, with
@@ -188,7 +204,7 @@ func (m Model) launchInputsBody() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Launch inputs for %s\n\n", session.Name)
 	for field, row := range m.launchInputsFieldRows() {
-		fmt.Fprintf(&b, "%s%s\n    %s\n", m.launchInputsFieldLabel(field), row.value, row.help)
+		fmt.Fprintf(&b, "%s\n", formText(m.launchInputsFields(field, row)))
 	}
 	b.WriteString("\n" + launchInputsVerbatimNote + "\n")
 	b.WriteString(launchInputsFooterLine + "\n")
@@ -206,7 +222,7 @@ func (m Model) launchInputsBody() string {
 // plus its four help lines can push past the frame budget), themed via
 // styledLaunchInputsBody's own §11.6 token pass exactly as R108 requires.
 func (m Model) launchInputsView() string {
-	return m.framedDialogScrollable(m.styledLaunchInputsBody(), m.launchInputsScroll)
+	return m.framedFormDialogScrollable(m.styledLaunchInputsBody(), m.launchInputsScroll)
 }
 
 // launchInputsLegendKeys is styledLaunchInputsBody's own footer key
@@ -228,10 +244,8 @@ var launchInputsLegendKeys = map[string]bool{
 // exactly like styledCreateBody/styledEnvBody: every helper below wraps a
 // plain string via wrap (m.wrapDialogLines) FIRST, so a colour token can
 // never straddle a word-wrap boundary wrapDialogLines has not drawn yet.
-// Token mapping is SPEC.md:1355 verbatim: the title in `title`, a field's
-// label in `hint` and its value in `text` (the focused field carrying the
-// same `selection` treatment a selected list row does, via
-// renderCreateRowSegments), its help line in `dimmed`, the verbatim note
+// Token mapping is SPEC §11.4: the title in `title`, each field and its help
+// in the field style (launchInputsFields), the verbatim note
 // in `dimmed`, the footer legend's keys in `key` and the rest of it in
 // `hint`, and a validation/failed-submit note in `error`.
 func (m Model) styledLaunchInputsBody() string {
@@ -241,9 +255,7 @@ func (m Model) styledLaunchInputsBody() string {
 	c.whole(theme.Title, fmt.Sprintf("Launch inputs for %s", session.Name))
 	c.out = append(c.out, "")
 	for field, row := range m.launchInputsFieldRows() {
-		label := m.launchInputsFieldLabel(field)
-		c.row(label, row.value, field == m.launchInputsField)
-		c.whole(theme.Dimmed, "    "+row.help)
+		c.fields(m.launchInputsFields(field, row))
 	}
 	c.out = append(c.out, "")
 	c.whole(theme.Dimmed, launchInputsVerbatimNote)

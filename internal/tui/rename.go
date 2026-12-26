@@ -383,7 +383,7 @@ func (m Model) pushNoteShown() bool {
 // tokens land at render time without ever being baked into the plain
 // string a test or the box's own word-wrap measures.
 func (m Model) renameView() string {
-	return m.framedDialog(m.styledRenameBody())
+	return m.framedFormDialog(m.styledRenameBody())
 }
 
 // renameFieldLabel is the rename field's label; its width is what the field's
@@ -402,17 +402,21 @@ func (m Model) renameFieldWidth() int {
 }
 
 // renameEditStyle is how the shared editor is drawn here: the clip marks
-// follow DECK_ASCII and an offered value carries the theme's selection
-// background (none under NO_COLOR).
+// follow DECK_ASCII. The editor paints no background: the form renderer draws
+// the value's block and marks an offered value itself.
 func (m Model) renameEditStyle() lineedit.Style {
-	sel, _ := m.backgroundSGR(theme.Selection)
-	return lineedit.Style{ASCII: m.settings.ASCII, Selection: sel}
+	return lineedit.Style{ASCII: m.settings.ASCII}
 }
 
 // renameFieldText is the field's drawn value, caret included (the dialog has
 // exactly one field, so it is always the focused one).
 func (m Model) renameFieldText() string {
 	return m.renameEdit.View(m.renameFieldWidth(), m.renameEditStyle())
+}
+
+// renameFields is the rename dialog's one field, always the focused one.
+func (m Model) renameFields() []formLine {
+	return m.formFieldLines(formField{label: renameFieldLabel, value: m.renameFieldText(), focused: true, offered: m.renameEdit.Offered()})
 }
 
 // renameBody builds renameView's text before framedDialog's box-width
@@ -423,7 +427,7 @@ func (m Model) renameBody() string {
 	session, _ := m.selectedSession()
 	var b strings.Builder
 	fmt.Fprintf(&b, "Rename %s\n\n", session.Name)
-	fmt.Fprintf(&b, "%s\n", m.detailField(renameFieldLabel, m.renameFieldText()))
+	fmt.Fprintf(&b, "%s\n", formText(m.renameFields()))
 	fmt.Fprintf(&b, "\nThis changes only the display name. The tmux session stays named\n%q; it is never renamed, so a rename can never move or disturb a\nlive pane's identity.\n", "deck_"+session.Slug)
 	b.WriteString("\nType a new name · Enter confirms · Esc cancels\n")
 	b.WriteString(textFieldEditKeysLine + "\n")
@@ -443,28 +447,9 @@ var renameFooterKeyTokens = map[string]bool{
 	"Esc":   true,
 }
 
-// renderRenameFieldRow renders the rename sub-dialog's single "New
-// name:" field. Unlike detailField (which self-resets each half and is
-// explicitly documented there as never composing under a shared
-// selection background), this field is the ONE field the rename dialog
-// has, so it is always the focused field whenever the dialog is showing
-// -- SPEC.md:1355's "focused field carries the same selection treatment a
-// selected list row does" therefore applies unconditionally here, the
-// same way task 016 applied it to the create modal's currently-focused
-// row (renderCreateRowSegments, tui.go). The label/value foregrounds are
-// opened via settingsRenderRowOpen (settings.go) -- which opens each
-// segment's colour but never closes it -- and the whole composed string
-// is wrapped in exactly one bgColorToken(theme.Selection, ...) reset at
-// the end; a per-segment colorToken reset would double as clearing that
-// outer background the instant the label's own text ended
-// (foregroundSGR's own doc comment, theme_color.go), which is why this
-// cannot reuse detailField's plain self-resetting halves.
+// renderRenameFieldRow is the rename field's row as drawn.
 func (m Model) renderRenameFieldRow() string {
-	segs := []settingsRowSegment{
-		{Text: renameFieldLabel, Tok: theme.Hint},
-		{Text: m.renameFieldText(), Tok: theme.Text},
-	}
-	return m.bgColorToken(theme.Selection, m.settingsRenderRowOpen(segs))
+	return m.renderFormLine(m.renameFields()[0])
 }
 
 // styledRenameBody re-derives renameBody's exact structure -- same
@@ -474,8 +459,8 @@ func (m Model) renderRenameFieldRow() string {
 // m.wrapDialogLines FIRST, and only the strings that call already
 // returned are ever coloured, so a colour token can never straddle a
 // word-wrap boundary wrapDialogLines has not drawn yet. Token mapping is
-// SPEC.md:1355: the title in `title`, the New name field via detailField
-// (already hint/text, task 022 -- untouched here), the tmux-name
+// SPEC.md:1355: the title in `title`, the New name field in §11.4's field
+// style (renderRenameFieldRow), the tmux-name
 // explanation in `dimmed`, the footer legend's keys in `key` and the rest
 // of it in `hint`, and a failed-submit note in `error`.
 func (m Model) styledRenameBody() string {
@@ -502,7 +487,7 @@ func (m Model) styledRenameBody() string {
 
 	colorWhole(theme.Title, fmt.Sprintf("Rename %s", session.Name))
 	out = append(out, "")
-	out = append(out, m.renderRenameFieldRow())
+	out = append(out, m.renderFormLines(m.renameFields())...)
 	out = append(out, "")
 	colorWhole(theme.Dimmed, fmt.Sprintf("This changes only the display name. The tmux session stays named\n%q; it is never renamed, so a rename can never move or disturb a\nlive pane's identity.", "deck_"+session.Slug))
 	out = append(out, "")
@@ -616,7 +601,7 @@ func (m *Model) submitGroupMove() tea.Cmd {
 // own precedent for a single-field cycle dialog -- the closest existing
 // analog to a move rather than a free-text edit).
 func (m Model) moveGroupView() string {
-	return m.framedDialog(m.styledMoveGroupBody())
+	return m.framedFormDialog(m.styledMoveGroupBody())
 }
 
 // moveGroupBody builds moveGroupView's text before framedDialog's
@@ -625,14 +610,10 @@ func (m Model) moveGroupView() string {
 // without a terminal-rendering concern in between.
 func (m Model) moveGroupBody() string {
 	session, _ := m.selectedSession()
-	help, footer := m.moveGroupFooter()
+	_, footer := m.moveGroupFooter()
 	var b strings.Builder
 	fmt.Fprintf(&b, "Move %s to a different group\n\n", session.Name)
-	fmt.Fprintf(&b, "%s\n", m.detailField("Current group: ", sessionGroupLabel(session)))
-	fmt.Fprintf(&b, "%s\n", m.detailField(moveGroupRowLabel, m.moveGroupRowValue(m.moveGroupNames())))
-	if help != "" {
-		fmt.Fprintf(&b, "%s\n", help)
-	}
+	fmt.Fprintf(&b, "%s\n", formText(m.moveGroupFields()))
 	fmt.Fprintf(&b, "\n%s\n", footer)
 	if m.moveGroupNote != "" {
 		fmt.Fprintf(&b, "\n%s\n", m.moveGroupNote)
@@ -645,21 +626,15 @@ func (m Model) moveGroupBody() string {
 // line rather than the logical one, exactly like styledProfileSwitchBody:
 // every string is wrapped via m.wrapDialogLines FIRST, so a colour token
 // can never straddle a word-wrap boundary wrapDialogLines has not drawn
-// yet. Token mapping is SPEC.md:1355: the title in `title`, the footer
-// legend's keys in `key` and the rest in `hint`, a failed-submit note in
-// `error`, and the "New group:" row (the only field this dialog ever lets
-// left/right cycle) carrying the same `selection` treatment a selected
-// list row does (renderCreateRowSegments, reused verbatim from
-// styledProfileSwitchBody's identical precedent) -- the "Current group:"
-// row is not a cycle target, so it renders through the ordinary unfocused
-// branch of the same helper.
+// yet. Token mapping is SPEC §11.4: the title in `title`, the two rows in
+// the field style (moveGroupFields), the footer legend's keys in `key` and
+// the rest in `hint`, and a failed-submit note in `error`.
 func (m Model) styledMoveGroupBody() string {
 	session, _ := m.selectedSession()
 	c := &dialogBodyColorer{m: m}
 	c.whole(theme.Title, fmt.Sprintf("Move %s to a different group", session.Name))
 	c.out = append(c.out, "")
-	c.row("Current group: ", sessionGroupLabel(session), false)
-	m.styledMoveGroupRows(c)
+	c.fields(m.moveGroupFields())
 	_, footer := m.moveGroupFooter()
 	c.out = append(c.out, "")
 	c.footerLine(footer, cycleConfirmFooterKeyTokens)

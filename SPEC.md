@@ -4386,8 +4386,8 @@ truncated-but-honest frame beats an unpredictable one.
   trailing SGR reset is a defect in the truncation, not a rendering trade-off.
 - **deck paints its own canvas — both halves of it, never one.** The `background` **and `text`**
   tokens (§11.6) are painted together across every cell deck draws — borders, padding, row
-  bodies, headers, the footer, dialog interiors, the empty state (the create dialog's interior
-  takes `surface` for its background, §11.4) — rather than either of them
+  bodies, headers, the footer, dialog interiors, the empty state (the interior of a dialog that
+  draws the field style takes `surface` for its background, §11.4) — rather than either of them
   left to whatever the terminal's own colours happen to be. A theme that only ever sets
   foregrounds is not a theme, it is a suggestion: a `light` palette on a terminal configured
   dark renders near-black text on near-black, and the only rows that stay legible are the ones
@@ -4633,8 +4633,8 @@ contract so learning any one of them teaches the rest:
 - **Destructive actions confirm**, and the confirmation names the target and what will
   survive it (`kill notes — the session's history and conversation id are kept`).
 - **A dialog is themed like every other surface**, in §11.6's tokens and at render time: the
-  title in `title`, a field's label in `hint` and its value in `text` (in the create dialog, in
-  the field style below), explanatory help in
+  title in `title`, a field's label in `hint` and its value in `text` (in the dialogs named
+  under the field style below, as that style states), explanatory help in
   `dimmed`, the keys in a footer legend in `key`, a validation message in `error`, and the
   focused field carrying the same `selection` treatment a selected list row does. A dialog is
   where deck asks for a decision, and the two destructive confirms are where it asks for the
@@ -4642,9 +4642,11 @@ contract so learning any one of them teaches the rest:
   the user most needs to tell a warning from a value from a hint. Colour is applied where the
   frame is drawn and never baked into the strings the model holds, so `NO_COLOR` and
   `DECK_ASCII` still yield a fully legible dialog and the golden frames stay assertable.
-- **The field style.** The create dialog draws every field through one renderer, which takes
-  the label, the value, the options and the help apart, on a dialog interior painted
-  `surface`:
+- **The field style.** These dialogs draw their fields through one renderer, which takes the
+  label, the value, the options and the help apart: create, rename, move to group, launch
+  inputs, the env editor, the permission-profile switch, the resume-mode chooser, the restart
+  choice, and the `Purge` choice of the delete confirms (single and bulk). Their interior is
+  painted `surface`:
 
   | part | drawn as |
   |---|---|
@@ -4659,9 +4661,14 @@ contract so learning any one of them teaches the rest:
   and the value; options and notes stay outside it, as the cwd's ghost completion does
   (§11.7). An offered value (§11.11) takes the same style, underlined, so it still differs
   from a value that typing will not replace. Under `NO_COLOR` the field carries no attribute:
-  no bold, no underline.
-- **A wrapped line keeps its indent.** When a field row is wider than the create dialog, its
-  next lines start under the value's first column; a wrapped help line keeps the help indent;
+  no bold, no underline. A value the user cannot change there is the permission profile's and
+  the resume mode's `Current:` and the move picker's `Current group:`. In the env editor each
+  key's row and the edit prompt are fields, and the row's `[layer]` is a note after the value;
+  the focused row is the cursor's. A delete confirm moves no focus, so its `Purge` choice is
+  drawn unfocused.
+- **A wrapped line keeps its indent.** When a field row is wider than its dialog, its next
+  lines start under the value's first column, as does what follows a line break inside a
+  value; a wrapped help line keeps the help indent;
   a word no line can hold is cut, never dropped. The plain lines the scroll position is
   measured on are the coloured lines on screen, line for line. A below-minimum terminal whose
   dialog is narrower than 40 columns wraps to column 0.

@@ -310,17 +310,16 @@ func sortedKeys(m map[string]bool) []string {
 //     argument statically resolved (resolveThemeTokens, which looks
 //     through local variables and FAILS on anything it cannot resolve, so
 //     `bg := theme.Selection; m.bgColorToken(bg, ...)` cannot hide a
-//     site). Exactly two of them must resolve to theme.Selection, and
-//     they must be renderCreateRowSegments (tui.go) and
-//     renderRenameFieldRow (rename.go) -- a third site, or either of
-//     these two disappearing, fails this test rather than silently going
+//     site). Exactly one of them must resolve to theme.Selection, and
+//     it must be renderCreateRowSegments (tui.go), which every dialog's
+//     field band goes through (formBand, form_field.go) -- a second site,
+//     or this one disappearing, fails this test rather than silently going
 //     unchecked.
 //  2. Every settingsRowSegment Tok field written in the scope that
-//     feeds either site -- as a `Tok:` composite-literal value OR as the
+//     feeds that site -- as a `Tok:` composite-literal value OR as the
 //     target of a later assignment (`segs[i].Tok = ...`) -- is resolved
-//     the same fail-closed way (renderRenameFieldRow's own body; for
-//     renderCreateRowSegments, the innermost enclosing function/closure
-//     of each of its call sites, since it receives segs as a parameter
+//     the same fail-closed way (the innermost enclosing function/closure
+//     of each of renderCreateRowSegments' call sites, since it receives segs as a parameter
 //     rather than building it itself): a token this analysis cannot pin
 //     down is a failure, not a silent omission.
 //  3. Every resolved token must appear in the floor table. A future edit
@@ -401,12 +400,12 @@ func TestDialogSelectionRenderersComposeOnlyFloorTokens(t *testing.T) {
 		t.Fatal("found zero bgColorToken calls in internal/tui -- enumeration is broken, not proving anything")
 	}
 
-	if len(selectionSites) != 2 {
+	if len(selectionSites) != 1 {
 		var where []string
 		for _, pos := range selectionSites {
 			where = append(where, fset.Position(pos).String())
 		}
-		t.Fatalf("found %d call(s) to bgColorToken(theme.Selection, ...) in internal/tui (%v), want exactly 2 (renderCreateRowSegments, renderRenameFieldRow) -- a new/removed site changes what R84's floor must cover", len(selectionSites), where)
+		t.Fatalf("found %d call(s) to bgColorToken(theme.Selection, ...) in internal/tui (%v), want exactly 1 (renderCreateRowSegments) -- a new/removed site changes what R84's floor must cover", len(selectionSites), where)
 	}
 
 	gotSites := map[string]bool{}
@@ -417,7 +416,7 @@ func TestDialogSelectionRenderersComposeOnlyFloorTokens(t *testing.T) {
 		}
 		gotSites[fi.name] = true
 	}
-	wantSites := map[string]bool{"renderCreateRowSegments": true, "renderRenameFieldRow": true}
+	wantSites := map[string]bool{"renderCreateRowSegments": true}
 	if len(gotSites) != len(wantSites) {
 		t.Fatalf("bgColorToken(theme.Selection, ...) sites are %v, want exactly %v", sortedKeys(gotSites), sortedKeys(wantSites))
 	}
@@ -427,8 +426,8 @@ func TestDialogSelectionRenderersComposeOnlyFloorTokens(t *testing.T) {
 		}
 	}
 
-	// Step 2: resolve every Tok expression composed in either site's own
-	// scope, again failing closed.
+	// Step 2: resolve every Tok expression composed in the site's callers'
+	// scopes, again failing closed.
 	got := map[string]bool{}
 	resolveScope := func(what string, scope ast.Node) {
 		for _, te := range collectTokExprs(scope) {
@@ -447,16 +446,6 @@ func TestDialogSelectionRenderersComposeOnlyFloorTokens(t *testing.T) {
 		}
 	}
 
-	renameSeen := false
-	for _, fi := range allFuncs {
-		if fi.name == "renderRenameFieldRow" {
-			renameSeen = true
-			resolveScope("renderRenameFieldRow", fi.node)
-		}
-	}
-	if !renameSeen {
-		t.Fatal("renderRenameFieldRow not found -- enumeration is broken, not proving anything")
-	}
 	if len(renderSites) == 0 {
 		t.Fatal("found zero calls to renderCreateRowSegments -- enumeration is broken, not proving anything")
 	}

@@ -7,7 +7,7 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-// The §11.4 form field (R509, R510). One renderer takes a field's parts apart
+// The §11.4 form field (R509, R510, R511). One renderer takes a field's parts apart
 // and lays them out once, as lines of role-tagged spans; the plain body the
 // scroll sums measure and the styled body on screen are two readings of those
 // same lines, so they cannot differ in a line or in a line's text.
@@ -20,6 +20,7 @@ type formField struct {
 	ghost       string // the ghost completion trailing the value (§11.7)
 	placeholder string // shown instead of an empty value
 	note        string // the options list and any other note after the value
+	gap         string // the blanks before the note; "" is one, none with no value
 	help        string // the line under the field
 	focused     bool
 	fixed       bool // the user cannot change the value here
@@ -112,6 +113,33 @@ func (m Model) formFieldLines(f formField) []formLine {
 	return lines
 }
 
+// formText is the plain text of lines, one per line: what a dialog's plain body
+// holds for its fields.
+func formText(lines []formLine) string {
+	texts := make([]string, len(lines))
+	for i, l := range lines {
+		texts[i] = l.plain()
+	}
+	return strings.Join(texts, "\n")
+}
+
+// renderFormLines is formText's coloured reading, line for line.
+func (m Model) renderFormLines(lines []formLine) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = m.renderFormLine(l)
+	}
+	return out
+}
+
+// noteGap is the blanks drawn between the row's value and its note.
+func (f formField) noteGap(value string) string {
+	if f.gap == "" && value != "" {
+		return " "
+	}
+	return f.gap
+}
+
 // rowBody is everything after the label: the value (or its placeholder), the
 // ghost completion and the note.
 func (f formField) rowBody() []formSpan {
@@ -125,10 +153,8 @@ func (f formField) rowBody() []formSpan {
 	}
 	body := []formSpan{value, {text: f.ghost, role: roleGhost}}
 	if f.note != "" {
-		if value.text+f.ghost != "" {
-			body = append(body, formSpan{text: " ", role: roleSpace})
-		}
-		body = append(body, formSpan{text: f.note, role: roleNote})
+		body = append(body, formSpan{text: f.noteGap(value.text + f.ghost), role: roleSpace},
+			formSpan{text: f.note, role: roleNote})
 	}
 	return body
 }
@@ -160,6 +186,7 @@ type formGlyph struct {
 	text    string
 	width   int
 	space   bool // a place a line may break
+	newline bool // the value's own line break
 	role    formRole
 	offered bool
 }
@@ -187,6 +214,7 @@ func formGlyphs(s formSpan) []formGlyph {
 		out = append(out, formGlyph{
 			text: pending + cluster, width: stringWidth(cluster),
 			space: cluster == " " && !reverse, role: s.role, offered: s.offered,
+			newline: cluster == "\n" || cluster == "\r\n",
 		})
 		pending = ""
 	}
@@ -196,8 +224,12 @@ func formGlyphs(s formSpan) []formGlyph {
 	return out
 }
 
-// formWord is a run of non-blank glyphs and the blanks before it.
-type formWord struct{ sep, text []formGlyph }
+// formWord is a run of non-blank glyphs and the blanks before it; newLine
+// marks one that follows a line break in the value.
+type formWord struct {
+	sep, text []formGlyph
+	newLine   bool
+}
 
 // formWords groups the spans' glyphs into words, which may run across spans
 // (a typed path and its ghost completion are one word).
@@ -206,6 +238,10 @@ func formWords(spans []formSpan) []formWord {
 	var cur formWord
 	for _, s := range spans {
 		for _, g := range formGlyphs(s) {
+			if g.newline {
+				words, cur = append(words, cur), formWord{newLine: true}
+				continue
+			}
 			if !g.space {
 				cur.text = append(cur.text, g)
 				continue
@@ -267,6 +303,9 @@ func (w *hangWriter) newLine() {
 
 // add places one word, on the current line if it fits there.
 func (w *hangWriter) add(word formWord) {
+	if word.newLine {
+		w.newLine()
+	}
 	sep, n := glyphsWidth(word.sep), glyphsWidth(word.text)
 	switch {
 	case w.used+sep+n <= w.width:
@@ -347,7 +386,7 @@ func (m Model) formBand(label, value string) string {
 	if value != "" {
 		segs = append(segs, settingsRowSegment{Text: value, Tok: theme.Title})
 	}
-	return m.renderCreateRowSegments(true, segs)
+	return m.renderCreateRowSegments(segs)
 }
 
 // formValueText is a changeable value with its attributes: bold, and

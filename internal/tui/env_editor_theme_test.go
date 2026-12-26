@@ -186,15 +186,14 @@ func TestEnvViewClosingHintReachableViaPgDown(t *testing.T) {
 	}
 }
 
-// TestEnvViewLabelHintValueTextTitleDimmed proves SPEC.md:1355's token
-// mapping for the env editor (task 017): the title in `title`, a row's key
-// in `hint`, its value in `text`, and the order line's explanatory text in
+// TestEnvViewLabelHintValueTitleOrderDimmed proves SPEC §11.4's token mapping
+// for the env editor: the title in `title`, a row's key in `hint`, its value
+// in the field style's `title` (R511), and the order line's explanatory text in
 // `dimmed`, read per-cell off a real vt.Emulator grid.
-func TestEnvViewLabelHintValueTextTitleDimmed(t *testing.T) {
+func TestEnvViewLabelHintValueTitleOrderDimmed(t *testing.T) {
 	m := task017EnvTestModel(t)
 	titleHex := tokenHex(t, m, theme.Title)
 	hintHex := tokenHex(t, m, theme.Hint)
-	textHex := tokenHex(t, m, theme.Text)
 	dimmedHex := tokenHex(t, m, theme.Dimmed)
 
 	view := m.envView()
@@ -215,8 +214,8 @@ func TestEnvViewLabelHintValueTextTitleDimmed(t *testing.T) {
 		t.Fatalf("BETA_VAR label foreground = %q ok=%v, want hint token %s", fg, ok, hintHex)
 	}
 	valueCol := findCol(t, term, betaRow, "beta-value")
-	if fg, ok := cellFgHex(t, term, valueCol, betaRow); !ok || fg != textHex {
-		t.Fatalf("BETA_VAR value foreground = %q ok=%v, want text token %s", fg, ok, textHex)
+	if fg, ok := cellFgHex(t, term, valueCol, betaRow); !ok || fg != titleHex {
+		t.Fatalf("BETA_VAR value foreground = %q ok=%v, want title token %s", fg, ok, titleHex)
 	}
 
 	orderRow := findRowContaining(t, term, "Order, lowest to highest")

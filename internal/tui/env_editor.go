@@ -126,27 +126,33 @@ func (m Model) envView() string {
 	if m.envEditKey != "" && scroll == 0 {
 		scroll = m.dialogMaxScroll(m.envBody())
 	}
-	return m.framedDialogScrollable(m.styledEnvBody(), scroll)
+	return m.framedFormDialogScrollable(m.styledEnvBody(), scroll)
 }
 
-// envRowLine is the one place that decides a row's marker, label and
-// value text -- both envBody (plain, measured) and styledEnvBody (coloured,
-// rendered) call this instead of each re-deriving the same row
-// independently, so the two can never drift into a different physical
-// line count the way createBody/styledCreateBody's shared field-table walk
-// avoids for the create modal.
-func (m Model) envRowLine(row envRow, focused bool) (label, value string) {
+// envRowFields is one key's row as drawn: the key, its value and, as a note
+// after it, the layer that supplied it. Both envBody (plain, measured) and
+// styledEnvBody (coloured) read these lines, so the two cannot drift.
+func (m Model) envRowFields(row envRow, focused bool) []formLine {
 	marker := "  "
 	if focused {
 		marker = "> "
 	}
-	label = fmt.Sprintf("%s%-24s", marker, row.Key)
-	// SPEC §6.4/requirement 21: a secret-shaped key's value is masked by
-	// default via the single maskEnvValue predicate, revealed only while
-	// m.envReveal is on (the "r" toggle in updateEnvDialog).
-	displayValue := m.maskEnvValue(row.Key, row.Value, m.envReveal)
-	value = fmt.Sprintf("%s  [%s]", displayValue, row.Layer)
-	return label, value
+	return m.formFieldLines(formField{
+		label: fmt.Sprintf("%s%-24s", marker, row.Key),
+		// SPEC §6.4/requirement 21: a secret-shaped key's value is masked by
+		// default via the single maskEnvValue predicate, revealed only while
+		// m.envReveal is on (the "r" toggle in updateEnvDialog).
+		value:   m.maskEnvValue(row.Key, row.Value, m.envReveal),
+		note:    "[" + row.Layer + "]",
+		gap:     "  ",
+		focused: focused,
+	})
+}
+
+// envEditFields is the edit prompt as drawn.
+func (m Model) envEditFields() []formLine {
+	label, value := m.envEditPromptLine()
+	return m.formFieldLines(formField{label: label, value: value, focused: true, offered: m.envEdit.Offered()})
 }
 
 // envEditPromptLine is the one line an edit in progress is typed on --
@@ -157,9 +163,8 @@ func (m Model) envRowLine(row envRow, focused bool) (label, value string) {
 // pair: they can never land on opposite sides of a page boundary the way a
 // buffer rendered 20 rows up can (the env editor is scroll-bounded since
 // this task, and the cursor row may be anywhere in an overflowing list).
-// It returns label/value separately for the same reason envRowLine does:
-// styledEnvBody colours the key part in `hint` and the typed value in
-// `text`, over the focused row's own `selection` background.
+// It returns label and value apart: envEditFields draws them in §11.4's field
+// style.
 func (m Model) envEditPromptLine() (label, value string) {
 	label = envEditLabel(m.envEditKey)
 	return label, m.envFieldText()
@@ -181,11 +186,10 @@ func (m Model) envFieldWidth() int {
 }
 
 // envEditStyle is how the shared editor is drawn here: the clip marks follow
-// DECK_ASCII and an offered value carries the theme's selection background
-// (none under NO_COLOR).
+// DECK_ASCII. The editor paints no background: the form renderer draws the
+// value's block and marks an offered value itself.
 func (m Model) envEditStyle() lineedit.Style {
-	sel, _ := m.backgroundSGR(theme.Selection)
-	return lineedit.Style{ASCII: m.settings.ASCII, Selection: sel}
+	return lineedit.Style{ASCII: m.settings.ASCII}
 }
 
 // envFieldText is the field's drawn value, caret included (the edit prompt is
@@ -221,8 +225,7 @@ func (m Model) envBody() string {
 		lines = append(lines, "(no environment keys resolved for this session)")
 	} else {
 		for i, row := range rows {
-			label, value := m.envRowLine(row, i == m.envCursor)
-			lines = append(lines, label+value)
+			lines = append(lines, formText(m.envRowFields(row, i == m.envCursor)))
 		}
 	}
 	lines = append(lines, "")
@@ -233,8 +236,7 @@ func (m Model) envBody() string {
 	}
 	if m.envEditKey != "" {
 		lines = append(lines, "")
-		label, value := m.envEditPromptLine()
-		lines = append(lines, label+value)
+		lines = append(lines, formText(m.envEditFields()))
 	}
 	lines = append(lines, m.envHintLine())
 	if m.envEditKey != "" {
@@ -285,24 +287,9 @@ func (c *dialogBodyColorer) whole(tok theme.Token, line string) {
 	}
 }
 
-// row paints one label+value row: the label in `hint` and the rest in
-// `text`, with the selection treatment when focused.
-func (c *dialogBodyColorer) row(label, value string, focused bool) {
-	for _, l := range c.m.wrapDialogLines(label + value) {
-		var segs []settingsRowSegment
-		rest := l
-		if strings.HasPrefix(l, label) {
-			segs = append(segs, settingsRowSegment{Text: label, Tok: theme.Hint})
-			rest = strings.TrimPrefix(l, label)
-		}
-		if rest != "" {
-			segs = append(segs, settingsRowSegment{Text: rest, Tok: theme.Text})
-		}
-		if len(segs) == 0 {
-			segs = []settingsRowSegment{{Text: l, Tok: theme.Text}}
-		}
-		c.out = append(c.out, c.m.renderCreateRowSegments(focused, segs))
-	}
+// fields draws field lines in §11.4's field style.
+func (c *dialogBodyColorer) fields(lines []formLine) {
+	c.out = append(c.out, c.m.renderFormLines(lines)...)
 }
 
 // legendLine colours envHintLine's already-wrapped sentence word by word,
@@ -345,15 +332,11 @@ func (c *dialogBodyColorer) footerLine(line string, keyTokens map[string]bool) {
 // logical one, exactly like styledCreateBody: every helper below wraps a
 // plain string via wrap (m.wrapDialogLines) FIRST, so a colour token can
 // never straddle a word-wrap boundary wrapDialogLines hasn't drawn yet.
-// Token mapping is SPEC.md:1355 verbatim: the title in `title`, a row's
-// key in `hint` and its value (with winning layer) in `text`, the order
-// line in `dimmed`, a validation/error note in `error`, the bound keys in
-// the closing legend in `key` over `hint` prose, and the focused row (m.envCursor, whether
-// merely highlighted or actively being edited) carrying the same
-// `selection` treatment a selected list row does (renderCreateRowSegments,
-// reused verbatim from the create modal -- the composition it performs is
-// generic to "one row, several coloured segments, an optional selection
-// background," not specific to that dialog).
+// Token mapping is SPEC §11.4: the title in `title`, each row and the edit
+// prompt in the field style (the focused one, m.envCursor's, whether merely
+// highlighted or being edited, with its band over marker, key and value), the
+// order line in `dimmed`, a validation/error note in `error`, and the bound
+// keys in the closing legend in `key` over `hint` prose.
 func (m Model) styledEnvBody() string {
 	wrap := m.wrapDialogLines
 	c := &dialogBodyColorer{m: m}
@@ -365,8 +348,7 @@ func (m Model) styledEnvBody() string {
 		c.whole(theme.Dimmed, "(no environment keys resolved for this session)")
 	} else {
 		for i, row := range rows {
-			label, value := m.envRowLine(row, i == m.envCursor)
-			c.row(label, value, i == m.envCursor)
+			c.fields(m.envRowFields(row, i == m.envCursor))
 		}
 	}
 	c.out = append(c.out, "")
@@ -377,8 +359,7 @@ func (m Model) styledEnvBody() string {
 	}
 	if m.envEditKey != "" {
 		c.out = append(c.out, "")
-		label, value := m.envEditPromptLine()
-		c.row(label, value, true)
+		c.fields(m.envEditFields())
 		c.legendLine(m.envHintLine(), envEditLegendKeys)
 		c.out = append(c.out, m.styledTextFieldEditKeys(wrap)...)
 	} else {

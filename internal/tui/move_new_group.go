@@ -3,11 +3,9 @@ package tui
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/n-orlov/deck/internal/store"
-	"github.com/n-orlov/deck/internal/theme"
 	"github.com/n-orlov/deck/internal/tui/lineedit"
 )
 
@@ -62,26 +60,47 @@ func (m *Model) acceptMoveGroupName() {
 	}
 }
 
-// moveGroupNameRow is the New group row's value while the name input is open.
+// moveGroupNameRow is the New group row's value while the name input is open,
+// after the option's own words (createGroupNameLead, the create dialog's too).
 func (m Model) moveGroupNameRow() string {
-	prefix := newGroupOptionLabel + ": "
-	width := m.dialogWidth() - 4 - stringWidth(moveGroupRowLabel+prefix)
+	width := m.dialogWidth() - 4 - stringWidth(moveGroupRowLabel+createGroupNameLead)
 	if width < 1 {
 		width = 1
 	}
-	return prefix + m.moveGroupEdit.View(width, lineedit.Style{ASCII: m.settings.ASCII})
+	return m.moveGroupEdit.View(width, lineedit.Style{ASCII: m.settings.ASCII})
 }
 
 // moveGroupRowLabel is the label of the row the picker's choice lives on.
 const moveGroupRowLabel = "New group:     "
 
-// moveGroupRowValue is that row's value: the selected option and the cycle
-// set, or, while the name input is open, the input.
-func (m Model) moveGroupRowValue(names []string) string {
+// moveGroupRowField is that row: the selected option and the cycle set, or,
+// while the name input is open, the input.
+func (m Model) moveGroupRowField() formField {
+	f := formField{label: moveGroupRowLabel, focused: true}
 	if m.moveGroupNaming {
-		return m.moveGroupNameRow()
+		f.label += createGroupNameLead
+		f.value, f.offered = m.moveGroupNameRow(), m.moveGroupEdit.Offered()
+		return f
 	}
-	return fmt.Sprintf("%s (left/right cycles: %s)", m.moveGroupName(m.moveGroupValue), strings.Join(names, ", "))
+	f.value, f.note = m.moveGroupName(m.moveGroupValue), cycleNote(m.moveGroupNames())
+	if m.moveGroupValue == newGroupOptionID && m.moveGroupNew != "" {
+		// "<name> (new)": the mark is a note after the value, not part of it.
+		f.value, f.note = m.moveGroupNew, "(new) "+f.note
+	}
+	return f
+}
+
+// moveGroupFields is the picker's two rows -- the group the session is in,
+// which cannot be changed there, and the one it moves to -- and, while the
+// name input is open, the line saying what the typed name would do.
+func (m Model) moveGroupFields() []formLine {
+	session, _ := m.selectedSession()
+	lines := m.formFieldLines(formField{label: "Current group: ", value: sessionGroupLabel(session), fixed: true})
+	lines = append(lines, m.formFieldLines(m.moveGroupRowField())...)
+	if help, _ := m.moveGroupFooter(); help != "" {
+		lines = append(lines, m.formPlainLines(roleHelp, help)...)
+	}
+	return lines
 }
 
 // moveGroupFooter is the footer line and, while the name input is open, the
@@ -160,13 +179,4 @@ func storedGroupByID(ctx context.Context, db *store.Store, id int64) (store.Grou
 		}
 	}
 	return store.Group{}, false, nil
-}
-
-// styledMoveGroupRows paints the New group row and, while the name input is
-// open, its one-line help.
-func (m Model) styledMoveGroupRows(c *dialogBodyColorer) {
-	c.row(moveGroupRowLabel, m.moveGroupRowValue(m.moveGroupNames()), true)
-	if help, _ := m.moveGroupFooter(); help != "" {
-		c.whole(theme.Hint, help)
-	}
 }

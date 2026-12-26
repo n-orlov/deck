@@ -1220,12 +1220,33 @@ func (m Model) dialogWidth() int {
 // lines carry a reason a truncated line would lose, so this never elides a
 // substring in favour of keeping one physical line.
 func (m Model) framedDialog(body string) string {
+	return m.dialogBox(m.dialogBodyLines(body), m.canvasContentLine)
+}
+
+// framedFormDialog is framedDialog for a form drawn in the §11.4 field style:
+// its interior is painted `surface`.
+func (m Model) framedFormDialog(body string) string {
+	return m.dialogBox(m.dialogBodyLines(body), m.formContentLine)
+}
+
+// dialogBodyLines is a whole dialog's lines: its wrapped body and any
+// field-copy note.
+func (m Model) dialogBodyLines(body string) []string {
+	return append(m.wrapDialogLines(body), m.fieldCopyNoteBodyLines()...)
+}
+
+// canvasContentLine is one content line of a dialog on the canvas.
+func (m Model) canvasContentLine(width int, line string) string {
+	return m.fullBoxContentLine(width, "", line, true, "")
+}
+
+// dialogBox boxes lines, drawing each one with content.
+func (m Model) dialogBox(lines []string, content func(int, string) string) string {
 	boxWidth := m.dialogWidth()
-	lines := append(m.wrapDialogLines(body), m.fieldCopyNoteBodyLines()...)
 	out := make([]string, 0, len(lines)+2)
 	out = append(out, m.fullBoxTop(boxWidth, "", true))
 	for _, line := range lines {
-		out = append(out, m.fullBoxContentLine(boxWidth, "", line, true, ""))
+		out = append(out, content(boxWidth, line))
 	}
 	out = append(out, m.fullBoxBottom(boxWidth, true))
 	return strings.Join(out, "\n")
@@ -1448,9 +1469,7 @@ func (m Model) scrollWheelOverlay(dir int) (Model, bool) {
 // budget its output is byte-for-byte what framedDialog would have
 // produced -- clipping only ever engages once content actually overflows.
 func (m Model) framedDialogScrollable(body string, scroll int) string {
-	return m.scrollableDialog(body, scroll, func(width int, line string) string {
-		return m.fullBoxContentLine(width, "", line, true, "")
-	})
+	return m.scrollableDialog(body, scroll, m.canvasContentLine)
 }
 
 // framedFormDialogScrollable is framedDialogScrollable for a form drawn in the
@@ -1462,7 +1481,6 @@ func (m Model) framedFormDialogScrollable(body string, scroll int) string {
 // scrollableDialog boxes the visible window of body, drawing each content line
 // with content.
 func (m Model) scrollableDialog(body string, scroll int, content func(int, string) string) string {
-	boxWidth := m.dialogWidth()
 	lines := m.wrapDialogLines(body)
 	budget := m.dialogContentBudget()
 	// R180: a field-copy note is always drawn inside the visible window (never
@@ -1487,13 +1505,7 @@ func (m Model) scrollableDialog(body string, scroll int, content func(int, strin
 		visible = lines[scroll : scroll+budget]
 	}
 	visible = append(append([]string(nil), visible...), note...)
-	out := make([]string, 0, len(visible)+2)
-	out = append(out, m.fullBoxTop(boxWidth, "", true))
-	for _, line := range visible {
-		out = append(out, content(boxWidth, line))
-	}
-	out = append(out, m.fullBoxBottom(boxWidth, true))
-	return strings.Join(out, "\n")
+	return m.dialogBox(visible, content)
 }
 
 // fitLines pads or truncates lines to exactly n entries so every panel's

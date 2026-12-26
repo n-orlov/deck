@@ -32,8 +32,10 @@ func TestStyledMoveGroupBodyNamesSessionCurrentAndNewGroupAndOptions(t *testing.
 		"Move alpha-one to a different group",
 		"",
 		"Current group: alpha",
-		"New group: bravo (left/right cycles: alpha, bravo, default,",
-		"+ new group…)",
+		// The wrapped row keeps the label's own spacing and starts its next
+		// line under the value (R510).
+		"New group:     bravo (left/right cycles: alpha, bravo,",
+		"default, + new group…)",
 		"",
 		"Left/Right cycles · Enter confirms · Esc cancels",
 	}
@@ -111,7 +113,7 @@ func TestStyledMoveGroupBodyWrapsLongCycleListWithoutLosingAnyGroup(t *testing.T
 func TestMoveGroupViewFramesTheStyledBody(t *testing.T) {
 	m := moveGroupViewModel(false, []store.Group{{ID: 1, Name: "alpha"}, {ID: 2, Name: "bravo"}})
 	view := m.moveGroupView()
-	for _, w := range []string{"Move alpha-one to a different group", "Current group: alpha", "New group: bravo", "Enter confirms"} {
+	for _, w := range []string{"Move alpha-one to a different group", "Current group: alpha", "New group:     bravo", "Enter confirms"} {
 		if !strings.Contains(view, w) {
 			t.Errorf("framed picker lacks %q:\n%s", w, view)
 		}
