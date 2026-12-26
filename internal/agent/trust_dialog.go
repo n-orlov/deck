@@ -42,19 +42,29 @@ func (Agy) TrustDialog(screen string) (TrustDialog, bool) {
 
 // trustOptions reads the options of a pane its kind's probe calls folder trust:
 // the block of lines right above the key hint, one of them under the cursor.
+// Their labels start `Yes, ` or `No, `; any other line is the rest of a label
+// that a narrow pane wrapped.
 func trustOptions(kind, screen, hint, cursor string) (TrustDialog, bool) {
 	if _, reason := probe(kind, screen); reason != "folder trust" {
 		return TrustDialog{}, false
 	}
 	dialog := TrustDialog{Selected: -1}
 	for _, line := range blockAbove(screen, hint) {
-		if label, found := strings.CutPrefix(line, cursor); found {
-			if dialog.Selected >= 0 {
-				return TrustDialog{}, false
-			}
-			dialog.Selected, line = len(dialog.Options), strings.TrimSpace(label)
+		label, under := strings.CutPrefix(line, cursor)
+		label = strings.TrimSpace(label)
+		switch last := len(dialog.Options) - 1; {
+		case under && dialog.Selected >= 0:
+			return TrustDialog{}, false
+		case under:
+			dialog.Selected = len(dialog.Options)
+			dialog.Options = append(dialog.Options, label)
+		case hasAnyPrefix(label, "Yes, ", "No, "):
+			dialog.Options = append(dialog.Options, label)
+		case last < 0:
+			return TrustDialog{}, false
+		default:
+			dialog.Options[last] += " " + label
 		}
-		dialog.Options = append(dialog.Options, line)
 	}
 	return dialog, dialog.Selected >= 0
 }

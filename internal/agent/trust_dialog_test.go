@@ -16,6 +16,7 @@ func TestReadTrustDialogReadsOptionsAndCursor(t *testing.T) {
 	claudeYes := claudeTrustEdited(t, claude, "❯ No, exit", "  No, exit")
 	claudeYes = claudeTrustEdited(t, claudeYes, "   Yes, I trust this folder", " ❯ Yes, I trust this folder")
 	home := claudeTrustEdited(t, claude, "Yes, I trust this folder", "Yes, I trust this repository and my home folder")
+	wrapped := claudeTrustEdited(t, claude, "Yes, I trust this folder", "Yes, I trust this repository and my\n   home folder")
 	agyPane, err := os.ReadFile(filepath.Join("testdata", "probes", "agy", "waiting-trust.txt"))
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +36,7 @@ func TestReadTrustDialogReadsOptionsAndCursor(t *testing.T) {
 		"claude 160":        {NewClaude(), claudeTrustCapture(t, "waiting-trust-folder-160.txt"), TrustDialog{claudeOptions, 0}},
 		"claude CRLF":       {NewClaude(), strings.ReplaceAll(claude, "\n", "\r\n"), TrustDialog{claudeOptions, 0}},
 		"claude other home": {NewClaude(), home, TrustDialog{[]string{"No, exit", "Yes, I trust this repository and my home folder"}, 0}},
+		"claude wrapped":    {NewClaude(), wrapped, TrustDialog{[]string{"No, exit", "Yes, I trust this repository and my home folder"}, 0}},
 		"agy on yes":        {Agy{}, string(agyPane), TrustDialog{agyOptions, 0}},
 		"agy on no":         {Agy{}, agyNo, TrustDialog{agyOptions, 1}},
 	} {
@@ -55,6 +57,7 @@ func TestReadTrustDialogRefusesOtherScreens(t *testing.T) {
 	noCursor := claudeTrustEdited(t, claude, "❯ No, exit", "  No, exit")
 	twoCursors := claudeTrustEdited(t, claude, "   Yes, I trust", " ❯ Yes, I trust")
 	older := "Do you trust the files in this folder?\n\n ❯ 1. Yes, proceed\n   2. No, exit\n\n enter to confirm · esc to cancel\n"
+	strayLine := claudeTrustEdited(t, claude, " ❯ No, exit", "   of something\n ❯ No, exit")
 	quoted := "● The dialog reads:\n\n" + strings.TrimRight(claude, "\n") + "\n\n● That is all.\n\n" + claudeComposer
 	for name, tc := range map[string]struct {
 		adapter Adapter
@@ -65,6 +68,7 @@ func TestReadTrustDialogRefusesOtherScreens(t *testing.T) {
 		"claude quoted":         {NewClaude(), quoted},
 		"claude no cursor":      {NewClaude(), noCursor},
 		"claude two cursors":    {NewClaude(), twoCursors},
+		"claude stray line":     {NewClaude(), strayLine},
 		"agy permission":        {Agy{}, claudeTrustCapture(t, "../agy/waiting-permission.txt")},
 		"agy claude dialog":     {Agy{}, claude},
 		"codex claude dialog":   {Codex{}, claude},
