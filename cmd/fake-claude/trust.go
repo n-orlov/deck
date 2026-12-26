@@ -63,11 +63,13 @@ func showTrustDialog(stdin io.Reader, stdout io.Writer, getenv func(string) stri
 		}
 	}()
 	defer rawStdin(stdin)()
-	drawTrustDialog(stdout, cwd, 0)
+	drawTrustDialog(stdout, "", cwd, 0)
 	return readTrustChoice(io.TeeReader(stdin, keys), stdout, cwd)
 }
 
-func drawTrustDialog(stdout io.Writer, cwd string, cursor int) {
+// drawTrustDialog writes before and the dialog in one write, so a redraw
+// never leaves a blank or half-drawn pane to be captured.
+func drawTrustDialog(stdout io.Writer, before, cwd string, cursor int) {
 	options := ""
 	for i, label := range trustOptionLabels {
 		mark := "  "
@@ -76,8 +78,8 @@ func drawTrustDialog(stdout io.Writer, cwd string, cursor int) {
 		}
 		options += " " + mark + label + "\n"
 	}
-	sayf(stdout, "%s\n Trust this folder?\n\n %s\n\n Files here can run code without asking. Learn more\n\n"+
-		"%s\n enter to confirm · esc to cancel\n", strings.Repeat("─", 80), cwd, options)
+	sayf(stdout, "%s%s\n Trust this folder?\n\n %s\n\n Files here can run code without asking. Learn more\n\n"+
+		"%s\n enter to confirm · esc to cancel\n", before, strings.Repeat("─", 80), cwd, options)
 }
 
 // readTrustChoice takes keys one byte at a time, so that nothing typed after
@@ -97,8 +99,7 @@ func readTrustChoice(stdin io.Reader, stdout io.Writer, cwd string) (trustChoice
 		if sequence = trustSequence(sequence, one[0]); len(sequence) == 3 {
 			if moved := moveTrustCursor(cursor, sequence[2]); moved != cursor {
 				cursor = moved
-				sayf(stdout, "%s", clearScreen)
-				drawTrustDialog(stdout, cwd, cursor)
+				drawTrustDialog(stdout, clearScreen, cwd, cursor)
 			}
 			sequence = ""
 		}

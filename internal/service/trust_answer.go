@@ -129,8 +129,10 @@ func (p *TrustPrompt) Choose(ctx context.Context, label string) error {
 	return p.pane.SendNamedKey(ctx, "Enter")
 }
 
-// awaitCursor reads the pane until it shows the dialog it showed at first with
-// the cursor on option index. A pane that cannot be read ends it at once.
+// awaitCursor reads the pane until it shows the cursor on option index. It
+// rereads only while the dialog read at first is on the screen: one read that
+// shows another dialog or none ends it at once, as does a pane that cannot be
+// read, so a dialog that comes back is never answered.
 func (p *TrustPrompt) awaitCursor(ctx context.Context, index int) error {
 	for deadline := time.Now().Add(trustCursorWait); ; time.Sleep(trustPoll) {
 		screen, err := p.screen(ctx)
@@ -138,23 +140,16 @@ func (p *TrustPrompt) awaitCursor(ctx context.Context, index int) error {
 			return err
 		}
 		dialog, ok := agent.ReadTrustDialog(p.adapter, screen)
-		same := ok && agent.TrustDialogFrame(p.adapter, screen) == p.frame
-		if same && dialog.Selected == index {
+		if !ok || agent.TrustDialogFrame(p.adapter, screen) != p.frame {
+			return errors.New("the dialog changed: Enter was not pressed")
+		}
+		if dialog.Selected == index {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return cursorFailure(same, p.Options[index])
+			return fmt.Errorf("the cursor did not reach %q: Enter was not pressed", p.Options[index])
 		}
 	}
-}
-
-// cursorFailure says why the cursor was not found on label: it did not get
-// there, or the dialog is no longer the one read at first.
-func cursorFailure(sameDialog bool, label string) error {
-	if sameDialog {
-		return fmt.Errorf("the cursor did not reach %q: Enter was not pressed", label)
-	}
-	return errors.New("the dialog changed: Enter was not pressed")
 }
 
 // Dismissed waits, after Enter, for the folder-trust dialog to go. A pane that

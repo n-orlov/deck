@@ -579,8 +579,10 @@ so that work and home, or two organisations, never share a session list. (It is 
   dialog on its own: only the option the caller names is pressed.
   It reads the pane, moves the cursor with arrow keys, reads the pane again, and presses Enter only when the
   cursor is on the named option and the rest of the dialog, its folder path included, reads as it did at
-  first (it waits up to 2 seconds for that). Every read and key goes to the one pane identity (tmux socket,
-  server, pane id, pane process and session name) found at the start, never to a pane that replaced it.
+  first. It waits up to 2 seconds for that, reading again only while that dialog is on the screen: one read
+  that shows another dialog or none ends it, even if the first dialog then comes back. Every read and key
+  goes to the one pane identity (tmux socket, server, pane id, pane process and session name) found at the
+  start, never to a pane that replaced it.
   With no Enter pressed: a pane with no dialog, another kind of dialog, another agent kind, a stopped session
   or one with no live pane is exit 4; a label that is not on the screen is exit 2 and lists the ones that
   are; a pane that cannot be read, a cursor that does not get there, or a dialog or pane that changed is

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,7 +29,8 @@ const (
 const ctlDialogScript = `#!/usr/bin/env bash
 dir=$1 state=$2
 stty -echo -icanon min 1 time 0
-draw() { printf '\033[H\033[2J'; cat "$dir/$state"; }
+# One write per redraw: a capture never sees a blank or half-drawn pane.
+draw() { { printf '\033[H\033[2J'; cat "$dir/$state"; } >"$dir/frame"; cat "$dir/frame"; }
 draw
 while :; do
   IFS= read -rsn1 key || exit 0
@@ -387,6 +389,104 @@ func checkCtlAnswerRefusal(t *testing.T, tc ctlAnswerRefusal) {
 	if events, lines, _ := s.answered(t); len(events) != 0 || len(lines) != 0 {
 		t.Fatalf("a refused answer was recorded: %+v %q", events, lines)
 	}
+}
+
+// ctlSubstituteCaptures puts a tmux on PATH whose n-th capture-pane, counted
+// from 1, prints screens[n] in place of the pane, and returns how many
+// captures there were. The first is the one that opens the dialog.
+func ctlSubstituteCaptures(t *testing.T, screens map[int]string) func() int {
+	t.Helper()
+	realTmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for n, screen := range screens {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("screen.%d", n)), []byte(screen+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shim := "#!/bin/sh\ndir='" + dir + "'\n" + `for a; do
+  [ "$a" = capture-pane ] || continue
+  echo >>"$dir/count"
+  n=$(($(wc -l <"$dir/count")))
+  [ -e "$dir/screen.$n" ] && exec cat "$dir/screen.$n"
+  break
+done
+` + "exec '" + realTmux + "' \"$@\"\n"
+	if err := testexec.WriteFile(filepath.Join(dir, "tmux"), []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() int {
+		counted, err := os.ReadFile(filepath.Join(dir, "count"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(counted)
+	}
+}
+
+// R522: one read before Enter that shows another dialog or none ends answer
+// with exit 1 and no Enter, although every later read shows the first dialog
+// again.
+func TestCtlAnswerAbortsOnAnObservedDialogChange(t *testing.T) {
+	screens := ctlDialogScreens(t, "claude")
+	stale := screens["no"]
+	changed := func(old, replacement string) string {
+		other := strings.Replace(screens["yes"], old, replacement, 1)
+		if other == screens["yes"] {
+			t.Fatalf("the dialog holds no %q", old)
+		}
+		return other
+	}
+	trim := func(path ...string) string { return strings.TrimRight(ctlPromptCapture(t, path...), "\n ") }
+	for name, substitutes := range map[string]map[int]string{
+		"an unrelated screen":       {2: "Unrelated screen"},
+		"a blank screen":            {2: ""},
+		"the idle composer":         {2: screens["idle"]},
+		"a permission dialog":       {2: trim("claude", "waiting-permission.txt")},
+		"another folder path":       {2: changed("/work/project", "/work/elsewhere")},
+		"another title":             {2: changed("Trust this folder?", "Trust this repository?")},
+		"no cursor":                 {2: changed(" ❯ Yes", "   Yes")},
+		"after the same dialog":     {2: stale, 3: "Unrelated screen"},
+		"another path, later again": {2: stale, 3: stale, 4: changed("/work/project", "/work/elsewhere")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := startCtlDialog(t, "claude", "no", screens)
+			captures := ctlSubstituteCaptures(t, substitutes)
+			code, stdout, stderr := runWithEnv(t, s.env, "-ctl", "answer", "asking", answerYes)
+			last := 0
+			for n := range substitutes {
+				last = max(last, n)
+			}
+			if got := captures(); got != last {
+				t.Fatalf("%d captures, want none after the changed one, %d", got, last)
+			}
+			if code != ctlExitFailure || stdout != "" || !strings.Contains(stderr, "the dialog changed") {
+				t.Fatalf("exit=%d stdout=%q stderr=%q, want 1 and a changed dialog", code, stdout, stderr)
+			}
+			if keys := s.keys(t); slices.Contains(keys, "Enter") {
+				t.Fatalf("Enter was sent: %v", keys)
+			}
+			if events, lines, _ := s.answered(t); len(events) != 0 || len(lines) != 0 {
+				t.Fatalf("a refused answer was recorded: %+v %q", events, lines)
+			}
+		})
+	}
+}
+
+// R522: while the same dialog stays on the screen with the cursor not yet
+// moved, answer reads again and then presses Enter.
+func TestCtlAnswerReadsAgainWhileTheSameDialogStays(t *testing.T) {
+	screens := ctlDialogScreens(t, "claude")
+	s := startCtlDialog(t, "claude", "no", screens)
+	captures := ctlSubstituteCaptures(t, map[int]string{2: screens["no"], 3: screens["no"]})
+	code, stdout, stderr := runWithEnv(t, s.env, "-ctl", "answer", "asking", answerYes)
+	if code != 0 || stdout != "asking: answered\n" || captures() < 4 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q after %d captures", code, stdout, stderr, captures())
+	}
+	checkCtlAnswerKeys(t, "claude", "no", answerYes, s.keys(t))
 }
 
 // R522: a live pane that still shows the dialog 5 seconds after Enter is exit
