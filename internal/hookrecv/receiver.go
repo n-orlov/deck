@@ -298,6 +298,7 @@ func ReceiveFrom(ctx context.Context, db Store, raw []byte, origin Origin, at in
 	if p.agySubAgent() {
 		return Result{}, nil
 	}
+	p.ToolName = cleanToolName(p.ToolName)
 	// What is stored never holds a prompt's text, or a tool's input or
 	// output; p, decoded above, is unaffected.
 	raw = storedPayload(p, raw)

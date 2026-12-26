@@ -17,9 +17,9 @@ var promptKeys = []string{"prompt", "submitted_prompt", "lastUserInput"}
 func storedPayload(p payload, raw []byte) []byte {
 	raw = withoutPromptText(raw)
 	if p.EventName == "PostToolUse" {
-		return withoutToolContent(raw)
+		raw = withoutToolContent(raw)
 	}
-	return raw
+	return withCleanToolName(raw)
 }
 
 // withoutPromptText is the payload as it is stored in the events table: the

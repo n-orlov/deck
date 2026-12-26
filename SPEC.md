@@ -2584,6 +2584,13 @@ Subscribed events — a handful per turn, never per tool call:
 identity in its environment. Unresolvable events are stored as orphans, never dropped
 silently. Budget: read stdin, one `UPDATE`, one `INSERT`, dispatch the event hook (§10.4, bounded by `event_hook_timeout`, detached on session end), exit.
 
+**A tool name is cleaned on receipt (R518).** A tool's name comes from whatever tools the agent has
+loaded, so it is untrusted. `deck _hook` removes every control character (C0, DEL and C1) from a
+hook's `tool_name`, and from agy's `toolCall.name`, before the name is used or stored, for every
+kind: neither the row's reason (the footer, `DECK_EVENT_REASON`) nor the stored event (the event
+log) holds one. A payload whose tool name has none is stored as it arrived, apart from what §3.4,
+§8.5 and §8.6 withhold.
+
 The event set, the payload fields (`session_id`, `cwd`, `transcript_path`,
 `permission_mode`), the enumerated notification types, the last-assistant-message field on
 stop and the stop-failure event are all upstream contracts, not deck's. They are re-verified
