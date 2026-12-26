@@ -46,6 +46,9 @@ deck wrote. Such a copy that differs from this binary's is replaced and reported
 updated; one that is identical is unchanged and not rewritten; one edited by hand,
 in the body or the frontmatter, or without a stamp, is refused-modified (exit 8)
 and left untouched.
+An existing SKILL.md is read, links followed, only when it is a regular file of
+at most 1 MiB. Any other one (a device, a FIFO, a larger file) cannot be read: it
+is not written, also with --force, and the exit is 1.
 --force replaces a modified copy too (reported updated).
 --check writes nothing: it reports each target as unchanged (current), stale (an
 unmodified older copy), refused-modified (edited) or absent (no file), and exits 8
@@ -53,8 +56,8 @@ when any target is stale or modified, else 0.
 --json prints an array of {"agent","path","action"}; action is installed,
 unchanged, updated, refused-modified, skipped-no-home, and with --check also
 stale or absent.
-  exit 1  a named agent's home directory is missing, a file could not be written, or
-          a directory on a --project path is a symlink
+  exit 1  a named agent's home directory is missing, a file could not be read
+          or written, or a directory on a --project path is a symlink
   exit 2  a usage error: an unknown option or agent, shell, no repository for --project
   exit 8  an existing SKILL.md was edited and left untouched, or with --check is stale or edited`,
 		run: runCtlInstallSkill,
@@ -305,20 +308,20 @@ const (
 	skillCurrent                      // byte-identical to the bundled, stamped copy
 	skillStale                        // unmodified since deck wrote it, but by another version or body
 	skillModified                     // edited by hand, or never stamped by deck
-	skillUnreadable                   // the file exists and cannot be read
+	skillUnreadable                   // the file exists and skill.ReadInstalled refuses it
 )
 
 // state classifies the target's file against want.
 func (t skillTarget) state(want string) skillState {
-	have, err := os.ReadFile(t.path)
+	have, err := skill.ReadInstalled(t.path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return skillAbsent
 	case err != nil:
 		return skillUnreadable
-	case string(have) == want:
+	case have == want:
 		return skillCurrent
-	case skill.Unmodified(string(have)):
+	case skill.Unmodified(have):
 		return skillStale
 	}
 	return skillModified

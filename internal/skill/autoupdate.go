@@ -101,17 +101,16 @@ func autoUpdateTargets(opts AutoUpdateOptions) []autoUpdateTarget {
 
 // updateIfStale rewrites the target when it holds a stale, unmodified copy and
 // says whether it did. A missing file, a modified copy and a current one are
-// left as they are.
+// left as they are; a file ReadInstalled refuses is an error.
 func updateIfStale(target autoUpdateTarget, version string) (bool, error) {
 	path := target.path
-	have, err := os.ReadFile(path) //nolint:gosec // G304: a skill path built from the agent homes and the git root
+	text, err := ReadInstalled(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	text := string(have)
 	if !Unmodified(text) {
 		return false, nil
 	}
