@@ -9,3 +9,8 @@ where the name says so. Paths were replaced with same-length placeholders.
   `… on · 1 shell · ↓ to manage`.
 - A turn in flight adds `· esc to interrupt` to that same footer line, with or without background shells.
 - The question and plan-approval dialogs replace the composer and the footer.
+
+`waiting-trust-folder.txt` and `waiting-trust-folder-160.txt` are from Claude Code 2.1.354, taken on 2026-12-26 in a
+new git repository that had never been trusted, at 80 and 160 columns. Only the path was replaced, not at the same
+length. The dialog replaces the composer and the footer, and its cursor starts on `No, exit`. A new folder that was
+not a git repository, in the same place, showed no dialog.
