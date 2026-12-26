@@ -27,15 +27,23 @@ func quotedTrustCapture(t *testing.T, rule bool) string {
 // another kind that carries the trust dialog as quoted text is that dialog:
 // `prompt` gives its reason and no options, and `answer` exits 4 with no key.
 func TestCtlPromptAndAnswerOnAQuotedTrustDialog(t *testing.T) {
-	for name, tc := range map[string]struct{ capture, before, reason string }{
-		"above the question":   {"waiting-question.txt", "  Ask · Color\n", "question"},
-		"in the question text": {"waiting-question.txt", "  ❯ 1. Red\n", "question"},
-		"in the plan body":     {"waiting-plan.txt", "   Verification\n", "plan approval"},
-		"in the permission":    {"waiting-permission.txt", " Do you want to proceed?\n", "permission prompt"},
+	// A question in the permission prompt's words, with no `Yes` of its own.
+	proceed := strings.NewReplacer("Red or blue?\n  ❯ 1. Red\n", "Do you want to proceed?\n  ❯ 1. Continue\n", "2. Blue", "2. Stop")
+	asIs := strings.NewReplacer()
+	for name, tc := range map[string]struct {
+		capture, before, reason string
+		edit                    *strings.Replacer
+	}{
+		"above the question":     {"waiting-question.txt", "  Ask · Color\n", "question", asIs},
+		"in the question text":   {"waiting-question.txt", "  ❯ 1. Red\n", "question", asIs},
+		"in a Continue question": {"waiting-question.txt", "  Do you want to proceed?\n", "question", proceed},
+		"in the plan body":       {"waiting-plan.txt", "   Verification\n", "plan approval", asIs},
+		"in the permission":      {"waiting-permission.txt", " Do you want to proceed?\n", "permission prompt", asIs},
+		"in a permission option": {"waiting-permission.txt", "   3. Yes, and switch", "permission prompt", asIs},
 	} {
 		for quoting, rule := range map[string]bool{"with rule": true, "without rule": false} {
 			t.Run(name+", "+quoting, func(t *testing.T) {
-				capture := strings.TrimRight(ctlPromptCapture(t, "claude", tc.capture), "\n ")
+				capture := tc.edit.Replace(strings.TrimRight(ctlPromptCapture(t, "claude", tc.capture), "\n "))
 				if !strings.Contains(capture, tc.before) {
 					t.Fatalf("capture %s lacks %q", tc.capture, tc.before)
 				}

@@ -38,20 +38,22 @@ var probeRules = []probeRule{
 	// transcript is history.
 	{kind: "claude", contains: []string{"API Error:"}, live: true, status: "error", reason: "api error"},
 	// R484: a dialog takes the composer's and the footer's place, so no dialog
-	// rule matches a pane that still draws them (claudeInputReplaced).
-	{kind: "claude", contains: []string{"Do you want to proceed?", "Yes"}, live: true, match: claudeInputReplaced, status: "waiting", reason: "permission prompt"},
+	// rule matches a pane that still draws them (claudeInputReplaced). A dialog
+	// with numbered options is known by its own hint, ask line and options
+	// (claude_choice.go), never by text it quotes; the question comes first,
+	// because its text may use another dialog's words.
+	{kind: "claude", contains: []string{"select", "cancel"}, match: claudeQuestionDialog, status: "waiting", reason: "question"},
+	{kind: "claude", contains: []string{claudeAskProceed, "Yes"}, live: true, match: claudeAsks(claudeAskProceed), status: "waiting", reason: "permission prompt"},
 	// R312: the other dialog shapes claude_gate.go's dialog list names
 	// (testdata/probes/claude-PROVENANCE.md). A write-file wording has no repo
 	// evidence, so there is deliberately no rule for it.
-	{kind: "claude", contains: []string{"Do you want to make this edit", "Yes"}, live: true, match: claudeInputReplaced, status: "waiting", reason: "file edit confirmation"},
-	{kind: "claude", contains: []string{"Do you want to create", "Yes"}, live: true, match: claudeInputReplaced, status: "waiting", reason: "file create confirmation"},
+	{kind: "claude", contains: []string{claudeAskEdit, "Yes"}, live: true, match: claudeAsks(claudeAskEdit), status: "waiting", reason: "file edit confirmation"},
+	{kind: "claude", contains: []string{claudeAskCreate, "Yes"}, live: true, match: claudeAsks(claudeAskCreate), status: "waiting", reason: "file create confirmation"},
 	// R312, R514: both folder-trust wordings (claudeFolderTrust).
 	{kind: "claude", contains: []string{" trust ", "Yes"}, match: claudeFolderTrust, status: "waiting", reason: "folder trust"},
-	// R484: the question and plan approval dialogs may draw rules of their own,
-	// which would cut a live region short; the missing composer and footer are
-	// what place them.
-	{kind: "claude", contains: []string{"enter to select", "esc to cancel"}, match: claudeChoiceDialog, status: "waiting", reason: "question"},
-	{kind: "claude", contains: []string{"Would you like to proceed?", "Yes"}, match: claudeChoiceDialog, status: "waiting", reason: "plan approval"},
+	// R484: the plan approval dialog may draw rules of its own, which would cut
+	// a live region short; the missing composer and footer are what place it.
+	{kind: "claude", contains: []string{claudeAskPlan, "Yes"}, match: claudePlanDialog, status: "waiting", reason: "plan approval"},
 	// R483 (testdata/probes/claude-PROVENANCE.md): the mode footer under the
 	// composer decides running and idle, never the startup banner (it scrolls
 	// away), the composer's draft or words in the transcript.
@@ -229,14 +231,19 @@ func (rule probeRule) matches(pane, tail string) bool {
 // there (an old `API Error:`, an answered `Do you want to proceed?`) is
 // history. A pane with no transcript line is live throughout. Under a dialog
 // with numbered options (claudeChoiceDialog) there is no composer to cut: a
-// rule the dialog's text quotes is part of the dialog.
+// rule or an indented `❯` line (an echoed turn starts in column 0) that the
+// dialog's text quotes is part of the dialog.
 func claudeLiveRegion(pane string) string {
 	lines := strings.Split(strings.ReplaceAll(pane, "\r\n", "\n"), "\n")
-	if !claudeChoiceDialog(pane) {
+	choice := claudeChoiceDialog(pane)
+	if !choice {
 		lines = lines[:claudeComposerStart(lines)]
 	}
 	start := 0
 	for i := len(lines) - 1; i >= 0; i-- {
+		if choice && isIndentedPromptLine(lines[i]) {
+			continue
+		}
 		if isClaudeTranscriptLine(lines[i]) {
 			start = i
 			break
@@ -275,6 +282,12 @@ func isClaudePromptLine(line string) bool {
 		return false
 	}
 	return !claudeOptionCursor.MatchString(line)
+}
+
+// isIndentedPromptLine reports a prompt line that does not start in column 0,
+// where Claude echoes a user's turn.
+func isIndentedPromptLine(line string) bool {
+	return isClaudePromptLine(line) && !hasAnyPrefix(line, "❯", ">")
 }
 
 // lastContentLine returns the pane's last non-blank transcript line,

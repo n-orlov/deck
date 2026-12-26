@@ -95,20 +95,6 @@ func claudeInputReplaced(pane string) bool {
 	return !composer && len(footer) == 0
 }
 
-// claudeChoiceDialog reports a dialog with the selection cursor on a numbered
-// option in the input area's place: the question and plan approval dialogs.
-func claudeChoiceDialog(pane string) bool {
-	if !claudeInputReplaced(pane) {
-		return false
-	}
-	for _, line := range strings.Split(pane, "\n") {
-		if claudeOptionCursor.MatchString(line) {
-			return true
-		}
-	}
-	return false
-}
-
 // claudeTrustOption starts the option that grants Claude's folder trust (R514).
 const claudeTrustOption = "Yes, I trust this"
 
@@ -123,10 +109,8 @@ const (
 // wording (claudeTrustDialog), or `Do you trust the files in this folder` in the
 // live region (R311) of a pane whose composer and footer it replaced.
 func claudeFolderTrust(pane string) bool {
-	if claudeTrustDialog(pane) {
-		return true
-	}
-	return claudeInputReplaced(pane) && strings.Contains(claudeLiveRegion(pane), "Do you trust the files in this folder")
+	return claudeTrustDialog(pane) ||
+		strings.Contains(claudeLiveRegion(pane), claudeAskTrust) && claudeAsks(claudeAskTrust)(pane)
 }
 
 // claudeTrustDialog reports Claude's folder-trust dialog standing in the
@@ -140,9 +124,6 @@ func claudeTrustDialog(pane string) bool {
 		return false
 	}
 	lines := strings.Split(pane, "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSpace(lines[i])
-	}
 	hint := claudeClosingHint(lines)
 	if hint < 0 {
 		return false
@@ -153,39 +134,52 @@ func claudeTrustDialog(pane string) bool {
 }
 
 // claudeClosingHint is the index of the trust dialog's key hint when it is the
-// last content of the trimmed lines, whole or wrapped by a narrow pane, and -1
-// when anything else ends the screen.
+// last content of lines, whole or wrapped by a narrow pane, and -1 when anything
+// else ends the screen.
 func claudeClosingHint(lines []string) int {
-	tail := ""
-	for i := len(lines) - 1; i >= 0; i-- {
-		if lines[i] == "" {
-			if tail == "" {
-				continue
-			}
-			break
+	start, closing := closingBlock(lines)
+	for i := range closing {
+		if !strings.HasPrefix(closing[i], claudeTrustHint) {
+			continue
 		}
-		tail = strings.TrimSpace(lines[i] + " " + tail)
-		if strings.HasPrefix(lines[i], claudeTrustHint) {
-			if tail == lines[i] || tail == claudeTrustFullHint {
-				return i
-			}
-			break
+		if i == len(closing)-1 || strings.Join(closing[i:], " ") == claudeTrustFullHint {
+			return start + i
 		}
+		break
 	}
 	return -1
 }
 
-// claudeDialogHead is the line that heads the dialog ending below the trimmed
-// lines: the first non-blank one under the last rule, or on the screen when its
-// rule has scrolled off. A later transcript line (`●`, `⎿`) takes its place,
-// for what is below that is no longer the same dialog.
+// closingBlock is the last run of non-blank lines, trimmed, and the index of
+// its first line.
+func closingBlock(lines []string) (start int, block []string) {
+	end := len(lines)
+	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	start = end
+	for start > 0 && strings.TrimSpace(lines[start-1]) != "" {
+		start--
+	}
+	for _, line := range lines[start:end] {
+		block = append(block, strings.TrimSpace(line))
+	}
+	return start, block
+}
+
+// claudeDialogHead is the line that heads the dialog ending below lines: the
+// first non-blank one under the last rule, or on the screen when its rule has
+// scrolled off. A dialog's own rule starts in column 0; an indented one belongs
+// to quoted text. A later transcript line (`●`, `⎿`) or key hint takes the head's
+// place, for what is below that is no longer the same dialog.
 func claudeDialogHead(lines []string) string {
 	head := ""
-	for _, line := range lines {
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
 		switch {
-		case isSeparatorLine(line):
+		case isSeparatorLine(line) && strings.HasPrefix(raw, line[:1]):
 			head = ""
-		case head == "" || hasAnyPrefix(line, "●", "⎿"):
+		case head == "" || hasAnyPrefix(line, "●", "⎿", claudeTrustHint):
 			head = line
 		}
 	}

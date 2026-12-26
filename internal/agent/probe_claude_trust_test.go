@@ -163,6 +163,84 @@ func TestClaudeTrustDialogQuotedByAnotherDialog(t *testing.T) {
 	}
 }
 
+// claudeQuestionAsking is the real question capture with another question and
+// the options Continue and Stop, so that no option of its own says `Yes`.
+func claudeQuestionAsking(t *testing.T, question string) string {
+	t.Helper()
+	pane := claudeTrustEdited(t, claudeTrustCapture(t, "waiting-question.txt"), "  Red or blue?\n", "  "+question+"\n")
+	pane = claudeTrustEdited(t, pane, "❯ 1. Red\n       Choose red.", "❯ 1. Continue\n       Go on.")
+	return claudeTrustEdited(t, pane, "  2. Blue\n       Choose blue.", "  2. Stop\n       Do not.")
+}
+
+// TestClaudeQuotedTrustAddsNothingToTheDialog (R514, R522): the `Yes, …` option,
+// the unnumbered cursor and the hint of a quoted trust capture never complete
+// another dialog's words, wherever in the dialog the quote is: the reason is the
+// one the dialog has without it.
+func TestClaudeQuotedTrustAddsNothingToTheDialog(t *testing.T) {
+	permission := claudeTrustCapture(t, "waiting-permission.txt")
+	plan := claudeTrustCapture(t, "waiting-plan.txt")
+	question := claudeTrustCapture(t, "waiting-question.txt")
+	cases := map[string]struct{ pane, before, reason string }{
+		"permission, in an option's label": {permission, "   3. Yes, and switch", "permission prompt"},
+		"permission, above its rule":       {permission, "● Sleeping 25 seconds", "permission prompt"},
+		"plan, under its options":          {plan, "   ctrl+g to edit in nano", "plan approval"},
+		"plan that says Do you want to proceed?": {
+			claudeTrustEdited(t, plan, "   Verification\n", "   Do you want to proceed?\n\n   Verification\n"), "   Verification\n", "plan approval"},
+		"plan that says enter to select": {
+			claudeTrustEdited(t, plan, "   Verification\n", "   Press enter to select.\n\n   Verification\n"), "   Verification\n", "plan approval"},
+		"question, in an option's description": {question, "    2. Blue\n", "question"},
+		"question, cursor on its last option": {
+			claudeTrustEdited(t, claudeTrustEdited(t, question, "❯ 1. Red", "  1. Red"), "  3. Type", "❯ 3. Type"), "    2. Blue\n", "question"},
+		"question, wrapped hint": {
+			claudeTrustEdited(t, question, "enter to select", "enter to\n  select"), "  ❯ 1. Red\n", "question"},
+	}
+	for _, ask := range claudeAskTexts {
+		for _, before := range []string{"  " + ask, "  ❯ 1. Continue\n"} {
+			cases["question that says "+ask+", before"+before] = struct{ pane, before, reason string }{claudeQuestionAsking(t, ask), before, "question"}
+		}
+	}
+	for name, tc := range cases {
+		for quoting, quote := range map[string]string{
+			"no quote":     "",
+			"with rule":    claudeQuotedTrust(t, "    ", true) + "\n\n",
+			"without rule": claudeQuotedTrust(t, "    ", false) + "\n\n",
+		} {
+			t.Run(name+", "+quoting, func(t *testing.T) {
+				pane := claudeTrustEdited(t, tc.pane, tc.before, quote+tc.before)
+				if status, reason := NewClaude().Probe(pane); status != "waiting" || reason != tc.reason {
+					t.Fatalf("Probe = (%q, %q), want (waiting, %s)", status, reason, tc.reason)
+				}
+				if got, ok := ReadTrustDialog(NewClaude(), pane); ok {
+					t.Fatalf("ReadTrustDialog = %+v, want none", got)
+				}
+			})
+		}
+	}
+}
+
+// TestClaudeQuotedTrustNeverOffersYes (R514): a numbered dialog that asks a
+// known ask but has no `Yes` option gets none from the trust capture it quotes.
+func TestClaudeQuotedTrustNeverOffersYes(t *testing.T) {
+	for _, ask := range claudeAskTexts {
+		quote, options := claudeQuotedTrust(t, "  ", false)+"\n\n", " ❯ 1. Continue\n   2. Stop\n"
+		for _, pane := range []string{" " + ask + "\n\n" + quote + options, quote + " " + ask + "\n" + options} {
+			if status, reason := NewClaude().Probe(pane); status != "" {
+				t.Errorf("%q: Probe = (%q, %q), want none", ask, status, reason)
+			}
+		}
+	}
+}
+
+// TestClaudeTrustDialogQuotedLastInAMessage (R514): a message that ends with the
+// quoted dialog and its indented rule is not the dialog, even on a pane whose
+// composer is not on the screen.
+func TestClaudeTrustDialogQuotedLastInAMessage(t *testing.T) {
+	pane := "● The dialog reads:\n\n" + claudeQuotedTrust(t, "  ", true) + "\n"
+	if status, reason := NewClaude().Probe(pane); status != "" {
+		t.Fatalf("Probe = (%q, %q), want none", status, reason)
+	}
+}
+
 // TestClaudeTrustDialogQuotedByAnEditOrCreateDialog (R514): the file dialogs
 // keep their own reason over a quoted trust capture and its rule.
 func TestClaudeTrustDialogQuotedByAnEditOrCreateDialog(t *testing.T) {
@@ -206,6 +284,19 @@ func TestClaudeTrustDialogQuotedByAConfirmDialog(t *testing.T) {
 	}
 }
 
+// TestClaudeTrustDialogQuotedByAnotherTrustQuestion (R514): a dialog that offers
+// to trust something else and ends with the same hint is not the folder-trust
+// dialog it quotes.
+func TestClaudeTrustDialogQuotedByAnotherTrustQuestion(t *testing.T) {
+	for name, rule := range map[string]bool{"with rule": true, "without rule": false} {
+		pane := strings.Repeat("─", 80) + "\n" + claudeQuotedTrust(t, "", rule) +
+			"\n\n Use this server?\n\n ❯ No, exit\n   Yes, I trust this server\n\n enter to confirm · esc to cancel\n"
+		if got, ok := ReadTrustDialog(NewClaude(), pane); ok {
+			t.Errorf("%s: ReadTrustDialog = %+v, want none", name, got)
+		}
+	}
+}
+
 // TestClaudeTrustDialogOnANarrowOrShortPane (R514, R522): a wrapped key hint,
 // and a rule that has scrolled off, leave the dialog the last content.
 func TestClaudeTrustDialogOnANarrowOrShortPane(t *testing.T) {
@@ -215,6 +306,8 @@ func TestClaudeTrustDialogOnANarrowOrShortPane(t *testing.T) {
 		"wrapped hint":      claudeTrustEdited(t, base, "esc to cancel", "esc\n to cancel"),
 		"rule scrolled off": unruled,
 		"history above":     "● Trust this folder?\n\n⎿  done\n" + base,
+		"dialogs above":     claudeTrustCapture(t, "waiting-permission.txt") + claudeTrustCapture(t, "waiting-question.txt") + base,
+		"a prompt above":    claudeTrustCapture(t, "waiting-permission.txt") + base,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if status, reason := NewClaude().Probe(pane); status != "waiting" || reason != "folder trust" {

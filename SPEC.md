@@ -1952,7 +1952,7 @@ Rules:
   answered `Do you want to proceed?` above a live composer is not `waiting`. A live dialog is `waiting` and a live
   error is `error`. A pane with no transcript line is live throughout. Under a dialog (no composer, no mode footer,
   and the selection cursor on a numbered option) there is no composer to cut: a rule quoted inside the dialog's
-  text leaves the dialog's own marker live.
+  text, or an indented `❯` in it (an echoed user turn starts in column 0), leaves the dialog's own marker live.
 - **Claude waiting dialogs (R312, R484, probe half of R309).** A dialog takes the composer's and the footer's
   place, so **no dialog marker counts on a pane that draws a composer or a mode footer**: a transcript that quotes
   a dialog's words above a live footer stays `idle`. On a pane that draws neither, the Claude probe reads these as
@@ -1966,14 +1966,18 @@ Rules:
   `waiting-trust-folder.txt` and `waiting-trust-folder-160.txt`), only as the dialog standing in the composer's
   and footer's place: its `enter to confirm` key hint (which a narrow pane may wrap) is the last content on the
   screen, the option block above the hint holds an option starting `Yes, I trust this`, whichever option the
-  cursor is on, and the first line under the dialog's top rule (the first on the screen when the rule has
-  scrolled off) is a title starting `Trust this ` and ending `?`, with no `●` or `⎿` line below it. The same
-  text quoted above or inside another dialog is that dialog's text, and the pane reads as that dialog. Its cursor
-  is an unnumbered `❯`, which reads as an echoed turn, so this shape is not cut to a live region; and, with the
+  cursor is on, and the first line under the dialog's top rule, which starts in column 0 (the first on the
+  screen when the rule has scrolled off), is a title starting `Trust this ` and ending `?`, with no `●` or `⎿`
+  line or other key hint between it and the options. The same text quoted above or inside another dialog is that
+  dialog's text, and the pane reads as that dialog. Its cursor is an unnumbered `❯`, which reads as an echoed turn, so this shape is not cut to a live region; and, with the
   selection cursor on a numbered option,
   `enter to select` with `esc to cancel` (`question`, the AskUserQuestion choice list, `waiting-question.txt`);
   `Would you like to proceed?` with `Yes` (`plan approval`, `waiting-plan.txt`). The last two may draw rules of
-  their own, so they are not cut to a live region. The edit, create and `Do you trust` markers are the ones
+  their own, so they are not cut to a live region. A dialog with numbered options is known by its own parts, never
+  by text it carries: it is a `question` when the last block on the screen, under its options, is the key hint with
+  `enter to select` and `esc to cancel` (which a narrow pane may wrap), whatever words its text uses; otherwise
+  the marker is the nearest one above its options, and `Yes` must be in one of those options.
+  The edit, create and `Do you trust` markers are the ones
   `claude_gate.go` already lists; their goldens are hand-written reproductions, not captures
   (`claude-PROVENANCE.md`). There is no rule for a **write**-file confirmation wording: the repository holds no
   capture, fixture, report or code that states its text, so until one is established the hook side
