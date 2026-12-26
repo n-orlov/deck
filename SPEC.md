@@ -2462,12 +2462,14 @@ for claude and pi, `SessionStart` then `UserPromptSubmit` for codex, `userPrompt
 
 **A conversation id is one path component.** A conversation id reaches deck in a hook payload, so
 it is untrusted. Claude's, Codex's, Copilot's, Pi's and Qwen's `TranscriptPaths` decline (`ok = false`, no file
-opened) for an id that is empty, is `.` or `..`, contains a path separator (`/` or `\`), or contains a glob character (`*`,
-`?` or `[`, R460); the hook receiver likewise stores no such `session_id` as a row's conversation id
-(the row keeps the id it had). Codex's rollout lookup matches the file name by a plain
+opened) for an id that is empty, is `.` or `..`, contains a path separator (`/` or `\`), contains a glob character (`*`,
+`?` or `[`, R460), starts with `-` or holds a control character (R518); the hook receiver likewise stores no such
+id (`session_id`, or agy's `conversationId`) as a row's conversation id (the row keeps the id it had). A stored
+conversation id or lock that starts with `-` or holds a control character is never resumed, for any kind (§9.1). Codex's rollout lookup matches the file name by a plain
 `rollout-…-<id>.jsonl` prefix and suffix, never as a glob pattern. Only an id that is a single plain path component is joined into a transcript path, and a valid id
-resolves to the same path as ever. Claude's relaunch decision (§9.1) treats such an id as
-unknowable and resumes, never starting it again.
+resolves to the same path as ever. Claude's relaunch decision (§9.1) treats an id that is not
+one path component as unknowable and resumes, never starting it again; one that starts with `-`
+or holds a control character is refused before that.
 
 ### 8.1 Claude instrumentation
 
@@ -3045,7 +3047,8 @@ Qwen Code is the agent kind `qwen` (executable `qwen`). Deck assigns the convers
 **Argv.** `qwen --session-id <conversation-id> --approval-mode <mode>`, then the row's `launch_args`
 verbatim, then `-i <message>` (two elements) when the session is created with an initial message.
 A message that begins with `-` is passed as the single element `--prompt-interactive=<message>`
-instead, because Qwen reads it as an option of its own when it stands alone. A resume is the same argv with `--resume <conversation-id>` in place of `--session-id
+instead, because Qwen reads it as an option of its own when it stands alone. A resume is the same
+argv with the one element `--resume=<conversation-id>` in place of `--session-id
 <conversation-id>`, and no message. The approval mode is always passed, because without the flag
 Qwen takes it from the user's own settings:
 
@@ -3311,6 +3314,11 @@ every session reads `stopped · resumable`, and `r` brings one back:
 - Resume failure (unknown id, missing directory, agent binary gone) → `error` with the
   reason, row retained. Never delete, and never silently start a *fresh* conversation in
   place of a failed resume.
+- **A conversation id that could be read as something else is not resumed.** When the id a
+  relaunch is about to use (the row's conversation id, or the locked one), of any kind, starts
+  with `-` or holds a control character (§8), the resume fails with the unknown/rejected
+  conversation id error before any resume command is built: nothing is launched, and the row
+  lands in `error` with that reason. A one-shot "start fresh" uses neither, so it is not refused.
 - **Resume and restart refuse an archived session** (`R` routes through resume, so one guard
   covers both). The check happens **before the launch lease is taken** (§9.3), so an archived
   row never even briefly reads `starting`, and nothing is created: no tmux session, no pane.
@@ -3354,7 +3362,7 @@ every session reads `stopped · resumable`, and `r` brings one back:
   5. The home directory is unknown → `--resume`.
   6. Codex (with a conversation id), Copilot and Pi → their resume argv from the table in §8, whatever the transcript state. A Codex row with no id has no resume argv: once ended it is launched plainly, and while live `R` refuses it (§8.2). Copilot's resume argv is its launch argv (§8.4), so a copilot session restarted before its first message comes back on the same conversation id and is never relaunched fresh.
   7. Qwen Code, locked or not, with **no transcript file** (§8.5) → `--session-id <the same id>`; with one, or
-     when its location cannot be worked out, → `--resume <id>`.
+     when its location cannot be worked out, → `--resume=<id>`.
   Where an adapter reads a transcript from a cwd-derived path, the stored cwd is cleaned first: Pi's transcript directory (`$HOME/.pi/agent/sessions/--<cwd>--`) is encoded from the cleaned cwd, so a trailing slash, a doubled slash or a `.`/`..` element finds the same transcript. Codex (located by a plain suffix match on the conversation id) and Copilot (`session-state/<id>/events.jsonl`) never read the cwd, so its spelling cannot change their result.
 
   `resume_state = fresh-once` is unchanged: it launches a new conversation id once.

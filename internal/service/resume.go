@@ -290,7 +290,9 @@ func CanResume(session store.Session, caps agent.Caps) bool {
 // has actually happened. A fresh-once launch mints its own conversation id,
 // so it can never be missing one; any other launch of an adapter that assigns
 // ids with none on the row is the SPEC-named unknown/rejected conversation id
-// failure, rejected before ever touching the launch lease or tmux.
+// failure, rejected before ever touching the launch lease or tmux. So is a
+// launch of any kind whose stored id or pin, about to be resumed, starts with
+// "-" or holds a control character: no resume command is built from it.
 func (s Service) resumeConversationID(session store.Session, caps agent.Caps) (conversationID string, freshOnce bool, err error) {
 	conversationID, freshOnce = baseResumeConversation(session)
 	if freshOnce && caps.AssignsConversationID {
@@ -301,6 +303,9 @@ func (s Service) resumeConversationID(session store.Session, caps agent.Caps) (c
 	}
 	if !freshOnce && caps.AssignsConversationID && conversationID == "" {
 		return "", freshOnce, fmt.Errorf("resume session %q: no conversation id is assigned to resume (unknown/rejected conversation id)", session.Name)
+	}
+	if !freshOnce && !agent.ArgvSafeConversationID(conversationID) {
+		return "", freshOnce, fmt.Errorf("resume session %q: the conversation id to resume starts with \"-\" or holds a control character (unknown/rejected conversation id)", session.Name)
 	}
 	return conversationID, freshOnce, nil
 }

@@ -20,6 +20,8 @@ var unsafeConversationIDs = []struct{ name, id string }{
 	{"asterisk", "*"},
 	{"question-mark", "?"},
 	{"open-bracket", "["},
+	{"leading-dash", "-x"},
+	{"newline", "a\nb"},
 }
 
 func writeDecoy(t *testing.T, path string) {
@@ -81,6 +83,22 @@ func TestSafeConversationID(t *testing.T) {
 	for _, id := range []string{"20d34654-9462-4781-8b14-680862724dc7", "abc", "a.b", "..a", "a.."} {
 		if !safeConversationID(id) {
 			t.Errorf("safeConversationID(%q) = false, want true", id)
+		}
+	}
+}
+
+// R518: an id that starts with "-" or holds a C0, DEL or C1 control character
+// is refused, for a path and for a command line alike.
+func TestSafeConversationIDRefusesDashAndControlCharacters(t *testing.T) {
+	for _, id := range []string{"-", "-x", "--yolo", "a\x00b", "a\tb", "a\nb", "a\x1b]52;c", "ab\x7f", "a\u009bb"} {
+		if safeConversationID(id) || ArgvSafeConversationID(id) {
+			t.Errorf("safeConversationID(%q), ArgvSafeConversationID = %v, %v; want false, false",
+				id, safeConversationID(id), ArgvSafeConversationID(id))
+		}
+	}
+	for _, id := range []string{"", "a-b", "abc-", "conv 1", "a/b"} {
+		if !ArgvSafeConversationID(id) {
+			t.Errorf("ArgvSafeConversationID(%q) = false, want true", id)
 		}
 	}
 }

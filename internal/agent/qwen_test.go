@@ -27,7 +27,7 @@ func TestQwenLaunchAndResumeArgvPerProfile(t *testing.T) {
 			t.Errorf("%s launch with args and message = %q, %v; want %q", profile, launch, err, want)
 		}
 		resume, err := NewQwen().Resume(ResumeInput{ConversationID: qwenTestID, Profile: profile, ExtraArgs: extra, Name: "my work"})
-		want = []string{"qwen", "--resume", qwenTestID, "--approval-mode", mode, "--model", "m1"}
+		want = []string{"qwen", "--resume=" + qwenTestID, "--approval-mode", mode, "--model", "m1"}
 		if err != nil || !reflect.DeepEqual(resume, want) {
 			t.Errorf("%s resume = %q, %v; want %q", profile, resume, err, want)
 		}

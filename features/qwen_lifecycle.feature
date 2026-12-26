@@ -2,7 +2,7 @@ Feature: Qwen Code sessions are launched and relaunched on one conversation id
   Qwen Code saves a conversation with its first prompt: `--resume` of one that
   never received a prompt exits 1, and `--session-id` of a saved one exits 1.
   Deck therefore relaunches a qwen session with `--session-id <same id>` until
-  its transcript exists, and with `--resume <id>` after (R488, SPEC §8.5). The
+  its transcript exists, and with `--resume=<id>` after (R488, SPEC §8.5). The
   fake qwen refuses the wrong flag as the real one does.
 
   Scenario: relaunch before and after the first prompt keeps the conversation id

@@ -86,8 +86,8 @@ func (Qwen) Launch(in LaunchInput) ([]string, error) {
 	return append(argv, promptInteractiveArgs(in.InitialMessage)...), nil
 }
 
-// Resume returns the argv Launch returns without a message, with `--resume
-// <id>` in place of `--session-id <id>`.
+// Resume returns the argv Launch returns without a message, with the one
+// element `--resume=<id>` in place of `--session-id <id>`.
 func (Qwen) Resume(in ResumeInput) ([]string, error) {
 	return qwenArgv("--resume", in.ConversationID, in.Profile, in.ExtraArgs)
 }
@@ -106,7 +106,17 @@ func qwenArgv(sessionFlag, conversationID, profile string, extra []string) ([]st
 			return nil, fmt.Errorf("qwen: extra argument %q is refused: %s is not allowed in launch args (deck sets the session, the approval mode and the initial message itself)", arg, bad)
 		}
 	}
-	return append([]string{"qwen", sessionFlag, conversationID, "--approval-mode", mode}, extra...), nil
+	argv := append([]string{"qwen"}, qwenSessionArgs(sessionFlag, conversationID)...)
+	return append(append(argv, "--approval-mode", mode), extra...), nil
+}
+
+// qwenSessionArgs spells the session flag and its id. A resume joins the two,
+// so the id can never be read as an option of its own (R518).
+func qwenSessionArgs(flag, conversationID string) []string {
+	if flag == "--resume" {
+		return []string{flag + "=" + conversationID}
+	}
+	return []string{flag, conversationID}
 }
 
 // qwenForbiddenExtraFlag returns the refused flag arg spells, bare or in

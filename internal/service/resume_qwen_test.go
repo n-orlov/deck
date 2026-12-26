@@ -52,6 +52,10 @@ func TestQwenRelaunchArgv(t *testing.T) {
 				t.Fatalf("resumeArgv: %v", err)
 			}
 			want := []string{"qwen", tc.sessionArg, session.ConversationID, "--approval-mode", "auto-edit"}
+			if tc.sessionArg == "--resume" {
+				// R518: a resume carries the flag and its id as one element.
+				want = []string{"qwen", "--resume=" + session.ConversationID, "--approval-mode", "auto-edit"}
+			}
 			if !reflect.DeepEqual(argv, want) {
 				t.Fatalf("argv = %q, want %q", argv, want)
 			}
