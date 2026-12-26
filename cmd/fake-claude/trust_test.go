@@ -24,8 +24,14 @@ func TestTrustDialogProbesWaitingAndRecordsKeys(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("runWithIO = (%d, %v)", code, err)
 	}
-	if status, reason := agent.NewClaude().Probe(stdout.String()); status != "waiting" || reason != "folder trust" {
-		t.Fatalf("Probe of the fake's screen = (%q, %q):\n%s", status, reason, stdout.String())
+	draws := strings.Split(stdout.String(), clearScreen)
+	if len(draws) != 3 {
+		t.Fatalf("the dialog was drawn %d times, want at the start and once per arrow:\n%s", len(draws), stdout.String())
+	}
+	for _, screen := range draws {
+		if status, reason := agent.NewClaude().Probe(screen); status != "waiting" || reason != "folder trust" {
+			t.Fatalf("Probe of the fake's screen = (%q, %q):\n%s", status, reason, screen)
+		}
 	}
 	if strings.Contains(stdout.String(), "Fake Claude Code") {
 		t.Fatalf("the session started behind the dialog:\n%s", stdout.String())
