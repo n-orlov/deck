@@ -191,37 +191,55 @@ type formGlyph struct {
 	offered bool
 }
 
+// formGlyphReader is formGlyphs' state: the glyphs read so far, the escapes
+// waiting for the next one, and whether reverse video is on.
+type formGlyphReader struct {
+	out     []formGlyph
+	pending string
+	reverse bool
+}
+
+// escape takes one escape sequence: reverse-off closes the glyph before it,
+// anything else waits for the glyph after it.
+func (r *formGlyphReader) escape(esc string) {
+	if esc == "\x1b[27m" && len(r.out) > 0 {
+		r.out[len(r.out)-1].text += esc
+		r.reverse = false
+		return
+	}
+	r.pending += esc
+	r.reverse = r.reverse || esc == "\x1b[7m"
+}
+
+// glyph takes one grapheme cluster of the span s.
+func (r *formGlyphReader) glyph(cluster string, s formSpan) {
+	r.out = append(r.out, formGlyph{
+		text: r.pending + cluster, width: stringWidth(cluster),
+		space: cluster == " " && !r.reverse, role: s.role, offered: s.offered,
+		newline: cluster == "\n" || cluster == "\r\n",
+	})
+	r.pending = ""
+}
+
 // formGlyphs splits a span into glyphs. A blank inside reverse video is the
 // caret, never a break.
 func formGlyphs(s formSpan) []formGlyph {
-	var out []formGlyph
-	pending, reverse := "", false
+	var r formGlyphReader
 	for i := 0; i < len(s.text); {
 		if s.text[i] == 0x1b {
 			esc := s.text[i : i+ansiEscapeLen(s.text, i)]
 			i += len(esc)
-			if esc == "\x1b[27m" && len(out) > 0 {
-				out[len(out)-1].text += esc
-				reverse = false
-				continue
-			}
-			pending += esc
-			reverse = reverse || esc == "\x1b[7m"
+			r.escape(esc)
 			continue
 		}
 		cluster, _, _, _ := uniseg.FirstGraphemeClusterInString(s.text[i:], -1)
 		i += len(cluster)
-		out = append(out, formGlyph{
-			text: pending + cluster, width: stringWidth(cluster),
-			space: cluster == " " && !reverse, role: s.role, offered: s.offered,
-			newline: cluster == "\n" || cluster == "\r\n",
-		})
-		pending = ""
+		r.glyph(cluster, s)
 	}
-	if pending != "" && len(out) > 0 {
-		out[len(out)-1].text += pending
+	if r.pending != "" && len(r.out) > 0 {
+		r.out[len(r.out)-1].text += r.pending
 	}
-	return out
+	return r.out
 }
 
 // formWord is a run of non-blank glyphs and the blanks before it; newLine
