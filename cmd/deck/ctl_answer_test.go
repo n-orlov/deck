@@ -506,6 +506,40 @@ func TestCtlAnswerDialogThatStaysIsAFailure(t *testing.T) {
 	}
 }
 
+// R522: the 5 seconds after Enter bound a read that is still running when they
+// pass: answer does not wait for it, exits 1 and has recorded the answer.
+func TestCtlAnswerDeadlineCutsAStalledRead(t *testing.T) {
+	screens := ctlDialogScreens(t, "claude")
+	delete(screens, "yes.Enter")
+	s := startCtlDialog(t, "claude", "yes", screens)
+	realTmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	stalled := filepath.Join(dir, "stalled")
+	shim := "#!/bin/sh\nfor a; do\n  if [ \"$a\" = capture-pane ] && grep -qx Enter '" + filepath.Join(s.dir, "keys") +
+		"' 2>/dev/null; then\n    [ -e '" + stalled + "' ] || : >'" + stalled + "'\n    sleep 4\n    break\n  fi\ndone\n" +
+		"exec '" + realTmux + "' \"$@\"\n"
+	if err := testexec.WriteFile(filepath.Join(dir, "tmux"), []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	code, stdout, stderr := runWithEnv(t, s.env, "-ctl", "answer", "asking", answerYes)
+	ended := time.Now()
+	began, err := os.Stat(stalled)
+	if err != nil {
+		t.Fatalf("no read after Enter stalled: %v", err)
+	}
+	if elapsed := ended.Sub(began.ModTime()); code != ctlExitFailure || stdout != "" || elapsed > 7*time.Second {
+		t.Fatalf("exit=%d stdout=%q stderr=%q %s after the stalled read began, want 1 within 5s", code, stdout, stderr, elapsed)
+	}
+	events, lines, row := s.answered(t)
+	if len(events) != 1 || len(lines) != 1 || row.Status != "waiting" {
+		t.Fatalf("events=%d lines=%d row=%q, want the answer recorded and the row waiting", len(events), len(lines), row.Status)
+	}
+}
+
 // R522: a status a hook wrote between Enter and the dialog going is kept.
 func TestCtlAnswerKeepsAHookStatusThatLandedFirst(t *testing.T) {
 	screens := ctlDialogScreens(t, "claude")

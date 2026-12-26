@@ -153,31 +153,44 @@ func (p *TrustPrompt) awaitCursor(ctx context.Context, index int) error {
 }
 
 // Dismissed waits, after Enter, for the folder-trust dialog to go. A pane that
-// ended counts as gone.
+// ended counts as gone. One deadline of trustGoneWait bounds all of it: every
+// read and liveness check still running when it passes is cancelled, and so is
+// the sleep between two looks.
 func (p *TrustPrompt) Dismissed(ctx context.Context) error {
-	for deadline := time.Now().Add(trustGoneWait); ; time.Sleep(trustPoll) {
-		screen, err := p.screen(ctx)
-		switch {
-		case err != nil && p.ended(ctx):
+	ctx, cancel := context.WithTimeout(ctx, trustGoneWait)
+	defer cancel()
+	failure := fmt.Errorf("the dialog was not seen to go within %s of Enter", trustGoneWait)
+	for {
+		err := p.gone(ctx)
+		if err == nil {
 			return nil
-		case err == nil:
-			if _, shown := agent.ReadTrustDialog(p.adapter, screen); !shown {
-				return nil
-			}
 		}
-		if time.Now().After(deadline) {
-			return stillShown(err)
+		// A look the deadline cut short says nothing: the one before it stands.
+		if ctx.Err() == nil {
+			failure = err
+		}
+		select {
+		case <-ctx.Done():
+			return failure
+		case <-time.After(trustPoll):
 		}
 	}
 }
 
-// stillShown is Dismissed's failure: the last read's own error, or the dialog
-// still on the screen.
-func stillShown(readErr error) error {
-	if readErr != nil {
-		return readErr
+// gone looks at the pane once. It is nil when the dialog is no longer there:
+// the screen shows none, or it cannot be read and the pane has ended.
+func (p *TrustPrompt) gone(ctx context.Context) error {
+	screen, err := p.screen(ctx)
+	if err != nil {
+		if p.ended(ctx) {
+			return nil
+		}
+		return err
 	}
-	return fmt.Errorf("the dialog is still on the screen %s after Enter", trustGoneWait)
+	if _, shown := agent.ReadTrustDialog(p.adapter, screen); shown {
+		return fmt.Errorf("the dialog is still on the screen %s after Enter", trustGoneWait)
+	}
+	return nil
 }
 
 // ended reports whether the process of the pane the prompt was opened on is

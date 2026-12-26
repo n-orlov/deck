@@ -587,9 +587,11 @@ so that work and home, or two organisations, never share a session list. (It is 
   or one with no live pane is exit 4; a label that is not on the screen is exit 2 and lists the ones that
   are; a pane that cannot be read, a cursor that does not get there, or a dialog or pane that changed is
   exit 1. After Enter the answer is recorded, whatever follows (`ctl.answer`, below, the label as its
-  message), and deck waits at most 5 seconds for the dialog to go. A pane that ended counts as gone, which is
-  the normal end of `No, exit`; that exit is recorded as any other. A live pane that still shows the dialog
-  then is exit 1. Once an accepted (`Yes, …`) dialog has gone, one conditional write turns a row that is
+  message), and deck waits at most 5 seconds for the dialog to go: the one deadline covers every read of the
+  pane, liveness check and pause between them, and a tmux call still running when it passes is cancelled.
+  A pane that ended counts as gone, which is the normal end of `No, exit`; that exit is recorded as any
+  other. A live pane that has not been seen to drop the dialog by then is exit 1. Once an accepted
+  (`Yes, …`) dialog has gone, one conditional write turns a row that is
   still `waiting` for `folder trust` into a `starting` row that the pane probe may sample, as after a launch;
   a status that a hook wrote in between is kept. On success stdout holds `<name>: answered`, or with `--json`
   one object with the keys `session`, `id`, `option` and `status` (the row's status afterwards).
