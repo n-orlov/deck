@@ -57,13 +57,7 @@ func TestCreateModalKeyboardOnlyReachesEveryFieldAndExplanation(t *testing.T) {
 		{"Name:", "display name"},
 		{"Working directory:", "cwd"},
 		{"Agent:", "coding agent adapter"},
-		// Task 030: framedDialog now word-wraps this field's explanation at
-		// the box's fixed inner width rather than growing to fit it, and at
-		// this scenario's 100-column terminal the wrap point lands between
-		// "degrades to" and "safe", so a substring spanning that boundary
-		// would never match a wrapped frame; assert a phrase that stays on
-		// one physical line regardless of exactly where the wrap falls.
-		{"Permission profile:", "unsupported profile degrades"},
+		{"Permission profile:", "an unsupported profile degrades to safe"},
 		{"Launch args (JSON array):", "adapter's own argv"},
 		{"Env (key=value, comma-separated):", "PATH resolution"},
 		{"Pre-launch command:", "load secrets"},
@@ -75,12 +69,19 @@ func TestCreateModalKeyboardOnlyReachesEveryFieldAndExplanation(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	// The last down lands on Login shell, the last field asserted here.
+	if err := driver.WaitForFrame(ctx, false, "> Login shell:"); err != nil {
+		t.Fatal(err)
+	}
+	// An explanation wraps where the box's width puts it, so it is looked for
+	// in the frame with its wrapped lines joined.
 	frame := driver.Frame(false)
+	joined := dewrapFrame(frame)
 	for _, pair := range wantPairs {
 		if !strings.Contains(frame, pair[0]) {
 			t.Errorf("create modal missing field label %q:\n%s", pair[0], frame)
 		}
-		if !strings.Contains(frame, pair[1]) {
+		if !strings.Contains(joined, pair[1]) {
 			t.Errorf("create modal missing explanation for %q (want substring %q):\n%s", pair[0], pair[1], frame)
 		}
 	}
