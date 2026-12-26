@@ -38,6 +38,25 @@ func (s Service) ReadPane(ctx context.Context, session store.Session, lines int)
 	return paneTail(body, lines), nil
 }
 
+// ReadDialogScreen returns the visible screen of the session's pane, as
+// ReadPane does, for reading a dialog on it (R522). A pane that has ended
+// shows none, so it is ErrNoLivePane. It reads only.
+func (s Service) ReadDialogScreen(ctx context.Context, session store.Session) (string, error) {
+	live, err := s.TMux.List(ctx)
+	if err != nil {
+		return "", fmt.Errorf("list tmux sessions: %w", err)
+	}
+	pane, ok := livePane(live, "deck_"+session.Slug)
+	if !ok || pane.Dead {
+		return "", ErrNoLivePane
+	}
+	body, err := s.TMux.CapturePane(ctx, pane.ID, tmux.CaptureOptions{StartLine: "0", EndLine: "-"})
+	if err != nil {
+		return "", err
+	}
+	return paneTail(body, 0), nil
+}
+
 // livePane is the first pane of the tmux session named name.
 func livePane(live []tmux.Session, name string) (tmux.Pane, bool) {
 	for _, session := range live {

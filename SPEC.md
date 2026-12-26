@@ -384,14 +384,14 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 1 | failure, including an unknown profile and a missing agent executable |
   | 2 | usage: an unknown verb or option, a missing or extra argument, or an invalid profile name |
   | 3 | session not found (matches no name or `#<id>`, or is deleted) |
-  | 4 | refused by the session's state |
+  | 4 | refused by the session's state (for `prompt`, its pane shows no dialog) |
   | 5 | timeout |
   | 6 | a wait (or a `--wait`) ended because the session is `waiting` |
   | 7 | the session stopped or errored while being waited on |
   | 8 | `install-skill` only: a skill file was edited by hand (or never stamped by deck) and was left untouched, or `--check` found a stale or edited copy; no other verb returns 8 |
 
   `list`, `show` and `read` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
-  5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume` and `stop` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); `install-skill` returns 0, 1, 2 and 8; code 4 belongs to the verbs that change a session.
+  5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume` and `stop` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); `install-skill` returns 0, 1, 2 and 8; `prompt` returns 0, 1, 2, 3 and 4; code 4 belongs to the verbs that change a session, and to `prompt`.
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
   state database first, and a status that already ends the wait ends it with no tmux call at all.
@@ -556,6 +556,18 @@ so that work and home, or two organisations, never share a session list. (It is 
   Antigravity CLI payload (§8.6), is stored in the event's `payload` as
   `[prompt withheld: N bytes]`, so neither `state.db` nor the audit log holds the text; and a resume
   builds its argv from the row, which holds no message, so the message is not delivered again.
+- **`-ctl prompt` reads the dialog a session's pane shows (R522).**
+  `deck [<profile>] -ctl prompt <session> [--json]` works for every agent kind. It captures the visible
+  screen of the session's live pane and runs the kind's pane probe (§7) on it: when the probe reads
+  `waiting`, whatever status the row holds, it prints that screen as `read --pane` does. `--json` prints
+  exactly one object with the keys `session` (the name), `id`, `reason` (the probe's reason, such as
+  `folder trust` or `permission prompt`), `text` (the capture), `options` and `selected`. For a
+  folder-trust dialog of `claude` (the `Trust this …?` wording, §8.1) or `agy` (§8.6), `options` holds
+  the option labels in screen order and `selected` the label under the cursor; for any other dialog,
+  Claude's older `Do you trust the files in this folder` included, they are `[]` and `""`. A pane that
+  shows no dialog, a pane that has ended and a session with no pane are exit 4, a pane that cannot be
+  read is exit 1, and a missing or extra `<session>` or an unknown option is exit 2; each leaves stdout
+  empty. `prompt` is a read-only verb: it sends no key and writes no row, event or log line.
 - **`-ctl read` prints a session's last assistant message from its agent's transcript.**
   `deck [<profile>] -ctl read <session> [--pane [--lines <n>]] [--json]` prints the text of the last assistant message of
   the session's conversation, read from the agent's own transcript through its adapter, with no TUI,
@@ -807,7 +819,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   `killed` and `renamed` events, the `deleted` audit transition, the launch line). A verb that is refused or
   fails before acting (exit 1-4 with nothing changed) writes no record; `send --resume` writes `ctl.send` only,
   and `new --wait` or `--print` writes its `ctl.new` when the session is created. The read-only verbs `list`,
-  `show`, `wait` and `read` write no `events` row and no audit line. If the action happened but its record
+  `show`, `wait`, `read` and `prompt` write no `events` row and no audit line. If the action happened but its record
   could not be written, the verb exits 1 and says so on stderr. There is no schema change.
 - **Each changing `group` subcommand writes its `ctl.group.<sub>` event(s) and one audit line; `group list` writes
   none.** Once the change has happened, `group new` (only when it created the group), `group rename` (only when the

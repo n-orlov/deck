@@ -75,7 +75,7 @@ func ctlProbe(path []string, args []string) (finding string, known bool) {
 	switch path[0] {
 	case "help":
 		return "", true
-	case "list", "show":
+	case "list", "show", "prompt":
 		ctlParseArgs(inv)
 	case "new":
 		_, err = parseCtlNewArgs(args)
