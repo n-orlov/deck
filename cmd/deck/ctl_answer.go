@@ -55,11 +55,12 @@ with --json one object with the keys session, id, option and status, and with
 
 // ctlAnswerArgs is the parsed command line of `-ctl answer`.
 type ctlAnswerArgs struct {
-	ref     string
-	option  string
-	wait    bool
-	timeout time.Duration // 0: none
-	asJSON  bool
+	ref         string
+	option      string
+	wait        bool
+	haveTimeout bool          // --timeout was given, whatever its value
+	timeout     time.Duration // 0: none
+	asJSON      bool
 }
 
 // parseCtlAnswerArgs reads `<session>`, the options and `<option>`; an
@@ -67,8 +68,6 @@ type ctlAnswerArgs struct {
 func parseCtlAnswerArgs(args []string) (ctlAnswerArgs, error) {
 	var out ctlAnswerArgs
 	var positional []string
-	timeoutText := ""
-	targets := map[string]*string{"--timeout": &timeoutText}
 	switches := map[string]*bool{"--wait": &out.wait, "--json": &out.asJSON}
 	options := true
 	for i := 0; i < len(args); i++ {
@@ -80,32 +79,46 @@ func parseCtlAnswerArgs(args []string) (ctlAnswerArgs, error) {
 			positional = append(positional, arg)
 		case switches[arg] != nil:
 			*switches[arg] = true
-		default:
-			next, err := setCtlNewOption(targets, args, i)
+		case ctlWaitFlagIsTimeout(arg):
+			next, err := out.setTimeout(args, i)
 			if err != nil {
 				return out, err
 			}
 			i = next
+		default:
+			return out, errors.New("unknown option " + arg)
 		}
 	}
-	return finishCtlAnswerArgs(out, positional, timeoutText)
+	return finishCtlAnswerArgs(out, positional)
 }
 
-// finishCtlAnswerArgs places the session and the option and checks --timeout.
-func finishCtlAnswerArgs(out ctlAnswerArgs, positional []string, timeoutText string) (ctlAnswerArgs, error) {
+// setTimeout reads the --timeout at args[i] (a positive Go duration, so an
+// empty value is an error, not an absent option) and returns the index of the
+// last argument it used.
+func (a *ctlAnswerArgs) setTimeout(args []string, i int) (int, error) {
+	text, next, err := ctlTimeoutValue(args, i)
+	if err != nil {
+		return next, err
+	}
+	if a.haveTimeout {
+		return next, errors.New("--timeout is given twice")
+	}
+	a.haveTimeout = true
+	a.timeout, err = parseCtlTimeout(text)
+	return next, err
+}
+
+// finishCtlAnswerArgs places the session and the option and refuses a
+// --timeout that has no wait to bound.
+func finishCtlAnswerArgs(out ctlAnswerArgs, positional []string) (ctlAnswerArgs, error) {
 	if len(positional) != 2 {
 		return out, fmt.Errorf("answer takes a session (a name or #<id>) and an option label, got %d arguments", len(positional))
 	}
 	out.ref, out.option = positional[0], positional[1]
-	if timeoutText == "" {
-		return out, nil
-	}
-	if !out.wait {
+	if out.haveTimeout && !out.wait {
 		return out, errors.New("--timeout needs --wait: it bounds the wait that follows the answer")
 	}
-	var err error
-	out.timeout, err = parseCtlTimeout(timeoutText)
-	return out, err
+	return out, nil
 }
 
 // ctlAnswerView is the document `answer --json` prints.

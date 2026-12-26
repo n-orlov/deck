@@ -593,7 +593,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   one object with the keys `session`, `id`, `option` and `status` (the row's status afterwards).
   **`--wait`** then blocks and exits as `wait` does, and prints what `wait` prints (with `--json`, the one
   object above plus `outcome`); the dialog just answered, still on a row no pass has reconciled yet, does
-  not end it. `--timeout` (positive Go duration) bounds that wait with exit 5, and without `--wait` is exit 2.
+  not end it. `--timeout` (positive Go duration) bounds that wait with exit 5; without `--wait`, given twice, or
+  with a value that is empty, zero, negative or no duration it is exit 2, and nothing is pressed.
   When the session's `ctl.new` event records a first message, no `launch.ready` event follows it (a resume
   never sends that message again) and no turn has ended yet, the wait uses the first-turn rule of
   `new --wait` above, so Claude's SessionStart does not end it before that message has run. A later plain
