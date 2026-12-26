@@ -18,7 +18,8 @@ const fileName = "deck.jsonl"
 
 // Logger appends one JSON object per line to $DECK_HOME/log/deck.jsonl.  It is
 // safe for concurrent callers in one process. The append flag also means that
-// independently started deck clients never truncate prior audit records.
+// independently started deck clients never truncate prior audit records. A log
+// that reached its size limit is rotated before the next append (R516).
 type Logger struct {
 	path         string
 	clock        *config.Clock
@@ -231,6 +232,7 @@ func (l *Logger) write(value any) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.rotateIfFull()
 	file, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("open audit log: %w", err)

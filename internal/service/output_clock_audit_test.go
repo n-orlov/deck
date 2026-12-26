@@ -2,10 +2,15 @@ package service
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/n-orlov/deck/internal/store"
 )
 
 // auditLines reads the deck.jsonl lines whose event is name, as raw text and
@@ -108,5 +113,48 @@ func TestOutputClockLogsWhyItWroteAndRebaselined(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestOutputRecordedIsLoggedOnlyWhenTheStoredValueChanges is R515: two deck
+// clients that store the same last_output_at log one output.recorded line,
+// naming the value it replaced, and a changed value logs another.
+func TestOutputRecordedIsLoggedOnlyWhenTheStoredValueChanges(t *testing.T) {
+	const footer = "~/proj  main  ctx:12%  opus"
+	r := newSizeRig(t)
+	ctx := context.Background()
+	second, err := store.OpenPath(r.home, filepath.Join(r.home, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = second.Close() })
+
+	type client struct {
+		db    *store.Store
+		clock *OutputClock
+	}
+	clients := []client{{r.db, NewOutputClock(10 * time.Second)}, {second, NewOutputClock(10 * time.Second)}}
+	observe := func(activity int64, words string) {
+		t.Helper()
+		for i, c := range clients {
+			c.clock.Audit = r.svc.Audit
+			pane := strings.Replace(claudePane(80, footer), "Reading", words, 1)
+			if _, err := c.clock.Observe(ctx, c.db, r.id, activity, func(context.Context) (string, error) { return pane, nil }); err != nil {
+				t.Fatalf("client %d observe %d: %v", i, activity, err)
+			}
+		}
+	}
+
+	observe(2000, "Reading") // each client's baseline
+	observe(2025, "Writing") // both store 2025000
+	raws, lines := r.auditLines("output.recorded")
+	if len(lines) != 1 || lines[0]["old_last_output_at"] != float64(0) || lines[0]["new_last_output_at"] != float64(2025000) {
+		t.Fatalf("two clients storing one value logged %v, want one line old 0 new 2025000", raws)
+	}
+
+	observe(2040, "Testing") // a changed value
+	raws, lines = r.auditLines("output.recorded")
+	if len(lines) != 2 || lines[1]["old_last_output_at"] != float64(2025000) || lines[1]["new_last_output_at"] != float64(2040000) {
+		t.Fatalf("a changed value logged %v, want a second line old 2025000 new 2040000", raws)
 	}
 }

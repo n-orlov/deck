@@ -115,7 +115,7 @@ func (p *reflowPane) observe(svc service.Service, db *store.Store, activity int6
 func clickInertOnActivityOrder(t *testing.T) {
 	m, db := inertFixture(t, SortOrderActivity, "row-running", true)
 	// The idle row has the oldest output, so a write to it moves it up.
-	if err := db.RecordOutput(context.Background(), "row-idle", 5_000); err != nil {
+	if _, _, err := db.RecordOutput(context.Background(), "row-idle", 5_000); err != nil {
 		t.Fatal(err)
 	}
 	m = reloadInert(t, m)

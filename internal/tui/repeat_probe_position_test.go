@@ -39,7 +39,7 @@ func TestClearedWaitingRowReprobedWaitingKeepsItsSortPosition(t *testing.T) {
 	// The older row printed more recently, so the activity order puts it first
 	// -- the opposite of the id order, so the check cannot pass by accident.
 	for id, at := range map[string]int64{"older": 500_000, "newer": 100_000} {
-		if err := db.RecordOutput(ctx, id, at); err != nil {
+		if _, _, err := db.RecordOutput(ctx, id, at); err != nil {
 			t.Fatal(err)
 		}
 	}

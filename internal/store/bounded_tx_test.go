@@ -86,8 +86,9 @@ func TestEveryStoreWriteGivesUpOnAHeldWriteLockAtItsContextDeadline(t *testing.T
 		"probe sample (plain update)": func(ctx context.Context, s *Store) error {
 			return s.RecordProbeSample(ctx, "row", 2000)
 		},
-		"output stamp (plain update)": func(ctx context.Context, s *Store) error {
-			return s.RecordOutput(ctx, "row", 2000)
+		"output stamp (transaction)": func(ctx context.Context, s *Store) error {
+			_, _, err := s.RecordOutput(ctx, "row", 2000)
+			return err
 		},
 		"pin (transaction)": func(ctx context.Context, s *Store) error {
 			return s.SetSessionsPinned(ctx, []string{"row"}, true, 2000)

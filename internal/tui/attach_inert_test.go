@@ -63,7 +63,7 @@ func seedInertRow(t *testing.T, db *store.Store, id, status string, n int64) {
 	}
 	// One output bucket (10 s) per row, so activity order differs from
 	// attention order and from creation order.
-	if err := db.RecordOutput(ctx, id, (100-n)*10_000); err != nil {
+	if _, _, err := db.RecordOutput(ctx, id, (100-n)*10_000); err != nil {
 		t.Fatal(err)
 	}
 }

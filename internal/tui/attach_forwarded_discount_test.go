@@ -172,11 +172,15 @@ type outputWrites struct {
 	at []int64
 }
 
-func (o *outputWrites) RecordOutput(_ context.Context, _ string, at int64) error {
+func (o *outputWrites) RecordOutput(_ context.Context, _ string, at int64) (int64, bool, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	var old int64
+	if len(o.at) > 0 {
+		old = o.at[len(o.at)-1]
+	}
 	o.at = append(o.at, at)
-	return nil
+	return old, old != at, nil
 }
 
 func (o *outputWrites) count() int {

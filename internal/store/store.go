@@ -1683,29 +1683,46 @@ func (s *Store) RecordProbeSample(ctx context.Context, sessionID string, at int6
 }
 
 // RecordOutput sets sessions.last_output_at to at (R304). Like RecordProbeMiss
-// it is a plain UPDATE of one column and never appends to events: the output
-// clock advances once per bucket per session, and an event kind nothing reads
-// would grow the log for as long as an agent works. It does not touch status,
-// status_source or status_at.
-func (s *Store) RecordOutput(ctx context.Context, sessionID string, at int64) error {
+// it updates one column and never appends to events: the output clock advances
+// once per bucket per session, and an event kind nothing reads would grow the
+// log for as long as an agent works. It does not touch status, status_source or
+// status_at. old is the value the row held before this write (0 for none) and
+// changed whether the write changed it, both from the write's own transaction,
+// so of several deck processes storing the same value only one sees changed
+// (R515).
+func (s *Store) RecordOutput(ctx context.Context, sessionID string, at int64) (old int64, changed bool, err error) {
 	if sessionID == "" {
-		return errors.New("session id is required")
+		return 0, false, errors.New("session id is required")
 	}
 	if at <= 0 {
-		return errors.New("output timestamp is required")
+		return 0, false, errors.New("output timestamp is required")
 	}
-	result, err := s.execWithin(ctx, `UPDATE sessions SET last_output_at = ? WHERE id = ?`, at, sessionID)
+	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
-		return fmt.Errorf("set last_output_at: %w", err)
+		return 0, false, fmt.Errorf("begin set last_output_at: %w", err)
 	}
-	affected, err := result.RowsAffected()
+	defer done()
+	defer rollbackTx(tx)
+	if old, err = swapOutputAtTx(ctx, tx, sessionID, at); err != nil {
+		return 0, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, false, fmt.Errorf("commit set last_output_at: %w", err)
+	}
+	return old, old != at, nil
+}
+
+// swapOutputAtTx writes at as the session's last_output_at and returns the
+// value it replaces.
+func swapOutputAtTx(ctx context.Context, tx *sql.Tx, sessionID string, at int64) (old int64, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT last_output_at FROM sessions WHERE id = ?`, sessionID).Scan(&old)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("session %q not found", sessionID)
+	}
 	if err != nil {
-		return fmt.Errorf("check set last_output_at: %w", err)
+		return 0, fmt.Errorf("read last_output_at: %w", err)
 	}
-	if affected != 1 {
-		return fmt.Errorf("session %q not found", sessionID)
-	}
-	return nil
+	return old, updateOneSessionTx(ctx, tx, sessionID, "last_output_at", `UPDATE sessions SET last_output_at = ? WHERE id = ?`, []any{at})
 }
 
 // SetPermissionProfileReason stores the reason the detail pane shows on its

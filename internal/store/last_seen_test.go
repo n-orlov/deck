@@ -69,7 +69,7 @@ func TestMarkViewedWritesOnlyOnAChange(t *testing.T) {
 	if wrote, err := db.MarkViewed(ctx, "s"); err != nil || wrote {
 		t.Fatalf("viewing a row that never printed wrote=%v err=%v, want no write", wrote, err)
 	}
-	if err := db.RecordOutput(ctx, "s", 5000); err != nil {
+	if _, _, err := db.RecordOutput(ctx, "s", 5000); err != nil {
 		t.Fatal(err)
 	}
 	if !get().Unseen() {
@@ -86,7 +86,7 @@ func TestMarkViewedWritesOnlyOnAChange(t *testing.T) {
 			t.Fatalf("tick %d wrote=%v err=%v: a tick with no bucket change must not write", i, wrote, err)
 		}
 	}
-	if err := db.RecordOutput(ctx, "s", 16000); err != nil {
+	if _, _, err := db.RecordOutput(ctx, "s", 16000); err != nil {
 		t.Fatal(err)
 	}
 	if !get().Unseen() {

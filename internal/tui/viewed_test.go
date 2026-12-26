@@ -104,7 +104,7 @@ func (r *viewRig) viewed(id string) bool {
 
 func (r *viewRig) output(id string, at int64) {
 	r.t.Helper()
-	if err := r.db.RecordOutput(context.Background(), id, at); err != nil {
+	if _, _, err := r.db.RecordOutput(context.Background(), id, at); err != nil {
 		r.t.Fatal(err)
 	}
 	r.m = reloadInert(r.t, r.m)

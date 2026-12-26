@@ -10,9 +10,10 @@ import (
 
 type recordedOutput struct{ at map[string]int64 }
 
-func (r *recordedOutput) RecordOutput(_ context.Context, id string, at int64) error {
+func (r *recordedOutput) RecordOutput(_ context.Context, id string, at int64) (int64, bool, error) {
+	old := r.at[id]
 	r.at[id] = at
-	return nil
+	return old, old != at, nil
 }
 
 // R306 end to end: a reload that widens [ui] output_bucket reaches the real

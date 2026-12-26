@@ -11,7 +11,6 @@ import (
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/audit"
 	"github.com/n-orlov/deck/internal/config"
-	"github.com/n-orlov/deck/internal/store"
 )
 
 // DefaultOutputBucket is the width of one output-clock bucket (R304). The
@@ -35,9 +34,10 @@ const (
 	DiscountKey DiscountCause = "key"
 )
 
-// OutputStore is the one store write the output clock makes.
+// OutputStore is the one store write the output clock makes. It returns the
+// value the row held before and whether the write changed it.
 type OutputStore interface {
-	RecordOutput(ctx context.Context, sessionID string, at int64) error
+	RecordOutput(ctx context.Context, sessionID string, at int64) (old int64, changed bool, err error)
 }
 
 // OutputClock feeds sessions.last_output_at (R304). tmux's window_activity
@@ -57,9 +57,10 @@ type OutputClock struct {
 	Bucket time.Duration
 	// Now reads the wall clock for discount windows; nil means time.Now.
 	Now func() time.Time
-	// Audit, when set, receives one output.recorded line per last_output_at
-	// write and one output.rebaselined line per size re-baseline (R413). It
-	// never carries pane text or a hash, and a failed append changes nothing.
+	// Audit, when set, receives one output.recorded line per write that changes
+	// last_output_at (R515) and one output.rebaselined line per size
+	// re-baseline (R413). It never carries pane text or a hash, and a failed
+	// append changes nothing.
 	Audit *audit.Logger
 
 	mu       sync.Mutex
@@ -362,11 +363,13 @@ func (c *OutputClock) observeNewBucket(ctx context.Context, db OutputStore, sess
 	discounted := c.discounted(sessionID, windowActivity)
 	changed := seen && !same && !discounted && !resized
 	if changed {
-		old := c.storedOutputAt(ctx, db, sessionID)
-		if err := db.RecordOutput(ctx, sessionID, windowActivity*1000); err != nil {
+		old, moved, err := db.RecordOutput(ctx, sessionID, windowActivity*1000)
+		if err != nil {
 			return false, fmt.Errorf("record output for session %q: %w", sessionID, err)
 		}
-		c.logRecorded(sessionID, old, windowActivity, secondBucket(windowActivity, width), size, previous.size, discounted)
+		if moved {
+			c.logRecorded(sessionID, old, windowActivity, secondBucket(windowActivity, width), size, previous.size, discounted)
+		}
 	}
 	next := newBucketState(previous, reading, windowActivity, width, size, changed, resized)
 	c.mu.Lock()
@@ -375,26 +378,8 @@ func (c *OutputClock) observeNewBucket(ctx context.Context, db OutputStore, sess
 	return changed, nil
 }
 
-// storedOutputAt is the last_output_at the store holds before a write, read
-// only when an audit logger will report it (0 when the store cannot say).
-func (c *OutputClock) storedOutputAt(ctx context.Context, db OutputStore, sessionID string) int64 {
-	if c.Audit == nil {
-		return 0
-	}
-	reader, ok := db.(interface {
-		GetSession(context.Context, string) (store.Session, error)
-	})
-	if !ok {
-		return 0
-	}
-	session, err := reader.GetSession(ctx, sessionID)
-	if err != nil {
-		return 0
-	}
-	return session.LastOutputAt
-}
-
-// logRecorded appends the output.recorded line for a write just made (R413).
+// logRecorded appends the output.recorded line for a write that just changed
+// last_output_at (R413, R515).
 func (c *OutputClock) logRecorded(sessionID string, old, windowActivity, bucket int64, size, baseline PaneSize, discounted bool) {
 	if c.Audit == nil {
 		return
