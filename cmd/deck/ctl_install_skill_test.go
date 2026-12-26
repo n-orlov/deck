@@ -83,6 +83,8 @@ func ctlProbe(path []string, args []string) (finding string, known bool) {
 		_, err = scanCtlWaitArgs(args)
 	case "send":
 		_, err = parseCtlSendArgs(args)
+	case "answer":
+		_, err = parseCtlAnswerArgs(args)
 	case "install-skill":
 		_, err = parseCtlInstallSkillArgs(args)
 	case "read":

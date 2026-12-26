@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cucumber/godog"
@@ -22,6 +24,9 @@ func registerCtlNewHooklessSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the deck config probes and captures agent panes every second$`, ctlConfigCapturesEverySecond)
 	sc.Step(`^the fake "claude" agent that shows the folder-trust dialog is on PATH for deck runs$`, ctlTrustingFakeClaudeOnPATH)
 	sc.Step(`^the fake "claude" agent's folder-trust dialog received no key$`, ctlFakeClaudeTrustDialogGotNoKey)
+	sc.Step(`^the fake "claude" agent that shows the folder-trust dialog, then holds after SessionStart, is on PATH for deck runs$`, ctlHoldingTrustingFakeClaudeOnPATH)
+	sc.Step(`^I run deck with the arguments "([^"]*)" and a pipe on stdin, releasing the fake "claude" agent session "([^"]+)" holds once deck is still waiting after (\d+) ms$`, ctlRunWhileTrustedClaudeHeld)
+	sc.Step(`^the fake "claude" agent's folder-trust dialog received one Down and one Enter$`, ctlFakeClaudeTrustDialogGotDownEnter)
 	sc.Step(`^I run deck -ctl new for a "([a-z]+)" session named "([^"]+)" with the arguments "([^"]*)" and the agent's pane ends its turn once the session is running$`, ctlRunNewPaneEndsTurn)
 	sc.Step(`^the long-running fake "claude" agent whose prompt and stop hooks never reach deck is on PATH for deck runs$`, ctlHooklessFakeClaudeOnPATH)
 	sc.Step(`^the long-running fake "claude" agent that writes its reply only when its Stop hook fires is on PATH for deck runs$`, ctlReplyOnStopFakeClaudeOnPATH)
@@ -422,6 +427,65 @@ func ctlWrappedFakeClaude(ctx context.Context, envs, sedExpr string) error {
 	script += envs + "FAKE_CLAUDE_COMMANDS=1 exec \"" + realBinary + "\" \"$@\"\n"
 	if err := testexec.WriteFile(filepath.Join(h.agentPATHDir, "claude"), []byte(script), 0o700); err != nil {
 		return fmt.Errorf("write the claude wrapper: %w", err)
+	}
+	return nil
+}
+
+// ctlHoldingTrustingFakeClaudeOnPATH is the trusting fake claude that, once
+// accepted, holds after SessionStart until it is released.
+func ctlHoldingTrustingFakeClaudeOnPATH(ctx context.Context) error {
+	return ctlWrappedFakeClaude(ctx, "FAKE_CLAUDE_TRUST=1 FAKE_CLAUDE_TRUST_HOLD=1 ", "")
+}
+
+// ctlRunWhileTrustedClaudeHeld runs deck and, after delayMS, checks that the
+// fake has started its session and deck has not returned, then releases the
+// fake's held first message.
+func ctlRunWhileTrustedClaudeHeld(ctx context.Context, args, name string, delayMS int) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	var returned atomic.Bool
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(time.Duration(delayMS) * time.Millisecond)
+		released <- ctlReleaseTrustedClaude(ctx, h, name, &returned)
+	}()
+	runErr := ctlRunDeckArgv(ctx, ctlSplitArguments(args), false)
+	returned.Store(true)
+	return errors.Join(runErr, <-released)
+}
+
+// ctlReleaseTrustedClaude always releases the fake, so a failed check does not
+// leave deck waiting.
+func ctlReleaseTrustedClaude(ctx context.Context, h *ScenarioHarness, name string, returned *atomic.Bool) error {
+	session, err := ctlSeededSession(ctx, h, name)
+	if err != nil {
+		return err
+	}
+	pane, captureErr := exec.Command("tmux", "-L", h.Socket, "capture-pane", "-p", "-S", "-", "-t", "deck_"+session.Slug).CombinedOutput()
+	var held error
+	switch {
+	case returned.Load():
+		held = errors.New("deck returned while the fake held at SessionStart")
+	case captureErr != nil || !strings.Contains(string(pane), "hook fired: SessionStart"):
+		held = errors.Join(captureErr, fmt.Errorf("the held fake has not fired SessionStart: %s", pane))
+	}
+	return errors.Join(held, os.WriteFile(filepath.Join(h.Home, "log", "fake-claude-trust-release"), nil, 0o600))
+}
+
+// ctlFakeClaudeTrustDialogGotDownEnter reads the fake's key record.
+func ctlFakeClaudeTrustDialogGotDownEnter(ctx context.Context) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	keys, err := os.ReadFile(filepath.Join(h.Home, "log", "fake-claude-trust-keys.log"))
+	if err != nil {
+		return fmt.Errorf("read the trust dialog's key record: %w", err)
+	}
+	if got := string(keys); got != "\x1b[B\r" && got != "\x1bOB\r" {
+		return fmt.Errorf("the trust dialog received %q, want one Down and one Enter", got)
 	}
 	return nil
 }

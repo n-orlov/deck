@@ -97,10 +97,20 @@ Add `--timeout 30m` (a Go duration) to bound it. The JSON `outcome` decides what
 
 - `idle`: the turn ended. Fetch the reply with `deck "$DECK_PROFILE" -ctl read "docs-audit"` and relay it to the
   user. If the reply ends in a question, say so: it is a clarification, not a result.
-- `waiting`: the child is blocked on a permission prompt or a question. Look with `-ctl read "docs-audit" --pane`
-  and tell the user to attach and answer. You cannot answer it from `-ctl`.
+- `waiting`: the child is blocked on a dialog. Read it first with `deck "$DECK_PROFILE" -ctl prompt "docs-audit" --json`.
+  When `options` is not empty it is a folder-trust dialog (claude or agy): see below. For any other dialog
+  (`options` is `[]`: a permission prompt, a question) tell the user to attach and answer.
 - `stopped` or `error`: report that to the user with the last text you can read. Do not retry silently.
 - `timeout`: the turn had not ended. Say so and offer to keep waiting.
+
+A folder-trust dialog asks whether the agent may run in a directory. Read `text` for the folder path, and accept
+only a folder the user's task covers. Otherwise, or when in doubt, ask the user. Answer with the whole label of one
+of the `options`, then wait with the same command (the child's first message then runs, and `--wait` ends once it
+has; a separate `wait` afterwards can end too early):
+
+```
+deck "$DECK_PROFILE" -ctl answer "docs-audit" --wait --json -- "Yes, I trust this folder"
+```
 
 A follow-up is `send`, then `wait` again: `deck "$DECK_PROFILE" -ctl send "docs-audit" -m "Next step"`. `send --wait`
 waits until the child is ready to take the message, not until it has answered; follow it with your own `wait`.
@@ -119,6 +129,8 @@ current list.
   `--timeout`, `--json`
 - `wait`: `--timeout`, `--json`
 - `send`: `-m`, `--wait`, `--resume`, `--timeout`, `--json`
+- `prompt`: `--json`
+- `answer`: `--wait`, `--timeout`, `--json`
 - `read`: `--pane`, `--lines`, `--json`
 - `list`, `show`: `--json`
 - `group`: subcommands `list`, `new`, `rename`, `delete`, `move`

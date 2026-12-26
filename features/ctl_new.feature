@@ -139,6 +139,19 @@ Feature: `deck -ctl new` creates a session and delivers its first prompt (SPEC Â
     And deck stderr contains "deck does not answer the dialog: open the session to answer it"
     And the fake "claude" agent's folder-trust dialog received no key
 
+  Scenario: answer --wait accepts claude's folder-trust dialog and ends once the first message has run
+    Given the fake "claude" agent that shows the folder-trust dialog, then holds after SessionStart, is on PATH for deck runs
+    And the deck config probes and captures agent panes every second
+    When I run deck -ctl new for a "claude" session named "trusted-later" with the arguments "--wait --timeout 30s 'summarise the repo'"
+    Then deck exits with code 6
+    And deck stderr contains "-ctl answer"
+    When I run deck with the arguments "-ctl answer trusted-later --wait --timeout 60s 'Yes, I trust this folder'" and a pipe on stdin, releasing the fake "claude" agent session "trusted-later" holds once deck is still waiting after 4000 ms
+    Then deck exits with code 0
+    And deck stdout is exactly "trusted-later: idle\n"
+    And the pane of session "trusted-later" shows the line "fake-claude hook fired: Stop"
+    And the state database session "trusted-later" has status "idle"
+    And the fake "claude" agent's folder-trust dialog received one Down and one Enter
+
   Scenario: --wait --print waits out an idle row before printing the reply
     Given the long-running fake "claude" agent is on PATH for deck runs
     When I run deck -ctl new for a "claude" session named "print-idle-early" with the arguments "--wait --print 'one more task'" and the agent fires "SessionStart" which leaves the session idle, then "Stop"

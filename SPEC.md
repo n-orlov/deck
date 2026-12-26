@@ -382,16 +382,16 @@ so that work and home, or two organisations, never share a session list. (It is 
   |---|---|
   | 0 | ok |
   | 1 | failure, including an unknown profile and a missing agent executable |
-  | 2 | usage: an unknown verb or option, a missing or extra argument, or an invalid profile name |
+  | 2 | usage: an unknown verb or option, a missing or extra argument, or an invalid profile name (for `answer`, also an option that is not on the dialog) |
   | 3 | session not found (matches no name or `#<id>`, or is deleted) |
-  | 4 | refused by the session's state (for `prompt`, its pane shows no dialog) |
+  | 4 | refused by the session's state (for `prompt`, its pane shows no dialog; for `answer`, no folder-trust dialog) |
   | 5 | timeout |
   | 6 | a wait (or a `--wait`) ended because the session is `waiting` |
   | 7 | the session stopped or errored while being waited on |
   | 8 | `install-skill` only: a skill file was edited by hand (or never stamped by deck) and was left untouched, or `--check` found a stale or edited copy; no other verb returns 8 |
 
   `list`, `show` and `read` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
-  5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume` and `stop` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); `install-skill` returns 0, 1, 2 and 8; `prompt` returns 0, 1, 2, 3 and 4; code 4 belongs to the verbs that change a session, and to `prompt`.
+  5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume` and `stop` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); `install-skill` returns 0, 1, 2 and 8; `prompt` returns 0, 1, 2, 3 and 4; `answer` returns 0, 1, 2, 3, 4, 5, 6 and 7 (5, 6 and 7 only with `--wait`); code 4 belongs to the verbs that change a session, and to `prompt`.
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
   state database first, and a status that already ends the wait ends it with no tmux call at all.
@@ -419,7 +419,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   `session`, `id`, `status` (the row's status when the wait ended) and `outcome` (`idle`,
   `waiting`, `stopped`, `error` or `timeout`); for 5, 6 and 7 the cause is also one line on stderr.
   The line for 6, of `wait` and of `new`, ends `is waiting for an answer: deck does not answer the
-  dialog: open the session to answer it`, and `-ctl wait --help` and `-ctl new --help` say the same
+  dialog: open the session to answer it (a folder-trust dialog of claude or agy: read it with -ctl prompt
+  and name an option to -ctl answer)`, and `-ctl wait --help` and `-ctl new --help` say the same
   of exit 6: deck never answers a dialog on its own, Claude's folder-trust dialog included (§8.1).
   `wait` is a read-only verb and writes no `events` row and no audit line: the verdicts its
   scoped reconcile reaches (a vanished pane, a promoted shell, a probe verdict) are written to
@@ -467,7 +468,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   `idle` (a shell: when its pane is alive), 6 when it is `waiting`, 7 when it stopped or errored.
   A directory Claude does not trust yet shows its folder-trust dialog before the session starts
   (§8.1): the row reads `waiting` with reason `folder trust` once the probe samples it, `--wait`
-  exits 6 with no key sent, and the first message runs once the user answers `Yes` in the session.
+  exits 6 with no key sent, and the first message runs once the folder is accepted, in the session or with
+  `-ctl answer` (below).
   An agent's `idle` ends it only once the turn of the message just delivered has ended, because a
   row can read `idle` before that turn has run (Claude and Codex's SessionStart; Copilot's
   sessionStart, which follows its prompt). The turn has begun at its first sign: the session's
@@ -568,6 +570,34 @@ so that work and home, or two organisations, never share a session list. (It is 
   shows no dialog, a pane that has ended and a session with no pane are exit 4, a pane that cannot be
   read is exit 1, and a missing or extra `<session>` or an unknown option is exit 2; each leaves stdout
   empty. `prompt` is a read-only verb: it sends no key and writes no row, event or log line.
+- **`-ctl answer` answers a folder-trust dialog with the option the caller names (R522).**
+  `deck [<profile>] -ctl answer <session> [--wait [--timeout <duration>]] [--json] [--] <option>` answers the
+  folder-trust dialog of `claude` (the `Trust this …?` wording, §8.1) or `agy` (§8.6). `<option>` must equal
+  the whole label of one option now on the screen (`prompt --json`'s `options`), so `Yes, I trust this folder`
+  does not accept a dialog that offers `Yes, I trust this repository and my home folder`; `No, exit` is
+  answered the same way. There is no shorthand, no default option and no `--force`. Deck never answers a
+  dialog on its own: only the option the caller names is pressed.
+  It reads the pane, moves the cursor with arrow keys, reads the pane again, and presses Enter only when the
+  cursor is on the named option and the rest of the dialog, its folder path included, reads as it did at
+  first (it waits up to 2 seconds for that). Every read and key goes to the one pane identity (tmux socket,
+  server, pane id, pane process and session name) found at the start, never to a pane that replaced it.
+  With no Enter pressed: a pane with no dialog, another kind of dialog, another agent kind, a stopped session
+  or one with no live pane is exit 4; a label that is not on the screen is exit 2 and lists the ones that
+  are; a pane that cannot be read, a cursor that does not get there, or a dialog or pane that changed is
+  exit 1. After Enter the answer is recorded, whatever follows (`ctl.answer`, below, the label as its
+  message), and deck waits at most 5 seconds for the dialog to go. A pane that ended counts as gone, which is
+  the normal end of `No, exit`; that exit is recorded as any other. A live pane that still shows the dialog
+  then is exit 1. Once an accepted (`Yes, …`) dialog has gone, one conditional write turns a row that is
+  still `waiting` for `folder trust` into a `starting` row that the pane probe may sample, as after a launch;
+  a status that a hook wrote in between is kept. On success stdout holds `<name>: answered`, or with `--json`
+  one object with the keys `session`, `id`, `option` and `status` (the row's status afterwards).
+  **`--wait`** then blocks and exits as `wait` does, and prints what `wait` prints (with `--json`, the one
+  object above plus `outcome`); the dialog just answered, still on a row no pass has reconciled yet, does
+  not end it. `--timeout` (positive Go duration) bounds that wait with exit 5, and without `--wait` is exit 2.
+  When the session's `ctl.new` event records a first message, no `launch.ready` event follows it (a resume
+  never sends that message again) and no turn has ended yet, the wait uses the first-turn rule of
+  `new --wait` above, so Claude's SessionStart does not end it before that message has run. A later plain
+  `-ctl wait` does not have this rule: use `answer --wait`.
 - **`-ctl read` prints a session's last assistant message from its agent's transcript.**
   `deck [<profile>] -ctl read <session> [--pane [--lines <n>]] [--json]` prints the text of the last assistant message of
   the session's conversation, read from the agent's own transcript through its adapter, with no TUI,
@@ -807,11 +837,12 @@ so that work and home, or two organisations, never share a session list. (It is 
   `internal/tui/skill_autoupdate_test.go`, `internal/config/skill_setting_test.go`, `cmd/deck/skill_autoupdate_test.go`.
 - **Each changing `-ctl` verb writes one `ctl.<verb>` event and one audit line; a message is recorded as a
   length and a hash, never as text.** `new`, `send`, `resume`, `stop`, `rename` and `delete` each, once the
-  action has happened, append exactly one `events` row of kind `ctl.new`, `ctl.send`, `ctl.resume`, `ctl.stop`,
-  `ctl.rename` or `ctl.delete` for the session they changed (a `delete`d row's own row too: it is a tombstone
+  action has happened, append exactly one `events` row of kind `ctl.new`, `ctl.send`, `ctl.answer`, `ctl.resume`,
+  `ctl.stop`, `ctl.rename` or `ctl.delete` for the session they changed (a `delete`d row's own row too: it is a tombstone
   until it is reaped, with its events) and one line of the audit log (`log/deck.jsonl`) whose `event` is the
   same name, with the session's `session_id`, a `timestamp` and a `duration_ms`. The `events` columns are the
-  existing ones: `reason` is empty and `payload` is empty, except that `new` with a first prompt and `send`
+  existing ones: `reason` is empty and `payload` is empty, except that `new` with a first prompt, `send` and
+  `answer` (whose message is the option label; its record follows the Enter, even when the verb then exits 1)
   carry `{"bytes":<N>,"sha256":"<12 hex digits>"}`: the message's length in bytes and the first 12 hex digits
   of its SHA-256. The audit line carries the same two values as `message` (`{"bytes":N,"sha256":"…"}`). The
   message text is in neither `state.db` nor the audit log, and `new` without a message and the other four verbs
@@ -1596,6 +1627,7 @@ other section restates a transition, they only refer here:
 | `running` | turn finished cleanly | `idle` |
 | `running` | turn or API failure | `error` |
 | `waiting` | a later hook that sets a status, by its kind's own hook rules (§8); attaching, clicking and previewing never answer it (R320) | that hook's status, at once: `running` when the turn goes on (`PostToolUse`, a new prompt, Antigravity's `PreInvocation`), `idle` when it finished (`Stop`), `error` when it failed (`StopFailure`) |
+| `waiting` (`folder trust`) | `-ctl answer` accepted the dialog and it has gone (§3.4) | `starting`, unless a hook wrote a status in between; probe-eligible as after a launch |
 | `waiting` | no such hook comes first: the next ordinary probe, once the row is eligible (Staleness, below) | what the sampled pane reads: `running`, or `idle` when the dialog closed onto the idle composer, or an `error` the pane shows; a pane that still shows a dialog, or matches no rule, keeps it `waiting` |
 | `idle` | new prompt | `running` |
 | `error` | new prompt, or a retry that succeeds | `running` |
@@ -1834,7 +1866,8 @@ Rules:
   `status_at` on hook-sourced rows and leaves 0 elsewhere.
 - **Attaching never answers a `waiting` row (R320).** The old rule that attaching moved a `waiting` row to
   `running` is removed: looking at a session is not evidence that the prompt was answered. A `waiting` row
-  leaves `waiting` on evidence only: a later hook, or a probe verdict (including the staleness rule below).
+  leaves `waiting` on evidence only: a later hook, a probe verdict (including the staleness rule below), or
+  `-ctl answer` having pressed the option a caller named and seen the folder-trust dialog go (§3.4).
 - Staleness: a `starting`, `running` **or `waiting`** session whose verdict age (above: `hook_at` for a
   hook verdict, else `status_at`) has reached `stale_after` (default 45 s) becomes eligible for probing. For non-hook agents, probing
   is the only source. `waiting` is included for the unattended half of the same hole: a
@@ -2524,8 +2557,8 @@ folder?`), the directory, and the options `No, exit` and `Yes, I trust this …`
 them, in the composer's and the footer's place. The pane probe (§7) is what says so: the row is `waiting` with
 reason `folder trust`, shown wherever a waiting reason is, and `-ctl list` shows `waiting` like any other.
 `-ctl wait` and `-ctl new --wait` exit 6 (§3.4) and `-ctl send` refuses the row as it refuses every `waiting`
-one. Deck never answers the dialog on its own; once the user answers `Yes` in the session, the launch's first
-message runs.
+one. Deck never answers the dialog on its own; `-ctl prompt` reads it and `-ctl answer` presses the one option
+a caller names (§3.4). Once `Yes` is answered, there or in the session, the launch's first message runs.
 
 Subscribed events — a handful per turn, never per tool call:
 
@@ -3224,7 +3257,8 @@ folder-trust dialog that comes before any hook, turn the row `waiting` without w
 `stale_after`. The next hook that sets a status moves a `waiting` row at once, without a capture:
 `running` on `PostToolUse` (the approved tool ran) or on `PreInvocation` (a model call, such as the first
 prompt after a folder trust was approved), `idle` on `Stop`. A `SessionStart` and a sub-agent's hook set
-none and leave it `waiting`. Only when no status-setting hook comes first does the row stay `waiting` until its
+none and leave it `waiting`. `-ctl prompt` and `-ctl answer` (§3.4) read and answer the folder-trust dialog; an
+accepted one turns a row still `waiting` for `folder trust` into `starting`. Only when no status-setting hook comes first does the row stay `waiting` until its
 next ordinary probe (§7), and the pane that probe samples then decides the new status: `running` while
 the turn goes on, `idle` when the dialog closed onto the idle composer (a folder trust approved with no
 prompt, a cancelled permission dialog), and still `waiting` while a dialog is on screen or no verdict
@@ -4313,7 +4347,9 @@ and it is narrow on purpose. Its state rules, from the row's status (§7):
 - **`waiting` is never answered.** A menu is on screen and the keystrokes would blind-pick an
   option. For `qwen` and `agy` the pane says so too: it is probed once before typing, and a dialog
   on it refuses the send whatever the stored status (§3.4). The refusal says to attach instead, and there is no `--force`: to answer a prompt, attach
-  (`a`) or use the interactive preview (§11.9).
+  (`a`) or use the interactive preview (§11.9). The one dialog `-ctl` answers is the folder-trust dialog of
+  `claude` and `agy`, with `-ctl answer` (§3.4): the caller reads it with `-ctl prompt` and names the whole
+  label of the option to press. `send` never does.
 - **`--wait` waits as `wait` does** (§3.4): from the stored status, running the scoped liveness
   reconcile and pane probe, with no TUI needed, and nothing is typed until the session is `idle`.
   `--timeout <duration>` ends the wait with exit 5; a session that is `waiting` when the wait ends
@@ -6093,7 +6129,10 @@ in the help view.
   error line, each with the substrings §8.4's probe rules match; it redraws at the new size on `SIGWINCH`, and
   `Ctrl-C` during a turn aborts it back to the idle footer **without firing any hook**, as Copilot does),
   `fake-claude` shows Claude's folder-trust dialog instead of starting with `FAKE_CLAUDE_TRUST=1` (it records
-  every byte typed at it in `DECK_HOME/log/fake-claude-trust-keys.log`);
+  every byte typed at it in `DECK_HOME/log/fake-claude-trust-keys.log`, moves its cursor on the arrow keys and
+  takes Enter: `No, exit` exits 1; `Yes, I trust this folder` fires `SessionStart`, then, with
+  `FAKE_CLAUDE_TRUST_HOLD=1`, waits for `DECK_HOME/log/fake-claude-trust-release`, then runs the launch's
+  first prompt and fires `Stop`);
   `fake-claude` keeps a session name the way Claude does: `--name`, a typed `/rename <name>` line and the
   `rename` pane command append a `custom-title` and a paired `agent-name` record (`sessionId` keyed) to the
   transcript and set the pane title `✳ <name>` with `OSC 0` (a `--name` on a conversation with no transcript

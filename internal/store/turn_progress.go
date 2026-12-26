@@ -227,3 +227,21 @@ func (s *Store) FirstTurnVerdict(ctx context.Context, sessionID string) (TurnVer
 	}
 	return verdict, nil
 }
+
+// firstMessagePendingQuery: the session was created with a first message
+// (its `ctl.new` event carries the digest), no `launch.ready` follows that
+// event (a resume never sends the message again) and no turn has ended.
+const firstMessagePendingQuery = `SELECT EXISTS(SELECT 1 FROM events c
+	WHERE c.session_id = ? AND c.kind = 'ctl.new' AND COALESCE(c.payload, '') != ''
+	AND NOT EXISTS(SELECT 1 FROM events e WHERE e.session_id = c.session_id
+		AND (e.kind IN ` + turnEndedKinds + ` OR (e.kind = 'launch.ready' AND e.seq > c.seq))))`
+
+// FirstMessagePending reports whether the turn of the first message sessionID
+// was created with is still to come or under way (R522).
+func (s *Store) FirstMessagePending(ctx context.Context, sessionID string) (bool, error) {
+	var pending bool
+	if err := s.db.QueryRowContext(ctx, firstMessagePendingQuery, sessionID).Scan(&pending); err != nil {
+		return false, fmt.Errorf("read whether the first message of session %q is pending: %w", sessionID, err)
+	}
+	return pending, nil
+}

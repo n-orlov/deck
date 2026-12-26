@@ -585,6 +585,11 @@ type StatusUpdateInput struct {
 	// status the caller observed. Attach uses this to clear only a waiting
 	// episode; a hook racing the keypress must not be overwritten by stale UI.
 	ExpectedStatus string
+	// ExpectedReason, when not empty, makes the transition conditional on the
+	// row's status_reason too. With ExpectedStatus "waiting" and Status
+	// "starting" it names a launch whose dialog was just answered (R522): the
+	// one `tmux` write that may leave `waiting`, as the launch goes on.
+	ExpectedReason string
 	// PaneExitStatus and CrashTail persist a crash observation atomically with
 	// its error verdict. The first pane observation wins.
 	PaneExitStatus *int
@@ -1007,6 +1012,7 @@ func validateStatusUpdate(input StatusUpdateInput) error {
 // deciding whether a verdict wins.
 type statusRow struct {
 	status, source, agent string
+	reason                string
 	at, notifyEpoch       int64
 	hookAt                int64
 	seq                   int64
@@ -1018,10 +1024,10 @@ type statusRow struct {
 // readStatusRow loads the row a status update is judged against.
 func readStatusRow(ctx context.Context, tx *sql.Tx, sessionID string) (statusRow, error) {
 	var row statusRow
-	if err := tx.QueryRowContext(ctx, `SELECT status, status_source, status_at, agent,
+	if err := tx.QueryRowContext(ctx, `SELECT status, COALESCE(status_reason, ''), status_source, status_at, agent,
 		killed_by_user, seen_status_at, notify_epoch, pane_exit_status, hook_at, status_seq
 		FROM sessions WHERE id = ?`, sessionID).Scan(
-		&row.status, &row.source, &row.at, &row.agent, &row.killedByUser,
+		&row.status, &row.reason, &row.source, &row.at, &row.agent, &row.killedByUser,
 		&row.seenStatusAt, &row.notifyEpoch, &row.paneExitStatus, &row.hookAt, &row.seq); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return statusRow{}, fmt.Errorf("session %q not found", sessionID)
@@ -1180,7 +1186,15 @@ func vetoTmuxInventedState(in StatusUpdateInput, cur statusRow) bool {
 	if in.Source != "tmux" || in.Status == "stopped" || in.Status == "error" {
 		return false
 	}
-	return !tmuxShellPromotion(in, cur) && !tmuxLaunchObservation(in, cur) && !tmuxTerminalRepair(in, cur)
+	return !tmuxShellPromotion(in, cur) && !tmuxLaunchObservation(in, cur) && !tmuxTerminalRepair(in, cur) &&
+		!tmuxAnsweredDialog(in, cur)
+}
+
+// tmuxAnsweredDialog is the launch going on once its dialog was answered: the
+// caller named the waiting reason it answered, and expectationHolds has already
+// found the row still waiting for it.
+func tmuxAnsweredDialog(in StatusUpdateInput, cur statusRow) bool {
+	return in.Status == "starting" && in.ExpectedReason != "" && cur.status == "waiting"
 }
 
 func tmuxLaunchObservation(in StatusUpdateInput, cur statusRow) bool {
@@ -1366,7 +1380,7 @@ func (s *Store) UpdateSessionStatus(ctx context.Context, input StatusUpdateInput
 
 	// A conditional transition that lost its race is a complete no-op: it must
 	// not append an event claiming an action against a different current state.
-	if input.ExpectedStatus != "" && cur.status != input.ExpectedStatus {
+	if !expectationHolds(input, cur) {
 		return nil
 	}
 
@@ -1375,6 +1389,13 @@ func (s *Store) UpdateSessionStatus(ctx context.Context, input StatusUpdateInput
 	}
 
 	return recordStatusEventTx(ctx, tx, input)
+}
+
+// expectationHolds reports whether the row still holds the status and reason a
+// conditional transition was made for.
+func expectationHolds(input StatusUpdateInput, cur statusRow) bool {
+	statusHolds := input.ExpectedStatus == "" || cur.status == input.ExpectedStatus
+	return statusHolds && (input.ExpectedReason == "" || cur.reason == input.ExpectedReason)
 }
 
 // applyStatusVerdict writes a winning verdict; a verdict that lost precedence

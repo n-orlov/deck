@@ -64,7 +64,8 @@ instead of the name.
   exit 5  --wait --timeout elapsed before the first turn ended
   exit 6  --wait: the session is waiting for an answer, such as claude's
           folder-trust dialog (deck does not answer the dialog: open the
-          session to answer it)
+          session to answer it; a folder-trust dialog of claude or agy: read
+          it with -ctl prompt and name an option to -ctl answer --wait)
   exit 7  --wait: the session stopped or errored (also a typed session that did
           before it was ready, with or without --wait: its message was not typed)
   exit 1  the session could not be created (an unknown profile or a missing agent
@@ -512,6 +513,9 @@ func (w *ctlWaiter) rowAtOutcome(ctx context.Context, row store.Session, outcome
 // before the turn's own evidence. Stopped always ends the wait.
 func (w *ctlWaiter) turnOutcome(ctx context.Context, row store.Session) (outcome string, done bool, err error) {
 	w.noteTurnSign(row)
+	if w.answeredDialog(row) {
+		return "", false, nil
+	}
 	outcome, done = ctlWaitOutcome(row)
 	if !w.ownTurn || row.Agent == "shell" || outcome == "stopped" {
 		return outcome, done, nil
@@ -524,6 +528,12 @@ func (w *ctlWaiter) turnOutcome(ctx context.Context, row store.Session) (outcome
 		return w.promptedOutcome(ctx, row, progress, outcome)
 	}
 	return w.rowOutcome(ctx, row, progress, outcome)
+}
+
+// answeredDialog reports a row that still shows the folder-trust wait `answer`
+// has just answered: the pane that ended after `No` is not yet reconciled.
+func (w *ctlWaiter) answeredDialog(row store.Session) bool {
+	return row.Status == "waiting" && row.StatusReason == "folder trust" && row.StatusAt <= w.answeredAt
 }
 
 // promptedOutcome judges the row of a session whose prompt event exists. The

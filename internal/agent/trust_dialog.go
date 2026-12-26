@@ -14,6 +14,9 @@ type TrustDialog struct {
 // `-ctl` supports: Claude (the `Trust this …?` wording) and agy.
 type trustDialogReader interface {
 	TrustDialog(screen string) (TrustDialog, bool)
+	// trustMarks are the key hint that ends the dialog and the mark of the
+	// option under the cursor.
+	trustMarks() (hint, cursor string)
 }
 
 // ReadTrustDialog reads the folder-trust dialog on screen; ok is false for an
@@ -26,18 +29,54 @@ func ReadTrustDialog(a Adapter, screen string) (TrustDialog, bool) {
 	return reader.TrustDialog(screen)
 }
 
+// ReadsTrustDialog reports whether a's folder-trust dialog is one `-ctl`
+// answers.
+func ReadsTrustDialog(a Adapter) bool {
+	_, ok := a.(trustDialogReader)
+	return ok
+}
+
+// TrustDialogFrame is everything of screen down to the dialog's key hint, each
+// line trimmed and without the cursor mark: what has to read the same, the
+// folder path included, when only the cursor moved. "" for an adapter without
+// a supported dialog.
+func TrustDialogFrame(a Adapter, screen string) string {
+	reader, ok := a.(trustDialogReader)
+	if !ok {
+		return ""
+	}
+	hint, cursor := reader.trustMarks()
+	lines := strings.Split(screen, "\n")
+	frame := make([]string, 0, len(lines))
+	end := 0
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, hint) {
+			end = len(frame) + 1
+		}
+		frame = append(frame, strings.TrimSpace(strings.TrimPrefix(line, cursor)))
+	}
+	return strings.Join(frame[:end], "\n")
+}
+
+func (Claude) trustMarks() (hint, cursor string) { return "enter to confirm", "❯" }
+
+func (Agy) trustMarks() (hint, cursor string) { return agyNavigateHint, ">" }
+
 // TrustDialog reads Claude's `Trust this …?` dialog; the older `Do you trust
 // the files in this folder` one is not read.
-func (Claude) TrustDialog(screen string) (TrustDialog, bool) {
+func (c Claude) TrustDialog(screen string) (TrustDialog, bool) {
 	if !claudeTrustDialog(screen) {
 		return TrustDialog{}, false
 	}
-	return trustOptions("claude", screen, "enter to confirm", "❯")
+	hint, cursor := c.trustMarks()
+	return trustOptions("claude", screen, hint, cursor)
 }
 
 // TrustDialog reads Antigravity CLI's folder-trust dialog.
-func (Agy) TrustDialog(screen string) (TrustDialog, bool) {
-	return trustOptions("agy", screen, agyNavigateHint, ">")
+func (a Agy) TrustDialog(screen string) (TrustDialog, bool) {
+	hint, cursor := a.trustMarks()
+	return trustOptions("agy", screen, hint, cursor)
 }
 
 // trustOptions reads the options of a pane its kind's probe calls folder trust:

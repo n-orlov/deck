@@ -116,6 +116,8 @@ type options struct {
 	settings       string
 	message        string
 	name           string
+	// trusted marks a launch whose folder-trust dialog was just accepted.
+	trusted bool
 }
 
 func main() {
@@ -161,7 +163,11 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		return 0, err
 	}
 	if getenv(trustEnvironment) == "1" {
-		return 0, showTrustDialog(stdin, stdout, getenv, getwd)
+		choice, err := showTrustDialog(stdin, stdout, getenv, getwd)
+		if err != nil || choice != trustAccepted {
+			return trustExitCode(choice), err
+		}
+		options.trusted = true
 	}
 
 	encoded, err := json.Marshal(args)
@@ -205,12 +211,8 @@ func runNamedSession(options options, stdin io.Reader, stdout, stderr io.Writer,
 	if err := sessionNames.launch(options.name); err != nil {
 		fmt.Fprintln(os.Stderr, "fake-claude: name unavailable:", err)
 	}
-	if err := fireInitialPrompt(options, stdout, stderr, sessionNames); err != nil {
+	if err := runFirstTurn(options, stdout, stderr, getenv, sessionNames); err != nil {
 		return err
-	}
-	if err := recordInitialTurn(options.message, sessionNames); err != nil {
-		// Best-effort, like the rest of the transcript scaffolding.
-		fmt.Fprintln(os.Stderr, "fake-claude: transcript unavailable:", err)
 	}
 	if getenv(commandsEnvironment) == "1" {
 		if err := runCommandsNamed(stdin, stdout, stderr, options.settings, getenv(fixtureDirectoryEnvironment), sessionNames); err != nil {
@@ -218,6 +220,36 @@ func runNamedSession(options options, stdin io.Reader, stdout, stderr io.Writer,
 		}
 	}
 	return nil
+}
+
+// runFirstTurn plays the prompt the launch carried. A launch whose trust
+// dialog was just accepted starts its session first and ends the turn after.
+func runFirstTurn(options options, stdout, stderr io.Writer, getenv func(string) string, sessionNames *names) error {
+	if options.trusted {
+		if err := startTrustedSession(options, stdout, stderr, getenv); err != nil {
+			return err
+		}
+	}
+	if err := fireInitialPrompt(options, stdout, stderr, sessionNames); err != nil {
+		return err
+	}
+	if err := recordInitialTurn(options.message, sessionNames); err != nil {
+		// Best-effort, like the rest of the transcript scaffolding.
+		fmt.Fprintln(os.Stderr, "fake-claude: transcript unavailable:", err)
+	}
+	if !options.trusted {
+		return nil
+	}
+	return endTrustedTurn(options, stdout, stderr)
+}
+
+// trustExitCode is the exit of a dialog that was not accepted: `No, exit`
+// ends the agent with 1.
+func trustExitCode(choice trustChoice) int {
+	if choice == trustDeclined {
+		return 1
+	}
+	return 0
 }
 
 // announceLaunch prints the fixture's startup banner: deliberately small and

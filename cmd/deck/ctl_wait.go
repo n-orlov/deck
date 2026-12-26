@@ -32,7 +32,8 @@ and pane probe the TUI runs, for this one session only, capturing its pane no
 more often than capture_min_interval.
   exit 0  the session reached idle (a shell session: its pane is alive)
   exit 6  the session is waiting for an answer (deck does not answer the dialog:
-          open the session to answer it)
+          open the session to answer it; a folder-trust dialog of claude or
+          agy: read it with -ctl prompt and name an option to -ctl answer)
   exit 7  the session stopped or errored
   exit 5  --timeout (Go duration syntax, default none) elapsed first
 --json prints one JSON object with the keys session, id, status and outcome
@@ -44,7 +45,8 @@ A session that matches nothing is exit 3. wait writes no event.`,
 
 // ctlWaitingCause is the exit 6 line of `wait` and `new --wait`: the dialog is
 // the user's to answer (SPEC §3.4).
-const ctlWaitingCause = "session %q is waiting for an answer: deck does not answer the dialog: open the session to answer it"
+const ctlWaitingCause = "session %q is waiting for an answer: deck does not answer the dialog: open the session to answer it" +
+	" (a folder-trust dialog of claude or agy: read it with -ctl prompt and name an option to -ctl answer)"
 
 // ctlWaitView is the document `wait --json` prints.
 type ctlWaitView struct {
@@ -180,6 +182,10 @@ type ctlWaiter struct {
 	// ownTurn makes an agent's idle end the wait only once the turn of the
 	// message delivered at launch has begun and ended (turnOutcome).
 	ownTurn bool
+	// answeredAt is the millisecond at which `answer` saw its dialog gone: a
+	// row still waiting for folder trust since no later than that is the
+	// answered dialog, and does not end the wait. 0 for any other wait.
+	answeredAt int64
 	// turnSeenAt is the millisecond of the earliest working sample this wait
 	// has seen: a pass's pane probe reading the agent working (at the moment
 	// it sampled), or a row running by a probe (at its status_at); 0 until
@@ -344,9 +350,19 @@ func ctlWaitLine(s store.Session, outcome string) string {
 
 // finishCtlWait prints the result of a wait and returns its exit code.
 func finishCtlWait(inv ctlInvocation, s store.Session, outcome string, asJSON bool) int {
-	code := ctlWaitExitCode(outcome)
+	var document any
 	if asJSON {
-		if err := writeCtlJSON(inv.stdout, ctlWaitView{Session: s.Name, ID: s.ID, Status: s.Status, Outcome: outcome}); err != nil {
+		document = ctlWaitView{Session: s.Name, ID: s.ID, Status: s.Status, Outcome: outcome}
+	}
+	return endCtlWait(inv, s, outcome, document)
+}
+
+// endCtlWait prints document (nil: the wait's human line) and the cause of a
+// wait that did not end idle, and returns the wait's exit code.
+func endCtlWait(inv ctlInvocation, s store.Session, outcome string, document any) int {
+	code := ctlWaitExitCode(outcome)
+	if document != nil {
+		if err := writeCtlJSON(inv.stdout, document); err != nil {
 			return ctlFail(inv, ctlExitFailure, "%v", err)
 		}
 	} else {

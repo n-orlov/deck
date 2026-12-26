@@ -480,7 +480,13 @@ func (c Client) List(ctx context.Context) ([]Session, error) {
 	if c.Socket == "" {
 		return nil, errors.New("tmux socket name is required")
 	}
-	output, err := c.run(ctx, "list-panes", "-a", "-F", "#{session_name}|"+paneFactsFormat)
+	list := []string{"list-panes", "-a", "-F", "#{session_name}|" + paneFactsFormat}
+	output, err := c.run(ctx, list...)
+	if err != nil && isServerShuttingDown(err) {
+		// The server whose last pane just ended can drop a client while it
+		// exits; asked again, it is gone (an empty view) or it answers.
+		output, err = c.run(ctx, list...)
+	}
 	if err != nil {
 		// A private server that was killed (or has never been bootstrapped) is
 		// an empty liveness view, not a reason to start a replacement server.
@@ -492,6 +498,12 @@ func (c Client) List(ctx context.Context) ([]Session, error) {
 		return nil, err
 	}
 	return groupPanesBySession(string(output))
+}
+
+// isServerShuttingDown reports a command the server dropped on its way out.
+func isServerShuttingDown(err error) bool {
+	message := err.Error()
+	return strings.Contains(message, "server exited unexpectedly") || strings.Contains(message, "lost server")
 }
 
 // isEmptyServerView reports whether a failed `list-panes -a` means "no
