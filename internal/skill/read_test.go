@@ -2,6 +2,7 @@ package skill
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -105,5 +106,37 @@ func TestReadInstalledTakesARegularFileOfAtMostOneMiB(t *testing.T) {
 	}
 	if _, err := ReadInstalled(filepath.Join(dir, "none")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a missing file: %v, want os.ErrNotExist", err)
+	}
+}
+
+// R518.4: an oversized file is refused by its size, with none of it read, and
+// one that grows after that check is read to 1 MiB and no further.
+func TestReadInstalledNeverReadsPastOneMiB(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "over")
+	put(t, path, strings.Repeat("a", 1<<20+1))
+	for name, c := range map[string]struct {
+		read     func(*os.File) (string, error)
+		consumed int64
+	}{
+		"oversized when opened": {readSmallRegular, 0},
+		"grown after the check": {readCapped, 1 << 20},
+	} {
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := c.read(f); !errors.Is(err, errOversized) || got != "" {
+			t.Errorf("%s: %d bytes, %v, want refused as larger than 1 MiB", name, len(got), err)
+		}
+		if at, err := f.Seek(0, io.SeekCurrent); err != nil || at != c.consumed {
+			t.Errorf("%s: %d bytes were read (%v), want %d", name, at, err, c.consumed)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// A file that cannot be read is an error, not an empty copy.
+		if got, err := c.read(f); err == nil || got != "" {
+			t.Errorf("%s, closed: %d bytes, %v, want an error", name, len(got), err)
+		}
 	}
 }

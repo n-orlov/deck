@@ -809,7 +809,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   an empty one, a second `metadata:` key or a second `deck_hash` in the block is a missing stamp, so that copy is
   modified even when the misplaced hash matches its body.
   **An existing `SKILL.md` is read, links followed, only when it is a regular file of at most 1 MiB**, and
-  opening it never blocks, so a FIFO with no writer or a link to a device returns at once. `install-skill` and the
+  opening it never blocks, so a FIFO with no writer or a link to a device returns at once. A larger file is refused
+  by its size, before any of it is read, and no read goes past 1 MiB. `install-skill` and the
   auto-update on TUI start both read it this way. Any other file counts as one that cannot be read: neither
   writes it, also with `--force`; `install-skill` exits 1 (also with `--check`) and the auto-update counts it as
   a rewrite that failed. Tests: `internal/skill/read_test.go`, `cmd/deck/ctl_install_skill_unreadable_test.go`.
