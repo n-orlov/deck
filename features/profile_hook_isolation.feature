@@ -17,6 +17,7 @@ Feature: Profiles: a hook's write stays walled to the pane's own profile (SPEC Â
     Then the profile "acme" session "a-agent"'s pane carries DECK_PROFILE "acme" and its own session id
     When deck client "b" creates shell session "b-shell"
     Then the profile "beta" state database session "b-shell" settles at status "running"
+    And the first probe-event thinning pass of the profile "beta" deck has finished
     And the profile "beta" state database is snapshotted as "before"
     When fake Claude session "a-agent" in profile "acme" fires "Notification" from its own pane:
       | notification_type | permission_prompt |

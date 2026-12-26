@@ -28,6 +28,7 @@ func registerProfileHookIsolationSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^deck client "([^"]+)" is started for the existing profile "([^"]+)" on (the scenario's|its own) private socket$`, startClientForExistingProfile)
 	sc.Step(`^the profile "([^"]+)" session "([^"]+)"'s pane carries DECK_PROFILE "([^"]+)" and its own session id$`, profilePaneCarriesDeckProfile)
 	sc.Step(`^the profile "([^"]+)" state database session "([^"]+)" settles at status "([^"]+)"$`, profileSessionSettlesAtStatus)
+	sc.Step(`^the first probe-event thinning pass of the profile "([^"]+)" deck has finished$`, profileFirstThinningPassFinished)
 	sc.Step(`^the profile "([^"]+)" state database is snapshotted as "([^"]+)"$`, snapshotProfileDatabase)
 	sc.Step(`^fake Claude session "([^"]+)" in profile "([^"]+)" fires "([^"]+)" from its own pane:$`, fakeClaudeInProfileFiresFromOwnPane)
 	sc.Step(`^the profile "([^"]+)" state database session "([^"]+)" has hook status "([^"]+)" with reason "([^"]*)" and one "([^"]+)" event$`, profileSessionHasHookStatus)
@@ -155,6 +156,34 @@ func profileSessionSettlesAtStatus(ctx context.Context, profile, name, want stri
 				return err
 			}
 			return fmt.Errorf("profile %q session %q status = %q, want %q", profile, name, status, want)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// profileFirstThinningPassFinished waits, bounded, for the cursor the hourly
+// thinning pass (SPEC §12) writes last. A deck's first reconcile runs that
+// pass in its own profile's state.db, so until then the deck itself, not a
+// hook of another profile, may still change a snapshot of it.
+func profileFirstThinningPassFinished(ctx context.Context, profile string) error {
+	h, err := scenarioHarness(ctx)
+	if err != nil {
+		return err
+	}
+	db, err := openProfileDatabase(ctx, h, profile)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var passes int
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM ui_state WHERE key = 'probe_thin_cursor'`).Scan(&passes)
+		if err == nil && passes == 1 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("profile %q: no finished thinning pass within 5s (last error %w)", profile, err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
