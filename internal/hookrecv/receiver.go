@@ -298,9 +298,9 @@ func ReceiveFrom(ctx context.Context, db Store, raw []byte, origin Origin, at in
 	if p.agySubAgent() {
 		return Result{}, nil
 	}
-	// What is stored never holds a prompt's text; p, decoded above, is
-	// unaffected.
-	raw = withoutPromptText(raw)
+	// What is stored never holds a prompt's text, or a tool's input or
+	// output; p, decoded above, is unaffected.
+	raw = storedPayload(p, raw)
 	// eventKind is what actually gets persisted as the event's kind column; it
 	// stays mapping.Kind unless supersededLaunch below declines the write, in
 	// which case it is overridden to supersededEventKind's distinct name.

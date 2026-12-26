@@ -1070,7 +1070,7 @@ CREATE TABLE events (               -- append-only within a retention bound: aud
                                     -- restart, env_applied, note, set_*, harness_rename_refused, harness_rename_failed, ... It is NOT the event hook's
                                     -- vocabulary: §10.4 maps a stored kind to the offered kind (§10.1)
   reason     TEXT,
-  payload    TEXT,                  -- bounded JSON; the text of `prompt`, `submitted_prompt` and `lastUserInput` is withheld (`[prompt withheld: N bytes]`, §3.4)
+  payload    TEXT,                  -- bounded JSON; the text of `prompt`, `submitted_prompt` and `lastUserInput` is withheld (`[prompt withheld: N bytes]`, §3.4), as is the tool input and output of a Qwen or Antigravity `PostToolUse` (§8.5, §8.6)
   hook_kind      TEXT,              -- the offered kind the event hook was spawned for (§10.3); NULL = no hook ran
   hook_exit      INTEGER,           -- its exit status (-1: timed out, killed by a signal or never started)
   hook_timed_out INTEGER,           -- 1 when event_hook_timeout expired and the process group was killed
@@ -3125,7 +3125,9 @@ other kind it is an unsupported event, and nothing is stored (Antigravity's came
 is its own event, §8.6). After `/clear` Qwen sends `SessionStart` with a new
 `session_id`, and the row follows it (§8.1). A turn cancelled with Esc sends no `Stop`; the pane probe
 returns the row to idle once the hook verdict is stale. A prompt's text (`prompt`,
-`submitted_prompt`) is withheld from the stored event (§3.4).
+`submitted_prompt`) is withheld from the stored event (§3.4). So are a `PostToolUse`'s tool input and
+output: `tool_input`, `tool_response`, `toolCall.args` and `result` are each stored as
+`[tool data withheld: N bytes]`, and `tool_name` is kept.
 
 **Pane probe.** The probe is the status source of a launch without hooks and the fallback over a
 stale hook verdict (§7). The composer is the input between two rules, the lower one carrying the mode
@@ -3214,7 +3216,9 @@ first prompt of a new conversation sends `SessionStart` then `PreInvocation`, so
 next prompt's new id becomes the row's id. A resumed conversation sends no `SessionStart`, and its
 first `PreInvocation` works the same. No hook says that agy is waiting, and a turn cancelled with
 Esc sends no `Stop`. Any other event, and one of these on a row of another kind, is an unsupported
-event: nothing is stored. A payload's `lastUserInput` is withheld from the stored event (§3.4).
+event: nothing is stored. A payload's `lastUserInput` is withheld from the stored event (§3.4). So are
+a `PostToolUse`'s tool input and output: `toolCall.args`, `result`, `tool_input` and `tool_response`
+are each stored as `[tool data withheld: N bytes]`, and `toolCall.name` is kept.
 
 **Transcript path.**
 `<home>/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl`,
