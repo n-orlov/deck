@@ -212,7 +212,8 @@ profile's socket is `deck-<name>` (§3.4); everything below applies to it unchan
 - The user's interactive tmux is untouchable; `deck` can neither clobber it nor be
   clobbered by it. `tmux -L deck ls` is the escape hatch if the TUI breaks — surfaced in
   the help view, because plain `tmux attach` will *not* find deck sessions.
-- deck creates the server itself on first use and sets, in the same invocation:
+- deck creates the server itself on first use, with the environment §9.1 names, removes the pane
+  variables from the global environment of one that already runs, and sets, in the same invocation:
   `set -s exit-empty off` (an empty server exits immediately otherwise),
   `set -g remain-on-exit failed` (§7 — keeps a dead pane only when the command exited
   non-zero, which is what makes crash detection possible at all),
@@ -1292,7 +1293,7 @@ Flat per-session overrides. No profiles, no bundles, no secret managers (non-goa
 
 ### 6.1 Layers
 
-Resolution, lowest to highest: environment of the process that started the tmux **server**
+Resolution, lowest to highest: environment the tmux **server** was started with (§9.1 says which)
 → `[env]` in `config.toml` → session `env` map → **deck's own session context**. The env
 editor shows the effective value per key with its winning layer.
 
@@ -3153,9 +3154,9 @@ nothing, exits 0 whatever happens and has a timeout of 5000 (milliseconds).
 
 **Launching without hooks.** The variable replaces `/etc/qwen-code/system-defaults.json`, so deck
 keeps out when it would drop somebody's defaults: when the session's environment already sets the
-variable, to any value (in the session env, config `[env]` or the tmux server's environment; deck's
-own environment counts only when no server runs yet, because the server the launch starts inherits
-it), or when that system file exists. It does the same when its settings file cannot be written. The
+variable, to any value (in the session env, config `[env]` or the environment the tmux server has
+or, when none runs, will get from this launch, §9.1; deck's own environment counts for nothing
+else), or when that system file exists. It does the same when its settings file cannot be written. The
 launch and every relaunch then succeed, the variable is left exactly as it is (the user's value, or
 unset), and the session gets a non-fatal note: status comes from the pane probe, and, because deck
 cannot see `/clear` without hooks, the row stays on its launch conversation id.
@@ -3230,8 +3231,9 @@ bare or in `flag=value` form. Every other extra argument is appended unchanged.
 
 **Environment.** Every launch and relaunch sets `AGY_CLI_DISABLE_AUTO_UPDATE=1`, because agy
 replaces its own binary while it runs. Deck leaves the variable alone when the session's
-environment already sets it (in the session env, config `[env]` or the tmux server's environment;
-deck's own environment counts only when no server runs yet).
+environment already sets it (in the session env, config `[env]` or the environment the tmux server
+has or, when none runs, will get from this launch, §9.1; deck's own environment counts for nothing
+else).
 
 **Relaunch.** A relaunch (`r`, `R`, §9.1) of a row with no conversation id is a plain launch, from
 `stopped` and from an ended `error` row alike (§8.2's rule). A row with an id is resumed with
@@ -3342,6 +3344,32 @@ every session reads `stopped · resumable`, and `r` brings one back:
 - Create `deck_<slug>` at `cwd` on the deck socket; run the launch hooks — the global
   `pre_launch` from `config.toml` (§6.5) and then the session's own, either of which may be
   empty; launch the agent with its **resume** argv and the session's env/permission profile.
+- **The environment of a server a launch starts (R526).** A tmux server keeps the environment of
+  the process that started it, and every later pane inherits it, so a launch chooses it. The
+  **pane variables** are exactly these twelve, deck's own on one pane: `DECK_HOME`, `DECK_PROFILE`,
+  `DECK_LAUNCH_GENERATION`, `DECK_SESSION_ID`, `DECK_SESSION_NAME`, `DECK_SESSION_SLUG`,
+  `DECK_SESSION_CWD`, `DECK_SESSION_AGENT`, `DECK_SESSION_GROUP`, `DECK_SESSION_PROFILE`,
+  `DECK_SESSION_CONVERSATION_ID` and `DECK_SESSION_LAUNCH_KIND` (§6.1).
+  - A deck that does **not** run in a deck pane starts the server with its own environment, minus
+    the pane variables.
+  - A deck that runs **in a deck pane** (`DECK_SESSION_ID` and `TMUX` both set and not empty)
+    starts it with the global environment of the tmux server that `TMUX` names, minus the pane
+    variables, so nothing the pane's profile, its `pre_launch` or its agent added reaches the new
+    server. When that environment cannot be read the launch is refused with one line that says so
+    and prints no value; the pane's own environment is never used instead.
+  - `DECK_TMUX_SOCKET` in a new server is the launching deck's own, or absent when it has none, so
+    that a hook in a new pane finds its own server. `TMUX_TMPDIR`, which places that socket, is the
+    launching deck's own in the same way. Every other `DECK_*` variable (`DECK_CLOCK`, the test
+    controls) is inherited like any other variable.
+  - On a server that is **already running**, a launch first removes the pane variables from its
+    global environment. Nothing else is removed, no running session is touched, and no other
+    server is read.
+  - The launch's two commands that can start a server, `start-server` and `new-session`, run with
+    the same environment.
+  - The launch's lookups of a variable answer, after the session `env` and config `[env]`, from the
+    environment the server has, or will get when the launch starts it; a key that is not there is
+    absent, whatever deck's own environment holds. That covers a transcript's location below, and
+    the variables an adapter only sets when the pane lacks them (§8.5, §8.6).
 - **The launch hooks are fail-closed**, and this is the one place that says so: they run in the
   pane, ahead of the agent, joined to it so that a non-zero exit short-circuits everything after
   it. The agent is never started, the pane is retained with the hook's own output visible
@@ -3396,8 +3424,8 @@ every session reads `stopped · resumable`, and `r` brings one back:
   with none fails ("No conversation found"), so a session restarted or resumed before its first
   message would fail every time. The relaunch decision for `r` and `R` is a finite set of cases:
   1. Claude, the conversation **not locked**, the home directory known, no `CLAUDE_CONFIG_DIR`
-     in the session's env layering (session env over config `[env]` over the tmux server's
-     environment, falling back to deck's own), and **no transcript file** at
+     in the session's env layering (session env over config `[env]` over the environment the tmux
+     server has or will get, above), and **no transcript file** at
      `$HOME/.claude/projects/<cwd with separators as "-">/<conversation id>.jsonl`, where the
      stored cwd is cleaned (`filepath.Clean`: no trailing or doubled separator, no `.` or `..`
      element) before its separators are encoded, and the row's stored cwd is not changed →

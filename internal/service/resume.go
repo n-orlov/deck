@@ -447,9 +447,8 @@ func (s Service) relaunchFresh(session store.Session, adapter agent.Adapter, con
 
 // transcriptEnv resolves the session environment keys an adapter's transcript
 // convention names through the session's own layering: the session env over
-// the config [env] over the tmux server's global environment, falling back to
-// this process's own environment (which a server started by this launch
-// inherits) when no server holds the key.
+// the config [env] over serverVariable, the environment the tmux server has or
+// will get. A key none of them holds is empty.
 func (s Service) transcriptEnv(keys []string, session store.Session) map[string]string {
 	env := make(map[string]string, len(keys))
 	for _, key := range keys {
@@ -465,12 +464,8 @@ func (s Service) resolveTranscriptKey(key string, session store.Session) string 
 	if value, ok := s.ConfigEnv[key]; ok {
 		return value
 	}
-	if s.TMux.Socket != "" {
-		if value, ok, _ := s.TMux.ServerEnvironment(context.Background(), key); ok {
-			return value
-		}
-	}
-	return os.Getenv(key)
+	value, _ := s.serverVariable(key)
+	return value
 }
 
 // buildResumeLaunch resolves the pane command and environment of the resumed

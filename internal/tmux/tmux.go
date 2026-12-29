@@ -131,7 +131,14 @@ type command struct {
 }
 
 func (c Client) command(ctx context.Context, args ...string) *command {
-	cmd := exec.CommandContext(ctx, c.binary(), append([]string{"-L", c.Socket}, args...)...) //nolint:gosec // G204: the tmux binary and socket are the Client's own configuration, never external input
+	return c.commandOn(ctx, "-L", c.Socket, args...)
+}
+
+// commandOn is command against the server flag and server name (-L <name> or
+// -S <path>); only the launch environment names another server than the
+// Client's own, and only to read it.
+func (c Client) commandOn(ctx context.Context, flag, server string, args ...string) *command {
+	cmd := exec.CommandContext(ctx, c.binary(), append([]string{flag, server}, args...)...) //nolint:gosec // G204: the tmux binary is the Client's own configuration; the server is its socket, or the one TMUX names to this process
 	// A cancelled command is not waited for: a descendant that still holds
 	// its output pipe open must not keep the caller past its cancellation.
 	cmd.WaitDelay = cancelledCommandGrace
@@ -193,9 +200,17 @@ func (c *command) CombinedOutput() ([]byte, error) {
 }
 
 func (c Client) run(ctx context.Context, args ...string) ([]byte, error) {
+	return c.runIn(ctx, nil, args...)
+}
+
+// runIn is run with the tmux client's process environment given; nil is this
+// process's own.
+func (c Client) runIn(ctx context.Context, environ []string, args ...string) ([]byte, error) {
 	commandCtx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
-	output, err := c.command(commandCtx, args...).CombinedOutput()
+	cmd := c.command(commandCtx, args...)
+	cmd.Env = environ
+	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return output, fmt.Errorf("tmux -L %s %s: %w: %s", c.Socket, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 	}
@@ -294,7 +309,11 @@ func (c Client) Create(ctx context.Context, launch Launch) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	if err := c.Bootstrap(ctx); err != nil {
+	environ, err := c.launchEnvironment(ctx)
+	if err != nil {
+		return Session{}, err
+	}
+	if err := c.bootstrap(ctx, environ); err != nil {
 		return Session{}, err
 	}
 	// The session's own environment table (task 501) is mirrored via
@@ -325,7 +344,7 @@ func (c Client) Create(ctx context.Context, launch Launch) (Session, error) {
 	// abort a create that had in fact succeeded
 	// (TestCreateRacesConcurrentReconcilerKill).
 	args := newSessionArgs(name, env, launch)
-	output, err := c.run(ctx, args...)
+	output, err := c.runIn(ctx, environ, args...)
 	if err != nil {
 		return Session{}, fmt.Errorf("create session %q: %w", name, err)
 	}
@@ -1087,6 +1106,17 @@ func (c Client) Bootstrap(ctx context.Context) error {
 	if c.Socket == "" {
 		return errors.New("tmux socket name is required")
 	}
+	environ, err := c.launchEnvironment(ctx)
+	if err != nil {
+		return err
+	}
+	return c.bootstrap(ctx, environ)
+}
+
+// bootstrap is Bootstrap with the environment a server it starts gets. In the
+// same invocation it removes the pane variables from the server's global
+// environment, which only a server that was already running can hold.
+func (c Client) bootstrap(ctx context.Context, environ []string) error {
 	bootstrapCtx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
 	// mouse is set in this same single invocation, on deck's own -L socket
@@ -1102,7 +1132,7 @@ func (c Client) Bootstrap(ctx context.Context) error {
 	// is fixed at the moment the pane is created, so this must land before
 	// Create's new-session call; Bootstrap is always invoked from Create
 	// before that new-session, which satisfies the ordering requirement.
-	output, err := c.command(bootstrapCtx,
+	args := []string{
 		"start-server", ";",
 		"set-option", "-s", "exit-empty", "off", ";",
 		"set-option", "-g", "remain-on-exit", "failed", ";",
@@ -1110,7 +1140,13 @@ func (c Client) Bootstrap(ctx context.Context) error {
 		"set-option", "-g", "mouse", mouseState, ";",
 		"set-option", "-g", "history-limit", strconv.Itoa(historyLimit), ";",
 		"set-window-option", "-g", "aggressive-resize", "on",
-	).CombinedOutput()
+	}
+	for _, name := range paneVariables {
+		args = append(args, ";", "set-environment", "-gu", name)
+	}
+	cmd := c.command(bootstrapCtx, args...)
+	cmd.Env = environ
+	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("bootstrap tmux server on socket %q: %w: %s", c.Socket, err, strings.TrimSpace(string(output)))
 	}

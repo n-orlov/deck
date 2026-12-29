@@ -427,24 +427,24 @@ func applyInstrumentation(adapter agent.Adapter, input agent.LaunchInput, argv [
 
 // paneEnv looks a variable up as the pane of this launch sees it without
 // deck's instrumentation: launchEnv (config [env] and the session env) over
-// the tmux server's global environment. This process's own environment counts
-// only when no server runs, because the server this launch starts inherits it;
-// a pane of a running server never sees it.
+// serverVariable.
 func (s Service) paneEnv(launchEnv map[string]string) func(string) (string, bool) {
 	return func(key string) (string, bool) {
 		if value, ok := launchEnv[key]; ok {
 			return value, true
 		}
-		if s.TMux.Socket != "" {
-			if value, ok, _ := s.TMux.ServerEnvironment(context.Background(), key); ok {
-				return value, true
-			}
-			if s.TMux.ServerRunning(context.Background()) {
-				return "", false
-			}
-		}
+		return s.serverVariable(key)
+	}
+}
+
+// serverVariable is key in the environment the tmux server of this launch has,
+// or will get when the launch starts it (SPEC §9.1). A Service without a tmux
+// socket has no server to answer for and reads this process's own.
+func (s Service) serverVariable(key string) (string, bool) {
+	if s.TMux.Socket == "" {
 		return os.LookupEnv(key)
 	}
+	return s.TMux.LaunchVariable(context.Background(), key)
 }
 
 // applyInstrumentationNoted is applyInstrumentation that also reports the
