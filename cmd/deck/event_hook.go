@@ -100,8 +100,13 @@ func hookEventHookSource(settings config.Settings) func() service.EventHookDispa
 // hookAdopter is the name adoption a trigger hook (Stop, UserPromptSubmit,
 // agentStop, session_info_changed) runs after its status write (SPEC §8). It
 // reads the harness's name for the row and never fails or delays the hook for
-// more than that one read: an error is dropped.
+// more than that one read: an error is dropped. It is nil, so nothing is
+// adopted, when config.toml is broken (SPEC §6.5): a session's own setting
+// does not outrank that.
 func hookAdopter(db *store.Store, logger *audit.Logger, settings config.Settings) func(context.Context, string, hookrecv.AdoptHint) {
+	if settings.BrokenConfig != "" {
+		return nil
+	}
 	sessions := service.Service{
 		Store: db, TMux: tmux.Client{Socket: settings.Socket}, Audit: logger, Clock: settings.Clock,
 		Agents: newAgentRegistry(), ConfigEnv: settings.Env, EventHook: hookEventHookSource(settings),

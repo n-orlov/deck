@@ -1623,7 +1623,20 @@ Two rules that hold for every key, present and future:
   what keeps R7's "no capability is file-only" true as configuration grows.
 - **An unknown key is ignored, not rejected**, so a config written by a newer deck still
   loads in an older one — but an unparseable *value* for a known key is a stated error
-  naming the file and line, never a silent fallback to the default.
+  naming the file and line, never a silent fallback to the default. `deck _hook` alone goes on
+  past a broken file, as follows.
+
+**A broken file does not stop status.** `_hook` runs from a session's pane and reads the file the
+user edits, so it can meet it half-edited. When `config.toml` exists and cannot be read or
+parsed, `_hook` goes on as if every key had its default, with the `DECK_*` environment overrides
+applied on top. It records the status, runs no event-hook script (§10, its liveness pass
+included), adopts no harness name, whatever the session's own adoption setting (§11.4), and
+prints one line on stderr that names the file and quotes nothing from it (a parse error carries
+the file's own text, which can be a secret). A hook that otherwise succeeds exits 0. A missing
+file stays normal and silent. Every other error of `_hook` keeps its exit code, a bad
+`DECK_CLOCK` included, and every other command treats a broken file as the rule above says. A
+`_hook` that hands its payload to the recorded writer binary (§3.1) leaves the line to that
+writer, which reads the file itself.
 
 ---
 

@@ -45,7 +45,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if !proceed {
 		return code
 	}
-	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, positional)
+	settings, err := loadStartupSettings(isHook, positional)
 	if err != nil {
 		sayln(stderr, "deck configuration:", err)
 		if isHook {
@@ -58,6 +58,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	return launchTUI(settings, stderr)
+}
+
+// loadStartupSettings loads the settings of a TUI launch or of `_hook`, which
+// alone goes on past a config.toml that cannot be read or parsed (SPEC §6.5).
+func loadStartupSettings(isHook bool, positional string) (config.Settings, error) {
+	load := config.LoadFromProfile
+	if isHook {
+		load = config.LoadForHook
+	}
+	return load(os.Getenv, os.UserHomeDir, positional)
 }
 
 // runEarlyVerb answers --version, --schema, --profiles and `deck update`
@@ -709,6 +719,7 @@ func runHook(ctx context.Context, settings config.Settings, stdin io.Reader, std
 		return err
 	}
 	db, err := openHookStore(ctx, settings, trimmed)
+	warnBrokenConfig(settings, db, err, stderr)
 	if db == nil {
 		return err
 	}
@@ -780,6 +791,21 @@ func runLivenessPass(ctx context.Context, db *store.Store, logger *audit.Logger,
 		return nil
 	}
 	return fmt.Errorf("post-hook liveness pass: %w", err)
+}
+
+// warnBrokenConfig prints the one line a hook leaves when it runs on the
+// defaults because config.toml cannot be read or parsed (SPEC §6.5). The line
+// names the file and quotes nothing from it: a parse error carries the file's
+// own text, which can be a secret. db and openErr are openHookStore's answer:
+// a payload handed to a re-exec'd writer prints nothing here, because that
+// writer reads the file itself and prints its own line.
+func warnBrokenConfig(settings config.Settings, db *store.Store, openErr error, stderr io.Writer) {
+	var reexit *hookReexecExit
+	handedOver := db == nil && (openErr == nil || errors.As(openErr, &reexit))
+	if settings.BrokenConfig == "" || handedOver {
+		return
+	}
+	sayf(stderr, "deck hook: cannot read or parse %q: using the defaults, with no event hook and no name adoption\n", settings.BrokenConfig)
 }
 
 // openHookStore opens the existing state database for a hook. It returns a nil

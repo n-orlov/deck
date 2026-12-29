@@ -322,6 +322,11 @@ type Settings struct {
 	// Requirement 21: a save must edit this value, never the one env may
 	// have substituted into Settings' own same-named fields above.
 	File FileConfig
+	// BrokenConfig is the config.toml that exists but could not be read or
+	// parsed, so these settings hold the defaults plus the environment
+	// overrides in its place. Only LoadForHook sets it: every other load
+	// returns the file's error instead.
+	BrokenConfig string
 }
 
 // Load reads only documented DECK_ controls from env, resolving to the
@@ -357,6 +362,20 @@ func ResolveProfileName(positional string, getenv func(string) string) string {
 // file loading, theme resolution -- is identical to LoadFrom, just against
 // the resolved profile's own paths and socket.
 func LoadFromProfile(getenv func(string) string, userHome func() (string, error), positional string) (Settings, error) {
+	return loadSettings(getenv, userHome, positional, false)
+}
+
+// LoadForHook is LoadFromProfile for `deck _hook` (SPEC §6.5): a config.toml
+// that exists but cannot be read or parsed does not fail the load. The
+// defaults stand in for the whole file and BrokenConfig names it. Every other
+// error is LoadFromProfile's own.
+func LoadForHook(getenv func(string) string, userHome func() (string, error), positional string) (Settings, error) {
+	return loadSettings(getenv, userHome, positional, true)
+}
+
+// loadSettings is the body of LoadFromProfile and LoadForHook;
+// tolerateBrokenFile is the latter's rule.
+func loadSettings(getenv func(string) string, userHome func() (string, error), positional string, tolerateBrokenFile bool) (Settings, error) {
 	profile := ResolveProfileName(positional, getenv)
 	paths, err := resolvePaths(getenv, userHome, profile)
 	if err != nil {
@@ -387,10 +406,11 @@ func LoadFromProfile(getenv func(string) string, userHome func() (string, error)
 	if settings.Socket, err = resolveSocket(getenv, profile); err != nil {
 		return Settings{}, err
 	}
-	fileCfg, err := loadConfigFile(paths.ConfigFile)
+	fileCfg, broken, err := readConfigFile(paths.ConfigFile, tolerateBrokenFile)
 	if err != nil {
 		return Settings{}, err
 	}
+	settings.BrokenConfig = broken
 	applyFileConfig(&settings, fileCfg)
 	envOverrides, err := applyEnvOverrides(getenv, &settings)
 	if err != nil {
@@ -403,6 +423,17 @@ func LoadFromProfile(getenv func(string) string, userHome func() (string, error)
 		settings.EnvOverrides = envOverrides
 	}
 	return settings, nil
+}
+
+// readConfigFile is loadConfigFile for one load. With tolerateBroken, a file
+// that cannot be read or parsed yields the defaults and its path as broken,
+// never a partly applied file and never an error.
+func readConfigFile(path string, tolerateBroken bool) (cfg FileConfig, broken string, err error) {
+	cfg, err = loadConfigFile(path)
+	if err != nil && tolerateBroken {
+		return defaultFileConfig(), path, nil
+	}
+	return cfg, "", err
 }
 
 // applyEnvOverrides runs the display override and then every registered
