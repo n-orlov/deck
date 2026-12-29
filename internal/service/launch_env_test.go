@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -118,6 +117,25 @@ func entriesMap(entries []string) map[string]string {
 	return environment
 }
 
+// differingNames names the variables got and want do not agree on. A failure
+// prints the names alone: the values come from the shell that runs the tests
+// and may hold a secret.
+func differingNames(got, want map[string]string) []string {
+	var names []string
+	for name, value := range got {
+		if wanted, ok := want[name]; !ok || wanted != value {
+			names = append(names, name)
+		}
+	}
+	for name := range want {
+		if _, ok := got[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 // The two launch commands that can start a server, start-server and
 // new-session, carry one environment: the caller's minus the pane variables
 // outside a pane, the other server's minus them inside one.
@@ -209,11 +227,11 @@ func TestLaunchCommandsShareServerEnvironment(t *testing.T) {
 
 				start := recordedEnvironment(t, records, "start-server")
 				session := recordedEnvironment(t, records, "new-session")
-				if !reflect.DeepEqual(start, session) {
-					t.Errorf("start-server and new-session carry different environments:\nstart-server %q\nnew-session  %q", start, session)
+				if names := differingNames(start, session); len(names) != 0 {
+					t.Errorf("start-server and new-session carry different environments: they differ in %q", names)
 				}
-				if !reflect.DeepEqual(start, want) {
-					t.Errorf("start-server environment:\n got %q\nwant %q", start, want)
+				if names := differingNames(start, want); len(names) != 0 {
+					t.Errorf("start-server's environment is not the wanted one: it differs in %q", names)
 				}
 			})
 		}

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -167,13 +166,23 @@ func (p paneInstall) processEnv(t *testing.T, id string) []string {
 func (p paneInstall) paneEnv(t *testing.T) []string {
 	t.Helper()
 	env := p.processEnv(t, p.create(t, p.userEnv, p.ctlArgs("new"), "--name", "caller"))
-	home := "DECK_HOME=" + p.dataRoot
-	for _, want := range []string{home, "DECK_PROFILE=" + p.profile} {
-		if !slices.Contains(env, want) {
-			t.Fatalf("the calling pane lacks %s: %q", want, env)
+	for name, want := range map[string]string{"DECK_HOME": p.dataRoot, "DECK_PROFILE": p.profile} {
+		if got, ok := variableIn(env, name); got != want {
+			t.Fatalf("the calling pane has %s=%q (set %v), want %q", name, got, ok, want)
 		}
 	}
 	return env
+}
+
+// variableIn looks name up in env. A failure names the one variable it is about
+// and never prints env: the rest is inherited and may hold a secret.
+func variableIn(env []string, name string) (string, bool) {
+	for _, entry := range env {
+		if value, ok := strings.CutPrefix(entry, name+"="); ok {
+			return value, true
+		}
+	}
+	return "", false
 }
 
 func (p paneInstall) forget(t *testing.T, id string) {
@@ -189,8 +198,8 @@ func (p paneInstall) forget(t *testing.T, id string) {
 // and that the config's pre_launch ran for it.
 func (p paneInstall) requireUsersLaunch(t *testing.T, id string) {
 	t.Helper()
-	if env := p.processEnv(t, id); !slices.Contains(env, paneUserKey+"="+paneUserValue) {
-		t.Errorf("the session's process lacks the config's [env] key %s: %q", paneUserKey, env)
+	if got, ok := variableIn(p.processEnv(t, id), paneUserKey); got != paneUserValue {
+		t.Errorf("the session's process has %s=%q (set %v), want the config's [env] value %q", paneUserKey, got, ok, paneUserValue)
 	}
 	// pre_launch runs before the agent, so it is done once the agent wrote.
 	if raw, err := os.ReadFile(filepath.Join(p.out, "prelaunched")); strings.TrimSpace(string(raw)) != id {
@@ -292,12 +301,7 @@ func TestPaneRunsWriteNothingBesideTheData(t *testing.T) {
 			p.forget(t, id)
 			p.deck(t, pane, "", "-ctl", "resume", "target")
 			target := p.processEnv(t, id)
-			conversation := ""
-			for _, entry := range target {
-				if value, ok := strings.CutPrefix(entry, "DECK_SESSION_CONVERSATION_ID="); ok {
-					conversation = value
-				}
-			}
+			conversation, _ := variableIn(target, "DECK_SESSION_CONVERSATION_ID")
 			p.deck(t, target, fmt.Sprintf(`{"hook_event_name":"Stop","session_id":%q}`, conversation), "_hook")
 
 			raw, err := os.ReadFile(filepath.Join(p.logDir, "deck.jsonl"))
@@ -316,7 +320,7 @@ func TestPaneRunsWriteNothingBesideTheData(t *testing.T) {
 			}
 			for _, event := range []string{"ctl.new", "ctl.resume", "hook.store_write"} {
 				if !written[event] {
-					t.Errorf("the state directory's log has no %s line of session %s:\n%s", event, id, raw)
+					t.Errorf("the state directory's log has no %s line of session %s, only %v", event, id, written)
 				}
 			}
 			err = filepath.WalkDir(p.dataRoot, func(path string, entry fs.DirEntry, err error) error {

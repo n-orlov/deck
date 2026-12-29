@@ -62,6 +62,25 @@ func environMap(environ []string) map[string]string {
 	return environment
 }
 
+// differingNames names the variables got and want do not agree on. A failure
+// prints the names alone: the values come from the shell that runs the tests
+// and may hold a secret.
+func differingNames(got, want map[string]string) []string {
+	var names []string
+	for name, value := range got {
+		if wanted, ok := want[name]; !ok || wanted != value {
+			names = append(names, name)
+		}
+	}
+	for name := range want {
+		if _, ok := got[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 func serverEnvironmentOf(t *testing.T, client Client) map[string]string {
 	t.Helper()
 	environment, err := client.globalEnvironment(context.Background())
@@ -128,8 +147,8 @@ func TestServerStartedOutsidePaneDropsPaneVariables(t *testing.T) {
 				delete(got, name)
 				delete(want, name)
 			}
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("the server's environment differs from the caller's minus the pane variables:\n got %q\nwant %q", got, want)
+			if names := differingNames(got, want); len(names) != 0 {
+				t.Errorf("the server's environment differs from the caller's minus the pane variables in %q", names)
 			}
 		})
 	}
@@ -186,8 +205,10 @@ func serverFromPaneIsClean(t *testing.T, serverHasDirectory, paneHasDirectory bo
 	if output, err := exec.Command("tmux", "-L", first.Socket, "set-environment", "-g", "FIRST_SERVER_VALUE", weirdValue).CombinedOutput(); err != nil {
 		t.Fatalf("set-environment: %v: %s", err, output)
 	}
-	if pane["PRE_LAUNCH_EXPORT"] == "" || pane["TMUX"] == "" || pane["DECK_SESSION_ID"] == "" {
-		t.Fatalf("the first pane does not look like a pane: %q", pane)
+	for _, name := range []string{"PRE_LAUNCH_EXPORT", "TMUX", "DECK_SESSION_ID"} {
+		if pane[name] == "" {
+			t.Fatalf("the first pane does not look like a pane: it has no %s", name)
+		}
 	}
 	for name, value := range pane {
 		t.Setenv(name, value)

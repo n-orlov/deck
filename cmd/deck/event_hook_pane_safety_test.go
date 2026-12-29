@@ -257,9 +257,10 @@ func TestEventHookScrubsHookAndTargetSessionEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := f.hookRun(t, "row-b")
+	// A failure never prints env, which holds what the test process inherited.
 	for _, want := range []string{"DECK_SESSION_ID=row-b\n", "UNRELATED=kept\n", "pane says"} {
 		if !strings.Contains(string(env), want) {
-			t.Errorf("script env lacks %q:\n%s", want, env)
+			t.Errorf("script env lacks %q", want)
 		}
 	}
 	if !strings.Contains(string(payload), "pane says") || !strings.Contains(run.Output, "printed:") {
@@ -268,7 +269,7 @@ func TestEventHookScrubsHookAndTargetSessionEnv(t *testing.T) {
 	for place, text := range map[string]string{"environment": string(env), "payload": string(payload), "stored output": run.Output} {
 		for _, value := range values {
 			if strings.Contains(text, value) {
-				t.Errorf("the script's %s carries %q:\n%s", place, value, text)
+				t.Errorf("the script's %s carries %q", place, value)
 			}
 		}
 	}
