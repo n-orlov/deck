@@ -38,7 +38,6 @@ func newBrokenConfigFixture(t *testing.T) brokenConfigFixture {
 	socket := fmt.Sprintf("priv-bc-%d-%d", os.Getpid(), time.Now().UnixNano())
 	t.Setenv("DECK_TMUX_SOCKET", socket)
 	t.Setenv("DECK_SESSION_ID", "row-1")
-	t.Setenv("DECK_RECONCILE_MS", "5000")
 
 	paths := defaultPathsFor(os.Getenv("DECK_HOME"))
 	out := t.TempDir()
