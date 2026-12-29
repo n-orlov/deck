@@ -3707,8 +3707,9 @@ argv[1]: the configured fixed arguments follow it (`script <event> <fixed>...`).
   pane records another's event**: a `deck _hook` in session A's pane that records B's death runs
   the script for B, and the filter and every redaction here cover the stored env of both A (the
   session `DECK_SESSION_ID` names in the inherited environment) and B. The two are not merged, so
-  a key both hold with different values has both values removed. The same holds for any deck
-  process that runs in a session's pane; if that session's row cannot be read, nothing is spawned.
+  a key both hold with different values has both values removed. The same holds for any other deck
+  process of that profile that runs in a session's pane; if that session's row cannot be read,
+  nothing is spawned.
   The same by-value removal applies to every other string exported in the
   environment or the payload (the session fields, both reasons, the deck host and version) and
   to every not-started error's text, the detached spawn's payload-file failure included, so
@@ -3806,7 +3807,8 @@ the row is not a change and dispatches nothing, and a script's failure never fai
 probe or the reconcile pass that recorded the event. Dispatch never happens twice
 for one event: the dedupe above is the guard, and the process that wrote the event is the one
 that dispatches it. Whichever process spawns, a relative script path is refused and the env values
-of the session whose pane that process runs in are removed along with the event session's (§10.1).
+of the session of this profile whose pane that process runs in are removed along with the event
+session's (§10.1).
 `deck _hook` calls the dispatch function for every payload it records
 (Claude, Codex, Pi and Copilot alike) once the status update and the event row are committed,
 and only for a change that landed: an unresolved (orphan) payload, one from a superseded launch,
