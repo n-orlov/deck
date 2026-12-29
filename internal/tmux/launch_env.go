@@ -31,40 +31,46 @@ var paneVariables = []string{
 // carries no path, value or tmux output.
 var ErrPaneServerUnreadable = errors.New("cannot read the environment of the tmux server that TMUX names, so no tmux server was started")
 
-// launchEnvironment is the process environment of a launch's commands that
-// can start a server, start-server and new-session. On a server that is
-// already running it is this process's own without the pane variables; no
-// other server is read.
-func (c Client) launchEnvironment(ctx context.Context) ([]string, error) {
+// forLaunch is the Client and the process environment of a launch's commands
+// that can start a server, start-server and new-session. On a server that is
+// already running they are this Client and this process's own environment
+// without the pane variables; no other server is read.
+func (c Client) forLaunch(ctx context.Context) (Client, []string, error) {
 	if c.ServerRunning(ctx) {
-		return withoutPaneVariables(os.Environ()), nil
+		return c, withoutPaneVariables(os.Environ()), nil
 	}
-	return c.newServerEnvironment(ctx)
+	environ, err := c.newServerEnvironment(ctx)
+	if err != nil {
+		return Client{}, nil, err
+	}
+	launcher, err := c.placedForLaunch(environ)
+	return launcher, environ, err
 }
 
 // newServerEnvironment is the environment the server a launch starts gets. A
 // deck that runs in a deck pane takes the global environment of the pane's own
 // server, so nothing the pane's profile, pre_launch or agent added is handed
 // on; any other deck uses its own. Both lose the pane variables.
-// DECK_TMUX_SOCKET and TMUX_TMPDIR are the launching deck's own, or absent
-// when it has none: a hook in a new pane finds its server through them, and
-// tmux places the -L socket by TMUX_TMPDIR, so the launch commands reach the
-// socket every other call of this deck uses.
+// DECK_TMUX_SOCKET alone is the launching deck's own, or absent when it has
+// none, so that a hook in a new pane finds its server. TMUX_TMPDIR is no
+// exception: placedForLaunch and ClientFor deal with one that differs.
 func (c Client) newServerEnvironment(ctx context.Context) ([]string, error) {
 	source := os.Environ()
 	if socket, inPane := paneServerSocket(); inPane {
-		global, err := c.globalEnvironment(ctx, "-S", socket)
-		if socket == "" || err != nil {
+		if socket == "" {
+			return nil, ErrPaneServerUnreadable
+		}
+		paneServer := c
+		paneServer.socketPath = socket
+		global, err := paneServer.globalEnvironment(ctx)
+		if err != nil {
 			return nil, ErrPaneServerUnreadable
 		}
 		source = environList(global)
 	}
-	environ := withoutVariables(withoutPaneVariables(source), "DECK_TMUX_SOCKET", "TMUX_TMPDIR")
+	environ := withoutVariables(withoutPaneVariables(source), "DECK_TMUX_SOCKET")
 	if socket := os.Getenv("DECK_TMUX_SOCKET"); socket != "" {
 		environ = append(environ, "DECK_TMUX_SOCKET="+socket)
-	}
-	if directory, ok := os.LookupEnv("TMUX_TMPDIR"); ok {
-		environ = append(environ, "TMUX_TMPDIR="+directory)
 	}
 	return environ, nil
 }
@@ -77,7 +83,7 @@ func (c Client) LaunchVariable(ctx context.Context, key string) (string, bool) {
 	if slices.Contains(paneVariables, key) {
 		return "", false
 	}
-	if global, err := c.globalEnvironment(ctx, "-L", c.Socket); err == nil {
+	if global, err := c.globalEnvironment(ctx); err == nil {
 		value, ok := global[key]
 		return value, ok
 	}
@@ -88,6 +94,11 @@ func (c Client) LaunchVariable(ctx context.Context, key string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	return lookupEntry(environ, key)
+}
+
+// lookupEntry answers key from a list of NAME=value entries.
+func lookupEntry(environ []string, key string) (string, bool) {
 	for _, entry := range environ {
 		if name, value, ok := strings.Cut(entry, "="); ok && name == key {
 			return value, true
@@ -112,15 +123,15 @@ func paneServerSocket() (string, bool) {
 	return socket, true
 }
 
-// globalEnvironment reads the whole global environment of the server that
-// flag and server name (-L <name> or -S <path>). It asks for the shell-quoted
-// form (-s), the only one in which a value holding a newline reads back as one
-// value, and tells tmux that the client speaks UTF-8, without which a non-ASCII
-// byte is printed as `_`. It never starts a server.
-func (c Client) globalEnvironment(ctx context.Context, flag, server string) (map[string]string, error) {
+// globalEnvironment reads the whole global environment of this Client's
+// server. It asks for the shell-quoted form (-s), the only one in which a value
+// holding a newline reads back as one value, and tells tmux that the client
+// speaks UTF-8, without which a non-ASCII byte is printed as `_`. It never
+// starts a server.
+func (c Client) globalEnvironment(ctx context.Context) (map[string]string, error) {
 	commandCtx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
-	cmd := c.commandOn(commandCtx, flag, server, "show-environment", "-gs")
+	cmd := c.command(commandCtx, "show-environment", "-gs")
 	cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8")
 	output, err := cmd.CombinedOutput()
 	if err != nil {

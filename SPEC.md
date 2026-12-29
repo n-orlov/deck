@@ -3358,9 +3358,16 @@ every session reads `stopped · resumable`, and `r` brings one back:
     server. When that environment cannot be read the launch is refused with one line that says so
     and prints no value; the pane's own environment is never used instead.
   - `DECK_TMUX_SOCKET` in a new server is the launching deck's own, or absent when it has none, so
-    that a hook in a new pane finds its own server. `TMUX_TMPDIR`, which places that socket, is the
-    launching deck's own in the same way. Every other `DECK_*` variable (`DECK_CLOCK`, the test
-    controls) is inherited like any other variable.
+    that a hook in a new pane finds its own server. It is the only variable of the launching deck's
+    pane that a new server gets. Every other `DECK_*` variable (`DECK_CLOCK`, the test controls) is
+    inherited like any other variable.
+  - `TMUX_TMPDIR`, by which tmux places a named socket, is no exception. When the pane has another
+    value than the server `TMUX` names, the launch puts the new server's socket where the launching
+    deck's own `TMUX_TMPDIR` says, by path (`tmux -S`), so that deck goes on reaching it, and the
+    new server holds the first server's value or none. In a pane of a server that its name alone
+    does not lead to for this reason, a deck process (a hook, `-ctl`, the TUI) whose socket name is
+    that server's uses the server `TMUX` names. A process whose `TMUX_TMPDIR` is not that server's
+    asked for another place and gets it.
   - On a server that is **already running**, a launch first removes the pane variables from its
     global environment. Nothing else is removed, no running session is touched, and no other
     server is read.

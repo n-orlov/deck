@@ -40,6 +40,9 @@ type Client struct {
 	Socket  string
 	Timeout time.Duration
 	Mouse   bool
+	// socketPath, when set, is the server's socket by path (-S) in place of
+	// the name Socket gives it (-L); see socket_path.go for when they differ.
+	socketPath string
 }
 
 // Version is the parsed tmux version reported by `tmux -V`.
@@ -131,13 +134,10 @@ type command struct {
 }
 
 func (c Client) command(ctx context.Context, args ...string) *command {
-	return c.commandOn(ctx, "-L", c.Socket, args...)
-}
-
-// commandOn is command against the server flag and server name (-L <name> or
-// -S <path>); only the launch environment names another server than the
-// Client's own, and only to read it.
-func (c Client) commandOn(ctx context.Context, flag, server string, args ...string) *command {
+	flag, server := "-L", c.Socket
+	if c.socketPath != "" {
+		flag, server = "-S", c.socketPath
+	}
 	cmd := exec.CommandContext(ctx, c.binary(), append([]string{flag, server}, args...)...) //nolint:gosec // G204: the tmux binary is the Client's own configuration; the server is its socket, or the one TMUX names to this process
 	// A cancelled command is not waited for: a descendant that still holds
 	// its output pipe open must not keep the caller past its cancellation.
@@ -309,11 +309,11 @@ func (c Client) Create(ctx context.Context, launch Launch) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	environ, err := c.launchEnvironment(ctx)
+	launcher, environ, err := c.forLaunch(ctx)
 	if err != nil {
 		return Session{}, err
 	}
-	if err := c.bootstrap(ctx, environ); err != nil {
+	if err := launcher.bootstrap(ctx, environ); err != nil {
 		return Session{}, err
 	}
 	// The session's own environment table (task 501) is mirrored via
@@ -344,7 +344,7 @@ func (c Client) Create(ctx context.Context, launch Launch) (Session, error) {
 	// abort a create that had in fact succeeded
 	// (TestCreateRacesConcurrentReconcilerKill).
 	args := newSessionArgs(name, env, launch)
-	output, err := c.runIn(ctx, environ, args...)
+	output, err := launcher.runIn(ctx, environ, args...)
 	if err != nil {
 		return Session{}, fmt.Errorf("create session %q: %w", name, err)
 	}
@@ -1106,11 +1106,11 @@ func (c Client) Bootstrap(ctx context.Context) error {
 	if c.Socket == "" {
 		return errors.New("tmux socket name is required")
 	}
-	environ, err := c.launchEnvironment(ctx)
+	launcher, environ, err := c.forLaunch(ctx)
 	if err != nil {
 		return err
 	}
-	return c.bootstrap(ctx, environ)
+	return launcher.bootstrap(ctx, environ)
 }
 
 // bootstrap is Bootstrap with the environment a server it starts gets. In the
@@ -1121,7 +1121,7 @@ func (c Client) bootstrap(ctx context.Context, environ []string) error {
 	defer cancel()
 	// mouse is set in this same single invocation, on deck's own -L socket
 	// only, alongside the other server options -- never touching the user's
-	// default socket or ~/.tmux.conf (c.command always carries -L c.Socket).
+	// default socket or ~/.tmux.conf (c.command always names deck's server).
 	mouseState := "off"
 	if c.Mouse {
 		mouseState = "on"

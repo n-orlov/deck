@@ -64,7 +64,7 @@ func environMap(environ []string) map[string]string {
 
 func serverEnvironmentOf(t *testing.T, client Client) map[string]string {
 	t.Helper()
-	environment, err := client.globalEnvironment(context.Background(), "-L", client.Socket)
+	environment, err := client.globalEnvironment(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,12 +135,49 @@ func TestServerStartedOutsidePaneDropsPaneVariables(t *testing.T) {
 	}
 }
 
+// socketDirectory is a directory for TMUX_TMPDIR short enough for a socket.
+func socketDirectory(t *testing.T) string {
+	t.Helper()
+	directory, err := os.MkdirTemp("/tmp", "dk-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	return directory
+}
+
 // A deck inside a pane of another profile starts a server with the first
 // server's environment: nothing that profile, its pre_launch or its agent
-// added comes with it, and a value no line-based read can carry does.
+// added comes with it, and a value no line-based read can carry does. That
+// holds for a TMUX_TMPDIR of the profile's too, which places the new server's
+// socket for the launching deck but is not the server's.
 func TestServerStartedFromPaneOfOtherProfileIsClean(t *testing.T) {
+	for _, row := range []struct {
+		name                 string
+		serverHas, paneHasIt bool
+	}{
+		{name: "no TMUX_TMPDIR of the pane's own", serverHas: true},
+		{name: "TMUX_TMPDIR of the first server and another in the pane", serverHas: true, paneHasIt: true},
+		{name: "TMUX_TMPDIR in the pane alone", paneHasIt: true},
+	} {
+		t.Run(row.name, func(t *testing.T) { serverFromPaneIsClean(t, row.serverHas, row.paneHasIt) })
+	}
+}
+
+func serverFromPaneIsClean(t *testing.T, serverHasDirectory, paneHasDirectory bool) {
+	serverDirectory := ""
+	if serverHasDirectory {
+		serverDirectory = socketDirectory(t)
+	}
+	t.Setenv("TMUX_TMPDIR", serverDirectory)
+	if !serverHasDirectory {
+		_ = os.Unsetenv("TMUX_TMPDIR")
+	}
 	first := privateClient(t, "first")
 	paneEnv := map[string]string{"PROFILE_ONLY_KEY": "from-the-profile-env", "CLAUDECODE": "1"}
+	if paneHasDirectory {
+		paneEnv["TMUX_TMPDIR"] = socketDirectory(t)
+	}
 	for _, name := range paneVariables {
 		paneEnv[name] = "of-the-first-pane"
 	}
@@ -158,7 +195,12 @@ func TestServerStartedFromPaneOfOtherProfileIsClean(t *testing.T) {
 
 	second := privateClient(t, "second")
 	got := launchDump(t, second, "clean", "", nil)
+	// The launching deck reaches the server it started, by its name.
 	server := serverEnvironmentOf(t, second)
+	launchDump(t, second, "next", "", nil)
+	if sessions, err := second.List(context.Background()); err != nil || len(sessions) != 2 {
+		t.Errorf("the launching deck lists %d sessions (%v), want its 2", len(sessions), err)
+	}
 
 	for where, environment := range map[string]map[string]string{"the new server": server, "a pane of the new server": got} {
 		requireNoPaneVariables(t, where, environment)
@@ -166,6 +208,9 @@ func TestServerStartedFromPaneOfOtherProfileIsClean(t *testing.T) {
 			if value, ok := environment[name]; ok {
 				t.Errorf("%s holds %s=%q of the first pane", where, name, value)
 			}
+		}
+		if value, ok := environment["TMUX_TMPDIR"]; value != serverDirectory || ok != serverHasDirectory {
+			t.Errorf("%s holds TMUX_TMPDIR=%q (present %v), want the first server's %q", where, value, ok, serverDirectory)
 		}
 		if environment["FIRST_SERVER_VALUE"] != weirdValue {
 			t.Errorf("%s holds FIRST_SERVER_VALUE=%q, want %q byte for byte", where, environment["FIRST_SERVER_VALUE"], weirdValue)

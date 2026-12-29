@@ -185,6 +185,14 @@ func TestLaunchCommandsShareServerEnvironment(t *testing.T) {
 					}
 					want = entriesMap(strings.Split(strings.TrimRight(string(shown), "\n"), "\n"))
 					enterPane(t, path)
+					// The profile of the calling pane may set TMUX_TMPDIR too.
+					directory, err := os.MkdirTemp("/tmp", "dk-")
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = os.RemoveAll(directory) })
+					t.Setenv("TMUX_TMPDIR", directory)
+					t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
 				} else {
 					want = entriesMap(os.Environ())
 				}

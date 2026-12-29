@@ -75,7 +75,7 @@ func readCtlPrompt(inv ctlInvocation, settings config.Settings, session store.Se
 	if !ok {
 		return view, ctlFail(inv, ctlExitFailure, "session %q: unknown agent kind %q", session.Name, session.Agent)
 	}
-	reads := service.Service{TMux: tmux.Client{Socket: settings.Socket, Mouse: settings.TmuxMouse}}
+	reads := service.Service{TMux: tmux.ClientFor(settings.Socket, settings.TmuxMouse)}
 	text, err := reads.ReadDialogScreen(context.Background(), session)
 	if errors.Is(err, service.ErrNoLivePane) {
 		return view, ctlFail(inv, ctlExitRefused, "session %q shows no dialog: %v", session.Name, err)

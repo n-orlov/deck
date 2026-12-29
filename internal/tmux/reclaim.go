@@ -183,7 +183,7 @@ func ReclaimLeakedInteractivePipes(ctx context.Context) ([]string, error) {
 func reclaimInteractivePipeDir(ctx context.Context, dir string) bool {
 	record, err := loadInteractiveClaimRecord(dir)
 	if err == nil {
-		return reclaimOne(ctx, Client{Socket: record.Socket}, dir, record)
+		return reclaimOne(ctx, ClientFor(record.Socket, false), dir, record)
 	}
 	if interactivePipeOwnerAlive(dir) {
 		// Not leaked: a live process is still arming this pipe and has

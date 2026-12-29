@@ -93,7 +93,7 @@ func (c Client) ServerEnvironment(ctx context.Context, key string) (value string
 // ServerRunning reports whether a server answers on this socket, so a caller
 // can tell a key ServerEnvironment does not find on a live server (a new pane
 // has it unset) from having no server to ask (a launch starts one, with the
-// environment launchEnvironment chooses).
+// environment forLaunch chooses).
 func (c Client) ServerRunning(ctx context.Context) bool {
 	commandCtx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()

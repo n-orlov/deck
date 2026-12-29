@@ -700,7 +700,7 @@ func finishCtlNew(inv ctlInvocation, settings config.Settings, args ctlNewArgs, 
 	if !args.attach {
 		return 0
 	}
-	client := tmux.Client{Socket: settings.Socket, Mouse: settings.TmuxMouse}
+	client := tmux.ClientFor(settings.Socket, settings.TmuxMouse)
 	if err := client.Attach(context.Background(), row.Slug); err != nil {
 		return ctlFail(inv, ctlExitFailure, "%v", err)
 	}

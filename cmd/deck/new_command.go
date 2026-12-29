@@ -226,7 +226,7 @@ func openDetachedServiceContext(ctx context.Context, settings config.Settings, r
 		_ = db.Close()
 		return nil, service.Service{}, err
 	}
-	client := tmux.Client{Socket: settings.Socket, Mouse: settings.TmuxMouse}
+	client := tmux.ClientFor(settings.Socket, settings.TmuxMouse)
 	return db, newSessionService(db, settings, logger, client, registry, executable), nil
 }
 

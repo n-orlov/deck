@@ -108,7 +108,7 @@ func hookAdopter(db *store.Store, logger *audit.Logger, settings config.Settings
 		return nil
 	}
 	sessions := service.Service{
-		Store: db, TMux: tmux.Client{Socket: settings.Socket}, Audit: logger, Clock: settings.Clock,
+		Store: db, TMux: tmux.ClientFor(settings.Socket, false), Audit: logger, Clock: settings.Clock,
 		Agents: newAgentRegistry(), ConfigEnv: settings.Env, EventHook: hookEventHookSource(settings),
 		AdoptNames: func() bool { return settings.AdoptHarnessNames },
 	}

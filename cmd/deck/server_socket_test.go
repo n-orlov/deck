@@ -75,20 +75,34 @@ func TestServerSocketVariableIsTheLaunchersOwn(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a hook in the second server finds the second", secondServerHook)
+	t.Run("a hook in the second server finds the second", func(t *testing.T) { secondServerHook(t, false) })
+	t.Run("a hook in the second server, started under the pane's own TMUX_TMPDIR, finds the second",
+		func(t *testing.T) { secondServerHook(t, true) })
 }
 
 // secondServerHook starts two servers with different DECK_TMUX_SOCKET values,
 // the second from a pane of the first, and runs `deck _hook` with the
 // environment a pane of the second has. Its liveness pass sees the second
 // server: the live session there stays running and the dead one is recorded.
-func secondServerHook(t *testing.T) {
+// With ownDirectory the launching pane has a TMUX_TMPDIR that the first server
+// has not: the second server's socket lies there, and its panes do not have
+// the variable.
+func secondServerHook(t *testing.T, ownDirectory bool) {
 	f := newPaneHookFixture(t)
 	first := f.client.Socket
 	f.session(t, "row-a", "conv-a", "sleep 600", nil)
 	// row-a lives on the first server, which the second server's hook does not
 	// see; it is not part of what is asserted.
 	inPaneOf(t, first)
+	directory := os.Getenv("TMUX_TMPDIR")
+	if ownDirectory {
+		launcherDirectory, err := os.MkdirTemp("/tmp", "dk-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(launcherDirectory) })
+		t.Setenv("TMUX_TMPDIR", launcherDirectory)
+	}
 	f.client = tmux.Client{Socket: first + "-2"}
 	t.Cleanup(func() { _ = exec.Command("tmux", "-L", f.client.Socket, "kill-server").Run() })
 	t.Setenv("DECK_TMUX_SOCKET", f.client.Socket)
@@ -126,7 +140,7 @@ func secondServerHook(t *testing.T) {
 		}
 	}
 	// This process takes the pane's environment, whatever it held before.
-	for _, name := range []string{"DECK_TMUX_SOCKET", "DECK_HOME", "DECK_SESSION_ID", "TMUX"} {
+	for _, name := range []string{"DECK_TMUX_SOCKET", "DECK_HOME", "DECK_SESSION_ID", "TMUX", "TMUX_TMPDIR"} {
 		t.Setenv(name, "")
 	}
 	for _, entry := range strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00") {
@@ -136,6 +150,9 @@ func secondServerHook(t *testing.T) {
 	}
 	if got := os.Getenv("DECK_TMUX_SOCKET"); got != f.client.Socket {
 		t.Fatalf("DECK_TMUX_SOCKET in a pane of the second server = %q, want %q", got, f.client.Socket)
+	}
+	if got := os.Getenv("TMUX_TMPDIR"); got != directory {
+		t.Fatalf("TMUX_TMPDIR in a pane of the second server = %q, want the first server's %q", got, directory)
 	}
 	if got := serverVariableLine(first, "DECK_TMUX_SOCKET"); got != "DECK_TMUX_SOCKET="+first {
 		t.Fatalf("the first server's value = %q, want it to differ", got)

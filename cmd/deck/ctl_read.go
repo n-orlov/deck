@@ -166,7 +166,7 @@ func printCtlRead(inv ctlInvocation, session store.Session, source, text string,
 // service, which touches no row, event or log.
 func readCtlTranscript(settings config.Settings, session store.Session) (string, error) {
 	reads := service.Service{
-		TMux:      tmux.Client{Socket: settings.Socket, Mouse: settings.TmuxMouse},
+		TMux:      tmux.ClientFor(settings.Socket, settings.TmuxMouse),
 		ConfigEnv: settings.Env,
 		Agents:    newAgentRegistry(),
 	}
@@ -175,7 +175,7 @@ func readCtlTranscript(settings config.Settings, session store.Session) (string,
 
 // readCtlPane reads the session's pane through the service.
 func readCtlPane(settings config.Settings, session store.Session, lines int) (string, error) {
-	reads := service.Service{TMux: tmux.Client{Socket: settings.Socket, Mouse: settings.TmuxMouse}}
+	reads := service.Service{TMux: tmux.ClientFor(settings.Socket, settings.TmuxMouse)}
 	return reads.ReadPane(context.Background(), session, lines)
 }
 

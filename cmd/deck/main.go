@@ -194,7 +194,7 @@ func runTUI(settings config.Settings, stderr io.Writer) int {
 		sayln(stderr, "deck executable:", err)
 		return 0
 	}
-	client := tmux.Client{Socket: settings.Socket, Mouse: settings.TmuxMouse}
+	client := tmux.ClientFor(settings.Socket, settings.TmuxMouse)
 	// PRD R89/task 030: reclaim any interactive pipe a PRIOR deck process
 	// leaked by dying somewhere SIGKILL cannot be caught -- disarms the
 	// stale `pipe-pane`, restores the claimed window's geometry byte-exact
@@ -770,7 +770,7 @@ func runHook(ctx context.Context, settings config.Settings, stdin io.Reader, std
 func runLivenessPass(ctx context.Context, db *store.Store, logger *audit.Logger, settings config.Settings, stderr io.Writer) error {
 	liveness := service.Service{
 		Store:     db,
-		TMux:      tmux.Client{Socket: settings.Socket},
+		TMux:      tmux.ClientFor(settings.Socket, false),
 		Audit:     logger,
 		Clock:     settings.Clock,
 		EventHook: hookEventHookSource(settings),
