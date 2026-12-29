@@ -67,7 +67,7 @@ func TestNamedProfilePathsInsertProfilesSegment(t *testing.T) {
 	})
 
 	t.Run("deck home named profile", func(t *testing.T) {
-		settings, err := LoadFromProfile(environment(map[string]string{"DECK_HOME": "/oracle-deck-home"}), failIfCalled(t), "work")
+		settings, err := LoadFromProfile(environment(map[string]string{"DECK_HOME": "/oracle-deck-home"}), fixedHome, "work")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,7 @@ func TestNamedProfilePathsInsertProfilesSegment(t *testing.T) {
 		if xdg.Paths.Home != "/oracle-home/.local/share/deck" {
 			t.Errorf("default XDG Home = %q, want flat layout unchanged", xdg.Paths.Home)
 		}
-		deckHome, err := LoadFromProfile(environment(map[string]string{"DECK_HOME": "/oracle-deck-home"}), failIfCalled(t), "")
+		deckHome, err := LoadFromProfile(environment(map[string]string{"DECK_HOME": "/oracle-deck-home"}), fixedHome, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -345,7 +345,7 @@ func TestDataRootIsTheSharedRootAndRoundTripsThroughAPaneEnvironment(t *testing.
 			}
 			paneEnv["DECK_HOME"] = launched.DataRoot
 			paneEnv["DECK_PROFILE"] = launched.Profile
-			hook, err := LoadFromProfile(environment(paneEnv), failIfCalled(t), "")
+			hook, err := LoadFromProfile(environment(paneEnv), fixedHome, "")
 			if err != nil {
 				t.Fatal(err)
 			}

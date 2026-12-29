@@ -59,7 +59,9 @@ const (
 var EventHookKinds = []string{"started", "resumed", "waiting", "idle", "error", "ended", "killed", "renamed"}
 
 // Paths are the locations used by deck at runtime. DECK_HOME deliberately
-// supplies a single root for all mutable state, making isolated runs simple.
+// supplies a single root for all mutable state, making isolated runs simple --
+// unless it names deck's own data root, which selects the normal layout (see
+// namesOwnDataRoot).
 type Paths struct {
 	Home       string
 	DataDir    string
@@ -677,15 +679,33 @@ func UpdateCachePath(getenv func(string) string, userHome func() (string, error)
 	return paths.UpdateCache, err
 }
 
+// namesOwnDataRoot reports whether root (a DECK_HOME value) is the data root
+// deck would use with DECK_HOME unset, $XDG_DATA_HOME/deck or else
+// ~/.local/share/deck. Every deck pane carries that value (SPEC §6.1), so it
+// must resolve the same paths the launching deck did. False when the home
+// directory is needed for the comparison and cannot be found.
+func namesOwnDataRoot(root string, getenv func(string) string, userHome func() (string, error)) bool {
+	data := getenv("XDG_DATA_HOME")
+	if data == "" {
+		home, err := userHome()
+		if err != nil {
+			return false
+		}
+		data = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Clean(root) == filepath.Join(data, "deck")
+}
+
 // resolvePaths resolves Paths for the given (already-resolved) profile
 // name: the default profile is the flat layout unchanged, byte-for-byte;
 // any other name gets "profiles/<name>" inserted after "deck/" in XDG mode,
-// or after DECK_HOME directly, per SPEC §3.4's table. It never validates
+// or after DECK_HOME directly, per SPEC §3.4's table. A DECK_HOME that names
+// deck's own data root counts as unset (XDG mode). It never validates
 // name -- ValidateProfileName is the one validator SPEC §3.4 names, and
 // every caller here runs it (or accepts DefaultProfile, which always
 // passes) before resolvePaths is reached.
 func resolvePaths(getenv func(string) string, userHome func() (string, error), profile string) (Paths, error) {
-	if root := getenv("DECK_HOME"); root != "" {
+	if root := getenv("DECK_HOME"); root != "" && !namesOwnDataRoot(root, getenv, userHome) {
 		shared := filepath.Join(root, UpdateCacheName)
 		root = profileRoot(root, profile)
 		return Paths{Home: root, DataDir: root, ConfigFile: filepath.Join(root, "config.toml"), LogDir: filepath.Join(root, "log"), StateDB: filepath.Join(root, "state.db"), UpdateCache: shared}, nil

@@ -28,18 +28,6 @@ func poisonRealEnv(t *testing.T) {
 	}
 }
 
-// failIfCalled returns a userHome function that fails the test the instant
-// it is invoked. Used for the DECK_HOME-set case below, where resolvePaths
-// must short-circuit before ever consulting userHome (equivalently,
-// os.UserHomeDir in the real Load path).
-func failIfCalled(t *testing.T) func() (string, error) {
-	t.Helper()
-	return func() (string, error) {
-		t.Fatal("resolvePaths called userHome (== os.UserHomeDir in the real Load path) even though DECK_HOME was set; it must short-circuit before that call")
-		return "", nil
-	}
-}
-
 // assertNoRealEnvLeak fails the test if any resolved string contains the
 // sentinel poisonRealEnv wrote into the real environment -- the explicit,
 // named guard the task requires: resolution must never call
@@ -135,7 +123,7 @@ func TestPathsOracle(t *testing.T) {
 		{
 			name:       "deck-home-set",
 			env:        map[string]string{"DECK_HOME": "/oracle-deck-home"},
-			userHome:   failIfCalled,
+			userHome:   fixedHome,
 			wantHome:   "/oracle-deck-home",
 			wantData:   "/oracle-deck-home",
 			wantConfig: "/oracle-deck-home/config.toml",
