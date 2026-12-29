@@ -3630,7 +3630,10 @@ a shell** on the same footing as an agent binary. **The path must be absolute**
 `~/hook.sh` is not accepted, because `deck _hook` runs in the agent's directory, where it names a
 different file or none). The settings view refuses to save a newly entered relative path, with a note;
 a relative path already in a loaded `config.toml` is not a load error, and the health view (§11.4)
-shows an `Event hook WARNING` naming it. **No script configured means the whole
+shows an `Event hook WARNING` naming it. **A relative script path is never run**: no process is
+spawned, attached or detached, from `deck _hook` or from the TUI. The status is recorded as for any
+event, and the offer is one that could not start: its not-started error (`script path is relative`)
+goes to the event row (an attached offer) and the `deck.jsonl` line (§10.3). **No script configured means the whole
 feature is inert**, whatever any per-session setting says: the per-session fields are never
 read and nothing is spawned.
 
@@ -3700,14 +3703,20 @@ argv[1]: the configured fixed arguments follow it (`script <event> <fixed>...`).
   passed on to the script at all. A short value can so withhold an ordinary variable such as
   `PATH` from the script (deck still finds the script itself on its own `PATH`), so a script
   that needs one sets it itself. The attached and the detached (session-end) spawn apply the
-  identical rule, with no length exception. The same by-value removal applies to every other string exported in the
+  identical rule, with no length exception. **Two sessions' env values count when a hook in one
+  pane records another's event**: a `deck _hook` in session A's pane that records B's death runs
+  the script for B, and the filter and every redaction here cover the stored env of both A (the
+  session `DECK_SESSION_ID` names in the inherited environment) and B. The two are not merged, so
+  a key both hold with different values has both values removed. The same holds for any deck
+  process that runs in a session's pane; if that session's row cannot be read, nothing is spawned.
+  The same by-value removal applies to every other string exported in the
   environment or the payload (the session fields, both reasons, the deck host and version) and
   to every not-started error's text, the detached spawn's payload-file failure included, so
   neither the stored result nor the `deck.jsonl` line carries a value; both reasons also get the
   `KEY=VALUE` masking. Only deck's own fixed vocabulary is exempt, because §10.1 fixes it: the
   variable names, the payload's keys and `version`, the offered kind and the RFC 3339 `at`; a
   value that happens to occur inside one of those is coincidence, not a copy of the session env.
-  The spawner is `internal/notify`, which is handed the env only to scrub it.
+  The spawner is `internal/notify`, which is handed the env maps only to scrub them.
 
 ### 10.2 Per-session control
 
@@ -3731,6 +3740,8 @@ argv[1]: the configured fixed arguments follow it (`script <event> <fixed>...`).
 
 ### 10.3 Delivery
 
+- **A relative script path is not spawned** (§10.1), attached or detached: it is recorded as a
+  script that cannot be started.
 - **Fire-and-forget.** The script runs under a bounded timeout (`event_hook_timeout`, default
   3 s) and is killed — its whole process group — when it expires. deck keeps **no outbox and
   never retries**: a script that wants retries owns them.
@@ -3794,7 +3805,9 @@ config reload applies to the next one. A probe verdict that only repeats the sta
 the row is not a change and dispatches nothing, and a script's failure never fails the kill, the
 probe or the reconcile pass that recorded the event. Dispatch never happens twice
 for one event: the dedupe above is the guard, and the process that wrote the event is the one
-that dispatches it. `deck _hook` calls the dispatch function for every payload it records
+that dispatches it. Whichever process spawns, a relative script path is refused and the env values
+of the session whose pane that process runs in are removed along with the event session's (§10.1).
+`deck _hook` calls the dispatch function for every payload it records
 (Claude, Codex, Pi and Copilot alike) once the status update and the event row are committed,
 and only for a change that landed: an unresolved (orphan) payload, one from a superseded launch,
 an identity mismatch, a status write that lost to a higher-precedence source, and a SessionEnd

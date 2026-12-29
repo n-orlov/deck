@@ -29,17 +29,17 @@ import (
 func Start(req Request) error {
 	req = stripRequestNUL(req)
 	if err := validate(req); err != nil {
-		return redactError(err, req.SessionEnv)
+		return redactError(err, req.sessionEnvs()...)
 	}
 	message := safeMessage(req)
 	safe := sanitize(req)
 	body, err := buildPayload(safe, message)
 	if err != nil {
-		return redactError(fmt.Errorf("event hook: encode payload: %w", err), req.SessionEnv)
+		return redactError(fmt.Errorf("event hook: encode payload: %w", err), req.sessionEnvs()...)
 	}
 	reader, err := payloadFile(body)
 	if err != nil {
-		return redactError(err, req.SessionEnv)
+		return redactError(err, req.sessionEnvs()...)
 	}
 	defer func() { _ = reader.Close() }()
 	cmd := exec.Command(req.Command[0], argv(req)...) //nolint:gosec // G204: the configured event hook is a user-owned executable run without a shell by design (SPEC §10.1)
@@ -47,7 +47,7 @@ func Start(req Request) error {
 	cmd.Stdin = reader
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
-		return redactError(fmt.Errorf("event hook: start %s: %w", req.Command[0], unwrapPathError(err)), req.SessionEnv)
+		return redactError(fmt.Errorf("event hook: start %s: %w", req.Command[0], unwrapPathError(err)), req.sessionEnvs()...)
 	}
 	return cmd.Process.Release()
 }

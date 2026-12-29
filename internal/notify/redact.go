@@ -13,8 +13,8 @@ import (
 // KEY=VALUE pair in the text is masked, and every session env value is
 // removed wherever it appears. The result never contains a session env
 // value that the rules above cover.
-func Redact(text string, sessionEnv map[string]string) string {
-	return scrub(maskSecretAssignments(text), sessionEnv)
+func Redact(text string, sessionEnvs ...map[string]string) string {
+	return scrub(maskSecretAssignments(text), sessionEnvs...)
 }
 
 // The character classes of the free-text scan. asciiSpace is the regexp `\s`
@@ -594,13 +594,15 @@ func indexQuoteOrBackslash(text string, quote byte) int {
 // so a value that contains another is removed whole. There is no length
 // floor (SPEC §6.4: env values never appear): only the empty value, which
 // has nothing to remove, is skipped.
-func scrubValues(sessionEnv map[string]string) []string {
-	values := make([]string, 0, len(sessionEnv))
-	for _, value := range sessionEnv {
-		if value == "" {
-			continue
+func scrubValues(sessionEnvs ...map[string]string) []string {
+	var values []string
+	for _, sessionEnv := range sessionEnvs {
+		for _, value := range sessionEnv {
+			if value == "" {
+				continue
+			}
+			values = append(values, value)
 		}
-		values = append(values, value)
 	}
 	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
 	return values
@@ -621,8 +623,8 @@ func truncate(text string, limit int) string {
 // scrub removes every session env value from text by value, without the
 // KEY=VALUE masking: it is for identity fields (a name, a path) where only
 // the env values themselves must not survive.
-func scrub(text string, sessionEnv map[string]string) string {
-	for _, value := range scrubValues(sessionEnv) {
+func scrub(text string, sessionEnvs ...map[string]string) string {
+	for _, value := range scrubValues(sessionEnvs...) {
 		text = strings.ReplaceAll(text, value, MaskedPlaceholder)
 	}
 	return text
@@ -640,8 +642,8 @@ func (e *redactedError) Unwrap() error { return e.err }
 
 // redactError scrubs a recordable error so its text carries no session env
 // value either (SPEC §10.1: none in the captured record).
-func redactError(err error, sessionEnv map[string]string) error {
-	return &redactedError{text: Redact(err.Error(), sessionEnv), err: err}
+func redactError(err error, sessionEnvs ...map[string]string) error {
+	return &redactedError{text: Redact(err.Error(), sessionEnvs...), err: err}
 }
 
 // stripNUL removes every NUL byte. A NUL cannot be carried in a process
@@ -678,15 +680,15 @@ func stripRequestNUL(req Request) Request {
 // values never appear" there). Free-text reasons also get the §6.4 masking;
 // the message is handled by safeMessage, the kind is from the offered set.
 func sanitize(req Request) Request {
-	env := req.SessionEnv
+	envs := req.sessionEnvs()
 	s := &req.Session
 	for _, field := range []*string{
 		&s.ID, &s.Name, &s.Slug, &s.CWD, &s.Agent, &s.Group, &s.PermissionProfile,
 		&s.ConversationID, &s.LaunchKind, &s.Status, &req.Deck.Host, &req.Deck.Version,
 	} {
-		*field = scrub(*field, env)
+		*field = scrub(*field, envs...)
 	}
-	s.Reason = Redact(s.Reason, env)
-	req.Event.Reason = Redact(req.Event.Reason, env)
+	s.Reason = Redact(s.Reason, envs...)
+	req.Event.Reason = Redact(req.Event.Reason, envs...)
 	return req
 }

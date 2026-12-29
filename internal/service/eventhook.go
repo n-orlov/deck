@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -167,11 +169,18 @@ func (d EventHookDispatcher) Prepare(ctx context.Context, ev HookEvent, detached
 	if ev.AppliedStatus != "" && session.Status != ev.AppliedStatus {
 		return nil, HookOutcome{Skip: notify.SkipNotApplied}
 	}
+	// Read before the pair is claimed: without the caller's env nothing may
+	// spawn, and a spawn that did not happen must not be deduped away.
+	callerEnv, err := d.callerEnv(ctx)
+	if err != nil {
+		return nil, HookOutcome{Err: err}
+	}
 	decision, state, err := d.claim(ctx, ev.SessionID, kind, ev.Reason)
 	if err != nil || !decision.Spawn {
 		return nil, HookOutcome{Skip: decision.Skip, Err: err}
 	}
 	req := d.request(session, state, ev, kind)
+	req.CallerEnv = callerEnv
 	if detached {
 		return func() HookOutcome {
 			err := notify.Start(req)
@@ -188,6 +197,30 @@ func (d EventHookDispatcher) Prepare(ctx context.Context, ev HookEvent, detached
 		logErr := d.log(ev.SessionID, hookInvocation(kind, false, res, err))
 		return HookOutcome{Spawned: err == nil, Result: res, Err: errors.Join(err, d.record(ctx, ev, kind, res, err), logErr)}
 	}, HookOutcome{}
+}
+
+// callerEnv is the stored env of the session whose pane this process runs in,
+// which DECK_SESSION_ID in the inherited environment names: that environment
+// carries the values, and the event may be another session's (SPEC §10.1).
+// Outside a pane, or for an id this store has no row for, there is none.
+func (d EventHookDispatcher) callerEnv(ctx context.Context) (map[string]string, error) {
+	var id string
+	for _, entry := range d.BaseEnv {
+		if value, ok := strings.CutPrefix(entry, "DECK_SESSION_ID="); ok {
+			id = value
+		}
+	}
+	if id == "" {
+		return nil, nil
+	}
+	caller, err := d.Store.GetSession(ctx, id)
+	if errors.Is(err, store.ErrSessionNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the env of the session in this pane: %w", err)
+	}
+	return caller.Env, nil
 }
 
 // hookInvocation is the structured-log view of one spawn: its result, or the

@@ -963,12 +963,21 @@ func (s *Store) GetSession(ctx context.Context, id string) (Session, error) {
 	session, err := scanSession(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return Session{}, fmt.Errorf("session %q not found", id)
+			return Session{}, sessionNotFoundError{id}
 		}
 		return Session{}, fmt.Errorf("get session: %w", err)
 	}
 	return session, nil
 }
+
+// ErrSessionNotFound matches GetSession's error for an id with no row.
+var ErrSessionNotFound = errors.New("session not found")
+
+type sessionNotFoundError struct{ id string }
+
+func (e sessionNotFoundError) Error() string { return fmt.Sprintf("session %q not found", e.id) }
+
+func (e sessionNotFoundError) Is(target error) bool { return target == ErrSessionNotFound }
 
 // statusUpdateChecks is UpdateSessionStatus's argument validation, in the
 // order the errors are reported: the first rule whose invalid predicate

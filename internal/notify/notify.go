@@ -36,11 +36,22 @@ type Request struct {
 	// SessionEnv is the session's env map. Its values are scrubbed from the
 	// message and the output record (SPEC §6.4) and are never exported.
 	SessionEnv map[string]string
+	// CallerEnv is the env map of the session whose pane this process runs in,
+	// which a hook in session A's pane recording session B's death passes
+	// beside B's. Its values are scrubbed exactly as SessionEnv's are, also
+	// under a key both sessions hold.
+	CallerEnv map[string]string
 	// Timeout, OutputCap and MessageCap default to the config default (3 s),
 	// DefaultOutputCap and DefaultMessageCap when not positive.
 	Timeout    time.Duration
 	OutputCap  int
 	MessageCap int
+}
+
+// sessionEnvs are the env maps whose values the script must never see. They
+// stay apart: a merged map would lose one value of a key both sessions hold.
+func (r Request) sessionEnvs() []map[string]string {
+	return []map[string]string{r.SessionEnv, r.CallerEnv}
 }
 
 // Result is the recordable fact of one spawn (SPEC §10.3).
@@ -68,19 +79,19 @@ func Spawn(ctx context.Context, req Request) (Result, error) {
 	notStarted := Result{ExitCode: -1}
 	req = stripRequestNUL(req)
 	if err := validate(req); err != nil {
-		return notStarted, redactError(err, req.SessionEnv)
+		return notStarted, redactError(err, req.sessionEnvs()...)
 	}
 	message := safeMessage(req)
 	safe := sanitize(req)
 	body, err := buildPayload(safe, message)
 	if err != nil {
-		return notStarted, redactError(fmt.Errorf("event hook: encode payload: %w", err), req.SessionEnv)
+		return notStarted, redactError(fmt.Errorf("event hook: encode payload: %w", err), req.sessionEnvs()...)
 	}
 	outCap := req.OutputCap
 	if outCap <= 0 {
 		outCap = DefaultOutputCap
 	}
-	margin := longest(scrubValues(req.SessionEnv))
+	margin := longest(scrubValues(req.sessionEnvs()...))
 	out := newTailBuffer(outCap + margin)
 	timeout := req.Timeout
 	if timeout <= 0 {
@@ -91,7 +102,7 @@ func Spawn(ctx context.Context, req Request) (Result, error) {
 	cmd := command(runCtx, req, body, buildEnv(safe, message), out)
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		return notStarted, redactError(fmt.Errorf("event hook: start %s: %w", req.Command[0], unwrapPathError(err)), req.SessionEnv)
+		return notStarted, redactError(fmt.Errorf("event hook: start %s: %w", req.Command[0], unwrapPathError(err)), req.sessionEnvs()...)
 	}
 	waitErr := cmd.Wait()
 	return finish(req, outCap, out, errors.Is(runCtx.Err(), context.DeadlineExceeded), waitErr, time.Since(start)), nil
@@ -127,7 +138,7 @@ func finish(req Request, outCap int, out *tailBuffer, timedOut bool, waitErr err
 		res.ExitCode = -1
 	}
 	raw, dropped := out.tail()
-	res.Output, res.Truncated = capTail(Redact(raw, req.SessionEnv), outCap, dropped)
+	res.Output, res.Truncated = capTail(Redact(raw, req.sessionEnvs()...), outCap, dropped)
 	return res
 }
 
@@ -166,13 +177,18 @@ func longest(values []string) int {
 }
 
 // validate refuses a request that cannot start a script, with an error that
-// is safe to record: a missing or non-executable script is named by path.
+// is safe to record: a relative, missing or non-executable script is named by
+// path. A relative path is never run (SPEC §10.1): in `deck _hook` it would
+// name a file in the agent's directory.
 func validate(req Request) error {
 	if len(req.Command) == 0 || req.Command[0] == "" {
 		return errors.New("event hook: no script configured")
 	}
 	if !slices.Contains(config.EventHookKinds, req.Event.Kind) {
 		return fmt.Errorf("event hook: %q is not an offered event kind", req.Event.Kind)
+	}
+	if RelativeScript(req.Command) {
+		return fmt.Errorf("event hook: %s: %w", req.Command[0], ErrScriptRelative)
 	}
 	return checkExecutable(req.Command[0])
 }

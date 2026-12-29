@@ -76,3 +76,23 @@ func TestAttachedEventHookDropsAnInheritedAliasOfASessionEnvValue(t *testing.T) 
 		t.Errorf("unrelated inherited PATH was dropped: %q", raw)
 	}
 }
+
+// SPEC §10.1: a process in a session's pane spawns nothing when it cannot read
+// that session's row, whose env values it must scrub, and the pair stays
+// unclaimed. A DECK_SESSION_ID with no row has no stored env to scrub.
+func TestEventHookWithAnUnreadableOrUnknownPaneSession(t *testing.T) {
+	f := newHookDispatchFixture(t, "waiting")
+	addEnvSession(t, f, "waiting", nil)
+	if _, err := f.db.DB().Exec(`UPDATE sessions SET env = 'not json' WHERE id = 's2'`); err != nil {
+		t.Fatal(err)
+	}
+	ev := HookEvent{SessionID: "s1", StoredKind: "notification", Reason: "permission_prompt", At: time.Now()}
+	f.d.BaseEnv = append(f.d.BaseEnv, "DECK_SESSION_ID=s2")
+	if out := f.d.Dispatch(context.Background(), ev, false); out.Spawned || out.Err == nil || len(f.runs()) != 0 {
+		t.Fatalf("unreadable pane session: %+v, runs %v, want an error and no spawn", out, f.runs())
+	}
+	f.d.BaseEnv = append(f.d.BaseEnv, "DECK_SESSION_ID=gone")
+	if out := f.d.Dispatch(context.Background(), ev, false); !out.Spawned || out.Err != nil || len(f.runs()) != 1 {
+		t.Fatalf("unknown pane session: %+v, runs %v, want one spawn", out, f.runs())
+	}
+}

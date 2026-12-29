@@ -2,6 +2,7 @@ package notify
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"time"
 )
@@ -73,7 +74,7 @@ func safeMessage(req Request) string {
 	if limit <= 0 {
 		limit = DefaultMessageCap
 	}
-	return truncate(Redact(req.Event.Message, req.SessionEnv), limit)
+	return truncate(Redact(req.Event.Message, req.sessionEnvs()...), limit)
 }
 
 func eventAt(req Request) string {
@@ -103,7 +104,7 @@ func ownedEnv(entry string) bool {
 }
 
 // carriesSessionEnv reports whether an inherited entry must not be passed on
-// to the script: its name is one of the session's env keys, or the entry
+// to the script: its name is one of the sessions' env keys, or the entry
 // (name or value) contains any non-empty session env value, of any length. `deck _hook` runs
 // inside the agent, whose environment carries the session env, so a value can
 // reach the script under its own key or under any other name that copied it
@@ -125,13 +126,18 @@ func carriesSessionEnv(entry string, sessionEnv map[string]string, values []stri
 // rather than absent, exactly as pre_launch sees them) and the four
 // DECK_EVENT_* variables over the inherited environment. Session env values
 // are never exported here: an inherited variable that is named like a session
-// env key or that contains a session env value is dropped whole.
+// env key or that contains a session env value is dropped whole, for the
+// event's session and for the session whose pane this process runs in.
 func buildEnv(req Request, message string) []string {
 	s := req.Session
-	values := scrubValues(req.SessionEnv)
+	values := scrubValues(req.sessionEnvs()...)
+	keys := map[string]string{} // only its names are read
+	for _, sessionEnv := range req.sessionEnvs() {
+		maps.Copy(keys, sessionEnv)
+	}
 	env := make([]string, 0, len(req.BaseEnv)+13)
 	for _, entry := range req.BaseEnv {
-		if !ownedEnv(entry) && !carriesSessionEnv(entry, req.SessionEnv, values) {
+		if !ownedEnv(entry) && !carriesSessionEnv(entry, keys, values) {
 			env = append(env, entry)
 		}
 	}
