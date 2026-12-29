@@ -3367,10 +3367,13 @@ every session reads `stopped · resumable`, and `r` brings one back:
     new server holds the first server's value or none. In a pane of a server that its name alone
     does not lead to for this reason, a deck process (a hook, `-ctl`, the TUI) whose socket name is
     that server's uses the server `TMUX` names. A process whose `TMUX_TMPDIR` is not that server's
-    asked for another place and gets it.
+    asked for another place and gets it. Deck asks that server for its `TMUX_TMPDIR` with the first
+    tmux command that needs a server and inside that command's own bound, so a hook's bounds (§3.1)
+    hold and a `SessionEnd` hook still runs no tmux. When there is no answer in time the command
+    fails, and a launch is refused, rather than reaching another server.
   - On a server that is **already running**, a launch first removes the pane variables from its
     global environment. Nothing else is removed, no running session is touched, and no other
-    server is read.
+    server's environment is taken.
   - The launch's two commands that can start a server, `start-server` and `new-session`, run with
     the same environment.
   - The launch's lookups of a variable answer, after the session `env` and config `[env]`, from the

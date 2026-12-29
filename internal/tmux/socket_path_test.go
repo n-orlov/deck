@@ -2,11 +2,13 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // SPEC §9.1 (R526): in a pane of a server that lies elsewhere than its name
@@ -52,6 +54,64 @@ func TestClientForReachesThePanesOwnServer(t *testing.T) {
 				t.Errorf("reaches the pane's server = %v, want %v", got, row.reaches)
 			}
 		})
+	}
+}
+
+// The question to the pane's server is part of the first command that needs a
+// server: ClientFor asks nothing, a server that does not answer costs the
+// command its own bound and nothing more, no other server is reached in its
+// place, and one answer is enough.
+func TestClientForAsksThePanesServerInsideTheCommandsBound(t *testing.T) {
+	fake := fakeTmuxClient(t, `echo "$1 $3" >>"$0.sent"
+[ -e "$0.answers" ] || exec sleep 10
+[ "$3" = show-environment ] || exit 0
+echo "TMUX_TMPDIR=\"$TMUX_TMPDIR\"; export TMUX_TMPDIR;"`)
+	t.Setenv("TMUX_TMPDIR", socketDirectory(t))
+	t.Setenv("DECK_SESSION_ID", "a-session")
+	t.Setenv("TMUX", filepath.Join(socketDirectory(t), "named")+",1,0")
+	if err := os.WriteFile(fake.Binary+".sent", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(fake.Binary)+":"+os.Getenv("PATH"))
+	client := ClientFor("named", false)
+	if got := readFakeSent(t, fake); got != "" {
+		t.Fatalf("ClientFor ran tmux: %q", got)
+	}
+
+	stalled := func(what string, call func(context.Context) error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		started := time.Now()
+		err := call(ctx)
+		if elapsed := time.Since(started); err == nil || elapsed >= 5*time.Second {
+			t.Errorf("%s on a stalled server: %v after %s, want an error at its 200ms bound", what, err, elapsed)
+		}
+	}
+	stalled("a read", func(ctx context.Context) error { _, err := client.List(ctx); return err })
+	stalled("a launch", func(ctx context.Context) error {
+		err := client.Bootstrap(ctx)
+		if !errors.Is(err, ErrPaneServerUnreadable) {
+			t.Errorf("launch error = %v, want the refusal", err)
+		}
+		return err
+	})
+	if got := readFakeSent(t, fake); strings.Contains(got, "-L") || strings.Contains(got, "list-panes") || strings.Contains(got, "start-server") {
+		t.Errorf("commands sent while the pane's server was stalled: %q", got)
+	}
+
+	for _, name := range []string{".sent", ".answers"} {
+		if err := os.WriteFile(fake.Binary+name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if _, err := client.List(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := readFakeSent(t, fake), "-S show-environment\n-S list-panes\n-S list-panes\n"; got != want {
+		t.Errorf("commands sent once it answers: %q, want %q", got, want)
 	}
 }
 

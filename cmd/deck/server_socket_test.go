@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/tmux"
 )
 
@@ -164,5 +165,60 @@ func secondServerHook(t *testing.T, ownDirectory bool) {
 		if got := f.status(t, id); got != want {
 			t.Errorf("%s status = %q, want %q", id, got, want)
 		}
+	}
+}
+
+// A pane's server that has the hook's socket name and lies elsewhere than that
+// name leads to is asked which server is meant. The question is inside the
+// bound of the hook's liveness pass, at its default here, and a SessionEnd
+// hook, which runs no tmux, does not ask it: a server that never answers holds
+// neither.
+func TestHookAsksThePanesServerInsideItsBounds(t *testing.T) {
+	f := newPaneHookFixture(t)
+	for _, id := range []string{"ending", "notifying"} {
+		if _, err := f.db.CreateSession(context.Background(), store.CreateSessionInput{
+			ID: id, Name: id, CWD: f.agentDir, Agent: "claude", CapturedPath: "/bin",
+			Status: "running", StatusSource: "hook", StatusAt: 1000, CreatedAt: 1000, ConversationID: "conv-" + id,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	if err := testexec.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho \"$*\" >>'"+calls+"'\nexec sleep 30\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	server := filepath.Join(t.TempDir(), f.client.Socket)
+	t.Setenv("TMUX", server+",1,0")
+
+	t.Setenv("DECK_SESSION_ID", "ending")
+	requireQuietHook(t, `{"hook_event_name":"SessionEnd","session_id":"conv-ending","reason":"logout"}`)
+	if raw, err := os.ReadFile(calls); !os.IsNotExist(err) {
+		t.Errorf("SessionEnd ran tmux: %q, %v", raw, err)
+	}
+	if got := f.status(t, "ending"); got != "stopped" {
+		t.Errorf("status after SessionEnd = %q", got)
+	}
+
+	t.Setenv("DECK_SESSION_ID", "notifying")
+	started := time.Now()
+	code, stdout, stderr := runCapture(t, `{"hook_event_name":"Notification","session_id":"conv-notifying","notification_type":"permission_prompt"}`, "_hook")
+	// A question outside the pass would take a tmux command's own 5 s first.
+	if elapsed := time.Since(started); elapsed >= 5*time.Second {
+		t.Errorf("the hook took %s on a stalled server, want it inside its liveness bound", elapsed)
+	}
+	if code != 0 || stdout != "" || !strings.Contains(stderr, "ran out of its") {
+		t.Errorf("_hook exit = %d, stdout %q, stderr %q, want exit 0 and the skipped-pass line", code, stdout, stderr)
+	}
+	if got := f.status(t, "notifying"); got != "waiting" {
+		t.Errorf("status after Notification = %q", got)
+	}
+	raw, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(raw), "-S "+server+" show-environment -gs\n"; got != want {
+		t.Errorf("tmux calls = %q, want the one question %q", got, want)
 	}
 }

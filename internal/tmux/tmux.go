@@ -43,6 +43,9 @@ type Client struct {
 	// socketPath, when set, is the server's socket by path (-S) in place of
 	// the name Socket gives it (-L); see socket_path.go for when they differ.
 	socketPath string
+	// candidate, when set, is a server by path that may be the one Socket
+	// names; the first command decides (ClientFor, located).
+	candidate *paneServerCandidate
 }
 
 // Version is the parsed tmux version reported by `tmux -V`.
@@ -133,15 +136,22 @@ type command struct {
 	ctx context.Context
 }
 
+// command decides which server the Client is for within ctx, when that is still
+// open; a server that cannot be decided in time fails the command as one that
+// ran out of ctx, and nothing is run.
 func (c Client) command(ctx context.Context, args ...string) *command {
+	client, undecided := c.located(ctx)
 	flag, server := "-L", c.Socket
-	if c.socketPath != "" {
-		flag, server = "-S", c.socketPath
+	if client.socketPath != "" {
+		flag, server = "-S", client.socketPath
 	}
 	cmd := exec.CommandContext(ctx, c.binary(), append([]string{flag, server}, args...)...) //nolint:gosec // G204: the tmux binary is the Client's own configuration; the server is its socket, or the one TMUX names to this process
 	// A cancelled command is not waited for: a descendant that still holds
 	// its output pipe open must not keep the caller past its cancellation.
 	cmd.WaitDelay = cancelledCommandGrace
+	if undecided != nil {
+		cmd.Err = undecided
+	}
 	return &command{Cmd: cmd, ctx: ctx}
 }
 

@@ -34,8 +34,12 @@ var ErrPaneServerUnreadable = errors.New("cannot read the environment of the tmu
 // forLaunch is the Client and the process environment of a launch's commands
 // that can start a server, start-server and new-session. On a server that is
 // already running they are this Client and this process's own environment
-// without the pane variables; no other server is read.
+// without the pane variables; no other server's environment is taken.
 func (c Client) forLaunch(ctx context.Context) (Client, []string, error) {
+	c, err := c.located(ctx)
+	if err != nil {
+		return Client{}, nil, ErrPaneServerUnreadable
+	}
 	if c.ServerRunning(ctx) {
 		return c, withoutPaneVariables(os.Environ()), nil
 	}

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -24,7 +26,8 @@ const temporaryDirectoryVariable = "TMUX_TMPDIR"
 // that lies elsewhere: there it is the pane's own server, as long as the
 // process has the server's TMUX_TMPDIR, so that a hook in the pane finds it. A
 // process that was given another TMUX_TMPDIR asked for another server and
-// gets that one.
+// gets that one. ClientFor itself runs no tmux: only the pane's server knows
+// its TMUX_TMPDIR, and the first command that needs a server asks it (located).
 func ClientFor(socket string, mouse bool) Client {
 	client := Client{Socket: socket, Mouse: mouse}
 	named, inPane := paneServerSocket()
@@ -34,13 +37,58 @@ func ClientFor(socket string, mouse bool) Client {
 	if byName, err := labelSocketPath(socket); err == nil && byName == named {
 		return client
 	}
-	own := client
-	own.socketPath = named
-	global, err := own.globalEnvironment(context.Background())
-	if err != nil || !sameTemporaryDirectory(environList(global)) {
-		return client
+	client.candidate = &paneServerCandidate{path: named}
+	return client
+}
+
+// paneServerCandidate is a pane's server that has the name the Client was
+// given and lies elsewhere than that name leads to. Copies of the Client share
+// it, and so the answer.
+type paneServerCandidate struct {
+	path string
+	// isOurs is whether it is the server this Client is for; nil until it
+	// has answered.
+	isOurs atomic.Pointer[bool]
+}
+
+// located is this Client with its server decided: the pane's own by path, or
+// the one named by -L. The pane's server is asked at most until ctx ends, so a
+// command and the question before it share the command's one bound. A server
+// that did not answer in time decides nothing: the caller gets the error, never
+// a Client for what may be the wrong server, and the next command asks again.
+func (c Client) located(ctx context.Context) (Client, error) {
+	candidate := c.candidate
+	if candidate == nil {
+		return c, nil
 	}
-	return own
+	c.candidate = nil
+	own := c
+	own.socketPath = candidate.path
+	isOurs := candidate.isOurs.Load()
+	if isOurs == nil {
+		global, err := own.globalEnvironment(ctx)
+		if cutShort(err) {
+			return Client{}, err
+		}
+		answer := err == nil && sameTemporaryDirectory(environList(global))
+		isOurs = &answer
+		candidate.isOurs.Store(isOurs)
+	}
+	if *isOurs {
+		return own, nil
+	}
+	return c, nil
+}
+
+// cutShort reports whether a failed tmux command was ended before it answered:
+// it never started because its context was over, it was killed, or its output
+// did not end. A command that exited by itself, with an error or not, answered.
+func cutShort(err error) bool {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return !exit.Exited()
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, exec.ErrWaitDelay)
 }
 
 // placedForLaunch is this Client for a launch that starts a server with
