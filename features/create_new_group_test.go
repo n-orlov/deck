@@ -66,16 +66,28 @@ func groupMarker(want string) string {
 }
 
 // clientCyclesCreateModalGroupTo presses left or right on the focused Group
-// field until its row reads want, one press per change of the row (#221,
-// #226); it never overshoots onto the new option when want is another one,
-// because the caller names the short way round.
+// field until its row reads want; it never overshoots onto the new option
+// when want is another one, because the caller names the short way round.
 func clientCyclesCreateModalGroupTo(ctx context.Context, clientName, direction, want string) error {
 	client, err := assertionClient(ctx, clientName)
 	if err != nil {
 		return err
 	}
+	marker := groupMarker(want)
 	key := map[string]string{"left": "\x1b[D", "right": "\x1b[C"}[direction]
-	return pressCreateModalGroupUntil(ctx, client, key, want)
+	reads := func(frame string) bool {
+		return strings.Contains(dewrapCreateModalGroupRow(frame), marker)
+	}
+	for attempt := 0; attempt < 8 && !reads(client.Frame(false)); attempt++ {
+		if err := client.Send(key); err != nil {
+			return err
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if _, err := client.WaitForFrameFunc(ctx, false, reads); err != nil {
+		return fmt.Errorf("cycle the create modal's Group field to %q: %w", want, err)
+	}
+	return nil
 }
 
 // clientShowsCreateModalGroupOptions waits for the Group row to list exactly

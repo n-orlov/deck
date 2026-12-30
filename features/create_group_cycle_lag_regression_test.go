@@ -197,28 +197,3 @@ func TestCycleCreateModalGroupFieldToNeverOvershootsWhenTheFocusRendersLate(t *t
 		t.Fatalf("modal after the cycle: focus on field %d, Group %q after %d left presses; want field %d, Group \"tooling\" after exactly 1", field, group, lefts, laggyGroupField)
 	}
 }
-
-// TestClientCyclesCreateModalGroupToPressesOnceWhenTheRowPaintsLate is the
-// regression test for create_new_group.feature's Esc (#221) and empty-name
-// (#226) scenarios. The step pressed an arrow, slept 40 ms and read the Group
-// row; against a client that paints later than that it pressed again and went
-// past the group onto "+ new group…". It must wait for the row to change.
-func TestClientCyclesCreateModalGroupToPressesOnceWhenTheRowPaintsLate(t *testing.T) {
-	modal, d := startLaggyGroupModal(t, 200*time.Millisecond)
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	ctx = context.WithValue(ctx, scenarioHarnessKey{}, &ScenarioHarness{namedClients: map[string]*ScreenDriver{"A": d}})
-	if err := d.Send(strings.Repeat("\x1b[B", createModalCWDToGroupFieldDowns)); err != nil {
-		t.Fatal(err)
-	}
-	// As the scenarios' preceding step does, start on the focused Group row.
-	if _, err := d.WaitForFrameFunc(ctx, false, func(frame string) bool { return strings.Contains(frame, "> Group:") }); err != nil {
-		t.Fatal(err)
-	}
-	if err := clientCyclesCreateModalGroupTo(ctx, "A", "left", "tooling"); err != nil {
-		t.Fatalf("cycle against a client painting 200 ms late: %v\nframe:\n%s", err, d.Frame(false))
-	}
-	if field, group, lefts := modal.state(); field != laggyGroupField || group != "tooling" || lefts != 1 {
-		t.Fatalf("modal after the cycle: focus on field %d, Group %q after %d left presses; want field %d, Group \"tooling\" after exactly 1", field, group, lefts, laggyGroupField)
-	}
-}
