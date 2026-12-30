@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -13,8 +13,137 @@ import (
 // KEY=VALUE pair in the text is masked, and every session env value is
 // removed wherever it appears. The result never contains a session env
 // value that the rules above cover.
+//
+// Both kinds of span are found in text itself, so that neither mask changes
+// what the other can see: masking the pairs first left the rest of a value
+// that held one (the body of a multi-line key, a connection string around its
+// password). The values are looked for a second time in the text as the pair
+// masking leaves it, and what is found there is carried back to text. All
+// spans are then merged and each merged span is masked once.
 func Redact(text string, sessionEnvs ...map[string]string) string {
-	return scrub(maskSecretAssignments(text), sessionEnvs...)
+	values := scrubValues(sessionEnvs...)
+	if len(values) == 0 {
+		return maskSecretAssignments(text)
+	}
+	shapes := collectSpans(text, secretShapes().find)
+	after := valueSpansAfterMasking(text, shapes, values)
+	finders := append(valueFinders(values), listFinder(shapes), listFinder(after))
+	return maskSpans(text, mergeFinders(finders).find)
+}
+
+// span is the part [start, end) of a text.
+type span struct{ start, end int }
+
+// collectSpans lists every span find reports in text.
+func collectSpans(text string, find spanFinder) []span {
+	var spans []span
+	for pos := 0; pos < len(text); {
+		start, end, next, ok := find(text, pos)
+		if !ok {
+			break
+		}
+		spans = append(spans, span{start, end})
+		pos = next
+	}
+	return spans
+}
+
+// listFinder is a spanFinder over spans already found, which are in order and
+// do not overlap.
+func listFinder(spans []span) spanFinder {
+	at := 0
+	return func(_ string, from int) (int, int, int, bool) {
+		for at < len(spans) && spans[at].start < from {
+			at++
+		}
+		if at == len(spans) {
+			return 0, 0, 0, false
+		}
+		return spans[at].start, spans[at].end, spans[at].end, true
+	}
+}
+
+// valueFinders has one spanFinder for each env value. A span it reports is an
+// occurrence of the value together with every occurrence that overlaps it.
+func valueFinders(values []string) []spanFinder {
+	finders := make([]spanFinder, 0, len(values))
+	for _, value := range values {
+		finders = append(finders, func(text string, from int) (int, int, int, bool) {
+			at := strings.Index(text[from:], value)
+			if at < 0 {
+				return 0, 0, 0, false
+			}
+			start := from + at
+			end := overlapEnd(text, start, value)
+			return start, end, end, true
+		})
+	}
+	return finders
+}
+
+// overlapEnd returns where the run of overlapping occurrences of value that
+// begins at at ends. Each step jumps to the last occurrence that overlaps the
+// one in hand, never to the nearest: the occurrence after that one starts
+// beyond the first, so two steps cover more than len(value) bytes and the work
+// stays linear in the run, also for a value that repeats itself (SPEC §10.3).
+func overlapEnd(text string, at int, value string) int {
+	for {
+		// An occurrence that overlaps the one in hand starts before
+		// at+len(value), so it ends before at+2*len(value): a window that
+		// stops one byte short of that holds no occurrence that only touches.
+		window := text[at+1 : min(len(text), at+2*len(value)-1)]
+		next := strings.LastIndex(window, value)
+		if next < 0 {
+			return at + len(value)
+		}
+		at += 1 + next
+	}
+}
+
+// valueSpansAfterMasking finds the env values in text as it reads once the
+// shape spans are masked, and returns what they cover in text itself: a value
+// that reaches into a placeholder covers everything the placeholder stands
+// for. The spans are in order and do not overlap.
+//
+// Only a value holding a byte of the placeholder is looked for: an occurrence
+// that reaches into no placeholder is an occurrence in text too, where every
+// value is looked for anyway.
+func valueSpansAfterMasking(text string, shapes []span, values []string) []span {
+	values = slices.DeleteFunc(slices.Clone(values), func(value string) bool {
+		return !strings.ContainsAny(value, MaskedPlaceholder)
+	})
+	if len(shapes) == 0 || len(values) == 0 {
+		return nil
+	}
+	masked := maskSpans(text, listFinder(shapes))
+	origin := maskedOrigin(shapes)
+	var spans []span
+	for _, found := range collectSpans(masked, mergeFinders(valueFinders(values)).find) {
+		start, end := origin(found.start).start, origin(found.end-1).end
+		if last := len(spans) - 1; last >= 0 && start < spans[last].end {
+			spans[last].end = max(spans[last].end, end)
+			continue
+		}
+		spans = append(spans, span{start, end})
+	}
+	return spans
+}
+
+// maskedOrigin tells which part of the original text a byte of the masked text
+// stands for: itself, or for a byte of a placeholder the whole span the
+// placeholder replaced. It is asked for offsets in increasing order.
+func maskedOrigin(shapes []span) func(int) span {
+	next, grown := 0, 0 // grown: how much longer the masked text is so far
+	return func(at int) span {
+		for next < len(shapes) && at >= shapes[next].start+grown+len(MaskedPlaceholder) {
+			grown += len(MaskedPlaceholder) - (shapes[next].end - shapes[next].start)
+			next++
+		}
+		if next < len(shapes) && at >= shapes[next].start+grown {
+			return shapes[next]
+		}
+		return span{at - grown, at - grown + 1}
+	}
 }
 
 // The character classes of the free-text scan. asciiSpace is the regexp `\s`
@@ -140,18 +269,27 @@ func maskSpans(text string, find spanFinder) string {
 // taking the value's closing quote with it, so the quoted value's own mask
 // stopped at a space and left its suffix in the clear.
 func maskSecretAssignments(text string) string {
+	return maskSpans(text, secretShapes().find)
+}
+
+// secretShapes is one merged walk over every secret shape, for one text.
+func secretShapes() *spanMerger {
 	finders := []spanFinder{findQuotedKeyValue, findBearerToken, findSecretFlagValue}
 	for _, prefix := range wellKnownPrefixes {
 		finders = append(finders, func(text string, from int) (int, int, int, bool) {
 			return findPrefixedBody(text, from, prefix)
 		})
 	}
-	finders = append(finders, findJWT, findKeyValuePair)
-	merger := spanMerger{cursors: make([]spanCursor, len(finders))}
+	return mergeFinders(append(finders, findJWT, findKeyValuePair))
+}
+
+// mergeFinders is one merged walk over the spans of every finder.
+func mergeFinders(finders []spanFinder) *spanMerger {
+	merger := &spanMerger{cursors: make([]spanCursor, len(finders))}
 	for i, find := range finders {
 		merger.cursors[i].find = find
 	}
-	return maskSpans(text, merger.find)
+	return merger
 }
 
 // spanCursor holds one shape's next span, so the merged walk asks each shape
@@ -590,8 +728,7 @@ func indexQuoteOrBackslash(text string, quote byte) int {
 	return -1
 }
 
-// scrubValues lists the session env values to remove by value, longest first
-// so a value that contains another is removed whole. There is no length
+// scrubValues lists the session env values to remove by value. There is no length
 // floor (SPEC §6.4: env values never appear): only the empty value, which
 // has nothing to remove, is skipped.
 func scrubValues(sessionEnvs ...map[string]string) []string {
@@ -604,7 +741,6 @@ func scrubValues(sessionEnvs ...map[string]string) []string {
 			values = append(values, value)
 		}
 	}
-	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
 	return values
 }
 
@@ -622,12 +758,10 @@ func truncate(text string, limit int) string {
 
 // scrub removes every session env value from text by value, without the
 // KEY=VALUE masking: it is for identity fields (a name, a path) where only
-// the env values themselves must not survive.
+// the env values themselves must not survive. Values that overlap are masked
+// as one span.
 func scrub(text string, sessionEnvs ...map[string]string) string {
-	for _, value := range scrubValues(sessionEnvs...) {
-		text = strings.ReplaceAll(text, value, MaskedPlaceholder)
-	}
-	return text
+	return maskSpans(text, mergeFinders(valueFinders(scrubValues(sessionEnvs...))).find)
 }
 
 // redactedError is an error whose text went through Redact, keeping the

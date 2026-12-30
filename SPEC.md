@@ -3805,6 +3805,12 @@ argv[1]: the configured fixed arguments follow it (`script <event> <fixed>...`).
   left byte-for-byte as it was. Redaction also removes
   every non-empty session env value, of any length, by value, from the message and from the
   captured output tail: there is no length floor, so a one-character value is removed too.
+  A value is removed whole. It is found in the text as it arrived, so a value that holds a
+  pair or another secret shape (a key of several lines, a connection string, a JSON document)
+  leaves no part behind because that shape was masked inside it, and it is also found in the
+  text as that masking leaves it. Occurrences of values that overlap one another, or overlap a
+  shape match, are merged into one span, and each merged span is masked once. The work stays
+  linear in the text (§10.3).
   `deck _hook` runs inside the agent and so inherits the session env, under its own keys and
   under any other name that copied a value; the inherited environment is therefore filtered by
   value, not only by key: an inherited variable whose name is one of the session's env keys, or
