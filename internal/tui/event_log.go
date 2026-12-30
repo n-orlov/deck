@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/theme"
 )
@@ -63,12 +64,7 @@ func (m Model) eventLogBody() string {
 		b.WriteString("(no events recorded yet)\n")
 	} else {
 		for _, event := range m.eventLogRows {
-			reason := event.Reason
-			if reason == "" {
-				reason = "-"
-			}
-			payload := m.renderEventPayload(event.Payload)
-			fmt.Fprintf(&b, "%-4s  %-22s %-20s %s\n", m.relativeAge(event.At), event.Kind, reason, payload)
+			fmt.Fprintf(&b, "%s\n", m.eventLogRow(event))
 		}
 	}
 	fmt.Fprintf(&b, "\nNewest first, up to the most recent %d events. Secret-shaped payload\nvalues mask the same way the env editor's do. Esc closes.\n", maxEventLogRows)
@@ -181,27 +177,34 @@ func (m Model) styledEventLogBody() string {
 		colorWhole(theme.Dimmed, "(no events recorded yet)")
 	} else {
 		for _, event := range m.eventLogRows {
-			reason := event.Reason
-			if reason == "" {
-				reason = "-"
-			}
-			payload := m.renderEventPayload(event.Payload)
-			colorWhole(theme.Text, fmt.Sprintf("%-4s  %-22s %-20s %s", m.relativeAge(event.At), event.Kind, reason, payload))
+			colorWhole(theme.Text, m.eventLogRow(event))
 		}
 	}
 	colorFooterLine(fmt.Sprintf("\nNewest first, up to the most recent %d events. Secret-shaped payload\nvalues mask the same way the env editor's do. Esc closes.", maxEventLogRows))
 	return strings.Join(out, "\n")
 }
 
+// eventLogRow is one event's line: age, kind, reason and payload, the two
+// stored texts cleaned for drawing (agent.DisplayText, SPEC §11).
+func (m Model) eventLogRow(event store.Event) string {
+	reason := agent.DisplayText(event.Reason)
+	if reason == "" {
+		reason = "-"
+	}
+	return fmt.Sprintf("%-4s  %-22s %-20s %s", m.relativeAge(event.At), event.Kind, reason, m.renderEventPayload(event.Payload))
+}
+
 // renderEventPayload is the event log's one display transformation of a
 // raw events.payload column value: mask any secret-shaped key's value
-// (maskEventPayload, task 010's predicate), then bound the result's length
+// (maskEventPayload, task 010's predicate), clean it for drawing
+// (agent.DisplayText), then bound the result's length
 // (truncateEventPayload) so one long payload cannot break the frame
 // budget. Order matters: masking first means a value long enough to need
 // truncation on its own is never partially revealed by truncating before
-// masking gets to it.
+// masking gets to it, and truncating last never cuts an escape sequence in
+// two.
 func (m Model) renderEventPayload(payload string) string {
-	return m.truncateEventPayload(m.maskEventPayload(payload))
+	return m.truncateEventPayload(agent.DisplayText(m.maskEventPayload(payload)))
 }
 
 // maskEventPayload applies task 010's single secret-shaped predicate

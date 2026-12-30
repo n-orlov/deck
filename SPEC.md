@@ -4513,6 +4513,15 @@ key here has a scenario (§13.5).** A capability listed above with nowhere to re
 R7 defect, and a key listed here with no binding is a §11.3 defect — the two lists are
 checked against each other, not maintained independently.
 
+**Stored text is cleaned where it is drawn (R545).** The last message in the `i` detail dialog, and
+the reason and the payload in the `E` event log, are drawn without terminal escape sequences, in
+their 7-bit and 8-bit forms, and without C0 and C1 controls other than newline and tab; invalid
+UTF-8 is dropped. Those three texts, and the status reason in the list's footer and in the detail
+dialog, are also drawn without the invisible format characters §8 lists for a harness title. The
+footer is one line, so a newline or tab in the status reason is drawn there as a space. A payload is
+masked first, then cleaned, then cut to length. This applies to drawing only: the stored columns keep
+the original bytes.
+
 The mouse is a **shortcut over that keymap and never an alternative to it** (§11.8): click a
 row to switch to it *and* enter its interactive preview, `Ctrl+Q` to come back out to the
 list, wheel to scroll, drag the seam to resize the sidebar. Every mouse action names the key it duplicates, so the keymap above stays the

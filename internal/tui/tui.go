@@ -7045,11 +7045,17 @@ func (m Model) baseRowReason(session store.Session) string {
 		return session.Status + m.glyph(" · resumable", " - resumable")
 	case session.Status == "starting" && session.Agent != "shell":
 		return "starting" + m.glyph(" · awaiting signal", " - awaiting signal")
-	case session.StatusReason != "":
-		return session.Status + m.glyph(" · ", " - ") + session.StatusReason
+	case agent.DisplayText(session.StatusReason) != "":
+		return session.Status + m.glyph(" · ", " - ") + footerStatusReason(session.StatusReason)
 	default:
 		return ""
 	}
+}
+
+// footerStatusReason is a stored status reason as the one-line footer draws it:
+// cleaned (agent.DisplayText, SPEC §11), its newlines and tabs as spaces.
+func footerStatusReason(reason string) string {
+	return strings.NewReplacer("\n", " ", "\t", " ").Replace(agent.DisplayText(reason))
 }
 
 // headerCursorFooterCue is task 015/D.4's LIST-mode half of the PRD's
@@ -8348,8 +8354,8 @@ func (m Model) detailStatusText(session store.Session) string {
 func (m Model) writeDetailStatus(b *strings.Builder, session store.Session) {
 	status := m.detailStatusText(session)
 	fmt.Fprintf(b, "%s\n", m.detailField("Status:             ", status))
-	if session.StatusReason != "" {
-		fmt.Fprintf(b, "%s\n", m.detailField("Status reason:      ", session.StatusReason))
+	if reason := agent.DisplayText(session.StatusReason); reason != "" {
+		fmt.Fprintf(b, "%s\n", m.detailField("Status reason:      ", reason))
 	}
 	if hint := m.staleHookBinding(session); hint != "" {
 		fmt.Fprintf(b, "%s\n", m.detailField("", hint))
@@ -8416,8 +8422,8 @@ func (m Model) writeDetailPermission(b *strings.Builder, session store.Session) 
 
 // writeDetailTexts writes detailBody's last message and crash tail.
 func (m Model) writeDetailTexts(b *strings.Builder, session store.Session) {
-	if session.LastMessage != "" {
-		fmt.Fprintf(b, "\nLast message:\n%s\n", session.LastMessage)
+	if lastMessage := agent.DisplayText(session.LastMessage); lastMessage != "" {
+		fmt.Fprintf(b, "\nLast message:\n%s\n", lastMessage)
 	}
 	if session.CrashTail != "" {
 		crashTail := m.renderCrashTail(session.CrashTail)
