@@ -182,6 +182,16 @@ func (m *Model) selectRestored(sessionID string) {
 	m.clearEntryRefusalIfSelectedSessionChanged(previous.ID, ok)
 }
 
+// rereadArchivedPool follows a periodic reload while a query lists archived
+// rows: that reload never reads them, so without this an archived row another
+// deck or `-ctl` removed would never leave the list.
+func (m Model) rereadArchivedPool() tea.Cmd {
+	if m.filterQuery == "" {
+		return nil
+	}
+	return m.loadArchivedSessions
+}
+
 // reloadAfterRestore is the reload a restore issues. A restored session may be
 // an archived one, which only the filter's archived pool lists.
 func (m Model) reloadAfterRestore() tea.Cmd {

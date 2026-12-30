@@ -3167,7 +3167,7 @@ func (m Model) onSessionsLoaded(msg sessionsLoaded) (tea.Model, tea.Cmd) {
 		m.sessionsReloadNote = ""
 		m.applyReloadedSessions(msg, place)
 	}
-	return m, nil
+	return m, m.rereadArchivedPool()
 }
 
 // refreshSettingsGroupsAfterReload is onSessionsLoaded's refresh of the settings

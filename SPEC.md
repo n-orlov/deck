@@ -4305,7 +4305,8 @@ hold them side by side.
   behind it, and it skips the rows that left at the same time. This covers delete, archive,
   un-archive in the archived list (the archived rows a `/` query lists: the row is listed again
   among the live ones, and the selection stays behind), a filter that no longer matches, a
-  cleared filter that takes an archived row away, and a removal by another deck or `-ctl`. A
+  cleared filter that takes an archived row away, and a removal by another deck or `-ctl` (while
+  a query is in force, each reload rereads the archived rows too). A
   re-sort still never moves the selection, and clearing a filter keeps a session that is still
   listed. `u` after a delete or an archive selects the restored session (the first of a marked
   set), unfolding its group.

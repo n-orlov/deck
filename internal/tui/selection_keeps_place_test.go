@@ -274,6 +274,25 @@ func TestSelectionKeepsItsPlaceWhileAQueryIsTyped(t *testing.T) {
 	f.want("g3", "after the query dropped the selected group")
 }
 
+// Another process removes an archived row a held query lists. The periodic
+// reload does not read archived rows, so it asks for them.
+func TestSelectionKeepsItsPlaceWhenAnArchivedRowIsRemovedElsewhere(t *testing.T) {
+	f := newPlaceFixture(t)
+	f.storeArchive("g1")
+	f.storeArchive("g2")
+	f.reload()
+	f.filter("main")
+	f.selectSession("g1")
+	f.storeDelete("g1")
+	next, cmd := f.m.Update(f.m.loadSessions())
+	f.m = next.(Model)
+	if cmd == nil {
+		t.Fatal("a reload under a held query asked for nothing")
+	}
+	f.send(cmd())
+	f.want("g2", "after another process deleted the archived row")
+}
+
 // A group that leaves whole under a filter, header included, hands over to the
 // stop below before the stop above, and a header is a stop.
 func TestSelectionGoesBelowADepartedGroupBeforeAboveIt(t *testing.T) {
