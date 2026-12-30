@@ -250,16 +250,10 @@ func TestNeverUsedConversationStartsAgainWithoutAQuestion(t *testing.T) {
 func TestYesDoesNotHoldForAnotherConversationID(t *testing.T) {
 	r := newLostRow(t, true)
 	ctx, consent := yes(r.refused(context.Background()))
-	const other = "0a9b8c7d-6e5f-4d3c-9b2a-1f0e9d8c7b6a"
-	if err := r.db.SetConversationID(context.Background(), r.id, other, "user", 4); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.db.MarkConversationUsed(context.Background(), r.id, other); err != nil {
-		t.Fatal(err)
-	}
+	r.becomesOther()
 	again := r.refused(ctx)
-	if consent.Started || again.Decision.subject.conversationID != other {
-		t.Fatalf("asked about %q, want %q", again.Decision.subject.conversationID, other)
+	if consent.Started || again.Decision.subject.conversationID != otherConversation {
+		t.Fatalf("asked about %q, want %q", again.Decision.subject.conversationID, otherConversation)
 	}
 }
 
@@ -337,4 +331,133 @@ func TestBlankStartOfALockedQwenConversationClearsItsOwnMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.want("after the blank start", false, false)
+}
+
+const otherConversation = "0a9b8c7d-6e5f-4d3c-9b2a-1f0e9d8c7b6a"
+
+// becomesOther gives the row another used conversation, which is lost too.
+func (r *lostRow) becomesOther() {
+	r.t.Helper()
+	if err := r.db.SetConversationID(context.Background(), r.id, otherConversation, "user", 4); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.db.MarkConversationUsed(context.Background(), r.id, otherConversation); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// TestRowBecomesOtherHelper is not a test: the tmux wrapper below runs it as
+// the other process that changes the row.
+func TestRowBecomesOtherHelper(t *testing.T) {
+	path := os.Getenv(hookDuringLaunchEnv)
+	if path == "" {
+		t.Skip("runs only as the other process of another test")
+	}
+	db, err := store.OpenPath(filepath.Dir(path), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	(&lostRow{t: t, db: db, id: os.Getenv("TEST_HOOK_ROW")}).becomesOther()
+}
+
+// R543: a restart decides again when the conversation id changes while deck
+// asks tmux for the pane, and refuses with the pane running and the row as it
+// is. It has a yes, but for the conversation the row had before.
+func TestRestartDecidesAfterItsLastLookAtThePane(t *testing.T) {
+	r := newLostRow(t, false)
+	r.resume(context.Background())
+	if err := r.db.MarkConversationUsed(context.Background(), r.id, r.conversation); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := r.svc.Restart(context.Background(), r.id)
+	var lost *ConversationLostError
+	if !errors.As(err, &lost) {
+		t.Fatalf("restart = %v, want a lost conversation", err)
+	}
+	pane := r.panePID()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "helper.log")
+	r.wrapTMux(`"$real" "$@"
+status=$?
+case " $* " in *" has-session "*)
+	` + hookDuringLaunchEnv + `='` + r.stateDB + `' TEST_HOOK_ROW='` + r.id + `' \
+		'` + self + `' -test.run='^TestRowBecomesOtherHelper$' -test.v >'` + log + `' 2>&1 ;;
+esac
+exit $status
+`)
+	ctx, _ := yes(lost)
+	before := r.row()
+	_, outcome, err := r.svc.Restart(ctx, r.id)
+	if out, readErr := os.ReadFile(log); readErr != nil || !strings.Contains(string(out), "--- PASS: TestRowBecomesOtherHelper") {
+		t.Fatalf("the row did not change during the restart: %v\n%s", readErr, out)
+	}
+	if !errors.As(err, &lost) || outcome != ResumeNotLeasable || lost.Decision.subject.conversationID != otherConversation {
+		t.Fatalf("restart = (%v, %v), want the other conversation asked about", outcome, err)
+	}
+	after := r.row()
+	if after.Status != before.Status || after.LaunchGeneration != before.LaunchGeneration || pane == "" || r.panePID() != pane {
+		t.Fatalf("the refused restart left %q (was %q), pane %q (was %q)", after.Status, before.Status, r.panePID(), pane)
+	}
+}
+
+// panePID is the running pane's process id, or "" with no pane.
+func (r *lostRow) panePID() string {
+	out, err := exec.Command(r.tmuxBin, "-L", r.socket, "list-panes", "-t", "=deck_"+r.slug+":", "-F", "#{pane_pid}").Output()
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+// consentRead is a context that runs then on the n-th read of its consent.
+type consentRead struct {
+	context.Context
+	n    *int
+	then func()
+}
+
+func (c consentRead) Value(key any) any {
+	if key == (blankConsentKey{}) {
+		if *c.n--; *c.n == 0 {
+			c.then()
+		}
+	}
+	return c.Context.Value(key)
+}
+
+// R543: a row that changes between the last look at it and the lease is
+// decided again. A resume reads its consent twice before the lease: for the
+// decision it was given for, and, after that last look, to see that it holds.
+func TestRowChangedRightBeforeTheLeaseMakesDeckDecideAgain(t *testing.T) {
+	r := newLostRow(t, true)
+	ctx, consent := yes(r.refused(context.Background()))
+	reads := 2
+	_, outcome, err := r.svc.Resume(consentRead{Context: ctx, n: &reads, then: r.becomesOther}, r.id)
+	var lost *ConversationLostError
+	if !errors.As(err, &lost) || outcome != ResumeNotLeasable || lost.Decision.subject.conversationID != otherConversation {
+		t.Fatalf("resume = (%v, %v), want the other conversation asked about", outcome, err)
+	}
+	if row := r.row(); consent.Started || row.Status != "stopped" || r.startCommand() != "" {
+		t.Fatalf("started=%v, row %q, pane %q; want nothing launched", consent.Started, row.Status, r.startCommand())
+	}
+}
+
+// R543: a lost conversation is refused before anything that fails the launch
+// and puts the row in error, a missing working directory included.
+func TestLostConversationIsRefusedBeforeAMissingWorkingDirectory(t *testing.T) {
+	r := newLostRow(t, true)
+	if err := os.RemoveAll(r.cwd); err != nil {
+		t.Fatal(err)
+	}
+	ctx, consent := yes(r.refused(context.Background()))
+	if _, _, err := r.svc.Resume(ctx, r.id); err == nil || !strings.Contains(err.Error(), "is missing or not a directory") {
+		t.Fatalf("resume with a yes = %v, want the missing directory", err)
+	}
+	if row := r.row(); consent.Started || row.Status != "error" || !row.ConversationUsed || r.lostEvents() != 0 {
+		t.Fatalf("started=%v status=%q used=%v events=%d, want a failed launch that is still lost", consent.Started, row.Status, row.ConversationUsed, r.lostEvents())
+	}
 }

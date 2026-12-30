@@ -32,9 +32,13 @@ const (
 	// lease; the row was not modified.
 	LaunchLeaseHeldElsewhere
 	// LaunchLeaseNotLeasable means the row's status is not stopped (nor, for
-	// AcquireIDlessLaunchLease, an id-less error). HeldStatus
+	// AcquireRelaunchLease, an id-less error). HeldStatus
 	// reports the status observed in the acquisition transaction.
 	LaunchLeaseNotLeasable
+	// LaunchLeaseRowChanged means AcquireRelaunchLease found a leasable row
+	// that is no longer the one the relaunch was decided on; the row was not
+	// modified.
+	LaunchLeaseRowChanged
 )
 
 // LaunchLeaseResult reports the outcome of AcquireLaunchLease and, when the
@@ -253,18 +257,21 @@ func (s *Store) ReleaseLaunchLease(ctx context.Context, sessionID, heldOwner str
 // The token is random, not a timestamp: two launches of one row can share a
 // clock reading (deck's clock is injectable) but must never share a token.
 func (s *Store) AcquireLaunchLease(ctx context.Context, sessionID, owner string, ttl time.Duration, at int64) (LaunchLeaseResult, error) {
-	return s.acquireLaunchLease(ctx, sessionID, owner, ttl, at, false)
+	return s.acquireLaunchLease(ctx, sessionID, owner, ttl, at, false, nil)
 }
 
-// AcquireIDlessLaunchLease is AcquireLaunchLease for a relaunch of an agent
-// that mints its own conversation id (R486): an `error` row holding no
-// conversation id is leasable as well as a stopped one, and flips to starting
-// the same way. The caller has established that the row has no live pane.
-func (s *Store) AcquireIDlessLaunchLease(ctx context.Context, sessionID, owner string, ttl time.Duration, at int64) (LaunchLeaseResult, error) {
-	return s.acquireLaunchLease(ctx, sessionID, owner, ttl, at, true)
+// AcquireRelaunchLease is AcquireLaunchLease for a relaunch decided on the row
+// checked (R543): when the row has since got another launch generation,
+// conversation id, lock, resume state or used mark, the lease is not taken and
+// the outcome is LaunchLeaseRowChanged. With idlessError, for an agent that
+// mints its own conversation id (R486), an `error` row holding none is leasable
+// as well as a stopped one, and flips to starting the same way; the caller has
+// established that the row has no live pane.
+func (s *Store) AcquireRelaunchLease(ctx context.Context, checked Session, owner string, ttl time.Duration, at int64, idlessError bool) (LaunchLeaseResult, error) {
+	return s.acquireLaunchLease(ctx, checked.ID, owner, ttl, at, idlessError, &checked)
 }
 
-func (s *Store) acquireLaunchLease(ctx context.Context, sessionID, owner string, ttl time.Duration, at int64, idlessError bool) (LaunchLeaseResult, error) {
+func (s *Store) acquireLaunchLease(ctx context.Context, sessionID, owner string, ttl time.Duration, at int64, idlessError bool, checked *Session) (LaunchLeaseResult, error) {
 	if err := checkAcquireLeaseArgs(sessionID, owner, at); err != nil {
 		return LaunchLeaseResult{}, err
 	}
@@ -290,7 +297,7 @@ func (s *Store) acquireLaunchLease(ctx context.Context, sessionID, owner string,
 	if err != nil {
 		return LaunchLeaseResult{}, err
 	}
-	if refusal, refused := leaseRefusal(row, at, idlessError); refused {
+	if refusal, refused := leaseRefusal(row, at, idlessError, checked); refused {
 		return refusal, nil
 	}
 
@@ -353,15 +360,29 @@ type leaseRow struct {
 	conversationID sql.NullString
 	owner          sql.NullString
 	until          int64
+	resumePin      sql.NullString
+	resumeState    string
+	used, pinUsed  int
 }
 
-// readLeaseRowTx reads the row's status, conversation id and lease columns
+// is reports whether the row still holds what a relaunch of checked was
+// decided on.
+func (r leaseRow) is(checked Session) bool {
+	_, generation := splitOwnerGeneration(r.owner.String)
+	return generation == checked.LaunchGeneration &&
+		r.conversationID.String == checked.ConversationID && (r.used != 0) == checked.ConversationUsed &&
+		r.resumePin.String == checked.ResumePin && (r.pinUsed != 0) == checked.ResumePinUsed &&
+		r.resumeState == checked.ResumeState
+}
+
+// readLeaseRowTx reads the row's status, conversation and lease columns
 // inside the acquisition transaction.
 func readLeaseRowTx(ctx context.Context, tx *sql.Tx, sessionID string) (leaseRow, error) {
 	var row leaseRow
 	err := tx.QueryRowContext(ctx,
-		`SELECT status, conversation_id, launch_lease_owner, launch_lease_until FROM sessions WHERE id = ?`, sessionID).
-		Scan(&row.status, &row.conversationID, &row.owner, &row.until)
+		`SELECT status, conversation_id, launch_lease_owner, launch_lease_until,
+			resume_pin, resume_state, conversation_used, resume_pin_used FROM sessions WHERE id = ?`, sessionID).
+		Scan(&row.status, &row.conversationID, &row.owner, &row.until, &row.resumePin, &row.resumeState, &row.used, &row.pinUsed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return leaseRow{}, fmt.Errorf("session %q not found", sessionID)
 	}
@@ -372,8 +393,9 @@ func readLeaseRowTx(ctx context.Context, tx *sql.Tx, sessionID string) (leaseRow
 }
 
 // leaseRefusal reports the non-acquired outcome an observed row forces (a
-// live lease held elsewhere, or a row whose status is not leasable), if any.
-func leaseRefusal(row leaseRow, at int64, idlessError bool) (LaunchLeaseResult, bool) {
+// live lease held elsewhere, a row whose status is not leasable, or one that is
+// not the row checked any more), if any.
+func leaseRefusal(row leaseRow, at int64, idlessError bool, checked *Session) (LaunchLeaseResult, bool) {
 	leaseHeld := row.owner.Valid && row.owner.String != "" &&
 		row.until > at && leaseOwnerAlive(row.owner.String)
 	if leaseHeld {
@@ -381,6 +403,9 @@ func leaseRefusal(row leaseRow, at int64, idlessError bool) (LaunchLeaseResult, 
 	}
 	if !leasableStatus(row, idlessError) {
 		return LaunchLeaseResult{Outcome: LaunchLeaseNotLeasable, HeldBy: row.owner.String, HeldStatus: row.status}, true
+	}
+	if checked != nil && !row.is(*checked) {
+		return LaunchLeaseResult{Outcome: LaunchLeaseRowChanged, HeldStatus: row.status}, true
 	}
 	return LaunchLeaseResult{}, false
 }

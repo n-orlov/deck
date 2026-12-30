@@ -121,8 +121,9 @@ const relaunchDecisionTries = 5
 
 // settleRelaunch reads the row and returns it with the decision that holds for
 // it: checked when it still does, else one made again, until the row read next
-// is the one it was made on. It is called right before a pane is killed and
-// right before the lease is taken. A lost conversation with no yes in ctx is
+// is the one it was made on. It is called right before a pane is killed, with
+// nothing in between, and before the lease is taken, which itself is refused
+// when the row has changed again (leaseRelaunch). A lost conversation with no yes in ctx is
 // returned with a ConversationLostError.
 func (s Service) settleRelaunch(ctx context.Context, sessionID string, adapter agent.Adapter, checked *RelaunchDecision) (store.Session, RelaunchDecision, error) {
 	for try := 0; ; try++ {
@@ -134,7 +135,7 @@ func (s Service) settleRelaunch(ctx context.Context, sessionID string, adapter a
 			return session, *checked, refuseUnconsented(ctx, session, *checked)
 		}
 		if try == relaunchDecisionTries {
-			return session, RelaunchDecision{}, fmt.Errorf("session %q keeps changing: nothing was launched", session.Name)
+			return session, RelaunchDecision{}, errKeepsChanging(session)
 		}
 		decision, err := s.decideRelaunch(ctx, session, adapter)
 		if err != nil {
@@ -142,6 +143,10 @@ func (s Service) settleRelaunch(ctx context.Context, sessionID string, adapter a
 		}
 		checked = &decision
 	}
+}
+
+func errKeepsChanging(session store.Session) error {
+	return fmt.Errorf("session %q keeps changing: nothing was launched", session.Name)
 }
 
 func refuseUnconsented(ctx context.Context, session store.Session, d RelaunchDecision) error {

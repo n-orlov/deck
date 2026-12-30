@@ -338,7 +338,7 @@ func currentBootIDForTest() string {
 
 // R486: the id-less acquisition also leases an `error` row that holds no
 // conversation id, and nothing else beyond what the plain one leases.
-func TestAcquireIDlessLaunchLease(t *testing.T) {
+func TestAcquireRelaunchLeaseOfAnIDlessError(t *testing.T) {
 	home := t.TempDir()
 	store, err := OpenPath(home, filepath.Join(home, "state.db"))
 	if err != nil {
@@ -357,7 +357,14 @@ func TestAcquireIDlessLaunchLease(t *testing.T) {
 		{"starting", "", LaunchLeaseNotLeasable, LaunchLeaseNotLeasable},
 	} {
 		for name, acquire := range map[string]func(context.Context, string, string, time.Duration, int64) (LaunchLeaseResult, error){
-			"plain": store.AcquireLaunchLease, "idless": store.AcquireIDlessLaunchLease,
+			"plain": store.AcquireLaunchLease,
+			"idless": func(ctx context.Context, id, owner string, ttl time.Duration, at int64) (LaunchLeaseResult, error) {
+				checked, err := store.GetSession(ctx, id)
+				if err != nil {
+					return LaunchLeaseResult{}, err
+				}
+				return store.AcquireRelaunchLease(ctx, checked, owner, ttl, at, true)
+			},
 		} {
 			want := tc.plain
 			if name == "idless" {
@@ -384,6 +391,55 @@ func TestAcquireIDlessLaunchLease(t *testing.T) {
 			if row.Status != wantStatus {
 				t.Errorf("%s %s/%q left status %q, want %q", name, tc.status, tc.conversationID, row.Status, wantStatus)
 			}
+		}
+	}
+}
+
+// R543: a relaunch takes the lease only while the row is the one it was
+// decided on; a row that changed since is refused and not modified.
+func TestAcquireRelaunchLeaseRefusesARowThatChanged(t *testing.T) {
+	home := t.TempDir()
+	store, err := OpenPath(home, filepath.Join(home, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	for i, change := range []string{
+		"", // unchanged: acquired
+		"name = 'renamed'",
+		"conversation_id = 'conv-2'",
+		"conversation_used = 1",
+		"resume_pin = 'conv-3', resume_state = 'pinned'",
+		"resume_pin_used = 1",
+		"resume_state = 'fresh-once'",
+		"launch_lease_owner = '1@boot#another'",
+	} {
+		id := fmt.Sprintf("00000000-0000-4000-9000-%012d", i)
+		newLeaseTestSession(t, store, id, "stopped")
+		checked, err := store.GetSession(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := LaunchLeaseAcquired
+		if i > 1 {
+			want = LaunchLeaseRowChanged
+		}
+		if change != "" {
+			if _, err := store.DB().Exec(`UPDATE sessions SET `+change+` WHERE id = ?`, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result, err := store.AcquireRelaunchLease(ctx, checked, CurrentLaunchLeaseOwner(), time.Minute, leaseTestNow, false)
+		if err != nil || result.Outcome != want {
+			t.Errorf("after %q: %+v, %v; want outcome %v", change, result, err, want)
+		}
+		row, err := store.GetSession(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if refused := want == LaunchLeaseRowChanged; refused != (row.Status == "stopped") {
+			t.Errorf("after %q: the row is %q", change, row.Status)
 		}
 	}
 }

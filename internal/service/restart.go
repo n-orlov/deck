@@ -40,14 +40,9 @@ func (s Service) Restart(ctx context.Context, sessionID string) (store.Session, 
 	if err != nil {
 		return session, outcome, err
 	}
-	// R543: resume or blank is decided before the pane is killed, so a lost
-	// conversation with no yes leaves it running.
-	session, checked, err := s.decideRestart(ctx, session)
+	session, checked, outcome, err := s.killDecidedPane(ctx, session)
 	if err != nil {
-		return session, ResumeNotLeasable, err
-	}
-	if err := s.killLivePaneForRestart(ctx, session); err != nil {
-		return session, ResumeStartingElsewhere, err
+		return session, outcome, err
 	}
 	if err := s.recordRestartStop(ctx, session); err != nil {
 		return session, ResumeStartingElsewhere, err
@@ -63,6 +58,29 @@ func (s Service) Restart(ctx context.Context, sessionID string) (store.Session, 
 	resumed.EnvDirty = false
 	resumed.LaunchDirty = false
 	return resumed, outcome, nil
+}
+
+// killDecidedPane kills the session's tmux pane, when one exists, once the
+// relaunch decision is settled (R543), and returns the row and the decision: a
+// lost conversation with no yes leaves the pane running. The decision comes
+// right before the kill, with no tmux call between them: a row that changed
+// there would go unnoticed.
+func (s Service) killDecidedPane(ctx context.Context, session store.Session) (store.Session, *RelaunchDecision, ResumeOutcome, error) {
+	live, err := s.TMux.Exists(ctx, session.Slug)
+	if err != nil {
+		return session, nil, ResumeStartingElsewhere, fmt.Errorf("check live pane for session %q: %w", session.Name, err)
+	}
+	session, checked, err := s.decideRestart(ctx, session)
+	if err != nil {
+		return session, nil, ResumeNotLeasable, err
+	}
+	if !live {
+		return session, checked, ResumeStarted, nil
+	}
+	if err := s.TMux.Kill(ctx, session.Slug); err != nil {
+		return session, nil, ResumeStartingElsewhere, fmt.Errorf("kill tmux session %q for restart: %w", session.Name, err)
+	}
+	return session, checked, ResumeStarted, nil
 }
 
 // decideRestart settles the relaunch decision of a restart while the pane is
@@ -100,21 +118,6 @@ func (s Service) loadRestartableSession(ctx context.Context, sessionID string) (
 		return session, ResumeNotLeasable, fmt.Errorf("cannot restart session %q: it is already stopped (resume it instead)", session.Name)
 	}
 	return session, ResumeStartingElsewhere, nil
-}
-
-// killLivePaneForRestart kills the session's tmux pane when one exists.
-func (s Service) killLivePaneForRestart(ctx context.Context, session store.Session) error {
-	live, err := s.TMux.Exists(ctx, session.Slug)
-	if err != nil {
-		return fmt.Errorf("check live pane for session %q: %w", session.Name, err)
-	}
-	if !live {
-		return nil
-	}
-	if err := s.TMux.Kill(ctx, session.Slug); err != nil {
-		return fmt.Errorf("kill tmux session %q for restart: %w", session.Name, err)
-	}
-	return nil
 }
 
 // recordRestartStop flips the durable row to stopped exactly as an explicit

@@ -166,3 +166,18 @@ func TestCtlSendResumeOfALostConversationSendsNothing(t *testing.T) {
 	s := seedLostCtlSession(t, "claude")
 	s.refused([]string{"-ctl", "send", "lost", "--resume", "-m", "hello"}, "-ctl resume --fresh", "nothing was sent")
 }
+
+// R543 lines 2 and 3: a missing working directory does not hide the lost
+// conversation: still exit 4, --fresh named and nothing changed.
+func TestCtlLostConversationWithAMissingWorkingDirectoryIsStillRefused(t *testing.T) {
+	for _, agentKind := range []string{"claude", "qwen"} {
+		t.Run(agentKind, func(t *testing.T) {
+			s := seedLostCtlSession(t, agentKind)
+			if err := os.RemoveAll(s.cwd); err != nil {
+				t.Fatal(err)
+			}
+			s.refused([]string{"-ctl", "resume", "lost"}, "no longer has this conversation", "--fresh")
+			s.refused([]string{"-ctl", "send", "lost", "--resume", "-m", "hello"}, "-ctl resume --fresh", "nothing was sent")
+		})
+	}
+}

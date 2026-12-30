@@ -98,21 +98,36 @@ func (s Service) resume(ctx context.Context, sessionID string, checked *Relaunch
 	if err != nil {
 		return s.resumeFailed(ctx, session, err)
 	}
-	if err := checkResumeCWD(session); err != nil {
-		return s.resumeFailed(ctx, session, err)
-	}
-
 	// R543: resume or blank is decided here, before the lease, and held to.
-	plan, early := s.planRelaunch(ctx, session, adapter, caps, checked, relaunchPlan{conversationID: conversationID, freshOnce: freshOnce})
-	if early != nil {
-		return early.unpack()
-	}
-
-	lease, early := s.acquireResumeLease(ctx, sessionID, plan.session, caps)
+	plan, lease, early := s.leaseRelaunch(ctx, adapter, caps, checked, relaunchPlan{session: session, conversationID: conversationID, freshOnce: freshOnce})
 	if early != nil {
 		return early.unpack()
 	}
 	return s.launchLeased(ctx, adapter, caps, lease, plan)
+}
+
+// leaseRelaunch settles the relaunch decision and takes the launch lease for
+// it. The lease is taken only while the row is still the one the decision was
+// made on, so a change right before it makes deck decide again. A lost
+// conversation is refused before the working directory is looked at: the
+// refusal changes nothing, a missing directory puts the row in error.
+func (s Service) leaseRelaunch(ctx context.Context, adapter agent.Adapter, caps agent.Caps, checked *RelaunchDecision, plan relaunchPlan) (relaunchPlan, store.LaunchLeaseResult, *resumeVerdict) {
+	for try := 0; try < relaunchDecisionTries; try++ {
+		var early *resumeVerdict
+		if plan, early = s.planRelaunch(ctx, adapter, caps, checked, plan); early != nil {
+			return plan, store.LaunchLeaseResult{}, early
+		}
+		if err := checkResumeCWD(plan.session); err != nil {
+			failed, outcome, err := s.resumeFailed(ctx, plan.session, err)
+			return plan, store.LaunchLeaseResult{}, &resumeVerdict{failed, outcome, err}
+		}
+		lease, early := s.acquireResumeLease(ctx, plan.session, caps)
+		if early != nil || lease.Outcome == store.LaunchLeaseAcquired {
+			return plan, lease, early
+		}
+		checked = &plan.decision
+	}
+	return plan, store.LaunchLeaseResult{}, &resumeVerdict{plan.session, ResumeStartingElsewhere, errKeepsChanging(plan.session)}
 }
 
 // relaunchPlan is what a relaunch launches: the row, the decision that holds
@@ -125,9 +140,10 @@ type relaunchPlan struct {
 }
 
 // planRelaunch settles the relaunch decision right before the lease is taken.
-// first holds what was derived from session; it is derived again only when the
-// row the decision holds for resumes something else.
-func (s Service) planRelaunch(ctx context.Context, session store.Session, adapter agent.Adapter, caps agent.Caps, checked *RelaunchDecision, first relaunchPlan) (relaunchPlan, *resumeVerdict) {
+// first holds the row read before and what was derived from it; that is derived
+// again only when the row the decision holds for resumes something else.
+func (s Service) planRelaunch(ctx context.Context, adapter agent.Adapter, caps agent.Caps, checked *RelaunchDecision, first relaunchPlan) (relaunchPlan, *resumeVerdict) {
+	session := first.session
 	current, decision, err := s.settleRelaunch(ctx, session.ID, adapter, checked)
 	if err != nil {
 		refused, outcome, err := refusedRelaunch(session, current, caps, err)
@@ -428,25 +444,24 @@ func checkResumeCWD(session store.Session) error {
 }
 
 // acquireResumeLease takes the launch lease. A non-nil verdict is Resume's
-// answer: a lost race, a non-leasable row, or a store failure.
-func (s Service) acquireResumeLease(ctx context.Context, sessionID string, session store.Session, caps agent.Caps) (store.LaunchLeaseResult, *resumeVerdict) {
-	acquire := s.Store.AcquireLaunchLease
-	if caps.MintsOwnConversationID() {
-		// An `error` row with no conversation id is leasable too (R486).
-		acquire = s.Store.AcquireIDlessLaunchLease
-	}
-	lease, err := acquire(ctx, sessionID, store.CurrentLaunchLeaseOwner(), store.DefaultLaunchLeaseTTL, s.Clock.Now().UnixMilli())
+// answer: a lost race, a non-leasable row, or a store failure. With no verdict
+// the lease is either acquired or, with LaunchLeaseRowChanged, not taken
+// because the row is no longer session.
+func (s Service) acquireResumeLease(ctx context.Context, session store.Session, caps agent.Caps) (store.LaunchLeaseResult, *resumeVerdict) {
+	// An `error` row with no conversation id is leasable too for an agent that
+	// mints its own (R486).
+	lease, err := s.Store.AcquireRelaunchLease(ctx, session, store.CurrentLaunchLeaseOwner(), store.DefaultLaunchLeaseTTL, s.Clock.Now().UnixMilli(), caps.MintsOwnConversationID())
 	if err != nil {
 		return lease, &resumeVerdict{session, ResumeStartingElsewhere, fmt.Errorf("acquire launch lease for session %q: %w", session.Name, err)}
 	}
 	switch lease.Outcome {
-	case store.LaunchLeaseAcquired:
+	case store.LaunchLeaseAcquired, store.LaunchLeaseRowChanged:
 		return lease, nil
 	case store.LaunchLeaseNotLeasable:
 		// The list may have shown a stale stopped row. Return the durable row
 		// instead of misreporting its real verdict as a launch happening in
 		// another client.
-		current, getErr := s.Store.GetSession(ctx, sessionID)
+		current, getErr := s.Store.GetSession(ctx, session.ID)
 		if getErr != nil {
 			return lease, &resumeVerdict{session, ResumeNotLeasable, fmt.Errorf("refresh non-leasable session %q: %w", session.Name, getErr)}
 		}
