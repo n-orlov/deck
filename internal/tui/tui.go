@@ -464,6 +464,12 @@ type Model struct {
 	// otherwise) -- purely in-memory for this run's Model, matching every
 	// other in-flight cursor state.
 	selectedByUser bool
+
+	// savedSelection is where the last exit left the selection (R541,
+	// selection_saved.go), until the first loaded list consumes it;
+	// listLoaded says one has arrived, so there is a selection to save.
+	savedSelection *store.SavedSelection
+	listLoaded     bool
 	// pendingSelectSessionID is requirement 52's one-shot "select the
 	// session I just created" intent: submitCreate's shellCreated success
 	// path (below) records the new session's id here rather than acting
@@ -2146,8 +2152,8 @@ func New(db *store.Store, settings config.Settings, tmuxNote string) Model {
 }
 
 // loadPersistedUIState reads the ui_state values a restarted client starts
-// from: layout mode, sidebar width, the last create agent and group, and the
-// collapsed groups. Every read failure is non-load-bearing and leaves the
+// from: layout mode, sidebar width, the last create agent and group, the
+// collapsed groups and the saved selection. Every read failure is non-load-bearing and leaves the
 // field at its zero value.
 func (m *Model) loadPersistedUIState(db *store.Store) {
 	// Task 016: layout_mode and sidebar_width (SPEC §11.2) live only in
@@ -2187,6 +2193,10 @@ func (m *Model) loadPersistedUIState(db *store.Store) {
 	// collapsed), GetCollapsedGroups' own documented default.
 	if collapsed, err := db.GetCollapsedGroups(ctx); err == nil {
 		m.collapsedGroups = collapsed
+	}
+	// R541: read here, applied to the first loaded list.
+	if saved, err := db.GetSavedSelection(ctx); err == nil {
+		m.savedSelection = saved
 	}
 }
 
@@ -3100,7 +3110,10 @@ func (m Model) onWindowSizeMsg(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	}
 	if !m.interactive {
 		if previousWidth == 0 && previousHeight == 0 {
-			// The first size ever reported: the first previewTick fits.
+			// The first size ever reported: the first previewTick fits. A
+			// list loaded before it could not scroll to its selection
+			// (R541 restores one), so follow it now.
+			m.followSelectionViewport()
 			return m, nil
 		}
 		m.previewRefitPending = true
@@ -3331,6 +3344,9 @@ func (m *Model) applyReloadedSessions(msg sessionsLoaded, place screenPlace) {
 	// (TestReview132ExplicitHeaderOnEmptySidebarSurvivesBackgroundArrival,
 	// fail-before 10c5021).
 	m.selectVisibleStopAfterReload(selectedGroupHadNoRows && hadNoSessionsAtAll && !m.selectedByUser)
+	// R541: the first list a starting deck loads takes the selection the
+	// last exit saved.
+	m.applySavedSelection()
 	// Requirement 52: the one-shot new-session intent (see
 	// pendingSelectSessionID's doc comment) overrides the
 	// preserved-selection result above whenever the id it is

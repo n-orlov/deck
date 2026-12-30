@@ -1144,7 +1144,7 @@ CREATE TABLE groups (               -- manual session groups (§11); machine-loc
 );                                  -- membership is sessions.group_id, so a rename carries it
 
 CREATE TABLE ui_state (             -- machine-local UI state, never in config.toml (§6.5)
-  key        TEXT PRIMARY KEY,      -- layout_mode, sidebar_width (§11.2), collapsed_groups (§11)
+  key        TEXT PRIMARY KEY,      -- layout_mode, sidebar_width (§11.2), collapsed_groups, selection (§11)
   value      TEXT NOT NULL
 );
 
@@ -4310,6 +4310,20 @@ hold them side by side.
   re-sort still never moves the selection, and clearing a filter keeps a session that is still
   listed. `u` after a delete or an archive selects the restored session (the first of a marked
   set), unfolding its group.
+- **Deck opens where you left it.** On a normal exit (`q`, `Ctrl+C` or `SIGTERM`) deck writes
+  the selection to the profile's `ui_state`: the selected group, or the selected session with
+  its group and its place, which is that group's rows in screen order without a filter (an
+  archived row, which only a filter lists, keeps the rows around it on screen). The last deck
+  to exit wins. A starting deck applies it to the first list it loads. It selects the
+  saved session whatever its name or group now is; behind a folded group it selects that
+  group's header, and the group stays folded. A session that is no longer listed is replaced by
+  the rule above, from its saved place in its saved group: the next row saved with it, else the
+  previous one, else (all of them gone) the row now at its position, else the header. When the
+  group is gone too, the selection is the ordinary default. A saved value that cannot be read
+  is ignored, and the next exit replaces it. An explicit request to select a session at start
+  wins over the saved one, and so does a selection made before the first list arrives. A crash
+  or a kill writes nothing, and neither does an exit before any list was loaded or with no stop
+  selected.
 - **A newly created session is selected as soon as it appears.** Creating a session is an
   explicit act aimed at that session, so the list selects it on the load that first contains
   it and scrolls it into view, in every sort order and whether or not grouping is on. This

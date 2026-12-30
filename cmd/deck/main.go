@@ -249,6 +249,7 @@ func runTUI(settings config.Settings, stderr io.Writer) int {
 		sayln(stderr, "deck:", runErr)
 		return 0
 	}
+	saveSelectionOnExit(finalModel, stderr)
 	return 0
 }
 

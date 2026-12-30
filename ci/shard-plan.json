@@ -315,7 +315,8 @@
         "features/real_agent_names.feature",
         "features/real_agent_smoke.feature",
         "features/resume_failure.feature",
-        "features/shell_liveness.feature"
+        "features/shell_liveness.feature",
+        "features/selection_restore.feature"
       ]
     },
     {
