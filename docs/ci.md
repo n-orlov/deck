@@ -1030,7 +1030,9 @@ names the version, the commit, the `deck/ci` build and the release link. The
 commit and the build URL come from the candidate file: the commit is kept only
 once it has passed the full-sha check (a build that fails it has no such
 summary). The URL is HTML-escaped there, and it is a link only when
-`JENKINS_URL` starts with `https://` and the URL starts with `JENKINS_URL`;
+`JENKINS_URL` starts with `https://` and the URL starts with `JENKINS_URL`
+ending in exactly one `/` (added if it has none, so
+`https://jenkins.example.evil/` does not pass for `https://jenkins.example`);
 otherwise (including an unset `JENKINS_URL`) it is shown as plain text.
 
 **Integrity check.** Releases carry no build attestation (GitHub's needs an

@@ -98,11 +98,12 @@ func TestJenkinsfileReleaseRefusesNotTipOfMain(t *testing.T) {
 // link only under this Jenkins's own https URL, else the same escaped text.
 const (
 	releaseBuildURLEscaped = `htmlEscape(env.CI_BUILD_URL ?: '')`
-	releaseBuildURLIsOurs  = `if (jenkinsURL.startsWith('https://') && (env.CI_BUILD_URL ?: '').startsWith(jenkinsURL)) {`
+	releaseBuildURLIsOurs  = `if (jenkinsBase.startsWith('https://') && (env.CI_BUILD_URL ?: '').startsWith(jenkinsBase)) {`
 )
 
 var releaseSummaryBuildURL = []string{
 	`def jenkinsURL = env.JENKINS_URL ?: ''`,
+	`def jenkinsBase = jenkinsURL.replaceAll('/+$', '') + '/'`,
 	`def buildURL = ` + releaseBuildURLEscaped,
 	`def ciBuild = 'CI build ' + buildURL`,
 	releaseBuildURLIsOurs,
@@ -199,8 +200,8 @@ func TestJenkinsfileReleaseKeepsOnlyACheckedSha(t *testing.T) {
 
 // TestJenkinsfileReleaseLinksOnlyToJenkins: R530.3 (#225). The summary links
 // the build URL only when JENKINS_URL, read so that unset is empty, is an
-// https URL and the build URL starts with it; otherwise the URL is the escaped
-// plain text the summary starts from.
+// https URL and the build URL starts with it ending in one '/'; otherwise the
+// URL is the escaped plain text the summary starts from.
 func TestJenkinsfileReleaseLinksOnlyToJenkins(t *testing.T) {
 	_, post, ok := strings.Cut(readRepoFile(t, "Jenkinsfile.release"), "\n  post {")
 	if !ok {
@@ -215,10 +216,75 @@ func TestJenkinsfileReleaseLinksOnlyToJenkins(t *testing.T) {
 	// Nothing outside those lines sets their values again or writes a second
 	// link to the build.
 	rest := slices.Concat(lines[:at], lines[at+len(want):])
-	again := regexp.MustCompile(`\b(jenkinsURL|buildURL|ciBuild)\b|>CI build<`)
+	again := regexp.MustCompile(`\b(jenkinsURL|jenkinsBase|buildURL|ciBuild)\b|>CI build<`)
 	for _, l := range rest {
 		if again.MatchString(l) {
 			t.Errorf("post { } line %q touches the build URL again", l)
 		}
+	}
+}
+
+// releaseSummaryLinks evaluates post { always }'s own decision on the link for
+// one JENKINS_URL ("" is unset) and one CI_BUILD_URL: the jenkins* values it
+// defines from env.JENKINS_URL and the if that compares them with the build
+// URL. It reads the few Groovy forms those lines use, so no Groovy is needed.
+func releaseSummaryLinks(t *testing.T, jenkinsURL, buildURL string) bool {
+	t.Helper()
+	_, post, ok := strings.Cut(readRepoFile(t, "Jenkinsfile.release"), "\n  post {")
+	if !ok {
+		t.Fatal("Jenkinsfile.release has no pipeline-level post { } block")
+	}
+	def := regexp.MustCompile(`^def (jenkins\w*) = (?:env\.JENKINS_URL \?: ''|(\w+)\.replaceAll\('([^'\\]*)', '([^'\\]*)'\) \+ '([^'\\]*)')$`)
+	cond := regexp.MustCompile(`^if \((\w+)\.startsWith\('([^'\\]*)'\) && \(env\.CI_BUILD_URL \?: ''\)\.startsWith\((\w+)\)\) \{$`)
+	values := map[string]string{}
+	value := func(name string) string {
+		v, ok := values[name]
+		if !ok {
+			t.Fatalf("post { } compares %q before defining it", name)
+		}
+		return v
+	}
+	for _, l := range jenkinsfileLines(post) {
+		if m := def.FindStringSubmatch(l); m != nil {
+			if m[2] == "" {
+				values[m[1]] = jenkinsURL
+			} else {
+				values[m[1]] = regexp.MustCompile(m[3]).ReplaceAllString(value(m[2]), m[4]) + m[5]
+			}
+		} else if strings.HasPrefix(l, "def jenkins") {
+			t.Fatalf("post { } line %q is not a form this test can evaluate", l)
+		} else if m := cond.FindStringSubmatch(l); m != nil {
+			return strings.HasPrefix(value(m[1]), m[2]) && strings.HasPrefix(buildURL, value(m[3]))
+		}
+	}
+	t.Fatal("post { } has no condition on CI_BUILD_URL that this test can evaluate")
+	return false
+}
+
+// TestJenkinsfileReleaseComparesWholeJenkinsAddress: R548 (#232). The build
+// URL is compared with JENKINS_URL as a whole address, set with or without its
+// final '/', so a host that only begins like this Jenkins's is not linked.
+func TestJenkinsfileReleaseComparesWholeJenkinsAddress(t *testing.T) {
+	const (
+		good = "https://jenkins.example/job/deck/job/ci/job/main/1/"
+		evil = "https://jenkins.example.evil/"
+	)
+	for _, c := range []struct {
+		name, jenkinsURL, buildURL string
+		link                       bool
+	}{
+		{"without slash, its own build", "https://jenkins.example", good, true},
+		{"without slash, lookalike host", "https://jenkins.example", evil, false},
+		{"with slash, its own build", "https://jenkins.example/", good, true},
+		{"with slash, lookalike host", "https://jenkins.example/", evil, false},
+		{"unset", "", good, false},
+		{"not https", "http://jenkins.example/", "http://jenkins.example/job/deck/1/", false},
+		{"scheme only", "https://", good, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := releaseSummaryLinks(t, c.jenkinsURL, c.buildURL); got != c.link {
+				t.Errorf("with JENKINS_URL %q, build URL %q is linked: %v, want %v", c.jenkinsURL, c.buildURL, got, c.link)
+			}
+		})
 	}
 }

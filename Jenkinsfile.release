@@ -217,11 +217,13 @@ pipeline {
         if (env.RELEASE_SHA) {
           // The build URL comes from the candidate file, so it is a link only
           // when it is under this Jenkins's own https URL; any other one is
-          // shown as text.
+          // shown as text. That URL ends in exactly one '/', so a longer host
+          // name that only begins like this Jenkins's does not pass.
           def jenkinsURL = env.JENKINS_URL ?: ''
+          def jenkinsBase = jenkinsURL.replaceAll('/+$', '') + '/'
           def buildURL = htmlEscape(env.CI_BUILD_URL ?: '')
           def ciBuild = 'CI build ' + buildURL
-          if (jenkinsURL.startsWith('https://') && (env.CI_BUILD_URL ?: '').startsWith(jenkinsURL)) {
+          if (jenkinsBase.startsWith('https://') && (env.CI_BUILD_URL ?: '').startsWith(jenkinsBase)) {
             ciBuild = '<a href="' + buildURL + '">CI build</a>'
           }
           def text = params.VERSION + ' from ' + env.RELEASE_SHA + ' (' + ciBuild + ')'

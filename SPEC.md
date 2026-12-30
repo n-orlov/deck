@@ -6256,7 +6256,8 @@ in the help view.
   and refuses it, saying so, unless it is the tip of `main` at checkout: the candidate file is
   written on a CI agent and must not choose an older commit of `main`. The build URL from that
   file is HTML-escaped in the build summary, where it is a link only when `JENKINS_URL` starts
-  with `https://` and the URL starts with `JENKINS_URL`, and plain text otherwise. A
+  with `https://` and the URL starts with `JENKINS_URL` ending in exactly one `/`, so a host
+  name that merely begins like the Jenkins one does not pass, and plain text otherwise. A
   `deck/ci` build with no candidate was not a fully green whole-suite build -- red, unstable,
   or an `ONLY_STAGES` partial build -- and never releases. `VERSION` must match
   `vMAJOR.MINOR.PATCH[-pre]` and must not exist as a tag yet; a check that cannot be answered
