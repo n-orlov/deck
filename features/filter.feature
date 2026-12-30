@@ -157,14 +157,16 @@ Feature: The / list filter: by name, group and cwd, and the route back to an arc
     When deck client "A" opens the list filter
     And deck client "A" types "filter-dd-archived" into the filter field
     And deck client "A" keeps the filter in force with enter
-    Then deck client "A" screen contains "filter-dd-archived"
+    Then deck client "A" filtered sidebar comes to list exactly one session row, named "filter-dd-archived"
     When deck client "A" presses dd
     Then deck client "A" screen contains "archived record itself"
     When deck client "A" submits the open dialog
     Then deck client "A" screen contains "press u to undo"
     And the state database session "filter-dd-archived" is tombstoned
     When deck client "A" presses u
-    Then deck client "A" screen contains "filter-dd-archived"
+    # The filter's own status line holds the name all along, so wait for the
+    # row itself: the delete took it off the list and the next key acts on it.
+    Then deck client "A" filtered sidebar comes to list exactly one session row, named "filter-dd-archived"
     And the state database session "filter-dd-archived" is not tombstoned
     And the state database session "filter-dd-archived" is archived
     When deck client "A" presses dd
