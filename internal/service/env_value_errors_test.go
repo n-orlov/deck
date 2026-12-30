@@ -24,7 +24,7 @@ func failingTmux(t *testing.T, subcommand string) string {
 
 func requireNoEnvValue(t *testing.T, subcommand, marker string, err error, reason, logPath string) {
 	t.Helper()
-	if err == nil || !strings.Contains(err.Error(), " "+subcommand+": exit status 1: refused here: ") {
+	if err == nil || !strings.Contains(err.Error(), " "+subcommand+": refused here: ") {
 		t.Fatalf("error = %v, want the %s subcommand and tmux's message", err, subcommand)
 	}
 	log, readErr := os.ReadFile(logPath)
@@ -55,6 +55,13 @@ func TestAFailedNewSessionRecordsNoEnvValue(t *testing.T) {
 		t.Fatalf("row = %q %q, want an error that names new-session", row.Status, row.StatusReason)
 	}
 	requireNoEnvValue(t, "new-session", marker, err, row.StatusReason, logger.Path())
+	// The values deck sets itself are quoted back too, and masked too.
+	_, said, _ := strings.Cut(row.StatusReason, " new-session: ")
+	for key, value := range map[string]string{"DECK_SESSION_ID": row.ID, "DECK_SESSION_NAME": row.Name, "DECK_SESSION_CWD": row.CWD} {
+		if !strings.Contains(said, key+"=") || strings.Contains(said, value) {
+			t.Errorf("tmux's message in the status reason = %q, want %s without its value", said, key)
+		}
+	}
 }
 
 // R547: an env edit whose set-environment fails records no env value.

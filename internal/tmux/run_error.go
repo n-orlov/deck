@@ -1,43 +1,52 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 )
 
-// runError is the error of a tmux command that failed: the subcommand, the
-// cause and tmux's own message, and never the arguments, which carry env values
-// (new-session's -e and env(1) pairs, set-environment's value; SPEC §6.4). A
-// message that quotes one of those values back has it masked.
+// commandError is the error of a tmux command that failed: the subcommand and
+// tmux's own message, and never the arguments, which carry env values
+// (new-session's -e and env(1) pairs, set-environment's value; SPEC §6.4).
+// Only the subcommand is written as it is: every one of those values is masked
+// in the rest, whoever set it, deck's own DECK_* included.
+type commandError struct {
+	text  string
+	cause error
+}
+
+func (e *commandError) Error() string { return e.text }
+
+func (e *commandError) Unwrap() error { return e.cause }
+
+// runError builds the commandError of args. The cause is left out when tmux
+// itself exited and said why: its exit status is then always 1 and says less.
 func runError(socket string, args []string, cause error, output []byte) error {
-	message := maskValues(string(output), envArgValues(args))
-	return fmt.Errorf("tmux -L %s %s: %w: %s", socket, args[0], cause, strings.TrimSpace(message))
+	values := envArgValues(args)
+	message := strings.TrimSpace(maskValues(string(output), values))
+	var exit *exec.ExitError
+	if message == "" || !errors.As(cause, &exit) || !exit.Exited() {
+		message = maskValues(cause.Error(), values) + ": " + message
+	}
+	return &commandError{text: fmt.Sprintf("tmux -L %s %s: %s", maskValues(socket, values), args[0], message), cause: cause}
 }
 
 // envArgValues lists the env values a command's arguments carry:
 // set-environment's one value, and every value new-session is given with -e.
-// Deck's own session context (DECK_*) is not an env value of the user's.
 func envArgValues(args []string) []string {
 	if args[0] == "set-environment" && len(args) == 5 {
 		return args[4:]
 	}
 	var values []string
 	for i := 1; i < len(args) && args[i] != "--"; i++ {
-		if args[i-1] != "-e" {
-			continue
-		}
-		if key, value, _ := strings.Cut(args[i], "="); !deckOwnedKey(key) {
+		if args[i-1] == "-e" {
+			_, value, _ := strings.Cut(args[i], "=")
 			values = append(values, value)
 		}
 	}
 	return values
-}
-
-// deckOwnedKey reports whether key is one deck itself sets on every launch
-// (SPEC §6.1); its value is a fact of the row or of deck, such as the slug
-// tmux's own "duplicate session" message names.
-func deckOwnedKey(key string) bool {
-	return strings.HasPrefix(key, "DECK_SESSION_") || key == "DECK_HOME" || key == "DECK_PROFILE" || key == "DECK_LAUNCH_GENERATION"
 }
 
 // maskValues replaces every occurrence of each non-empty value in text with

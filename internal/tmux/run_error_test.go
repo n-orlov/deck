@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -23,7 +24,7 @@ func TestAFailedTmuxCommandHoldsNoEnvValue(t *testing.T) {
 			t.Fatalf("%s did not fail", subcommand)
 		}
 		text := err.Error()
-		if !strings.Contains(text, "tmux -L fake-socket "+subcommand+": exit status 1: refused here: ") {
+		if !strings.Contains(text, "tmux -L fake-socket "+subcommand+": refused here: ") {
 			t.Errorf("%s error = %q, want the subcommand and tmux's message", subcommand, text)
 		}
 		if strings.Contains(text, envMarker) {
@@ -62,11 +63,59 @@ func TestMaskValuesMasksOverlappingOccurrencesAsOne(t *testing.T) {
 	}
 }
 
-// Deck's own session context is not masked: tmux's message keeps the slug.
-func TestEnvArgValuesLeavesDeckOwnContext(t *testing.T) {
-	got := envArgValues([]string{"new-session", "-e", "DECK_SESSION_SLUG=leak", "-e", "DECK_HOME=/h",
-		"-e", "A=one", "-e", "DECK_TOKEN=two", "--", "env", "-e", "B=not-read"})
-	if strings.Join(got, ",") != "one,two" {
-		t.Fatalf("envArgValues = %v, want one,two", got)
+// The values deck itself sets are held to the same rule: a real "duplicate
+// session" refusal quotes the slug, and the socket and exit status can repeat
+// the profile and the launch generation.
+func TestAFailedNewSessionMasksDeckOwnValuesToo(t *testing.T) {
+	socket := "priv_runerr2_" + filepath.Base(filepath.Dir(t.TempDir())) + "-work"
+	t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
+	launch := Launch{Slug: "leak", CWD: t.TempDir(), Command: []string{"sleep", "60"}, Env: map[string]string{
+		"DECK_SESSION_SLUG": "leak", "DECK_PROFILE": "work", "DECK_LAUNCH_GENERATION": "1"}}
+	client := Client{Socket: socket}
+	if _, err := client.Create(context.Background(), launch); err != nil {
+		t.Fatal(err)
+	}
+	_, err := client.Create(context.Background(), launch)
+	var refused *commandError
+	if !errors.As(err, &refused) {
+		t.Fatalf("second create = %v, want a refused tmux command", err)
+	}
+	text := refused.Error()
+	if !strings.Contains(text, " new-session: duplicate session: deck_***") {
+		t.Errorf("error = %q, want the subcommand and tmux's message", text)
+	}
+	for key, value := range launch.Env {
+		if strings.Contains(text, value) {
+			t.Errorf("error holds %s: %q", key, text)
+		}
+	}
+}
+
+// A tmux that says nothing, is killed or never started leaves only the cause,
+// which stays reachable and is masked too.
+func TestRunErrorNamesTheCauseWhenTmuxGaveNoReason(t *testing.T) {
+	silent := exec.Command("/bin/sh", "-c", "exit 1").Run()
+	killed := exec.Command("/bin/sh", "-c", "kill -9 $$").Run()
+	missing := &exec.Error{Name: "/opt/leak/tmux", Err: exec.ErrNotFound}
+	args := []string{"new-session", "-e", "DECK_LAUNCH_GENERATION=1", "-e", "A=leak", "--", "env"}
+	for _, tc := range []struct {
+		cause        error
+		output, want string
+	}{
+		{silent, "", "tmux -L s new-session: exit status ***: "},
+		{killed, "partial", "tmux -L s new-session: signal: killed: partial"},
+		{missing, "", `tmux -L s new-session: exec: "/opt/***/tmux": executable file not found in $PATH: `},
+	} {
+		err := runError("s", args, tc.cause, []byte(tc.output))
+		if err.Error() != tc.want || !errors.Is(err, tc.cause) {
+			t.Errorf("runError(%v) = %q, want %q wrapping its cause", tc.cause, err, tc.want)
+		}
+	}
+}
+
+func TestEnvArgValuesReadsEveryValueBeforeTheCommand(t *testing.T) {
+	got := envArgValues([]string{"new-session", "-e", "DECK_SESSION_SLUG=leak", "-e", "A=one=1", "-c", "/w", "--", "env", "-e", "B=not-read"})
+	if strings.Join(got, ",") != "leak,one=1" {
+		t.Fatalf("envArgValues = %v, want leak,one=1", got)
 	}
 }

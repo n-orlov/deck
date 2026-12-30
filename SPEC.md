@@ -1418,9 +1418,11 @@ Session `env` values are stored literally in `state.db`. Therefore:
 - Env values never enter `events`, event-hook payloads, or logs. That covers the values of a
   session's `env` and of the config's `[env]` in what an event hook is given or leaves behind
   (§10.1). A failed tmux command's error, and so a row's status reason and the log, names the
-  tmux subcommand, its cause and tmux's own message, never its arguments: `new-session -e` and
-  `set-environment` carry env values, and one of those quoted back by tmux's message is masked
-  (deck's own `DECK_*` session context is not masked).
+  tmux subcommand and tmux's own message (its exit or start failure when tmux gave none), never
+  its arguments: `new-session -e` and `set-environment` carry env values. One of those that
+  occurs anywhere else in that error, such as quoted back by tmux's message, is masked. This
+  holds for every value the command carries, deck's own `DECK_*` session context included:
+  `duplicate session: deck_***`.
 - Deleted and overwritten env values are zeroed in `state.db`: it runs with
   `PRAGMA secure_delete=ON`, so freed database pages are overwritten rather than kept. Stale
   WAL frames are not rewritten; they stay in `state.db-wal` until SQLite overwrites them in a
