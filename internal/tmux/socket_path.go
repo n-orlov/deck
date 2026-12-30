@@ -30,10 +30,11 @@ const placedMarkerSuffix = ".deck-placed"
 // ClientFor is the Client a deck process uses for the server on socket. It is
 // the server named by -L, except in a pane of a server with that very name
 // that lies elsewhere: there it is the pane's own server, as long as the
-// process has the server's TMUX_TMPDIR, so that a hook in the pane finds it. A
-// process that was given another TMUX_TMPDIR asked for another server and
-// gets that one. ClientFor itself runs no tmux: the first command that needs a
-// server decides which of the two it is (located).
+// process has the server's TMUX_TMPDIR, so that `deck -ctl` in the pane finds
+// it (a hook uses HookClientFor). A process that was given another TMUX_TMPDIR
+// asked for another server and gets that one. ClientFor itself runs no tmux:
+// the first command that needs a server decides which of the two it is
+// (located).
 func ClientFor(socket string, mouse bool) Client {
 	client := Client{Socket: socket, Mouse: mouse}
 	named, inPane := paneServerSocket()
@@ -47,19 +48,35 @@ func ClientFor(socket string, mouse bool) Client {
 	return client
 }
 
+// HookClientFor is the Client of a hook, a process of the agent in the pane.
+// Its server is the one that holds its pane, so for a same-named server that
+// lies elsewhere than its name leads to that server's own answer decides, not
+// the marker, the hook's TMUX_TMPDIR (a profile may set one for the pane) or a
+// server that answers where the name leads. Only when the pane's server is
+// gone is it the one named by -L.
+func HookClientFor(socket string) Client {
+	client := ClientFor(socket, false)
+	if client.candidate != nil {
+		client.candidate.isHooks = true
+	}
+	return client
+}
+
 // paneServerCandidate is a pane's server that has the name the Client was
 // given and lies elsewhere than that name leads to. Copies of the Client share
 // it, and so the answer.
 type paneServerCandidate struct {
 	path string
+	// isHooks is whether the Client is a hook's (HookClientFor).
+	isHooks bool
 	// isOurs is whether it is the server this Client is for; nil until it
 	// has answered.
 	isOurs atomic.Pointer[bool]
 }
 
 // located is this Client with its server decided: the pane's own by path, or
-// the one named by -L. Where neither the marker nor an answering -L server
-// decides it (decidedUnasked), only the pane's server knows its TMUX_TMPDIR.
+// the one named by -L. For a hook, and where neither the marker nor an
+// answering -L server decides it (decidedUnasked), the pane's server is asked.
 // It is asked at most until ctx ends, so a command and the question before it
 // share the command's one bound. A server that did not answer in time decides
 // nothing: the caller gets the error, never a Client for what may be the wrong
@@ -74,13 +91,18 @@ func (c Client) located(ctx context.Context) (Client, error) {
 	own.socketPath = candidate.path
 	isOurs := candidate.isOurs.Load()
 	if isOurs == nil {
-		answer, decided := c.decidedUnasked(ctx, candidate.path)
+		var answer, decided bool
+		if !candidate.isHooks {
+			answer, decided = c.decidedUnasked(ctx, candidate.path)
+		}
 		if !decided {
 			global, err := own.globalEnvironment(ctx)
 			if cutShort(err) {
 				return Client{}, err
 			}
-			answer = err == nil && sameTemporaryDirectory(environList(global))
+			// tmux exits with an error where no server answers.
+			var refused *exec.ExitError
+			answer = !errors.As(err, &refused) && (candidate.isHooks || err == nil && sameTemporaryDirectory(environList(global)))
 		}
 		isOurs = &answer
 		candidate.isOurs.Store(isOurs)
@@ -106,11 +128,12 @@ func (c Client) decidedUnasked(ctx context.Context, path string) (isOurs, decide
 }
 
 // listening reports whether a server accepts connections on the socket at
-// path. It runs no tmux and sends nothing.
+// path; one whose queue of them is full (EAGAIN) does too. It runs no tmux and
+// sends nothing.
 func listening(ctx context.Context, path string) bool {
 	connection, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
 	if err != nil {
-		return false
+		return errors.Is(err, syscall.EAGAIN)
 	}
 	_ = connection.Close()
 	return true

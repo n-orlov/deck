@@ -241,3 +241,28 @@ func sessionNames(t *testing.T, client Client) []string {
 	slices.Sort(names)
 	return names
 }
+
+// A hook uses the server that holds its pane, which a launch from the same
+// pane leaves alone while a same-named one answers by name; once the pane's
+// server is gone the hook uses the one the name leads to.
+func TestHookClientUsesThePanesServerWhileItRuns(t *testing.T) {
+	namedDirectory, ownDirectory := socketDirectory(t), socketDirectory(t)
+	t.Setenv("TMUX_TMPDIR", namedDirectory)
+	named := privateClient(t, "hook")
+	launchDump(t, named, "named", "", nil)
+	ownPath := startServerIn(t, named.Socket, ownDirectory)
+	inPaneOf(t, ownPath, namedDirectory)
+
+	if got := sessionNames(t, HookClientFor(named.Socket)); !slices.Equal(got, []string{"deck_source"}) {
+		t.Errorf("a hook reaches sessions %q, want those of its pane's server", got)
+	}
+	if got := sessionNames(t, ClientFor(named.Socket, false)); !slices.Equal(got, []string{"deck_named"}) {
+		t.Errorf("a launching deck reaches sessions %q, want those of the running destination", got)
+	}
+	if output, err := exec.Command("tmux", "-S", ownPath, "kill-server").CombinedOutput(); err != nil {
+		t.Fatalf("kill the pane's server: %v: %s", err, output)
+	}
+	if got := sessionNames(t, HookClientFor(named.Socket)); !slices.Equal(got, []string{"deck_named"}) {
+		t.Errorf("a hook without its pane's server reaches sessions %q", got)
+	}
+}

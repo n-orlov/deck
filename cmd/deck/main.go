@@ -774,7 +774,7 @@ func runHook(ctx context.Context, settings config.Settings, stdin io.Reader, std
 func runLivenessPass(ctx context.Context, db *store.Store, logger *audit.Logger, settings config.Settings, stderr io.Writer) error {
 	liveness := service.Service{
 		Store:     db,
-		TMux:      tmux.ClientFor(settings.Socket, false),
+		TMux:      tmux.HookClientFor(settings.Socket),
 		Audit:     logger,
 		Clock:     settings.Clock,
 		EventHook: hookEventHookSource(settings),
