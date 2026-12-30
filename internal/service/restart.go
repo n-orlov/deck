@@ -40,12 +40,12 @@ func (s Service) Restart(ctx context.Context, sessionID string) (store.Session, 
 	if err != nil {
 		return session, outcome, err
 	}
-	session, checked, outcome, err := s.killDecidedPane(ctx, session)
+	session, checked, outcome, err := s.stopDecided(ctx, session)
 	if err != nil {
 		return session, outcome, err
 	}
-	if err := s.recordRestartStop(ctx, session); err != nil {
-		return session, ResumeStartingElsewhere, err
+	if err := s.Audit.Transition(session.ID, "restart"); err != nil {
+		return session, ResumeStartingElsewhere, fmt.Errorf("audit restart stop for session %q: %w", session.Name, err)
 	}
 
 	resumed, outcome, err := s.resume(ctx, sessionID, checked)
@@ -60,27 +60,26 @@ func (s Service) Restart(ctx context.Context, sessionID string) (store.Session, 
 	return resumed, outcome, nil
 }
 
-// killDecidedPane kills the session's tmux pane, when one exists, once the
-// relaunch decision is settled (R543), and returns the row and the decision: a
-// lost conversation with no yes leaves the pane running. The decision comes
-// right before the kill, with no tmux call between them: a row that changed
-// there would go unnoticed.
-func (s Service) killDecidedPane(ctx context.Context, session store.Session) (store.Session, *RelaunchDecision, ResumeOutcome, error) {
-	live, err := s.TMux.Exists(ctx, session.Slug)
-	if err != nil {
-		return session, nil, ResumeStartingElsewhere, fmt.Errorf("check live pane for session %q: %w", session.Name, err)
+// stopDecided settles the relaunch decision (R543), then ends the session's
+// tmux pane and stops its row, and returns the row and the decision. A lost
+// conversation with no yes leaves the pane running and the row as it is. A row
+// that changes after the decision is decided again, up to the kill itself.
+func (s Service) stopDecided(ctx context.Context, session store.Session) (store.Session, *RelaunchDecision, ResumeOutcome, error) {
+	for try := 0; try < relaunchDecisionTries; try++ {
+		live, err := s.TMux.Exists(ctx, session.Slug)
+		if err != nil {
+			return session, nil, ResumeStartingElsewhere, fmt.Errorf("check live pane for session %q: %w", session.Name, err)
+		}
+		current, checked, err := s.decideRestart(ctx, session)
+		if err != nil {
+			return current, nil, ResumeNotLeasable, err
+		}
+		stopped, err := s.stopForRestart(ctx, current, live)
+		if err != nil || stopped {
+			return current, checked, ResumeStartingElsewhere, err
+		}
 	}
-	session, checked, err := s.decideRestart(ctx, session)
-	if err != nil {
-		return session, nil, ResumeNotLeasable, err
-	}
-	if !live {
-		return session, checked, ResumeStarted, nil
-	}
-	if err := s.TMux.Kill(ctx, session.Slug); err != nil {
-		return session, nil, ResumeStartingElsewhere, fmt.Errorf("kill tmux session %q for restart: %w", session.Name, err)
-	}
-	return session, checked, ResumeStarted, nil
+	return session, nil, ResumeStartingElsewhere, errKeepsChanging(session)
 }
 
 // decideRestart settles the relaunch decision of a restart while the pane is
@@ -89,7 +88,11 @@ func (s Service) killDecidedPane(ctx context.Context, session store.Session) (st
 func (s Service) decideRestart(ctx context.Context, session store.Session) (store.Session, *RelaunchDecision, error) {
 	adapter, ok := s.Agents.Lookup(session.Agent)
 	if !ok || session.ArchivedAt != 0 {
-		return session, checkedDecision(ctx), nil
+		current, err := s.Store.GetSession(ctx, session.ID)
+		if err != nil {
+			return session, nil, fmt.Errorf("get session %q: %w", session.ID, err)
+		}
+		return current, checkedDecision(ctx), nil
 	}
 	current, decision, err := s.settleRelaunch(ctx, session.ID, adapter, checkedDecision(ctx))
 	if err != nil {
@@ -120,13 +123,15 @@ func (s Service) loadRestartableSession(ctx context.Context, sessionID string) (
 	return session, ResumeStartingElsewhere, nil
 }
 
-// recordRestartStop flips the durable row to stopped exactly as an explicit
-// user kill does (killed_by_user=1), so AcquireLaunchLease inside Resume can
-// take the launch lease (it requires status=='stopped') and its own CAS
-// update clears killed_by_user again -- the same terminal-guard release an
-// explicit `r` resume already relies on.
-func (s Service) recordRestartStop(ctx context.Context, session store.Session) error {
-	if err := s.Store.UpdateSessionStatus(ctx, store.StatusUpdateInput{
+// stopForRestart kills the session's pane, when it is live, and flips the
+// durable row to stopped exactly as an explicit user kill does
+// (killed_by_user=1), so the launch lease inside Resume can be taken (it
+// requires status=='stopped') and its own CAS update clears killed_by_user
+// again -- the same terminal-guard release an explicit `r` resume already
+// relies on. Both happen in one store transaction, and only while the row
+// still is session: false means it has changed and nothing was done.
+func (s Service) stopForRestart(ctx context.Context, session store.Session, live bool) (bool, error) {
+	stopped, err := s.Store.StopForRestart(ctx, session, store.StatusUpdateInput{
 		SessionID:    session.ID,
 		Status:       "stopped",
 		Reason:       "restarted by user",
@@ -134,13 +139,19 @@ func (s Service) recordRestartStop(ctx context.Context, session store.Session) e
 		At:           s.Clock.Now().UnixMilli(),
 		EventKind:    "restart",
 		KilledByUser: true,
-	}); err != nil {
-		return fmt.Errorf("record restart stop for session %q: %w", session.Name, err)
+	}, func() error {
+		if !live {
+			return nil
+		}
+		if err := s.TMux.Kill(ctx, session.Slug); err != nil {
+			return fmt.Errorf("kill tmux session %q for restart: %w", session.Name, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("stop session %q for restart: %w", session.Name, err)
 	}
-	if err := s.Audit.Transition(session.ID, "restart"); err != nil {
-		return fmt.Errorf("audit restart stop for session %q: %w", session.Name, err)
-	}
-	return nil
+	return stopped, nil
 }
 
 // clearDirtyAfterRestart clears env_dirty then launch_dirty with one shared

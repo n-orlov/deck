@@ -365,16 +365,7 @@ func TestRowBecomesOtherHelper(t *testing.T) {
 // asks tmux for the pane, and refuses with the pane running and the row as it
 // is. It has a yes, but for the conversation the row had before.
 func TestRestartDecidesAfterItsLastLookAtThePane(t *testing.T) {
-	r := newLostRow(t, false)
-	r.resume(context.Background())
-	if err := r.db.MarkConversationUsed(context.Background(), r.id, r.conversation); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err := r.svc.Restart(context.Background(), r.id)
-	var lost *ConversationLostError
-	if !errors.As(err, &lost) {
-		t.Fatalf("restart = %v, want a lost conversation", err)
-	}
+	r, lost := liveLostRow(t)
 	pane := r.panePID()
 	self, err := os.Executable()
 	if err != nil {
@@ -443,6 +434,81 @@ func TestRowChangedRightBeforeTheLeaseMakesDeckDecideAgain(t *testing.T) {
 	}
 	if row := r.row(); consent.Started || row.Status != "stopped" || r.startCommand() != "" {
 		t.Fatalf("started=%v, row %q, pane %q; want nothing launched", consent.Started, row.Status, r.startCommand())
+	}
+}
+
+// liveLostRow is a lostRow whose conversation was used and lost while its pane
+// runs, and the refusal of a first restart, which left that pane.
+func liveLostRow(t *testing.T) (*lostRow, *ConversationLostError) {
+	t.Helper()
+	r := newLostRow(t, false)
+	r.resume(context.Background())
+	if err := r.db.MarkConversationUsed(context.Background(), r.id, r.conversation); err != nil {
+		t.Fatal(err)
+	}
+	pane := r.panePID()
+	_, _, err := r.svc.Restart(context.Background(), r.id)
+	var lost *ConversationLostError
+	if !errors.As(err, &lost) || pane == "" || r.panePID() != pane {
+		t.Fatalf("restart = %v, pane %q (was %q); want a lost conversation and the pane running", err, r.panePID(), pane)
+	}
+	return r, lost
+}
+
+// R543: a row whose conversation id changes between the last look of the
+// decision and the kill is decided again, with the pane still running. A
+// restart reads its consent twice before the kill, the second time after that
+// last look.
+func TestRowChangedRightBeforeTheKillMakesDeckDecideAgain(t *testing.T) {
+	r, lost := liveLostRow(t)
+	ctx, consent := yes(lost)
+	pane, before, reads := r.panePID(), r.row(), 2
+	_, outcome, err := r.svc.Restart(consentRead{Context: ctx, n: &reads, then: r.becomesOther}, r.id)
+	if !errors.As(err, &lost) || outcome != ResumeNotLeasable || lost.Decision.subject.conversationID != otherConversation {
+		t.Fatalf("restart = (%v, %v), want the other conversation asked about", outcome, err)
+	}
+	after := r.row()
+	if consent.Started || after.Status != before.Status || after.StatusSeq != before.StatusSeq || r.panePID() != pane {
+		t.Fatalf("started=%v, row %q (was %q), pane %q (was %q); want nothing killed", consent.Started, after.Status, before.Status, r.panePID(), pane)
+	}
+}
+
+// R543: the same for the used state and the launch generation. The transcript
+// is there by then, so what deck decides now is a resume, and it decides that
+// before the kill: each decision of a restart looks at the pane first.
+func TestUsedStateOrGenerationChangedRightBeforeTheKillMakesDeckDecideAgain(t *testing.T) {
+	for name, change := range map[string]string{
+		"used state": "conversation_used = 0",
+		"generation": "launch_lease_owner = '1@boot#another'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, lost := liveLostRow(t)
+			ctx, consent := yes(lost)
+			looks := filepath.Join(t.TempDir(), "looks")
+			r.wrapTMux(`case " $* " in
+*" has-session "*) echo look >>'` + looks + `' ;;
+*" kill-session "*) mv '` + looks + `' '` + looks + `.killed' ;;
+esac
+exec "$real" "$@"
+`)
+			reads := 2
+			_, outcome, err := r.svc.Restart(consentRead{Context: ctx, n: &reads, then: func() {
+				if _, err := r.db.DB().Exec(`UPDATE sessions SET `+change+` WHERE id = ?`, r.id); err != nil {
+					t.Error(err)
+				}
+				recordClaudeTranscript(t, r.home, r.cwd, r.conversation)
+			}}, r.id)
+			if err != nil || outcome != ResumeStarted {
+				t.Fatalf("restart = (%v, %v), want ResumeStarted", outcome, err)
+			}
+			r.wantStarted("--resume")
+			if consent.Started || r.lostEvents() != 0 {
+				t.Fatalf("started=%v events=%d, want a resume", consent.Started, r.lostEvents())
+			}
+			if out, err := os.ReadFile(looks + ".killed"); err != nil || strings.Count(string(out), "look") != 2 {
+				t.Fatalf("decisions before the kill = %q (%v), want 2", out, err)
+			}
+		})
 	}
 }
 

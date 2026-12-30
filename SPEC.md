@@ -3649,8 +3649,10 @@ every session reads `stopped · resumable`, and `r` brings one back:
 - **A lost conversation is never replaced by a blank one silently (R543).** Whether a relaunch
   resumes or starts blank (cases 1 to 7) is decided once, before a pane is killed or a launch lease
   is taken, and the launch uses that decision. When the conversation id, the launch generation or the
-  used state has changed by the time deck would kill the pane or take the lease, it decides again: the
-  lease is taken only while the row is still the one decided on. A lost conversation is refused before
+  used state has changed by the time deck would kill the pane or take the lease, it decides again:
+  both happen only while the row is still the one decided on. `R` checks the row, kills the pane and
+  stops the row in one store transaction, so no other client changes the row between the check and
+  the kill, and a kill that fails leaves the row as it was. A lost conversation is refused before
   the working directory is looked at, so a row whose cwd is missing too is refused and unchanged. A
   transcript that goes missing after the check does not turn a resume into a blank start. A lost
   conversation is started blank only on a yes, which holds for the checked session and conversation

@@ -395,6 +395,19 @@ func TestAcquireRelaunchLeaseOfAnIDlessError(t *testing.T) {
 	}
 }
 
+// relaunchChanges are updates of a row between a relaunch decision and its use;
+// all but the first two change what the decision was made on.
+var relaunchChanges = []string{
+	"", // unchanged
+	"name = 'renamed'",
+	"conversation_id = 'conv-2'",
+	"conversation_used = 1",
+	"resume_pin = 'conv-3', resume_state = 'pinned'",
+	"resume_pin_used = 1",
+	"resume_state = 'fresh-once'",
+	"launch_lease_owner = '1@boot#another'",
+}
+
 // R543: a relaunch takes the lease only while the row is the one it was
 // decided on; a row that changed since is refused and not modified.
 func TestAcquireRelaunchLeaseRefusesARowThatChanged(t *testing.T) {
@@ -405,16 +418,7 @@ func TestAcquireRelaunchLeaseRefusesARowThatChanged(t *testing.T) {
 	}
 	defer store.Close()
 	ctx := context.Background()
-	for i, change := range []string{
-		"", // unchanged: acquired
-		"name = 'renamed'",
-		"conversation_id = 'conv-2'",
-		"conversation_used = 1",
-		"resume_pin = 'conv-3', resume_state = 'pinned'",
-		"resume_pin_used = 1",
-		"resume_state = 'fresh-once'",
-		"launch_lease_owner = '1@boot#another'",
-	} {
+	for i, change := range relaunchChanges {
 		id := fmt.Sprintf("00000000-0000-4000-9000-%012d", i)
 		newLeaseTestSession(t, store, id, "stopped")
 		checked, err := store.GetSession(ctx, id)

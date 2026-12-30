@@ -121,9 +121,9 @@ const relaunchDecisionTries = 5
 
 // settleRelaunch reads the row and returns it with the decision that holds for
 // it: checked when it still does, else one made again, until the row read next
-// is the one it was made on. It is called right before a pane is killed, with
-// nothing in between, and before the lease is taken, which itself is refused
-// when the row has changed again (leaseRelaunch). A lost conversation with no yes in ctx is
+// is the one it was made on. It is called before a pane is killed and before
+// the lease is taken; both are refused when the row has changed again
+// (stopDecided, leaseRelaunch). A lost conversation with no yes in ctx is
 // returned with a ConversationLostError.
 func (s Service) settleRelaunch(ctx context.Context, sessionID string, adapter agent.Adapter, checked *RelaunchDecision) (store.Session, RelaunchDecision, error) {
 	for try := 0; ; try++ {

@@ -1415,13 +1415,21 @@ func (s *Store) UpdateSessionStatus(ctx context.Context, input StatusUpdateInput
 		return nil
 	}
 
+	if err := writeStatusVerdictTx(ctx, tx, input, cur); err != nil {
+		return err
+	}
+	return commitStatusUpdateTx(tx)
+}
+
+// writeStatusVerdictTx applies a verdict to the row cur and records its used
+// mark and its source event.
+func writeStatusVerdictTx(ctx context.Context, tx *sql.Tx, input StatusUpdateInput, cur statusRow) error {
 	if err := applyStatusVerdict(ctx, tx, input, cur); err != nil {
 		return err
 	}
 	if err := markUsedTx(ctx, tx, input.SessionID, input.UsedConversationID); err != nil {
 		return err
 	}
-
 	return recordStatusEventTx(ctx, tx, input)
 }
 
@@ -1469,11 +1477,11 @@ func clearProbeMissStreakTx(ctx context.Context, tx *sql.Tx, sessionID string) e
 	return nil
 }
 
-// recordStatusEventTx appends the status update's source event (unless the
-// update is NoEvent) and commits UpdateSessionStatus's transaction.
+// recordStatusEventTx appends the status update's source event, unless the
+// update is NoEvent.
 func recordStatusEventTx(ctx context.Context, tx *sql.Tx, input StatusUpdateInput) error {
 	if input.NoEvent {
-		return commitStatusUpdateTx(tx)
+		return nil
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
 		VALUES (?, ?, ?, ?, ?)`, input.SessionID, input.At, input.EventKind, input.Reason, input.Payload)
@@ -1485,10 +1493,10 @@ func recordStatusEventTx(ctx context.Context, tx *sql.Tx, input StatusUpdateInpu
 			return fmt.Errorf("read session status event seq: %w", err)
 		}
 	}
-	return commitStatusUpdateTx(tx)
+	return nil
 }
 
-// commitStatusUpdateTx commits UpdateSessionStatus's transaction.
+// commitStatusUpdateTx commits a status update's transaction.
 func commitStatusUpdateTx(tx *sql.Tx) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit session status update: %w", err)
