@@ -3,6 +3,8 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -49,14 +51,18 @@ var claudeOpen = func(path string) (io.ReadSeekCloser, int64, error) {
 // ai-title record there, else the pane title with Claude's glyph prefix
 // stripped. custom-title and agent-name are names a human chose (explicit); an
 // ai-title and a pane title are not. in.Answered is set when the transcript
-// could be read. ~/.claude/sessions/<pid>.json is never opened.
+// could be read, and in.Record to the record a chosen name came from.
+// ~/.claude/sessions/<pid>.json is never opened.
 func (Claude) ReadName(in NameProbeInput) (string, bool, bool) {
 	if path := claudeNamePath(in); path != "" {
-		if tail, read := claudeReadTail(path); read {
+		if tail, read := claudeReadTitles(path); read {
 			if in.Answered != nil {
 				*in.Answered = true
 			}
-			if name, explicit, ok := claudeLastTitle(tail); ok {
+			if name, explicit, line, ok := claudeLastTitle(tail.lines); ok {
+				if explicit && in.Record != nil {
+					*in.Record = tail.record(line)
+				}
 				return name, explicit, true
 			}
 		}
@@ -157,14 +163,74 @@ func claudePaneGlyphs(glyph string) bool {
 	return strings.ContainsRune("✳✶✻✽✢·", r) || (r >= 0x2800 && r <= 0x28FF)
 }
 
-// claudeReadTail returns up to claudeTailBytes from the end of path. When the
-// read starts mid-file, the first (cut) line is dropped.
-func claudeReadTail(path string) ([]byte, bool) {
-	data, _, ok := claudeReadTailBytes(path, claudeTailBytes, nil)
-	return data, ok
+// RecordsTitles marks Claude as a TitleRecorder: its transcript is append-only,
+// so a title record keeps its place in the file.
+func (Claude) RecordsTitles() {}
+
+// claudeHeadBytes bounds how much of a transcript's first line identifies it.
+// They are read out of the claudeTailBytes budget.
+const claudeHeadBytes = 512
+
+// claudeTitleTail is the tail of one transcript, split into lines.
+type claudeTitleTail struct {
+	file  string
+	start int64
+	lines [][]byte
 }
 
-// claudeReadTailBytes is claudeReadTail for a window of limit bytes. whole
+// record identifies the line at index at.
+func (t claudeTitleTail) record(at int) TitleRecord {
+	offset := t.start
+	for _, line := range t.lines[:at] {
+		offset += int64(len(line)) + 1
+	}
+	return TitleRecord{File: t.file, Offset: offset, Sum: crc32.ChecksumIEEE(t.lines[at])}
+}
+
+// claudeReadTitles reads the end of path, together with what identifies the
+// file, claudeTailBytes of it in all.
+func claudeReadTitles(path string) (claudeTitleTail, bool) {
+	f, size, err := claudeOpen(path)
+	if err != nil {
+		return claudeTitleTail{}, false
+	}
+	defer func() { _ = f.Close() }()
+	file, err := claudeFileID(f)
+	if err != nil {
+		return claudeTitleTail{}, false
+	}
+	data, start, ok := claudeWindow(f, size, claudeTailBytes-claudeHeadBytes, nil)
+	if !ok {
+		return claudeTitleTail{}, false
+	}
+	return claudeTitleTail{file: file, start: start, lines: bytes.Split(data, []byte{'\n'})}, true
+}
+
+// claudeFileID identifies an open transcript by its device and inode and a
+// checksum of its first line, which an append never changes. The checksum
+// tells a new file from a removed one whose inode it took.
+func claudeFileID(f io.ReadSeeker) (string, error) {
+	head, err := io.ReadAll(io.LimitReader(f, claudeHeadBytes))
+	if err != nil {
+		return "", err
+	}
+	if end := bytes.IndexByte(head, '\n'); end >= 0 {
+		head = head[:end]
+	}
+	id := fmt.Sprintf("%08x", crc32.ChecksumIEEE(head))
+	if file, ok := f.(interface{ Stat() (os.FileInfo, error) }); ok {
+		info, err := file.Stat()
+		if err != nil {
+			return "", err
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			id = fmt.Sprintf("%d:%d:%s", st.Dev, st.Ino, id)
+		}
+	}
+	return id, nil
+}
+
+// claudeReadTailBytes returns up to limit bytes from the end of path. whole
 // reports that the data starts at the beginning of the file; a window holding
 // no line break yields no data but is not a failure.
 func claudeReadTailBytes(path string, limit int64, done <-chan struct{}) (data []byte, whole, ok bool) {
@@ -173,26 +239,34 @@ func claudeReadTailBytes(path string, limit int64, done <-chan struct{}) (data [
 		return nil, false, false
 	}
 	defer func() { _ = f.Close() }()
+	data, start, ok := claudeWindow(f, size, limit, done)
+	return data, ok && start == 0, ok
+}
+
+// claudeWindow reads up to limit bytes from the end of f, of size bytes, and
+// reports where in the file the data starts. When the read starts mid-file, the
+// first (cut) line is dropped.
+func claudeWindow(f io.ReadSeeker, size, limit int64, done <-chan struct{}) (data []byte, start int64, ok bool) {
 	offset := int64(0)
 	if size > limit {
 		offset = size - limit
 	}
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return nil, false, false
+		return nil, 0, false
 	}
-	data, err = readAllUntil(io.LimitReader(f, limit), done)
+	data, err := readAllUntil(io.LimitReader(f, limit), done)
 	if err != nil {
-		return nil, false, false
+		return nil, 0, false
 	}
-	if offset > 0 {
-		cut := bytes.IndexByte(data, '\n')
-		if cut < 0 {
-			// One line longer than the window: nothing whole to read yet.
-			return nil, false, true
-		}
-		data = data[cut+1:]
+	if offset == 0 {
+		return data, 0, true
 	}
-	return data, offset == 0, true
+	cut := bytes.IndexByte(data, '\n')
+	if cut < 0 {
+		// One line longer than the window: nothing whole to read yet.
+		return nil, offset, true
+	}
+	return data[cut+1:], offset + int64(cut) + 1, true
 }
 
 // claudeTitleRecord is the part of a transcript line ReadName understands.
@@ -218,10 +292,10 @@ func (r claudeTitleRecord) title() (string, bool, bool) {
 
 // claudeLastTitle scans lines from the end and returns the last non-blank
 // title a human chose (custom-title, agent-name); a generated ai-title, however
-// late it was written, answers only when the data holds no chosen one (R537).
-// A line that is not a complete JSON object (a partial last line) is skipped.
-func claudeLastTitle(data []byte) (string, bool, bool) {
-	lines := bytes.Split(data, []byte{'\n'})
+// late it was written, answers only when the lines hold no chosen one (R537).
+// line is the index of the record that wrote a chosen title. A line that is not
+// a complete JSON object (a partial last line) is skipped.
+func claudeLastTitle(lines [][]byte) (title string, explicit bool, line int, ok bool) {
 	generated := ""
 	for i := len(lines) - 1; i >= 0; i-- {
 		var rec claudeTitleRecord
@@ -233,13 +307,26 @@ func claudeLastTitle(data []byte) (string, bool, bool) {
 			continue
 		}
 		if explicit {
-			return title, true, true
+			return title, true, claudeRenameLine(lines, i, rec), true
 		}
 		if generated == "" {
 			generated = title
 		}
 	}
-	return generated, false, generated != ""
+	return generated, false, 0, generated != ""
+}
+
+// claudeRenameLine is the line of the rename that the chosen record at i
+// belongs to. Claude writes a custom-title and then its agent-name for one
+// rename, so an agent-name right after a custom-title of the same title is
+// that record: deck reads it once, also when a read falls between the two.
+func claudeRenameLine(lines [][]byte, i int, rec claudeTitleRecord) int {
+	var first claudeTitleRecord
+	if rec.Type == "agent-name" && i > 0 && json.Unmarshal(lines[i-1], &first) == nil &&
+		first.Type == "custom-title" && first.CustomTitle == rec.AgentName {
+		return i - 1
+	}
+	return i
 }
 
 // readAllUntil is io.ReadAll that gives up (with an error) once done is

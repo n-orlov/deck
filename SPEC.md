@@ -1103,7 +1103,7 @@ CREATE TABLE sessions (
   hook_executable    TEXT,                      -- absolute path of the deck binary the agent's hook command was last launched with (§11.4); NULL = none recorded
   name_baseline      TEXT NOT NULL DEFAULT '', -- the last chosen name observed for the current conversation (schema v22); '' with name_baseline_read = 1 = none
   name_baseline_read INTEGER NOT NULL DEFAULT 0 CHECK (name_baseline_read IN (0,1)), -- 0 = the baseline is not read yet
-  sent_names         TEXT NOT NULL DEFAULT '[]', -- JSON list: the last 8 names deck passed at launch or pushed for the current conversation and has not yet observed (§8)
+  sent_names         TEXT NOT NULL DEFAULT '[]', -- JSON: the last 8 names deck passed at launch or pushed for the current conversation and has not yet observed, a list, or {"sent": list, "read": [{file, offset, sum}]} once a title record has been read (§8)
   rename_revision    INTEGER NOT NULL DEFAULT 0, -- counts the row's renames, typed or adopted
   push_due_name      TEXT,                      -- the name a push still has to bring to the agent; NULL = no push due
   push_due_reason    TEXT,                      -- why that name has not reached the agent; NULL = none
@@ -2453,7 +2453,8 @@ Every row of an agent kind with a bound conversation id is observed, a `user` ro
 through `agent.ReadName` (or the title a hook carries) on an adapter whose caps claim it. These
 words name what is read and kept:
 
-- A **chosen name** is one the adapter reports as `explicit`, or the title a hook carries.
+- A **chosen name** is one the adapter reports as `explicit`, or the title a hook carries (for
+  Claude only when its transcript gives no title record, below).
 - An **observation** is an answer the agent's own store or hook gave: a chosen name, or *none*. A
   source that could not be read is no observation, and neither is a pane title.
 - The **baseline** (`name_baseline`) is the last observation for the row's current conversation, or
@@ -2463,8 +2464,23 @@ words name what is read and kept:
   sent, and a push of which nothing was sent takes it back. The first observation of a sent name
   uses it up, also when it only repeats the baseline, and nothing else does. A later observation of
   another name does not bring it back. A name deck sends twice is two sent names, used up one after
-  the other.
+  the other. For Claude, an observation that uses one up is a fresh title record (below).
 - Each rename of the row, typed or adopted, starts a new **rename revision** (`rename_revision`).
+
+**Claude's title records are read once.** Its transcript is append-only, so deck knows a
+`custom-title` or `agent-name` record by the file (device, inode and first line) and the record's
+byte offset in it. With the sent names it keeps the last record read in each of the latest four
+files, all cleared with them when the conversation id changes. A record at or before the one kept
+for its file, the title from before a send read again included, is no new observation, whatever its
+text: it uses up no sent name, renames nothing and leaves a baseline that is read (one that is *not
+read yet* takes it). A fresh record of the same text is a new observation and uses up one sent name.
+An `agent-name` record directly after a `custom-title` of the same title belongs to that record:
+Claude writes the two for one rename.
+
+A hook's `session_title` says nothing about when it was written. For Claude, the transcript's chosen
+title record wins over it whenever one can be read. With none to read, the hook's title is the
+chosen name, but it uses up no sent name: one that is sent is deck's echo and renames nothing, and
+a record of it uses the name up later.
 
 Names are compared in the form `SanitiseHarnessName` gives them (below), a sent name from the text
 really sent. A placeholder (`Claude Code`, `GitHub Copilot`, `π`) is no name.
@@ -2661,7 +2677,8 @@ newline) is appended unchanged, each as the one argv element it was.
 
 **Reading Claude's name (R255).** Claude declares `NameCaps.AutoTitle=true` and
 `ObserveName=[hook, transcript, pane_title]`. A trigger hook (`Stop`, `UserPromptSubmit`) is read
-in this order, and the first source that answers wins:
+in this order, and the first source that answers wins, except that a title record the transcript
+gives (2) wins over the hook's title (1):
 
 1. The hook's `session_title`, an optional payload field (a payload without it behaves exactly as
    before). A non-empty one that differs from the row's name, after sanitising, and is not a
@@ -2675,7 +2692,8 @@ in this order, and the first source that answers wins:
    conversation's own derived file is read instead (R271, R279). The reader
    refuses a FIFO, socket, device or symlink before reading: it checks the path with `lstat`, opens
    it `O_NONBLOCK|O_NOFOLLOW` and checks the opened file again, so a FIFO with no writer cannot
-   hang the read (R270). It opens the file read-only and reads from the end, at most 512 KiB; when it starts
+   hang the read (R270). It opens the file read-only and reads at most 512 KiB of it: up to 512 bytes
+   of its first line, which identify the file, and the rest from the end; when it starts
    mid-file the cut first line is dropped, and a last line that is not a complete JSON object (a
    write in progress) is skipped. It understands three record shapes, `custom-title`
    (`customTitle`), `agent-name` (`agentName`) and `ai-title` (`aiTitle`). `custom-title` and

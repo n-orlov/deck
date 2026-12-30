@@ -31,6 +31,14 @@ func (s Session) NameGuard() NameGuard {
 	}
 }
 
+// NameRecord identifies the record of the agent's own store that a chosen name
+// was read from: the file and the record's place in it.
+type NameRecord struct {
+	File   string `json:"file"`
+	Offset int64  `json:"offset"`
+	Sum    uint32 `json:"sum"`
+}
+
 // NameObservation is one answer read from an agent. Every name in it is in the
 // comparison form the caller gives names (SPEC §8).
 type NameObservation struct {
@@ -39,6 +47,13 @@ type NameObservation struct {
 	Observed bool
 	// Chosen is the name a person chose, or "" for none.
 	Chosen string
+	// Record is the record Chosen was read from. It is zero for an agent that
+	// does not tell its records apart.
+	Record NameRecord
+	// Unrecorded marks a Chosen name of an agent that does keep records, read
+	// from somewhere else (a hook's payload). It may repeat a record deck has
+	// read before, so it uses up no sent name.
+	Unrecorded bool
 	// Generated is a name the agent made up, or "" when there is none. It
 	// only ever renames a derived or harness row.
 	Generated string
@@ -64,39 +79,91 @@ type NameOutcome struct {
 type namingRow struct {
 	name, nameSource, pending string
 	guard                     NameGuard
-	sent                      []string
+	sentState
 }
+
+// sentState is what the sent_names column keeps for the current conversation:
+// the sent names not used up yet and, for an agent that tells its records
+// apart, the last record read in each of the latest files.
+type sentState struct {
+	Sent []string     `json:"sent"`
+	Read []NameRecord `json:"read,omitempty"`
+}
+
+// recordFilesKept is how many files' last record one conversation keeps.
+const recordFilesKept = 4
 
 // namingChange is what the rules make of one observation of one row.
 type namingChange struct {
 	person, generated bool
 	baseline          string
 	baselineRead      bool
-	sent              []string
+	sentState
 }
 
 func (c namingChange) renames() bool { return c.person || c.generated }
 
 func (c namingChange) writes(row namingRow) bool {
-	return c.baseline != row.guard.Baseline || c.baselineRead != row.guard.BaselineRead || !slices.Equal(c.sent, row.sent)
+	return c.baseline != row.guard.Baseline || c.baselineRead != row.guard.BaselineRead ||
+		!slices.Equal(c.Sent, row.Sent) || !slices.Equal(c.Read, row.Read)
 }
 
 // decideName applies R536's rules to one observation of one row.
 func decideName(row namingRow, obs NameObservation) namingChange {
-	change := namingChange{baseline: row.guard.Baseline, baselineRead: row.guard.BaselineRead, sent: row.sent}
-	repeat := row.guard.BaselineRead && obs.Chosen == row.guard.Baseline
-	if obs.Chosen != "" {
-		var echo bool
-		change.sent, echo = observeSentName(row.sent, obs.Chosen)
-		change.person = !echo && !repeat && personRename(row, obs)
+	change := namingChange{baseline: row.guard.Baseline, baselineRead: row.guard.BaselineRead, sentState: row.sentState}
+	// A record read before says nothing new: it uses up no sent name, renames
+	// nothing and leaves a baseline that is read.
+	reread := obs.Chosen != "" && row.hasRead(obs.Record)
+	if obs.Chosen != "" && !reread {
+		change.person = observeChosen(&change.sentState, row, obs)
 	}
 	change.generated = obs.Chosen == "" && generatedRename(row, obs)
-	// Every observation becomes the baseline, except that none never
-	// replaces a name.
-	if obs.Observed && (obs.Chosen != "" || !row.guard.BaselineRead) {
+	if becomesBaseline(row, obs, reread) {
 		change.baseline, change.baselineRead = obs.Chosen, true
 	}
 	return change
+}
+
+// observeChosen takes one new observation of a chosen name into state and
+// reports whether it is a person's rename.
+func observeChosen(state *sentState, row namingRow, obs NameObservation) bool {
+	echo := slices.Contains(row.Sent, obs.Chosen)
+	if !obs.Unrecorded {
+		state.Sent, echo = observeSentName(row.Sent, obs.Chosen)
+	}
+	state.Read = readRecord(row.Read, obs.Record)
+	repeat := row.guard.BaselineRead && obs.Chosen == row.guard.Baseline
+	return !echo && !repeat && personRename(row, obs)
+}
+
+// becomesBaseline reports whether an observation becomes the baseline: every
+// one does, except that none never replaces a name and a record read before
+// never replaces a baseline.
+func becomesBaseline(row namingRow, obs NameObservation, reread bool) bool {
+	if !obs.Observed {
+		return false
+	}
+	return !row.guard.BaselineRead || (obs.Chosen != "" && !reread)
+}
+
+// hasRead reports whether record is not after the last one read in its file.
+func (s sentState) hasRead(record NameRecord) bool {
+	for _, last := range s.Read {
+		if last.File == record.File {
+			return record.Offset < last.Offset || (record.Offset == last.Offset && record.Sum == last.Sum)
+		}
+	}
+	return false
+}
+
+// readRecord is read with record as the last one of its file.
+func readRecord(read []NameRecord, record NameRecord) []NameRecord {
+	if record.File == "" {
+		return read
+	}
+	out := slices.DeleteFunc(slices.Clone(read), func(r NameRecord) bool { return r.File == record.File })
+	out = append(out, record)
+	return out[max(0, len(out)-recordFilesKept):]
 }
 
 // personRename reports whether a chosen name that is neither the baseline nor a
@@ -115,8 +182,8 @@ func generatedRename(row namingRow, obs NameObservation) bool {
 }
 
 // observeSentName uses up the oldest sent entry of an observed name and reports
-// whether there was one. Any observation of the name does, one that repeats the
-// baseline included, and nothing puts a used name back.
+// whether there was one. Any new observation of the name does, one that repeats
+// the baseline included, and nothing puts a used name back.
 func observeSentName(sent []string, name string) (rest []string, echo bool) {
 	at := slices.Index(sent, name)
 	if at < 0 {
@@ -144,7 +211,7 @@ func readNamingRow(ctx context.Context, q interface {
 	}
 	_, row.guard.Generation = splitOwnerGeneration(owner)
 	row.guard.BaselineRead = read != 0
-	row.sent = decodeSentNames(sent)
+	row.sentState = decodeSentState(sent)
 	return row, true, nil
 }
 
@@ -260,7 +327,7 @@ func applyObservationTx(ctx context.Context, tx *sql.Tx, sessionID string, row n
 		return outcome, nil
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET name_baseline = ?, name_baseline_read = ?, sent_names = ? WHERE id = ?`,
-		change.baseline, change.baselineRead, encodeSentNames(change.sent), sessionID); err != nil {
+		change.baseline, change.baselineRead, encodeSentState(change.sentState), sessionID); err != nil {
 		return NameOutcome{}, fmt.Errorf("write name baseline: %w", err)
 	}
 	return outcome, nil
@@ -357,7 +424,7 @@ func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit 
 		return fmt.Errorf("read sent names: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET sent_names = ? WHERE id = ?`,
-		encodeSentNames(edit(decodeSentNames(sent))), sessionID); err != nil {
+		encodeSentState(editSent(decodeSentState(sent), edit)), sessionID); err != nil {
 		return fmt.Errorf("write sent names: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -366,21 +433,34 @@ func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit 
 	return nil
 }
 
-// decodeSentNames reads the sent_names column; anything it cannot read is no
-// sent name.
-func decodeSentNames(raw string) []string {
-	var sent []string
-	if json.Unmarshal([]byte(raw), &sent) != nil {
-		return nil
-	}
-	return sent
+// editSent is state with edit applied to its sent names alone.
+func editSent(state sentState, edit func([]string) []string) sentState {
+	state.Sent = edit(state.Sent)
+	return state
 }
 
-func encodeSentNames(sent []string) string {
-	if len(sent) == 0 {
-		return "[]"
+// decodeSentState reads the sent_names column: a list of names, or an object
+// once a record has been read. Anything it cannot read is nothing.
+func decodeSentState(raw string) sentState {
+	var state sentState
+	if json.Unmarshal([]byte(raw), &state.Sent) == nil {
+		return state
 	}
-	raw, err := json.Marshal(sent)
+	if json.Unmarshal([]byte(raw), &state) != nil {
+		return sentState{}
+	}
+	return state
+}
+
+func encodeSentState(state sentState) string {
+	var value any = state
+	if len(state.Read) == 0 {
+		value = state.Sent
+		if len(state.Sent) == 0 {
+			return "[]"
+		}
+	}
+	raw, err := json.Marshal(value)
 	if err != nil {
 		return "[]"
 	}

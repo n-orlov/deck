@@ -135,22 +135,37 @@ func (s Service) announceAdopted(ctx context.Context, sessionID string, obs stor
 
 // readObservation asks the hook's hint, else the adapter, for the agent's
 // name. A title the harness reports in its own hook is a name a human chose. A
-// pane title is never an observation; it can only be a generated name.
+// pane title is never an observation; it can only be a generated name. For an
+// adapter that tells its records apart, the record it reads wins over the
+// hook's title, which says nothing about when it was written.
 func (s Service) readObservation(ctx context.Context, session store.Session, hint NameHint) store.NameObservation {
-	if title := harnessName(hint.SessionTitle); title != "" {
+	title := harnessName(hint.SessionTitle)
+	adapter, ok := s.Agents.Lookup(session.Agent)
+	_, records := adapter.(agent.TitleRecorder)
+	if title != "" && !records {
 		return store.NameObservation{Observed: true, Chosen: title}
 	}
-	adapter, ok := s.Agents.Lookup(session.Agent)
-	if !ok {
-		return store.NameObservation{}
+	var obs store.NameObservation
+	if ok {
+		obs = s.probeObservation(ctx, adapter, session, hint)
 	}
+	if title != "" && obs.Record.File == "" {
+		return store.NameObservation{Observed: true, Chosen: title, Unrecorded: true}
+	}
+	obs.Unrecorded = records && obs.Record.File == ""
+	return obs
+}
+
+// probeObservation is what the adapter's own read says.
+func (s Service) probeObservation(ctx context.Context, adapter agent.Adapter, session store.Session, hint NameHint) store.NameObservation {
 	answered := false
+	var record agent.TitleRecord
 	probe := s.nameProbe(ctx, adapter, session, hint)
-	probe.Answered = &answered
+	probe.Answered, probe.Record = &answered, &record
 	name, explicit, ok := agent.ReadName(adapter, probe)
 	switch {
 	case ok && explicit:
-		return store.NameObservation{Observed: true, Chosen: harnessName(name)}
+		return store.NameObservation{Observed: true, Chosen: harnessName(name), Record: store.NameRecord(record)}
 	case ok:
 		return store.NameObservation{Observed: answered, Generated: harnessName(name)}
 	}

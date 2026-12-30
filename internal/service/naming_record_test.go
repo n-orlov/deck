@@ -1,0 +1,248 @@
+package service
+
+import (
+	"context"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+)
+
+func agentName(name string) string {
+	return strings.Replace(strings.Replace(custom(name), "custom-title", "agent-name", 1), "customTitle", "agentName", 1)
+}
+
+// echo appends Claude's record of one rename and lets a pass read it.
+func (r nameRig) echo(name string) {
+	r.t.Helper()
+	r.write(custom(name), agentName(name))
+	r.pass()
+}
+
+func (r nameRig) wantSent(sent ...string) {
+	r.t.Helper()
+	if got := r.get().SentNames; !slices.Equal(got, sent) {
+		r.t.Fatalf("sent names = %q, want %q", got, sent)
+	}
+}
+
+// onTitle is a user row whose transcript already reads title.
+func onTitle(t *testing.T, title string) nameRig {
+	t.Helper()
+	r := newNameRig(t)
+	r.row("swift-otter", "user")
+	r.echo(title)
+	return r
+}
+
+// R536: reading again the title record from before a send uses up nothing, so
+// the latest deck name stays however late the echoes arrive: two quick renames
+// with either of them the present title, in both echo orders, and three renames
+// that go through it.
+func TestNamingRereadOfThePreSendTitleUsesUpNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		start         string
+		renames, echo []string
+	}{
+		"two, in order":                     {"x", []string{"x", "z"}, []string{"x", "z"}},
+		"two, reversed":                     {"x", []string{"x", "z"}, []string{"z", "x"}},
+		"two back to the title, in order":   {"x", []string{"y", "x"}, []string{"y", "x"}},
+		"two back to the title, reversed":   {"x", []string{"y", "x"}, []string{"x", "y"}},
+		"two other names, in order":         {"x", []string{"one", "two"}, []string{"one", "two"}},
+		"two other names, reversed":         {"x", []string{"one", "two"}, []string{"two", "one"}},
+		"three through the title":           {"x", []string{"y", "x", "z"}, []string{"y", "x", "z"}},
+		"three, the title sent first":       {"x", []string{"x", "y", "z"}, []string{"x", "y", "z"}},
+		"three, delivered as a latest last": {"x", []string{"y", "x", "z"}, []string{"z", "y", "x"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := onTitle(t, tc.start)
+			for _, rename := range tc.renames {
+				r.deckRename(rename)
+			}
+			latest := tc.renames[len(tc.renames)-1]
+			r.pass()
+			r.write(userTurn)
+			r.pass()
+			r.wantSent(tc.renames...)
+			for _, echo := range tc.echo {
+				r.echo(echo)
+				r.pass()
+				if got := r.get().Name; got != latest {
+					t.Fatalf("after echo %q the name is %q, want %q", echo, got, latest)
+				}
+			}
+			r.wantSent()
+			if n := r.events("renamed", "harness:claude"); n != 0 {
+				t.Fatalf("harness renames = %d", n)
+			}
+		})
+	}
+}
+
+// R536: a fresh record of a sent name uses up one send, also when its text is
+// the baseline's, and reading that record again uses up no other.
+func TestNamingFreshRecordOfTheSameTextUsesUpOneSend(t *testing.T) {
+	r := onTitle(t, "x")
+	for _, name := range []string{"x", "y", "x"} {
+		r.deckRename(name)
+	}
+	r.write(custom("x"))
+	r.pass()
+	r.wantSent("y", "x")
+	r.pass()
+	r.pass()
+	r.wantSent("y", "x")
+	r.write(custom("x"))
+	r.pass()
+	r.wantSent("y")
+}
+
+// R536: Claude writes a custom-title and its agent-name for one rename; a pass
+// that reads between the two uses up one send, not two.
+func TestNamingReadBetweenTheTwoRecordsOfARenameUsesUpOneSend(t *testing.T) {
+	r := onTitle(t, "start")
+	for _, name := range []string{"x", "y", "x"} {
+		r.deckRename(name)
+	}
+	r.write(custom("x"))
+	r.pass()
+	r.wantSent("y", "x")
+	r.write(agentName("x"))
+	r.pass()
+	r.wantSent("y", "x")
+}
+
+// R536 and R537: a rename in Claude away from a consumed echo and back shows
+// both, and an ai-title written later displaces neither.
+func TestNamingAwayAndBackAfterTheEchoShowsBoth(t *testing.T) {
+	r := onTitle(t, "start")
+	r.deckRename("start")
+	r.deckRename("from deck")
+	r.pass()
+	r.echo("start")
+	r.echo("from deck")
+	r.want("from deck", "user", "from deck", true)
+	for _, name := range []string{"elsewhere", "from deck", "start"} {
+		r.echo(name)
+		r.want(name, "user", name, true)
+		r.write(aiTitle("generated after " + name))
+		r.pass()
+		r.want(name, "user", name, true)
+	}
+}
+
+// R536: a hook's title says nothing about when Claude wrote it. It does not
+// stand in for the transcript's record, so a hook that still carries the title
+// from before the sends uses up nothing and renames nothing.
+func TestNamingLateHookTitleIsNoNewRecord(t *testing.T) {
+	ctx := context.Background()
+	r := onTitle(t, "x")
+	for _, name := range []string{"y", "x", "z"} {
+		r.deckRename(name)
+	}
+	hook := func(title string) {
+		t.Helper()
+		if _, err := r.svc.AdoptNameWith(ctx, "row-a", NameHint{SessionTitle: title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook("x")
+	r.wantSent("y", "x", "z")
+	r.echo("y")
+	// Once the echoes move on, a hook as old as the first read changes nothing.
+	hook("x")
+	r.want("z", "user", "y", true)
+	r.echo("x")
+	r.echo("z")
+	hook("x")
+	r.want("z", "user", "z", true)
+	r.wantSent()
+}
+
+// R536: with no title record to read, a hook's title is all there is. A sent
+// name is an echo there but stays sent until a record of it is read.
+func TestNamingHookTitleWithoutARecordUsesUpNothing(t *testing.T) {
+	ctx := context.Background()
+	r := newNameRig(t)
+	r.row("swift-otter", "user")
+	r.write(userTurn)
+	r.pass()
+	r.deckRename("from deck")
+	if _, err := r.svc.AdoptNameWith(ctx, "row-a", NameHint{SessionTitle: "from deck"}); err != nil {
+		t.Fatal(err)
+	}
+	r.want("from deck", "user", "from deck", true)
+	r.wantSent("from deck")
+	r.echo("from deck")
+	r.wantSent()
+}
+
+// R536: after a deck rename whose read failed, the record read before it is
+// still an old one: it sets the baseline and uses up no send of its text.
+func TestNamingRereadAfterAFailedReadUsesUpNothing(t *testing.T) {
+	r := onTitle(t, "x")
+	root := r.home + "/.claude"
+	if err := os.Rename(root, root+".away"); err != nil {
+		t.Fatal(err)
+	}
+	r.deckRename("x")
+	r.deckRename("z")
+	if err := os.Rename(root+".away", root); err != nil {
+		t.Fatal(err)
+	}
+	r.pass()
+	r.want("z", "user", "x", true)
+	r.wantSent("x", "z")
+	r.echo("x")
+	r.echo("z")
+	r.want("z", "user", "z", true)
+	r.wantSent()
+}
+
+// A transcript removed and written anew is new records, though it is shorter.
+func TestNamingANewTranscriptFileHasNewRecords(t *testing.T) {
+	r := newNameRig(t)
+	r.row("swift-otter", "user")
+	r.write(userTurn, userTurn, userTurn)
+	r.echo("before")
+	r.deckRename("before")
+	r.pass()
+	r.wantSent("before")
+	if err := os.RemoveAll(r.home + "/.claude"); err != nil {
+		t.Fatal(err)
+	}
+	r.echo("in the new file")
+	r.want("in the new file", "user", "in the new file", true)
+}
+
+// The record that was read survives a change of the sent names, and goes with
+// the conversation.
+func TestNamingReadRecordFollowsTheConversation(t *testing.T) {
+	ctx := context.Background()
+	r := onTitle(t, "x")
+	column := func() string {
+		t.Helper()
+		var raw string
+		if err := r.db.DB().QueryRow(`SELECT sent_names FROM sessions WHERE id = 'row-a'`).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	if err := r.db.AddSentName(ctx, "row-a", "y"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.db.RemoveSentName(ctx, "row-a", "y"); err != nil {
+		t.Fatal(err)
+	}
+	if got := column(); !strings.Contains(got, `"read":[`) {
+		t.Fatalf("sent_names = %s, want the record read", got)
+	}
+	if err := r.db.SetConversationID(ctx, "row-a", "conv-2", "hook", 5); err != nil {
+		t.Fatal(err)
+	}
+	if got := column(); got != "[]" {
+		t.Fatalf("sent_names = %s after a new conversation", got)
+	}
+}
+

@@ -92,10 +92,28 @@ type NameProbeInput struct {
 	// was read, whether or not it holds a name a person chose. A source that
 	// could not be read, and a pane title, leave it unset.
 	Answered *bool
+	// Record, when not nil, is set by the ReadName of a TitleRecorder to the
+	// record a chosen name came from.
+	Record *TitleRecord
 	// PaneTitle reads the agent's pane title (tmux #{pane_title}) when
 	// called, or is nil when no pane is available. It is a func so the read
 	// happens only for an adapter that falls back to it.
 	PaneTitle func() string
+}
+
+// TitleRecord identifies one title record of an agent's own store: the file it
+// is in, its byte offset there and a checksum of the record.
+type TitleRecord struct {
+	File   string
+	Offset int64
+	Sum    uint32
+}
+
+// TitleRecorder is the optional interface of an adapter whose chosen names are
+// records deck can tell apart, so a record read again is not a new observation
+// (SPEC §8).
+type TitleRecorder interface {
+	RecordsTitles()
 }
 
 // NamePushInput carries the name a PushName keystroke plan renames to.

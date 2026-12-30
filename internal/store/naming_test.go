@@ -165,3 +165,35 @@ func TestSentNamesKeepEightUnseen(t *testing.T) {
 		t.Fatalf("sent names = %q, want the last 8", got)
 	}
 }
+
+// A record is new only past the last one read in its file: one read late, after
+// a newer one of the same text, uses up nothing.
+func TestCommitNameObservationReadsARecordOnce(t *testing.T) {
+	ctx := context.Background()
+	st, _ := namingStore(t, "conv-1")
+	for range 3 {
+		if err := st.AddSentName(ctx, "s1", "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct {
+		record NameRecord
+		left   int
+	}{
+		{NameRecord{File: "a", Offset: 20, Sum: 1}, 2},
+		{NameRecord{File: "a", Offset: 20, Sum: 1}, 2},
+		{NameRecord{File: "a", Offset: 10, Sum: 1}, 2},
+		{NameRecord{File: "b", Offset: 5, Sum: 1}, 1},
+		{NameRecord{File: "a", Offset: 20, Sum: 1}, 1},
+		{NameRecord{File: "b", Offset: 5, Sum: 2}, 0},
+	} {
+		obs := chosen("x")
+		obs.Record = step.record
+		if outcome, err := st.CommitNameObservation(ctx, "s1", namingRead(t, st).NameGuard(), obs, 5); err != nil || outcome.Dropped {
+			t.Fatalf("observe %+v: %+v, %v", step.record, outcome, err)
+		}
+		if got := namingRead(t, st).SentNames; len(got) != step.left {
+			t.Fatalf("after %+v: sent names = %q, want %d left", step.record, got, step.left)
+		}
+	}
+}
