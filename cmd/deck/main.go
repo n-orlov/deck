@@ -70,10 +70,13 @@ func loadStartupSettings(isHook bool, positional string) (config.Settings, error
 	return load(os.Getenv, os.UserHomeDir, positional)
 }
 
-// runEarlyVerb answers --version, --schema, --profiles and `deck update`
-// before any config or tmux check, so they work on a machine with neither.
+// runEarlyVerb answers `deck help`, --version, --schema, --profiles and
+// `deck update` before any config or tmux check, so they work on a machine
+// with neither.
 func runEarlyVerb(args []string, stdout, stderr io.Writer) (int, bool) {
 	switch {
+	case isHelpRequest(args):
+		return runHelpCommand(args, stdout, stderr), true
 	case isVersionRequest(args):
 		printVersion(stdout)
 		return 0, true

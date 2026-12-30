@@ -6,7 +6,7 @@ tmux as the only runtime dependency.
 
 Interaction model: **`deck` is a TUI first, with a scripting surface beside it. Every user
 action is available in the UI.** `deck [<profile>]` opens the TUI of one profile (§3.4), and
-`--profiles` and `--version` only report. `deck [<profile>] -ctl <verb>` (§3.4) is the
+`help`, `--profiles` and `--version` only report. `deck [<profile>] -ctl <verb>` (§3.4) is the
 scripting surface: it runs without a TUI, on the profile's own store and tmux server, and
 calls the same service paths the UI does, so a script and a person see the same truth. The
 remaining arguments are detached verbs: `deck new --agent <kind>` (§3.4), a shortcut for the
@@ -334,6 +334,13 @@ so that work and home, or two organisations, never share a session list. (It is 
   positional argument (`deck work home` is an error), and flags are recognised before it, so an
   unknown `-x` is `error: unknown flag -x`, never a profile name. `--version` and the hidden
   verbs (§3.1) are unchanged. `deck --profiles` lists profiles and exits.
+- **`deck help`, `deck --help` and `deck -h` print the top-level usage** on stdout and exit 0.
+  It names the forms `deck [<profile>]`, `-ctl` (and `-ctl help`), `new`, `update`, `help`,
+  `--version`, `--profiles` and `--create-profile`. Like `--version` it is answered before the
+  configuration is loaded and before tmux is looked for, so it works with neither, and it creates
+  nothing. A further argument is a usage error: exit 2, one line on stderr. The word `help` always
+  selects the verb, as `update` does, except that `deck help -ctl …` still acts on the profile
+  named `help`, which is otherwise reached with `DECK_PROFILE=help deck`.
 - **`-ctl` follows the optional profile and runs a verb without opening the TUI.**
   `deck -ctl <verb> …` acts on the profile `DECK_PROFILE` resolves to, else `default`;
   `deck <profile> -ctl <verb> …` acts on `<profile>` (it wins over `DECK_PROFILE`). A profile

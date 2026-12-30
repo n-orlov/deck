@@ -36,6 +36,8 @@ immutable.
 deck
 ```
 
+`deck help` (or `deck --help`, `deck -h`) prints the forms of the command line. A profile named `help` is opened with `DECK_PROFILE=help deck`.
+
 | key | action |
 |-----|--------|
 | `n` | new session (shell / claude / pi / codex / copilot / qwen / agy) |
