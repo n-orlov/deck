@@ -5044,6 +5044,11 @@ contract so learning any one of them teaches the rest:
   of its own**, but only if it states them inline where they apply — the `r` that reveals a
   masked secret (§6.4) is the canonical example: an explicit per-view toggle, named on screen
   at the place it acts. Nothing *undeclared* is load-bearing.
+- **The lost-conversation question** (§9.1: `r`, `R` or `u` on a lost conversation) is a dialog with no
+  fields: it names the session and says that the agent no longer has the conversation and that a
+  blank one will start in its place (and, for a live pane, that the pane is killed first). `y` is its
+  one confirming key, declared on screen; every other key, `↵` and `esc` included, closes it and
+  changes nothing.
 - **The update confirmation** (`ctrl+u` while the update indicator reads Available, §11) is a
   dialog with no fields: it shows the current version and the target version, says that
   confirming downloads the release, verifies its checksum and replaces the binary in the
