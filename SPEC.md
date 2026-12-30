@@ -2468,14 +2468,15 @@ words name what is read and kept:
 - Each rename of the row, typed or adopted, starts a new **rename revision** (`rename_revision`).
 
 **Claude's title records are read once.** Its transcript is append-only, so deck knows a
-`custom-title` or `agent-name` record by the file (device, inode and first line) and the record's
+`custom-title` or `agent-name` record by the file (inode and first line) and the record's
 byte offset in it. With the sent names it keeps the last record read in each of the latest four
 files, all cleared with them when the conversation id changes. A record at or before the one kept
 for its file, the title from before a send read again included, is no new observation, whatever its
 text: it uses up no sent name, renames nothing and leaves a baseline that is read (one that is *not
 read yet* takes it). A fresh record of the same text is a new observation and uses up one sent name.
 An `agent-name` record directly after a `custom-title` of the same title belongs to that record:
-Claude writes the two for one rename.
+Claude writes the two for one rename. An `agent-name` that is the first whole line of a read
+starting mid-file is skipped, as the line before it may be its `custom-title`.
 
 A hook's `session_title` says nothing about when it was written. For Claude, the transcript's chosen
 title record wins over it whenever one can be read. With none to read, the hook's title is the

@@ -203,12 +203,25 @@ func claudeReadTitles(path string) (claudeTitleTail, bool) {
 	if !ok {
 		return claudeTitleTail{}, false
 	}
-	return claudeTitleTail{file: file, start: start, lines: bytes.Split(data, []byte{'\n'})}, true
+	tail := claudeTitleTail{file: file, start: start, lines: bytes.Split(data, []byte{'\n'})}
+	tail.dropCutRename()
+	return tail, true
 }
 
-// claudeFileID identifies an open transcript by its device and inode and a
-// checksum of its first line, which an append never changes. The checksum
-// tells a new file from a removed one whose inode it took.
+// dropCutRename drops a leading agent-name of a tail that starts mid-file: the
+// custom-title of its rename may be the line before, so its place is unknown.
+func (t *claudeTitleTail) dropCutRename() {
+	var first claudeTitleRecord
+	if t.start > 0 && json.Unmarshal(t.lines[0], &first) == nil && first.Type == "agent-name" {
+		t.start += int64(len(t.lines[0])) + 1
+		t.lines = t.lines[1:]
+	}
+}
+
+// claudeFileID identifies an open transcript by its inode and a checksum of its
+// first line, which an append never changes. The checksum tells a new file from
+// a removed one whose inode it took. The device number is left out: some file
+// systems change it on a remount.
 func claudeFileID(f io.ReadSeeker) (string, error) {
 	head, err := io.ReadAll(io.LimitReader(f, claudeHeadBytes))
 	if err != nil {
@@ -224,7 +237,7 @@ func claudeFileID(f io.ReadSeeker) (string, error) {
 			return "", err
 		}
 		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			id = fmt.Sprintf("%d:%d:%s", st.Dev, st.Ino, id)
+			id = fmt.Sprintf("%d:%s", st.Ino, id)
 		}
 	}
 	return id, nil

@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
 )
 
 func agentName(name string) string {
@@ -246,3 +245,21 @@ func TestNamingReadRecordFollowsTheConversation(t *testing.T) {
 	}
 }
 
+// R536: the read window can start between the two records of a rename read
+// before. The agent-name left in it is no new record.
+func TestNamingAgentNameAtTheCutOfTheWindowIsNoNewRecord(t *testing.T) {
+	const window = 512*1024 - 512
+	r := newNameRig(t)
+	r.row("swift-otter", "user")
+	r.write(userTurn)
+	r.echo("x")
+	r.deckRename("x")
+	// The window starts at the newline before x's agent-name, the last byte of
+	// its custom-title line.
+	start := len(userTurn+"\n"+custom("x")+"\n") - 1
+	size := len(userTurn + "\n" + custom("x") + "\n" + agentName("x") + "\n")
+	empty := `{"type":"user","pad":""}`
+	r.write(strings.Replace(empty, `""`, `"`+strings.Repeat("p", start+window-size-len(empty)-1)+`"`, 1))
+	r.pass()
+	r.wantSent("x")
+}
