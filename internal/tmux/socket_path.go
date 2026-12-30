@@ -284,11 +284,17 @@ func markedFor(path, directory string) bool {
 	if err != nil || instance != marked {
 		return false
 	}
-	if now != "" && now != file {
-		// Not to keep it costs only this knowledge, once the server is busy.
-		_ = writeMarker(path, placedMarker(directory, marked, now))
-	}
+	keepSocketFile(path, directory, marked, file, now)
 	return true
+}
+
+// keepSocketFile has the marker beside path, which names the socket file, name
+// now instead, on which its server was just found; an empty now is unknown.
+// Not to keep it costs only this knowledge, once the server is busy.
+func keepSocketFile(path, directory, instance, file, now string) {
+	if now != "" && now != file {
+		_ = writeMarker(path, placedMarker(directory, instance, now))
+	}
 }
 
 // markPlaced writes the marker of the server this Client has just started by
