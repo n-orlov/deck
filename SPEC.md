@@ -1422,7 +1422,10 @@ Session `env` values are stored literally in `state.db`. Therefore:
   its arguments: `new-session -e` and `set-environment` carry env values. One of those that
   occurs anywhere else in that error, such as quoted back by tmux's message, is masked. This
   holds for every value the command carries, deck's own `DECK_*` session context included:
-  `duplicate session: deck_***`.
+  `duplicate session: deck_***`. A failed launch or env edit adds only fixed words to that
+  error (`launch session: …`, `mirror environment: …`), never the session's name, which is one
+  of those values: the row that holds the reason says which session it was. A
+  `-ctl` answer still names the session its caller addressed.
 - Deleted and overwritten env values are zeroed in `state.db`: it runs with
   `PRAGMA secure_delete=ON`, so freed database pages are overwritten rather than kept. Stale
   WAL frames are not rewritten; they stay in `state.db-wal` until SQLite overwrites them in a

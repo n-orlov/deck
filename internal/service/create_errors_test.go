@@ -94,10 +94,10 @@ func TestCreateWhoseTmuxRefusesToLaunchLeavesAnErrorRow(t *testing.T) {
 		want string
 		call func() (store.Session, error)
 	}{
-		{"shell", `launch shell session "no pane shell"`, func() (store.Session, error) {
+		{"shell", "launch session: ", func() (store.Session, error) {
 			return svc.CreateShell(ctx, ShellCreateInput{Name: "no pane shell", CWD: t.TempDir()})
 		}},
-		{"agent", `launch agent session "no pane agent"`, func() (store.Session, error) {
+		{"agent", "launch session: ", func() (store.Session, error) {
 			return svc.CreateAgent(ctx, AgentCreateInput{Name: "no pane agent", CWD: t.TempDir(), Agent: "claude", PermissionProfile: "edits"})
 		}},
 	}

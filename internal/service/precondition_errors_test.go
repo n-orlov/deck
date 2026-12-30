@@ -257,7 +257,7 @@ func TestSetSessionEnvSurfacesTmuxFailures(t *testing.T) {
 	live := preconditionService(t, tmuxLiveButRefusesWrites)
 	row := seedSession(t, live, "env mirror", "claude", "running")
 	_, err = live.SetSessionEnv(ctx, row.ID, "FOO", "bar")
-	wantErr(t, "set-environment failing", err, `mirror environment for session "env mirror"`)
+	wantErr(t, "set-environment failing", err, "mirror environment: tmux -L ")
 	got, err := live.Store.GetSession(ctx, row.ID)
 	if err != nil {
 		t.Fatal(err)

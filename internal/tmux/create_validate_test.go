@@ -64,7 +64,7 @@ func TestCreateThroughAFakeTmuxReportsEachFailingStep(t *testing.T) {
 		t.Fatalf("Create with a failing bootstrap = %v", err)
 	}
 	noNewSession := fakeTmuxClient(t, `case "$3" in new-session) echo "duplicate session" >&2; exit 1;; esac`)
-	if _, err := noNewSession.Create(ctx, launch); err == nil || !strings.Contains(err.Error(), `create session "deck_a"`) || !strings.Contains(err.Error(), "duplicate session") {
+	if _, err := noNewSession.Create(ctx, launch); err == nil || err.Error() != "tmux -L fake-socket new-session: duplicate session" {
 		t.Fatalf("Create with a failing new-session = %v", err)
 	}
 	badFacts := fakeTmuxClient(t, `case "$3" in new-session) echo "not pane facts";; esac`)

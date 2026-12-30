@@ -365,7 +365,9 @@ func (c Client) Create(ctx context.Context, launch Launch) (Session, error) {
 	}
 	output, err := launcher.runIn(ctx, environ, args...)
 	if err != nil {
-		return Session{}, fmt.Errorf("create session %q: %w", name, err)
+		// Bare: the session's name holds the slug, an env value of this very
+		// command (runError).
+		return Session{}, err
 	}
 	return sessionFromPaneFacts(name, string(output))
 }
@@ -431,10 +433,8 @@ func (c Client) SetEnvironment(ctx context.Context, slug, key, value string) err
 	if key == "" || strings.ContainsAny(key, "=\x00") || strings.Contains(value, "\x00") {
 		return fmt.Errorf("invalid environment variable %q", key)
 	}
-	if _, err := c.run(ctx, "set-environment", "-t", name, key, value); err != nil {
-		return fmt.Errorf("set environment for session %q: %w", name, err)
-	}
-	return nil
+	_, err = c.run(ctx, "set-environment", "-t", name, key, value)
+	return err
 }
 
 // SendKeys types literal text into a deck-owned session's single pane,

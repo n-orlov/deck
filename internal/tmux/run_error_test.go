@@ -76,11 +76,10 @@ func TestAFailedNewSessionMasksDeckOwnValuesToo(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := client.Create(context.Background(), launch)
-	var refused *commandError
-	if !errors.As(err, &refused) {
-		t.Fatalf("second create = %v, want a refused tmux command", err)
+	if err == nil {
+		t.Fatal("the second create did not fail")
 	}
-	text := refused.Error()
+	text := err.Error()
 	if !strings.Contains(text, " new-session: duplicate session: deck_***") {
 		t.Errorf("error = %q, want the subcommand and tmux's message", text)
 	}
@@ -88,6 +87,11 @@ func TestAFailedNewSessionMasksDeckOwnValuesToo(t *testing.T) {
 		if strings.Contains(text, value) {
 			t.Errorf("error holds %s: %q", key, text)
 		}
+	}
+	// A set-environment value that repeats the session's name is no exception.
+	other := Client{Socket: "priv_runerr3_" + filepath.Base(filepath.Dir(t.TempDir()))}
+	if err := other.SetEnvironment(context.Background(), "leak", "MARKED", "leak"); err == nil || strings.Contains(err.Error(), "leak") {
+		t.Errorf("set-environment error = %v, want one without the value", err)
 	}
 }
 

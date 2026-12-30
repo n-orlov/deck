@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/testexec"
 )
 
@@ -38,38 +39,76 @@ func requireNoEnvValue(t *testing.T, subcommand, marker string, err error, reaso
 	}
 }
 
-// R547: a launch whose new-session fails records no env value.
+// R547: a launch whose new-session fails records no env value: not the
+// user's, and none of the ones deck sets itself, in the whole of the error and
+// of the status reason.
 func TestAFailedNewSessionRecordsNoEnvValue(t *testing.T) {
 	const marker = "launch-env-marker"
-	service, db, logger, _ := newAgentTestService(t, map[string]string{"FROM_CONFIG": marker + "-config"}, "env-error-create")
-	service.Shell = "/bin/sh"
-	service.TMux.Binary = failingTmux(t, "new-session")
-	session, err := service.CreateShell(context.Background(), ShellCreateInput{
-		Name: "leaky", CWD: t.TempDir(), Env: map[string]string{"FROM_SESSION": marker},
-	})
-	row, getErr := db.GetSession(context.Background(), session.ID)
-	if getErr != nil {
-		t.Fatal(getErr)
-	}
-	if row.Status != "error" || !strings.Contains(row.StatusReason, "new-session") {
-		t.Fatalf("row = %q %q, want an error that names new-session", row.Status, row.StatusReason)
-	}
-	requireNoEnvValue(t, "new-session", marker, err, row.StatusReason, logger.Path())
-	// The values deck sets itself are quoted back too, and masked too.
-	_, said, _ := strings.Cut(row.StatusReason, " new-session: ")
-	for key, value := range map[string]string{"DECK_SESSION_ID": row.ID, "DECK_SESSION_NAME": row.Name, "DECK_SESSION_CWD": row.CWD} {
-		if !strings.Contains(said, key+"=") || strings.Contains(said, value) {
-			t.Errorf("tmux's message in the status reason = %q, want %s without its value", said, key)
+	create := func(agentName string) func(*testing.T, Service, *store.Store, string) (store.Session, error) {
+		return func(t *testing.T, service Service, _ *store.Store, cwd string) (store.Session, error) {
+			service.TMux.Binary = failingTmux(t, "new-session")
+			if agentName == "shell" {
+				return service.CreateShell(context.Background(), ShellCreateInput{
+					Name: "leaky", CWD: cwd, Env: map[string]string{"FROM_SESSION": marker}})
+			}
+			return service.CreateAgent(context.Background(), AgentCreateInput{
+				Name: "leaky", CWD: cwd, Agent: agentName, PermissionProfile: "edits", Env: map[string]string{"FROM_SESSION": marker}})
 		}
+	}
+	for _, tc := range []struct {
+		name, kind string
+		launch     func(*testing.T, Service, *store.Store, string) (store.Session, error)
+	}{
+		{"shell", LaunchKindCreate, create("shell")},
+		{"agent", LaunchKindCreate, create("claude")},
+		{"resume", LaunchKindResume, func(t *testing.T, service Service, db *store.Store, cwd string) (store.Session, error) {
+			session, err := db.CreateSession(context.Background(), store.CreateSessionInput{
+				ID: "leaky-row", Name: "leaky", CWD: cwd, Agent: "claude", ConversationID: "leaky-conversation",
+				PermissionProfile: "edits", CapturedPath: os.Getenv("PATH"), Env: map[string]string{"FROM_SESSION": marker},
+				Status: "stopped", StatusSource: "user", StatusAt: 1, CreatedAt: 1,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			service.TMux.Binary = failingTmux(t, "new-session")
+			session, _, err = service.Resume(context.Background(), session.ID)
+			return session, err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubExecutableOnPath(t, "claude")
+			service, db, logger, _ := newAgentTestService(t, map[string]string{"FROM_CONFIG": marker + "-config"}, "env-error-"+tc.name)
+			service.Shell = "/bin/sh"
+			session, err := tc.launch(t, service, db, t.TempDir())
+			row, getErr := db.GetSession(context.Background(), session.ID)
+			if getErr != nil {
+				t.Fatal(getErr)
+			}
+			if row.Status != "error" {
+				t.Fatalf("status = %q, want error", row.Status)
+			}
+			requireNoEnvValue(t, "new-session", marker, err, row.StatusReason, logger.Path())
+			for key, value := range service.sessionContextEnv(row, tc.kind) {
+				for place, text := range map[string]string{"error": err.Error(), "status reason": row.StatusReason} {
+					if !strings.Contains(text, " "+key+"=") {
+						t.Errorf("the %s does not hold tmux's message with %s: %q", place, key, text)
+					}
+					if value != "" && strings.Contains(text, value) {
+						t.Errorf("the %s holds the value %q of %s: %q", place, value, key, text)
+					}
+				}
+			}
+		})
 	}
 }
 
-// R547: an env edit whose set-environment fails records no env value.
+// R547: an env edit whose set-environment fails records no env value, also
+// when the value repeats the session's name.
 func TestAFailedSetEnvironmentRecordsNoEnvValue(t *testing.T) {
 	const marker = "edit-env-marker"
 	service, db, logger, _ := newAgentTestService(t, nil, "env-error-set")
 	service.Shell = "/bin/sh"
-	session, err := service.CreateShell(context.Background(), ShellCreateInput{Name: "edited", CWD: t.TempDir()})
+	session, err := service.CreateShell(context.Background(), ShellCreateInput{Name: marker, CWD: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

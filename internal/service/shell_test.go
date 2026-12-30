@@ -485,11 +485,11 @@ func TestCreateShellRecordsCoherentFailureWhenTmuxCannotLaunch(t *testing.T) {
 	}
 	service := Service{Store: db, TMux: tmux.Client{Socket: "invalid/socket"}, Audit: logger, Clock: clock, IDs: config.NewIDGenerator("failure"), Shell: "/bin/sh"}
 	_, err = service.CreateShell(context.Background(), ShellCreateInput{Name: "broken", CWD: filepath.Join(home, "does-not-exist")})
-	if err == nil || !strings.Contains(err.Error(), "launch shell session") {
+	if err == nil || !strings.Contains(err.Error(), "launch session: ") {
 		t.Fatalf("launch error = %v", err)
 	}
 	rows, err := db.ListSessions(context.Background())
-	if err != nil || len(rows) != 1 || rows[0].Status != "error" || !strings.Contains(rows[0].StatusReason, "launch shell session") {
+	if err != nil || len(rows) != 1 || rows[0].Status != "error" || !strings.Contains(rows[0].StatusReason, "launch session: ") {
 		t.Fatalf("failed session row = %#v, %v", rows, err)
 	}
 	var events int

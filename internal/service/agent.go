@@ -235,7 +235,7 @@ func (s Service) launchAgent(ctx context.Context, input AgentCreateInput, plan a
 		return s.launchFailed(ctx, session, err)
 	}
 	if _, err := s.TMux.Create(ctx, tmux.Launch{Slug: session.Slug, CWD: session.CWD, Command: paneCommand, Env: launchEnv}); err != nil {
-		return s.launchFailed(ctx, session, fmt.Errorf("launch agent session %q: %w", session.Name, err))
+		return s.launchFailed(ctx, session, launchRefused(err))
 	}
 	// The audit line gets the command with the initial message redacted.
 	if err := s.Audit.Launch(session.ID, auditCommand, launchEnv); err != nil {

@@ -52,7 +52,8 @@ func (s Service) mirrorSessionEnv(ctx context.Context, session store.Session, ke
 		return nil
 	}
 	if err := s.TMux.SetEnvironment(ctx, session.Slug, key, value); err != nil {
-		return fmt.Errorf("mirror environment for session %q: %w", session.Name, err)
+		// No session name: the value being set may repeat it (SPEC §6.4).
+		return fmt.Errorf("mirror environment: %w", err)
 	}
 	return nil
 }

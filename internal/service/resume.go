@@ -541,7 +541,7 @@ func (s Service) startResumePane(ctx context.Context, session store.Session, pan
 		return err
 	}
 	if _, err := s.TMux.Create(ctx, tmux.Launch{Slug: session.Slug, CWD: session.CWD, Command: paneCommand, Env: launchEnv}); err != nil {
-		return fmt.Errorf("resume session %q: %w", session.Name, err)
+		return launchRefused(err)
 	}
 	if err := s.Audit.Launch(session.ID, paneCommand, launchEnv); err != nil {
 		_ = s.TMux.Kill(ctx, session.Slug)

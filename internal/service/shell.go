@@ -391,7 +391,7 @@ func (s Service) buildShellLaunch(session store.Session, input ShellCreateInput,
 // marks the row launch-ready. Its errors are already wrapped for launchFailed.
 func (s Service) startShellPane(ctx context.Context, session store.Session, paneCommand []string, launchEnv map[string]string) error {
 	if _, err := s.TMux.Create(ctx, tmux.Launch{Slug: session.Slug, CWD: session.CWD, Command: paneCommand, Env: launchEnv}); err != nil {
-		return fmt.Errorf("launch shell session %q: %w", session.Name, err)
+		return launchRefused(err)
 	}
 	if err := s.Audit.Launch(session.ID, paneCommand, launchEnv); err != nil {
 		// The pane is not a successful deck launch if its required audit record
@@ -413,6 +413,13 @@ func (s Service) startShellPane(ctx context.Context, session store.Session, pane
 		return fmt.Errorf("audit ready shell session %q: %w", session.Name, err)
 	}
 	return nil
+}
+
+// launchRefused is the failure cause of a pane tmux did not start. It names
+// neither the session nor its kind: both are env values the launch carried, so
+// they stay out of the error and the status reason (SPEC §6.4).
+func launchRefused(err error) error {
+	return fmt.Errorf("launch session: %w", err)
 }
 
 func (s Service) launchFailed(ctx context.Context, session store.Session, cause error) (store.Session, error) {
