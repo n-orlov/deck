@@ -116,6 +116,10 @@ deck "$DECK_PROFILE" -ctl answer "docs-audit" --wait --json -- "Yes, I trust thi
 deck "$DECK_PROFILE" -ctl answer "docs-audit" --json -- "No, exit"
 ```
 
+A child that is `stopped` takes a follow-up with `send --resume`. If that, or `resume`, exits 4 because the agent no
+longer has the conversation, tell the user: only when they agree run `deck "$DECK_PROFILE" -ctl resume "docs-audit"
+--fresh`, which starts a blank conversation that knows nothing of the old one, then send the whole brief again.
+
 A follow-up is `send`, then `wait` again: `deck "$DECK_PROFILE" -ctl send "docs-audit" -m "Next step"`. `send --wait`
 waits until the child is ready to take the message, not until it has answered; follow it with your own `wait`.
 
@@ -133,6 +137,7 @@ current list.
   `--timeout`, `--json`
 - `wait`: `--timeout`, `--json`
 - `send`: `-m`, `--wait`, `--resume`, `--timeout`, `--json`
+- `resume`: `--fresh`, `--json`
 - `prompt`: `--json`
 - `answer`: `--wait`, `--timeout`, `--json`
 - `read`: `--pane`, `--lines`, `--json`

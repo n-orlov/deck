@@ -59,7 +59,7 @@ func TestCopilotRelaunchTakesResumePathNeverFreshRelaunch(t *testing.T) {
 				}
 				argv, err := svc.resumeArgv(session, adapter, adapter.Capabilities(), agent.LaunchInput{
 					CWD: session.CWD, ConversationID: session.ConversationID, Profile: session.PermissionProfile, ExtraArgs: session.LaunchArgs,
-				}, false)
+				}, svc.relaunchFresh(session, adapter, session.ConversationID))
 				if err != nil {
 					t.Fatalf("resumeArgv: %v", err)
 				}

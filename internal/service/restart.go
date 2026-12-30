@@ -40,6 +40,12 @@ func (s Service) Restart(ctx context.Context, sessionID string) (store.Session, 
 	if err != nil {
 		return session, outcome, err
 	}
+	// R543: resume or blank is decided before the pane is killed, so a lost
+	// conversation with no yes leaves it running.
+	session, checked, err := s.decideRestart(ctx, session)
+	if err != nil {
+		return session, ResumeNotLeasable, err
+	}
 	if err := s.killLivePaneForRestart(ctx, session); err != nil {
 		return session, ResumeStartingElsewhere, err
 	}
@@ -47,7 +53,7 @@ func (s Service) Restart(ctx context.Context, sessionID string) (store.Session, 
 		return session, ResumeStartingElsewhere, err
 	}
 
-	resumed, outcome, err := s.Resume(ctx, sessionID)
+	resumed, outcome, err := s.resume(ctx, sessionID, checked)
 	if err != nil || outcome != ResumeStarted {
 		return resumed, outcome, err
 	}
@@ -57,6 +63,21 @@ func (s Service) Restart(ctx context.Context, sessionID string) (store.Session, 
 	resumed.EnvDirty = false
 	resumed.LaunchDirty = false
 	return resumed, outcome, nil
+}
+
+// decideRestart settles the relaunch decision of a restart while the pane is
+// still up, and returns the row it holds for. An archived row, and a row of an
+// unknown agent, is left to Resume's own refusal.
+func (s Service) decideRestart(ctx context.Context, session store.Session) (store.Session, *RelaunchDecision, error) {
+	adapter, ok := s.Agents.Lookup(session.Agent)
+	if !ok || session.ArchivedAt != 0 {
+		return session, checkedDecision(ctx), nil
+	}
+	current, decision, err := s.settleRelaunch(ctx, session.ID, adapter, checkedDecision(ctx))
+	if err != nil {
+		return current, nil, err
+	}
+	return current, &decision, nil
 }
 
 // loadRestartableSession is Restart's up-front half: the dependency and id

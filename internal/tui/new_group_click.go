@@ -107,6 +107,7 @@ func (m Model) moveGroupOnTop() bool {
 	ahead := []bool{
 		m.profileSwitching, m.pinning, m.envEditing, m.restartChoosing, m.deleteConfirming,
 		m.archiveConfirming, m.updateConfirming, m.settingsOpen, m.renaming, m.launchInputsEditing,
+		m.lostAsk != nil,
 	}
 	for _, open := range ahead {
 		if open {

@@ -81,7 +81,7 @@ func TestDerivedNoNameResumeArgvCarriesLaunchInputName(t *testing.T) {
 	for _, name := range []string{"typed", ""} {
 		if _, err := svc.resumeArgv(session, spy, spy.Capabilities(), agent.LaunchInput{
 			CWD: session.CWD, ConversationID: session.ConversationID, Profile: "safe", Name: name,
-		}, false); err != nil {
+		}, svc.relaunchFresh(session, spy, session.ConversationID)); err != nil {
 			t.Fatalf("resumeArgv: %v", err)
 		}
 	}
@@ -110,7 +110,7 @@ func TestCopilotNameServiceArgv(t *testing.T) {
 	} {
 		argv, err := svc.resumeArgv(session, adapter, adapter.Capabilities(), agent.LaunchInput{
 			CWD: session.CWD, ConversationID: id, Profile: "safe", Name: tc.launch,
-		}, tc.freshOnce)
+		}, tc.freshOnce || svc.relaunchFresh(session, adapter, id))
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -143,7 +143,7 @@ func TestPiNameServiceArgv(t *testing.T) {
 		s.Name, s.NameSource = tc.row, tc.source
 		argv, err := svc.resumeArgv(s, adapter, adapter.Capabilities(), agent.LaunchInput{
 			CWD: s.CWD, ConversationID: id, Profile: "safe", Name: launchName(s),
-		}, false)
+		}, svc.relaunchFresh(s, adapter, id))
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

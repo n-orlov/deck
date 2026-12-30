@@ -38,6 +38,8 @@ deck
 
 Deck opens on the session (or group) that was selected when it was last quit; if that session is gone, on its neighbour in the same group, or on the group itself when no neighbour is left.
 
+When a Claude Code or Qwen Code conversation that had a message is no longer there (its transcript is gone), deck does not replace it with a blank one without a yes: `r` and `R` ask first and only `y` starts it, `deck -ctl resume` exits 4 until it is given `--fresh`, and `deck -ctl send --resume` exits 4 and sends nothing.
+
 `deck help` (or `deck --help`, `deck -h`) prints the forms of the command line. A profile named `help` is opened with `DECK_PROFILE=help deck`.
 
 `deck work` opens the profile `work`, a separate deck, and asks before it creates one that does not exist. Without a terminal it refuses instead; a script creates the profile with `deck --create-profile work`.

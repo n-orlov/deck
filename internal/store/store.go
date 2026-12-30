@@ -902,7 +902,7 @@ func scanSession(row interface {
 	var paneExitStatus, eventHookEnabled sql.NullInt64
 	var eventHookEvents, pendingName sql.NullString
 	var pendingAt, nameAdopt sql.NullInt64
-	var nameAdopted, baselineRead int
+	var nameAdopted, baselineRead, conversationUsed, pinUsed int
 	var sentNamesJSON string
 	if err := row.Scan(&session.ID, &session.Name, &session.Slug, &session.CWD,
 		&session.Agent, &session.CapturedPath, &session.Status, &session.StatusReason, &session.StatusSource,
@@ -912,11 +912,12 @@ func scanSession(row interface {
 		&groupID, &groupName, &session.LastProbeAt, &session.LastOutputAt, &session.LastSeenAt, &session.ProbeMissStreak, &session.LastEventAt, &envDirty, &session.DeletedAt, &session.ArchivedAt, &launchDirty,
 		&leaseOwner, &session.PinnedAt, &session.HookExecutable, &eventHookEnabled, &eventHookEvents, &session.NameSource, &pendingName, &pendingAt, &nameAdopt, &nameAdopted, &session.HookAt, &session.StatusSeq,
 		&session.NameBaseline, &baselineRead, &sentNamesJSON, &session.RenameRevision,
-		&session.ConversationUsed, &session.ResumePinUsed); err != nil {
+		&conversationUsed, &pinUsed); err != nil {
 		return Session{}, err
 	}
 	session.NameAdopted = nameAdopted != 0
 	session.NameBaselineRead = baselineRead != 0
+	session.ConversationUsed, session.ResumePinUsed = conversationUsed != 0, pinUsed != 0
 	session.SentNames = decodeSentNames(sentNamesJSON)
 	session.EventHookEnabled, session.EventHookEvents = decodeEventHook(eventHookEnabled, eventHookEvents)
 	session.PendingHarnessName, session.PendingHarnessNameAt = pendingName.String, pendingAt.Int64
@@ -3674,8 +3675,8 @@ var schemaV22 = []string{
 	`ALTER TABLE sessions ADD COLUMN push_claim_until INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE sessions ADD COLUMN pane_lock_owner TEXT`,
 	`ALTER TABLE sessions ADD COLUMN pane_lock_until INTEGER NOT NULL DEFAULT 0`,
-	`ALTER TABLE sessions ADD COLUMN conversation_used INTEGER NOT NULL DEFAULT 0 CHECK (conversation_used IN (0,1))`,
-	`ALTER TABLE sessions ADD COLUMN resume_pin_used INTEGER NOT NULL DEFAULT 0 CHECK (resume_pin_used IN (0,1))`,
+	`ALTER TABLE sessions ADD COLUMN conversation_used INTEGER NOT NULL DEFAULT 0 CHECK (conversation_used IN (0,1,2))`,
+	`ALTER TABLE sessions ADD COLUMN resume_pin_used INTEGER NOT NULL DEFAULT 0 CHECK (resume_pin_used IN (0,1,2))`,
 	// R542: a row that stored a last message or a prompt event had a message,
 	// so its current conversation, and a locked one, start as used.
 	`UPDATE sessions SET

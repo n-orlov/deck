@@ -47,7 +47,7 @@ func TestQwenRelaunchArgv(t *testing.T) {
 			adapter := agent.NewQwen()
 			argv, err := Service{}.resumeArgv(session, adapter, adapter.Capabilities(), agent.LaunchInput{
 				CWD: session.CWD, ConversationID: session.ConversationID, Profile: session.PermissionProfile,
-			}, false)
+			}, Service{}.relaunchFresh(session, adapter, session.ConversationID))
 			if err != nil {
 				t.Fatalf("resumeArgv: %v", err)
 			}

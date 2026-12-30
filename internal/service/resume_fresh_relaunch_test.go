@@ -55,7 +55,7 @@ func relaunchArgv(t *testing.T, svc Service, session store.Session) []string {
 	}
 	argv, err := svc.resumeArgv(session, adapter, adapter.Capabilities(), agent.LaunchInput{
 		CWD: session.CWD, ConversationID: session.ConversationID, Profile: session.PermissionProfile,
-	}, false)
+	}, svc.relaunchFresh(session, adapter, session.ConversationID))
 	if err != nil {
 		t.Fatalf("resumeArgv: %v", err)
 	}

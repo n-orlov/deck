@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -15,7 +16,7 @@ func init() {
 	registerCtlVerb(ctlVerb{
 		name:    "resume",
 		summary: "resume a stopped session, as the TUI's r key does",
-		usage: `usage: deck [<profile>] -ctl resume <session> [--json]
+		usage: `usage: deck [<profile>] -ctl resume <session> [--fresh] [--json]
 Relaunches a stopped session's conversation through the service the TUI's r key
 uses (launch lease, pre_launch and the adapter's resume argv included), and
 returns once the pane is up: it does not wait for the agent (use wait). An error
@@ -25,8 +26,14 @@ one, or one another client is already starting is exit 4 and nothing changes; a
 stopped row whose pane is already up is adopted
 and reported as resumed. On success stdout holds "<name>: resumed"; with --json
 one object {"session","id","status","action"}.
+A claude or qwen conversation that had a message and whose transcript is gone is
+lost: resume would start a blank conversation in its place, so it is exit 4 and
+nothing changes. --fresh says yes to that blank conversation, and the "note" of
+--json (a stderr line otherwise) says it was started. On a session whose
+conversation is not lost --fresh changes nothing.
   exit 3  no such session
-  exit 4  the session's state refuses it`,
+  exit 4  the session's state refuses it, or its conversation is lost and
+          --fresh was not given`,
 		run: runCtlResume,
 	})
 	registerCtlVerb(ctlVerb{
@@ -74,8 +81,8 @@ success stdout holds "<name>: deleted"; with --json one object
 }
 
 // ctlLifecycleView is the document a lifecycle verb's --json prints. Status is
-// the row's status after the action; Previous, Pushed and Note belong to rename
-// and delete only.
+// the row's status after the action; Previous and Pushed belong to rename only,
+// Note to rename, delete and resume.
 type ctlLifecycleView struct {
 	Session  string `json:"session"`
 	ID       string `json:"id"`
@@ -95,23 +102,27 @@ type ctlLifecycle struct {
 	session store.Session
 	asJSON  bool
 	yes     bool
+	fresh   bool     // resume's --fresh
 	extra   []string // the positional arguments after <session>
 }
 
 // parseCtlLifecycleArgs splits the verb's arguments: --json, --yes (when the
-// verb takes it), and after a `--` everything is positional. wantExtra is how
+// verb takes it), resume's --fresh, and after a `--` everything is positional. wantExtra is how
 // many positional arguments follow <session>.
 func parseCtlLifecycleArgs(inv ctlInvocation, takesYes bool, wantExtra int) (ref string, l ctlLifecycle, ok bool) {
 	positional, options := []string{}, true
 	for _, arg := range inv.args {
-		switch kind := ctlLifecycleArgKind(arg, options, takesYes); kind {
-		case "end":
+		kind := ctlLifecycleArgKind(arg, options, takesYes)
+		if kind == "unknown" && arg == "--fresh" && inv.verb == "resume" {
+			kind = "fresh"
+		}
+		switches := map[string]*bool{"json": &l.asJSON, "yes": &l.yes, "fresh": &l.fresh}
+		switch {
+		case kind == "end":
 			options = false
-		case "json":
-			l.asJSON = true
-		case "yes":
-			l.yes = true
-		case "unknown":
+		case switches[kind] != nil:
+			*switches[kind] = true
+		case kind == "unknown":
 			ctlFail(inv, ctlExitUsage, "unknown option %s", arg)
 			return "", l, false
 		default:
@@ -210,6 +221,38 @@ func runCtlLifecycle(inv ctlInvocation, takesYes bool, wantExtra int, act func(c
 	return act(l)
 }
 
+// ctlBlankStartNote is resume's note after --fresh started a blank
+// conversation in place of a lost one (R543).
+const ctlBlankStartNote = "the agent no longer had the conversation: a blank one was started"
+
+// resume is the service call of `-ctl resume`. A lost conversation is started
+// blank only with --fresh, whose yes holds for what the first call checked;
+// blank reports that it was.
+func (l ctlLifecycle) resume(fresh bool) (row store.Session, outcome service.ResumeOutcome, blank bool, err error) {
+	ctx := context.Background()
+	row, outcome, err = l.svc.Resume(ctx, l.session.ID)
+	var lost *service.ConversationLostError
+	if !fresh || !errors.As(err, &lost) {
+		return row, outcome, false, err
+	}
+	consent := &service.BlankConsent{Checked: lost.Decision}
+	row, outcome, err = l.svc.Resume(service.WithBlankConsent(ctx, consent), l.session.ID)
+	return row, outcome, consent.Started, err
+}
+
+// resumedView prints a successful resume; a blank start says so in the note
+// (on stderr when the output is not JSON, so stdout holds the one line only).
+func (l ctlLifecycle) resumedView(blank bool) int {
+	view := l.view("resumed")
+	switch {
+	case blank && l.asJSON:
+		view.Note = ctlBlankStartNote
+	case blank:
+		sayf(l.inv.stderr, "deck -ctl resume: %s\n", ctlBlankStartNote)
+	}
+	return l.finish(view, l.session.Name+": resumed")
+}
+
 func runCtlResume(inv ctlInvocation) int {
 	return runCtlLifecycle(inv, false, 0, func(l ctlLifecycle) int {
 		// The rows the TUI's r key acts on; the service would adopt a live pane.
@@ -220,14 +263,17 @@ func runCtlResume(inv ctlInvocation) int {
 		if !service.CanResume(l.session, adapter.Capabilities()) {
 			return ctlFail(l.inv, ctlExitRefused, "session %q cannot be resumed: it is %s", l.session.Name, l.session.Status)
 		}
-		row, outcome, err := l.svc.Resume(context.Background(), l.session.ID)
+		row, outcome, blank, err := l.resume(l.fresh)
 		if code, cause := ctlResumeFailure(outcome, err, row); code != 0 {
+			if errors.Is(err, service.ErrConversationLost) {
+				cause += " (--fresh starts the blank one)"
+			}
 			return ctlFail(l.inv, code, "session %q %s", l.session.Name, cause)
 		}
 		if code := l.record("resume"); code != 0 {
 			return code
 		}
-		return l.finish(l.view("resumed"), l.session.Name+": resumed")
+		return l.resumedView(blank)
 	})
 }
 

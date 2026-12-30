@@ -1420,7 +1420,7 @@ func (m Model) keysInterceptedAheadOfScrollables() bool {
 // launch-input dialogs.
 func (m Model) confirmOrSettingsOverlayOpen() bool {
 	return m.deleteConfirming || m.archiveConfirming || m.updateConfirming ||
-		m.settingsOpen || m.settingsDiscardConfirm || m.themePicking || m.launchInputsEditing
+		m.settingsOpen || m.settingsDiscardConfirm || m.themePicking || m.launchInputsEditing || m.lostAsk != nil
 }
 
 // scrollWheelOverlay applies one wheel notch (dir<0 up, dir>0 down) to

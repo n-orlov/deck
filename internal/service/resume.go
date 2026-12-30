@@ -76,8 +76,15 @@ const (
 // `U`, before the lease and before tmux is touched at all. The launch lease is
 // held only while this launch is in flight: when the attempt concludes — pane
 // up or launch failed — it is released (issue #11, R75), so the row's own last
-// launcher is never reported to the next resume as another client.
+// launcher is never reported to the next resume as another client. A lost
+// conversation is started blank only with a BlankConsent in ctx (R543); without
+// one the answer is ResumeNotLeasable with a ConversationLostError.
 func (s Service) Resume(ctx context.Context, sessionID string) (store.Session, ResumeOutcome, error) {
+	return s.resume(ctx, sessionID, checkedDecision(ctx))
+}
+
+// resume is Resume with the relaunch decision already checked, if any.
+func (s Service) resume(ctx context.Context, sessionID string, checked *RelaunchDecision) (store.Session, ResumeOutcome, error) {
 	if err := s.checkResumeInputs(sessionID); err != nil {
 		return store.Session{}, ResumeStartingElsewhere, err
 	}
@@ -95,13 +102,55 @@ func (s Service) Resume(ctx context.Context, sessionID string) (store.Session, R
 		return s.resumeFailed(ctx, session, err)
 	}
 
-	lease, early := s.acquireResumeLease(ctx, sessionID, session, caps)
+	// R543: resume or blank is decided here, before the lease, and held to.
+	plan, early := s.planRelaunch(ctx, session, adapter, caps, checked, relaunchPlan{conversationID: conversationID, freshOnce: freshOnce})
 	if early != nil {
 		return early.unpack()
 	}
+
+	lease, early := s.acquireResumeLease(ctx, sessionID, plan.session, caps)
+	if early != nil {
+		return early.unpack()
+	}
+	return s.launchLeased(ctx, adapter, caps, lease, plan)
+}
+
+// relaunchPlan is what a relaunch launches: the row, the decision that holds
+// for it, and the conversation id and fresh-once state derived from it.
+type relaunchPlan struct {
+	session        store.Session
+	decision       RelaunchDecision
+	conversationID string
+	freshOnce      bool
+}
+
+// planRelaunch settles the relaunch decision right before the lease is taken.
+// first holds what was derived from session; it is derived again only when the
+// row the decision holds for resumes something else.
+func (s Service) planRelaunch(ctx context.Context, session store.Session, adapter agent.Adapter, caps agent.Caps, checked *RelaunchDecision, first relaunchPlan) (relaunchPlan, *resumeVerdict) {
+	current, decision, err := s.settleRelaunch(ctx, session.ID, adapter, checked)
+	if err != nil {
+		refused, outcome, err := refusedRelaunch(session, current, caps, err)
+		return first, &resumeVerdict{refused, outcome, err}
+	}
+	plan := relaunchPlan{session: current, decision: decision, conversationID: first.conversationID, freshOnce: first.freshOnce}
+	before, after := subjectOf(session), subjectOf(current)
+	if before.conversationID == after.conversationID && before.freshOnce == after.freshOnce {
+		return plan, nil
+	}
+	if plan.conversationID, plan.freshOnce, err = s.resumeConversationID(current, caps); err != nil {
+		failed, outcome, err := s.resumeFailed(ctx, current, err)
+		return plan, &resumeVerdict{failed, outcome, err}
+	}
+	return plan, nil
+}
+
+// launchLeased launches the plan under the lease this call holds.
+func (s Service) launchLeased(ctx context.Context, adapter agent.Adapter, caps agent.Caps, lease store.LaunchLeaseResult, plan relaunchPlan) (store.Session, ResumeOutcome, error) {
+	session, freshOnce := plan.session, plan.freshOnce
 	// R493: a conversation the agent no longer has is not asked for. The
 	// launch is a plain one, and the row forgets the id once it happened.
-	conversationID, lost := s.splitLostConversation(session, adapter, caps, conversationID)
+	conversationID, lost := splitLostConversation(caps, plan.conversationID, plan.decision.blank)
 
 	// R75 (issue #11): this launch attempt now holds the lease, and it holds it
 	// only for as long as it is IN FLIGHT. Every exit path below concludes the
@@ -115,6 +164,14 @@ func (s Service) Resume(ctx context.Context, sessionID string) (store.Session, R
 	// it R74's generation) stays on the row, because the row must go on naming
 	// which launch is current for as long as that pane can still send hooks.
 	defer s.releaseResumeLease(ctx, session.ID, lease.HeldBy)
+	if plan.decision.lost {
+		if err := s.Store.BeginBlankStart(ctx, session.ID, conversationID); err != nil {
+			return s.resumeFailed(ctx, session, err)
+		}
+		// A launch that does not get to completeBlankStart changes neither
+		// the used mark nor the events.
+		defer func() { _ = s.Store.AbortBlankStart(context.WithoutCancel(ctx), session.ID) }()
+	}
 	session.Status = "starting"
 	session.KilledByUser = false
 	if err := s.Audit.Transition(session.ID, "starting"); err != nil {
@@ -129,22 +186,40 @@ func (s Service) Resume(ctx context.Context, sessionID string) (store.Session, R
 		// R74); the adapter exports it so the pane's hooks carry it.
 		LaunchGeneration: lease.LaunchGeneration,
 	}
-	paneCommand, launchEnv, err := s.buildResumeLaunch(ctx, session, adapter, caps, launchInput, freshOnce)
+	paneCommand, launchEnv, err := s.buildResumeLaunch(ctx, session, adapter, caps, launchInput, plan.decision.blank)
 	if err != nil {
 		return s.resumeFailed(ctx, session, err)
 	}
 	if err := s.startBoundResumePane(ctx, &session, adapter, launchInput, paneCommand, launchEnv); err != nil {
 		return s.resumeFailed(ctx, session, err)
 	}
+	if plan.decision.lost {
+		if err := s.completeBlankStart(ctx, session.ID, conversationID); err != nil {
+			return s.resumeFailed(ctx, session, err)
+		}
+	}
 	return s.concludeResume(ctx, session, conversationID, lost, freshOnce)
+}
+
+// refusedRelaunch is Resume's answer when no relaunch decision holds. A row
+// that is no longer resumable is reported as that, not asked about.
+func refusedRelaunch(session, current store.Session, caps agent.Caps, err error) (store.Session, ResumeOutcome, error) {
+	if !errors.Is(err, ErrConversationLost) {
+		return session, ResumeStartingElsewhere, err
+	}
+	if !CanResume(current, caps) {
+		return current, ResumeNotLeasable, nil
+	}
+	return current, ResumeNotLeasable, err
 }
 
 // splitLostConversation returns the id the launch uses, and the id it drops:
 // for an agent that mints its own id and can no longer find the conversation,
 // and so would open another without saying so (agy, R493), the launch uses
 // none. Codex never drops one: its RelaunchFresh is true only without an id.
-func (s Service) splitLostConversation(session store.Session, adapter agent.Adapter, caps agent.Caps, conversationID string) (use, lost string) {
-	if caps.MintsOwnConversationID() && conversationID != "" && s.relaunchFresh(session, adapter, conversationID) {
+// blank is the relaunch decision.
+func splitLostConversation(caps agent.Caps, conversationID string, blank bool) (use, lost string) {
+	if caps.MintsOwnConversationID() && conversationID != "" && blank {
 		return "", conversationID
 	}
 	return conversationID, ""
@@ -396,11 +471,11 @@ func (s Service) releaseResumeLease(ctx context.Context, sessionID, heldBy strin
 }
 
 // resumeArgv builds the argv of the resumed launch: the adapter's launch
-// (fresh-once) or resume command, resolved through paneArgv.
-func (s Service) resumeArgv(session store.Session, adapter agent.Adapter, caps agent.Caps, launchInput agent.LaunchInput, freshOnce bool) ([]string, error) {
+// (blank) or resume command, resolved through paneArgv.
+func (s Service) resumeArgv(session store.Session, adapter agent.Adapter, caps agent.Caps, launchInput agent.LaunchInput, blank bool) ([]string, error) {
 	var argv []string
 	var err error
-	if freshOnce || s.relaunchFresh(session, adapter, launchInput.ConversationID) {
+	if blank {
 		argv, err = adapter.Launch(launchInput)
 	} else {
 		argv, err = adapter.Resume(agent.ResumeInput{
@@ -487,17 +562,12 @@ func (s Service) resolveTranscriptKey(key string, session store.Session) string 
 
 // buildResumeLaunch resolves the pane command and environment of the resumed
 // launch; every error is the launch-failure cause Resume records.
-func (s Service) buildResumeLaunch(ctx context.Context, session store.Session, adapter agent.Adapter, caps agent.Caps, launchInput agent.LaunchInput, freshOnce bool) ([]string, map[string]string, error) {
-	if err := s.markTranscriptFound(ctx, session, adapter, launchInput.ConversationID); err != nil {
-		return nil, nil, err
-	}
-	argv, err := s.resumeArgv(session, adapter, caps, launchInput, freshOnce)
+func (s Service) buildResumeLaunch(ctx context.Context, session store.Session, adapter agent.Adapter, caps agent.Caps, launchInput agent.LaunchInput, blank bool) ([]string, map[string]string, error) {
+	argv, err := s.resumeArgv(session, adapter, caps, launchInput, blank)
 	if err != nil {
 		return nil, nil, err
 	}
-	s.noteLaunchName(ctx, adapter, session, func() bool {
-		return freshOnce || s.relaunchFresh(session, adapter, launchInput.ConversationID)
-	})
+	s.noteLaunchName(ctx, adapter, session, func() bool { return blank })
 
 	// login_shell=1 is mutually exclusive with relying on captured_path, as
 	// at create time (SPEC §6.4).

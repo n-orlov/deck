@@ -99,6 +99,7 @@ var mouseSuppressingOverlays = []func(Model) bool{
 	func(m Model) bool { return m.filtering },
 	func(m Model) bool { return m.interactive },
 	func(m Model) bool { return m.lostAttach },
+	func(m Model) bool { return m.lostAsk != nil },
 }
 
 // mouseBlockedByOverlay reports whether any layer in mouseSuppressingOverlays is open.

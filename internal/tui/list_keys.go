@@ -213,6 +213,8 @@ var listKeyHandlers map[string]keyHandler
 func init() {
 	keyOverlays = []keyOverlay{
 		{func(m Model) bool { return m.lostAttach }, Model.updateLostAttachView},
+		// R543: the question about a lost conversation takes every key.
+		{func(m Model) bool { return m.lostAsk != nil }, Model.updateLostQuestion},
 		{func(m Model) bool { return m.interactive }, Model.updateInteractive},
 		{func(m Model) bool { return m.creating }, Model.updateCreate},
 		{func(m Model) bool { return m.profileSwitching }, Model.updateProfileSwitch},

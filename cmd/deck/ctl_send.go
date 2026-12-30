@@ -40,7 +40,8 @@ The session's state decides:
                 way whatever the stored status
   stopped       refused (exit 4), unless --resume: send resumes the session
                 through the same path as the TUI's r key, waits for idle and
-                sends
+                sends. A lost conversation (see resume --help) is not resumed:
+                exit 4, nothing sent; -ctl resume --fresh starts it blank
 --timeout <duration> (Go duration syntax, positive, default none) ends the
 wait --wait or --resume starts with exit 5, and nothing is sent. A session
 that stopped or errored during the wait is exit 7. A multi-line message for an
@@ -258,13 +259,22 @@ func (s ctlSender) resumeSession(session store.Session) (store.Session, int) {
 	row, outcome, err := sessions.Resume(context.Background(), session.ID)
 	switch {
 	case outcome == service.ResumeNotLeasable && err != nil:
-		return row, ctlFail(s.inv, ctlExitRefused, "session %q cannot be resumed: %v", session.Name, err)
+		return row, ctlFail(s.inv, ctlExitRefused, "session %q cannot be resumed: %v%s", session.Name, err, ctlSendLostHint(err))
 	case outcome == service.ResumeNotLeasable:
 		return row, ctlFail(s.inv, ctlExitRefused, "session %q cannot be resumed: it is %s", session.Name, row.Status)
 	case err != nil:
 		return row, ctlFail(s.inv, ctlExitFailure, "resume session %q: %v", session.Name, err)
 	}
 	return row, 0
+}
+
+// ctlSendLostHint follows the refusal of a lost conversation with the verb
+// that starts it blank (R543); any other refusal gets none.
+func ctlSendLostHint(err error) string {
+	if errors.Is(err, service.ErrConversationLost) {
+		return "; nothing was sent: -ctl resume --fresh starts the blank one"
+	}
+	return ""
 }
 
 // waitForIdle blocks until the session is idle, as `wait` does, ending the

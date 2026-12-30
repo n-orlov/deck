@@ -280,6 +280,8 @@ type Model struct {
 	restartChoosing    bool
 	restartChoiceValue string
 	restartChoiceNote  string
+	// lostAsk is the open R543 question about a lost conversation, or nil.
+	lostAsk *lostQuestion
 	// deleteSvc is task 105's `dd` submit path: it kills the selected
 	// session's live pane if one exists (never touching its cwd or
 	// conversation id/transcript) and then tombstones the row
@@ -4108,6 +4110,10 @@ func (m *Model) replaceListedSession(session store.Session) {
 }
 
 func (m Model) onSessionResumed(msg sessionResumed) (tea.Model, tea.Cmd) {
+	if next, asked := m.askBlankStart(msg.session, msg.err, false); asked {
+		next.setResumeNote("")
+		return next, next.loadSessions
+	}
 	if msg.err != nil {
 		m.setAttachError("Cannot resume: " + msg.err.Error())
 		m.setResumeNote("")
@@ -4162,6 +4168,9 @@ func (m Model) onSessionResumed(msg sessionResumed) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) onSessionRestarted(msg sessionRestarted) (tea.Model, tea.Cmd) {
+	if next, asked := m.askBlankStart(msg.session, msg.err, true); asked {
+		return next, next.loadSessions
+	}
 	if msg.err != nil {
 		m.setAttachError("Cannot restart: " + msg.err.Error())
 		return m, nil
@@ -4863,6 +4872,7 @@ func (m Model) hasSessions() bool { return len(m.sessions) > 0 }
 // wins, and mainView is the fallback when none is.
 var viewScreens = []viewScreen{
 	{func(m Model) bool { return m.lostAttach }, Model.lostAttachView},
+	{func(m Model) bool { return m.lostAsk != nil }, Model.lostQuestionView},
 	{func(m Model) bool { return m.help }, Model.helpView},
 	{func(m Model) bool { return m.creating }, Model.createView},
 	{func(m Model) bool { return m.profileSwitching && m.hasSessions() }, Model.profileSwitchView},

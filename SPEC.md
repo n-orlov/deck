@@ -663,7 +663,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   `idle` or `error` takes the message; `running` and `starting` refuse it (exit 4) unless
   `--wait` blocks until `idle` (with `--timeout`, exit 5 on expiry); `waiting` always refuses
   (exit 4, or exit 6 when it arose during `--wait`); `stopped` refuses (exit 4) unless `--resume`
-  resumes it through the normal resume path first. A session that stopped or errored while being
+  resumes it through the normal resume path first. A lost conversation (§9.1) is not resumed:
+  exit 4, nothing sent, and the line names `-ctl resume --fresh`. A session that stopped or errored while being
   waited on is exit 7. **A `qwen` or `agy` row is also judged by its pane** (`Caps.ProbeBeforeSend`):
   once the state allows the send, and before anything is typed, its pane is captured and probed once
   (§8.5, §8.6), and a `waiting` verdict refuses the send as a stored `waiting` does (exit 4, or
@@ -691,11 +692,14 @@ so that work and home, or two organisations, never share a session list. (It is 
   or `<name>: deleted`; with `--json` exactly one object with the keys `session` (the name after the
   action), `id`, `status` (the row's status after it) and `action` (`resumed`, `stopped`, `renamed`,
   `deleted`), plus `previous` and `pushed` (a boolean) for `rename`, and `note` when there is something
-  to say (a refused or failed name push, a failed `post_destroy` hook). **`resume <session>`** acts on a
+  to say (a refused or failed name push, a failed `post_destroy` hook, a blank start). **`resume <session> [--fresh]`** acts on a
   `stopped` row, or an ended `error` row with no conversation id of an agent that mints its own (§8.2),
   through the launch lease and the adapter's resume argv (a plain launch for a row with no such id), and
   returns once the pane is up without waiting for the agent (`wait` does that); any other row, an archived row, or a row another
-  client is starting is exit 4 and nothing changes. **`stop <session>`** kills the pane and leaves the row
+  client is starting is exit 4 and nothing changes. A row whose conversation is lost (§9.1) is exit 4
+  too, with nothing changed and `--fresh` named; `--fresh` starts the blank conversation and the
+  `note` says so (in text output the note is one stderr line). On any other row `--fresh` changes
+  nothing. **`stop <session>`** kills the pane and leaves the row
   `stopped` and resumable, its conversation and cwd untouched; a row that is already `stopped` is exit 4.
   **`rename <session> <new-name>`** changes deck's name (the tmux identity never) and, for a running agent
   whose adapter takes a pushed name, sends it by the same push the rename dialog uses; the rename stands
@@ -1111,8 +1115,8 @@ CREATE TABLE sessions (
   push_claim_until   INTEGER NOT NULL DEFAULT 0, -- ms at which the claim expires
   pane_lock_owner    TEXT,                      -- who holds the pane: a push attempt or a message delivery; NULL = free
   pane_lock_until    INTEGER NOT NULL DEFAULT 0, -- ms at which the pane lock expires
-  conversation_used  INTEGER NOT NULL DEFAULT 0 CHECK (conversation_used IN (0,1)), -- 1 = deck has seen a message in the current conversation (§9.1)
-  resume_pin_used    INTEGER NOT NULL DEFAULT 0 CHECK (resume_pin_used IN (0,1)), -- the same for the locked conversation (resume_pin) (§9.1)
+  conversation_used  INTEGER NOT NULL DEFAULT 0 CHECK (conversation_used IN (0,1,2)), -- 1 = deck has seen a message in the current conversation; 2 = used, with a blank start of it in flight (§9.1)
+  resume_pin_used    INTEGER NOT NULL DEFAULT 0 CHECK (resume_pin_used IN (0,1,2)), -- the same for the locked conversation (resume_pin) (§9.1)
   deleted_at         INTEGER NOT NULL DEFAULT 0  -- tombstone; purged after grace (§9.2)
 );
 
@@ -3642,6 +3646,27 @@ every session reads `stopped · resumable`, and `r` brings one back:
   would resume, so the locked one of a locked row. Nothing else is lost: not a lookup that fails or
   cannot be made (cases 2, 4, 5 and 7), not a locked Claude conversation (case 3), not the
   conversation a one-shot "start fresh" leaves behind, and no conversation of another kind.
+- **A lost conversation is never replaced by a blank one silently (R543).** Whether a relaunch
+  resumes or starts blank (cases 1 to 7) is decided once, before a pane is killed or a launch lease
+  is taken, and the launch uses that decision. When the conversation id, the launch generation or the
+  used state has changed by the time deck would kill the pane or take the lease, it decides again. A
+  transcript that goes missing after the check does not turn a resume into a blank start. A lost
+  conversation is started blank only on a yes, which holds for the checked session and conversation
+  id only:
+  - In the TUI, `r`, `R` and the `u` that undoes a kill ask first: the agent no longer has this
+    conversation and a blank one will start in its place. Only `y` starts it; any other key changes
+    nothing, and a live pane is not killed. While another dialog or the interactive preview has the
+    keyboard, and for a batch undo, the refusal is reported and nothing is asked.
+  - `-ctl resume` exits 4, changes nothing and names `--fresh`. With `--fresh` it starts the blank
+    conversation and its `note` says so. On a row that is not lost `--fresh` changes nothing about
+    the resume.
+  - `-ctl send --resume` exits 4, sends nothing and names `-ctl resume --fresh`.
+  A blank start keeps the conversation id, and the id counts as not used until a message of the new
+  launch, so deck does not ask twice; a message that arrives while the launch is still being
+  recorded counts. A successful blank start writes one `conversation_lost` event that says the
+  conversation was lost; a failed one changes neither. (While that launch is in flight the used
+  column holds 2, which reads as used, so a launch whose deck dies leaves the conversation lost.) A
+  conversation that was never used starts again without a question.
 - `shell` sessions "resume" by recreating the shell with their history file, replayed
   scrollback, and last known working directory (§9.4). A shell session never re-runs a
   previous command on resume.
@@ -4700,7 +4725,7 @@ and it is narrow on purpose. Its state rules, from the row's status (§7):
 | `running` | refused, exit 4 | waits for `idle`, then typed | refused, exit 4 |
 | `starting` | refused, exit 4 | waits for `idle`, then typed | refused, exit 4 |
 | `waiting` | **always refused**, exit 4 | refused, exit 4; exit 6 when `waiting` arose during the wait | refused, exit 4 |
-| `stopped` | refused, exit 4 | refused, exit 4 | resumed, waits for `idle`, then typed |
+| `stopped` | refused, exit 4 | refused, exit 4 | resumed, waits for `idle`, then typed; a lost conversation (§9.1) is exit 4, nothing sent |
 
 - **`waiting` is never answered.** A menu is on screen and the keystrokes would blind-pick an
   option. For `qwen` and `agy` the pane says so too: it is probed once before typing, and a dialog

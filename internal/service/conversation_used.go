@@ -16,11 +16,11 @@ import (
 // nothing, so it loses nothing.
 func (s Service) ConversationLost(session store.Session) bool {
 	adapter, ok := s.Agents.Lookup(session.Agent)
-	if !ok || !adapter.Capabilities().AssignsConversationID || !conversationUsed(session) {
+	if !ok {
 		return false
 	}
 	conversationID, freshOnce := baseResumeConversation(session)
-	return !freshOnce && s.relaunchFresh(session, adapter, conversationID)
+	return losesConversation(adapter.Capabilities(), conversationUsed(session), freshOnce, !freshOnce && s.relaunchFresh(session, adapter, conversationID))
 }
 
 // conversationUsed is the used mark of the conversation a relaunch resumes:
@@ -33,17 +33,17 @@ func conversationUsed(session store.Session) bool {
 }
 
 // markTranscriptFound records conversationID as used when its transcript is
-// there as deck looks for it to relaunch (R542). It looks exactly where the
+// there as deck looks for it to relaunch (R542), and reports that it did. It looks exactly where the
 // relaunch decision does (relaunchFresh): only for an agent that can lose a
 // conversation, and not for a locked one that is resumed whatever is there.
-func (s Service) markTranscriptFound(ctx context.Context, session store.Session, adapter agent.Adapter, conversationID string) error {
+func (s Service) markTranscriptFound(ctx context.Context, session store.Session, adapter agent.Adapter, conversationID string) (bool, error) {
 	finder, ok := adapter.(agent.RelaunchTranscriptFinder)
 	caps := adapter.Capabilities()
 	if !ok || !relaunchLooks(session, caps) || !finder.RelaunchTranscriptExists(s.transcriptInput(session, caps, conversationID)) {
-		return nil
+		return false, nil
 	}
 	if err := s.Store.MarkConversationUsed(ctx, session.ID, conversationID); err != nil {
-		return fmt.Errorf("record the used conversation of session %q: %w", session.Name, err)
+		return false, fmt.Errorf("record the used conversation of session %q: %w", session.Name, err)
 	}
-	return nil
+	return true, nil
 }
