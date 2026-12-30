@@ -1097,6 +1097,22 @@ CREATE TABLE sessions (
   pending_harness_name_at INTEGER,          -- when it was seen (ms); NULL together with pending_harness_name
   harness_name_adopt INTEGER,               -- tri-state per-session adoption override: NULL = inherit the global setting, 1 = adopt, 0 = never adopt
   hook_executable    TEXT,                      -- absolute path of the deck binary the agent's hook command was last launched with (§11.4); NULL = none recorded
+  name_baseline      TEXT NOT NULL DEFAULT '', -- the last chosen name observed for the current conversation (schema v22); '' with name_baseline_read = 1 = none
+  name_baseline_read INTEGER NOT NULL DEFAULT 0 CHECK (name_baseline_read IN (0,1)), -- 0 = the baseline is not read yet
+  sent_names         TEXT NOT NULL DEFAULT '[]', -- JSON list of the last 8 names deck passed at launch or pushed for the current conversation and has not yet observed
+  rename_revision    INTEGER NOT NULL DEFAULT 0, -- counts the row's renames, typed or adopted
+  push_due_name      TEXT,                      -- the name a push still has to bring to the agent; NULL = no push due
+  push_due_reason    TEXT,                      -- why that name has not reached the agent; NULL = none
+  push_sends         INTEGER NOT NULL DEFAULT 0, -- times this rename has been sent, at most 3
+  push_refused_recorded INTEGER NOT NULL DEFAULT 0 CHECK (push_refused_recorded IN (0,1)), -- 1 = this rename already has its harness_rename_refused event
+  push_failed_recorded  INTEGER NOT NULL DEFAULT 0 CHECK (push_failed_recorded IN (0,1)), -- 1 = this rename already has its harness_rename_failed event
+  push_claim_owner   TEXT,                      -- who is typing a push attempt; NULL = no claim
+  push_claim_revision INTEGER NOT NULL DEFAULT 0, -- the rename_revision that attempt was claimed for
+  push_claim_until   INTEGER NOT NULL DEFAULT 0, -- ms at which the claim expires
+  pane_lock_owner    TEXT,                      -- who holds the pane: a push attempt or a message delivery; NULL = free
+  pane_lock_until    INTEGER NOT NULL DEFAULT 0, -- ms at which the pane lock expires
+  conversation_used  INTEGER NOT NULL DEFAULT 0 CHECK (conversation_used IN (0,1)), -- 1 = deck has seen a message in the current conversation
+  resume_pin_used    INTEGER NOT NULL DEFAULT 0 CHECK (resume_pin_used IN (0,1)), -- the same for the locked conversation (resume_pin)
   deleted_at         INTEGER NOT NULL DEFAULT 0  -- tombstone; purged after grace (§9.2)
 );
 
@@ -1217,6 +1233,16 @@ Invariants:
 - Schema version 17 adds the index `events_session_at` on `events(session_id, at)` (R315, §7), so the newest
   event of a session (the unverified marker's quiet window) is one index probe. It adds no column and
   rewrites no row.
+- Schema version 22 adds the columns listed above from `name_baseline` to `resume_pin_used`. Every one
+  is nullable or has a default, so no other column of a migrated row changes, and a migrated row reads:
+  baseline not read yet, no sent names, rename revision `0`, no push due, no claim, no pane lock, and
+  neither conversation used. They are for three things. `name_baseline`, `name_baseline_read`,
+  `sent_names` and `rename_revision` let the naming rules (§8) tell a rename made inside the agent
+  from deck's own echo and order it against a rename typed in deck. The `push_*` columns keep a push
+  due until it lands (§8), with its reason, number of sends, one-event marks and expiring claim, and
+  `pane_lock_*` keeps a push and a message delivery to the same pane apart, also between processes.
+  `conversation_used` and `resume_pin_used` tell a lost conversation from one that never had a
+  message (§9.1).
 
 ---
 

@@ -25,7 +25,7 @@ import (
 const busyTimeoutMillis = 5000
 
 // SchemaVersion is the newest schema understood by this binary.
-const SchemaVersion = 21
+const SchemaVersion = 22
 
 // SupportedSchemaVersion is the newest schema this binary opens: SchemaVersion
 // in every shipped build. A test build (-tags deckoldschema, see
@@ -3266,7 +3266,7 @@ func (s *Store) migrateWithin(ctx context.Context, version int) error {
 // the schemaVN variables at call time (tests substitute them); a version
 // outside 0..SchemaVersion-1 has no migration path.
 func applySchemaLadder(tx *sql.Tx, version int) error {
-	rungs := [][]string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17, schemaV18, schemaV19, schemaV20, schemaV21}
+	rungs := [][]string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17, schemaV18, schemaV19, schemaV20, schemaV21, schemaV22}
 	if version < 0 || version >= len(rungs) {
 		return fmt.Errorf("no migration path from schema version %d", version)
 	}
@@ -3599,6 +3599,31 @@ var schemaV20 = []string{
 // public seen predicate.
 var schemaV21 = []string{
 	`ALTER TABLE sessions ADD COLUMN status_seq INTEGER NOT NULL DEFAULT 0`,
+}
+
+// schemaV22 adds the state of the naming rules (R536), of a push that is kept
+// until it lands (R538) and of a lost conversation (R542, R543), R535. It only
+// adds nullable or defaulted columns, so an existing row keeps what it held and
+// reads as: baseline not read yet, no sent names, rename revision 0, no due
+// push, no claim, no pane lock, no conversation used. See SPEC §4 for what each
+// column holds.
+var schemaV22 = []string{
+	`ALTER TABLE sessions ADD COLUMN name_baseline TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE sessions ADD COLUMN name_baseline_read INTEGER NOT NULL DEFAULT 0 CHECK (name_baseline_read IN (0,1))`,
+	`ALTER TABLE sessions ADD COLUMN sent_names TEXT NOT NULL DEFAULT '[]'`,
+	`ALTER TABLE sessions ADD COLUMN rename_revision INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE sessions ADD COLUMN push_due_name TEXT`,
+	`ALTER TABLE sessions ADD COLUMN push_due_reason TEXT`,
+	`ALTER TABLE sessions ADD COLUMN push_sends INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE sessions ADD COLUMN push_refused_recorded INTEGER NOT NULL DEFAULT 0 CHECK (push_refused_recorded IN (0,1))`,
+	`ALTER TABLE sessions ADD COLUMN push_failed_recorded INTEGER NOT NULL DEFAULT 0 CHECK (push_failed_recorded IN (0,1))`,
+	`ALTER TABLE sessions ADD COLUMN push_claim_owner TEXT`,
+	`ALTER TABLE sessions ADD COLUMN push_claim_revision INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE sessions ADD COLUMN push_claim_until INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE sessions ADD COLUMN pane_lock_owner TEXT`,
+	`ALTER TABLE sessions ADD COLUMN pane_lock_until INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE sessions ADD COLUMN conversation_used INTEGER NOT NULL DEFAULT 0 CHECK (conversation_used IN (0,1))`,
+	`ALTER TABLE sessions ADD COLUMN resume_pin_used INTEGER NOT NULL DEFAULT 0 CHECK (resume_pin_used IN (0,1))`,
 }
 
 // StatusEpisode names one status episode of a row: the status_at stamp and the
