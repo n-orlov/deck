@@ -3396,6 +3396,12 @@ every session reads `stopped · resumable`, and `r` brings one back:
     that a hook in a new pane finds its own server. It is the only variable of the launching deck's
     pane that a new server gets. Every other `DECK_*` variable (`DECK_CLOCK`, the test controls) is
     inherited like any other variable.
+  - tmux also copies the variables its `update-environment` option names (`SSH_AUTH_SOCK`,
+    `DISPLAY`, `KRB5CCNAME` and the like) from the process that creates a session into that
+    session, also on a server that already runs. A launch from a deck pane creates the session with
+    `new-session -E`, so the new session takes none of them from the launching pane and its panes
+    get the server's own (R546). A launch from outside a pane is as before: the session takes them
+    from the launching deck.
   - `TMUX_TMPDIR`, by which tmux places a named socket, is no exception. When the pane has another
     value than the server `TMUX` names, the launch puts the new server's socket where the launching
     deck's own `TMUX_TMPDIR` says, by path (`tmux -S`), so that deck goes on reaching it, and the
@@ -3403,7 +3409,10 @@ every session reads `stopped · resumable`, and `r` brings one back:
     `<socket>.deck-placed`, holding that value, which server process it describes (its pid and start
     time, taken from the socket without running tmux) and which file that process's socket is (its
     device, number and creation time, which a rename and a mode change keep; its modification time
-    on a file system that keeps no creation time). Where a symbolic link stands at the path, that is
+    on a file system that keeps no creation time). Deck opens the marker without following a link
+    and without blocking, reads it only when it is a regular file, and reads at most 8 KiB: a link,
+    a FIFO or anything else that is no regular file, and a longer file, count as no marker (R546).
+    Where a symbolic link stands at the path, that is
     the file it leads to. It marks that process only, also after the process recreates its socket:
     once that server has stopped, the marker says nothing about another server on the same socket,
     however that one was started. Nor does it when another process has taken the socket's path, or

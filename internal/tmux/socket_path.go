@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,10 @@ const temporaryDirectoryVariable = "TMUX_TMPDIR"
 // which process it is (serverInstance) and which file its socket is
 // (socketFile).
 const placedMarkerSuffix = ".deck-placed"
+
+// placedMarkerLimit is the size of the largest marker deck reads: well above a
+// marker that holds the longest path the system takes.
+const placedMarkerLimit = 8 << 10
 
 // placedServerKey and placedSocketKey begin the marker's second line, the
 // server process, and its third, the socket.
@@ -214,14 +219,30 @@ func placedMarker(directory, instance, file string) string {
 // readMarker is the server process and the socket file of the marker beside
 // path, when it is one of a server given directory as its TMUX_TMPDIR.
 func readMarker(path, directory string) (instance, file string, ok bool) {
-	marker, err := os.ReadFile(path + placedMarkerSuffix) //nolint:gosec // G304: beside the socket TMUX names to this process; only compared
-	if err != nil {
+	marker, ok := markerContent(path + placedMarkerSuffix)
+	if !ok {
 		return "", "", false
 	}
 	lines, ok := strings.CutPrefix(string(marker), placedDirectory(directory)+placedServerKey)
 	instance, lines, _ = strings.Cut(lines, "\n")
 	file, _ = strings.CutPrefix(strings.TrimSuffix(lines, "\n"), placedSocketKey)
 	return instance, file, ok
+}
+
+// markerContent is what the marker file name holds. Only a regular file of at
+// most placedMarkerLimit bytes is one; it is opened without following a link
+// and without blocking, so that nothing put in its place holds up deck.
+func markerContent(name string) ([]byte, bool) {
+	marker, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: beside the socket TMUX names to this process; only compared
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = marker.Close() }()
+	if info, err := marker.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	content, err := io.ReadAll(io.LimitReader(marker, placedMarkerLimit+1))
+	return content, err == nil && len(content) <= placedMarkerLimit
 }
 
 // writeMarker puts the marker beside path in one step, so that a reader never

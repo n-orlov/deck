@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -357,6 +358,11 @@ func (c Client) Create(ctx context.Context, launch Launch) (Session, error) {
 	// abort a create that had in fact succeeded
 	// (TestCreateRacesConcurrentReconcilerKill).
 	args := newSessionArgs(name, env, launch)
+	// From a deck pane the client's environment is the pane's, so the session
+	// takes none of the update-environment variables from it (R546).
+	if _, inPane := paneServerSocket(); inPane {
+		args = slices.Insert(args, 1, "-E")
+	}
 	output, err := launcher.runIn(ctx, environ, args...)
 	if err != nil {
 		return Session{}, fmt.Errorf("create session %q: %w", name, err)
