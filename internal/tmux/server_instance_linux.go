@@ -65,40 +65,49 @@ func socketFile(path string) string {
 func queueMayBeFull(err error) bool { return errors.Is(err, unix.EAGAIN) }
 
 // holdsSocketAt reports whether the process pid listens on the socket at path,
-// whose queue is full so that no connection tells. Where the kernel tells the
-// files of the process's sockets, one of them has to be there. That names only
-// the file's number, which a file on another file system can share, so the
-// socket that connections wait for decides (queueIsOf).
+// whose queue is full so that no connection tells. The socket that connections
+// wait for decides (queueIsOf). The kernel's diagnostics only spare those
+// connections where they show that the file is none of the process's: they
+// name just a file's number, which a file on another file system can share.
 func holdsSocketAt(pid int, path string) bool {
-	if len(listenerFiles(pid)) > 0 && !listensAt(pid, path) {
+	if listens, told := listensAt(pid, path); told && !listens {
 		return false
 	}
 	return queueIsOf(pid, path)
 }
 
-// listensAt reports whether the process pid listens on a socket file with the
-// number of the one at path. It asks the kernel, not the process, and makes no connection. A kernel
-// that does not tell the files of sockets answers for none: the name a socket
-// was bound by says nothing about the file that stands there now.
-func listensAt(pid int, path string) bool {
+// listensAt is what the kernel's diagnostics say, asked once, about whether the
+// process pid listens on a socket file with the number of the one at path. It
+// asks the kernel, not the process, and makes no connection. Nothing is told
+// without a file there, or without the file of every socket the process listens
+// on: the name a socket was bound by says nothing about the file that stands
+// there now.
+func listensAt(pid int, path string) (listens, told bool) {
 	var file unix.Stat_t
 	if err := unix.Stat(path, &file); err != nil {
-		return false
+		return false, false
 	}
+	files, all := listenerFiles(pid)
 	// The kernel reports the low 32 bits of the file's number.
-	return slices.Contains(listenerFiles(pid), uint32(file.Ino&0xffffffff))
+	return slices.Contains(files, uint32(file.Ino&0xffffffff)), all
 }
 
-// listenerFiles are the files the process pid listens on, as far as the kernel
-// tells them.
-func listenerFiles(pid int) []uint32 {
-	var files []uint32
-	for socket := range socketsOf(pid) {
-		if file, known := boundFile(socket); known {
-			files = append(files, file)
+// listenerFiles are the files of the sockets the process pid listens on, and
+// whether the kernel told each of them: not when it tells none, or only some,
+// or no such socket is seen.
+func listenerFiles(pid int) (files []uint32, all bool) {
+	own := socketsOf(pid)
+	for socket := range listenerReferences(pid) {
+		if !own[socket] {
+			continue
 		}
+		file, known := boundFile(socket)
+		if !known {
+			return nil, false
+		}
+		files = append(files, file)
 	}
-	return files
+	return files, len(files) > 0
 }
 
 // boundFile is listenerFile; a test puts a kernel that does not tell in its

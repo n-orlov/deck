@@ -311,17 +311,17 @@ func TestListensAtTellsTheListeningProcess(t *testing.T) {
 	path := filepath.Join(socketDirectory(t), "s")
 	tells := kernelTellsSocketFiles(t)
 	stalledServer(t, path)
-	if listensAt(os.Getpid(), path) != tells {
-		t.Errorf("the listening process is told: %t, want %t", !tells, tells)
+	if listens, told := listensAt(os.Getpid(), path); listens != tells || told && !listens {
+		t.Errorf("the listening process: listens %t, told %t; the kernel tells files: %t", listens, told, tells)
 	}
-	if listensAt(other.Process.Pid, path) {
-		t.Error("a process that listens nowhere is told")
+	if listens, told := listensAt(other.Process.Pid, path); listens || told {
+		t.Errorf("a process that listens nowhere: listens %t, told %t", listens, told)
 	}
 	if err := os.Rename(path, path+"-moved"); err != nil {
 		t.Fatal(err)
 	}
-	if listensAt(os.Getpid(), path) {
-		t.Error("a process listens at a path without a file")
+	if listens, told := listensAt(os.Getpid(), path); listens || told {
+		t.Errorf("at a path without a file: listens %t, told %t", listens, told)
 	}
 }
 
@@ -337,14 +337,135 @@ func TestListensAtFollowsTheSocketFile(t *testing.T) {
 	if err := os.Rename(path, moved); err != nil {
 		t.Fatal(err)
 	}
-	if !listensAt(os.Getpid(), moved) {
+	if listens, _ := listensAt(os.Getpid(), moved); !listens {
 		t.Error("the listening process is not told once its socket is moved")
 	}
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if listensAt(os.Getpid(), path) {
+	if listens, _ := listensAt(os.Getpid(), path); listens {
 		t.Error("another file at the former path is taken for the socket")
+	}
+}
+
+// diagnosticsAnswering puts answer in the place of the kernel's diagnostics,
+// and counts how often it is asked.
+func diagnosticsAnswering(t *testing.T, answer func(call int) (uint32, bool)) *int {
+	t.Helper()
+	calls, asked := new(int), boundFile
+	boundFile = func(string) (uint32, bool) {
+		*calls++
+		return answer(*calls)
+	}
+	t.Cleanup(func() { boundFile = asked })
+	return calls
+}
+
+// fileNumber is the number of the file at path, as diagnostics report it.
+func fileNumber(t *testing.T, path string) uint32 {
+	t.Helper()
+	var file unix.Stat_t
+	if err := unix.Stat(path, &file); err != nil {
+		t.Fatal(err)
+	}
+	return uint32(file.Ino & 0xffffffff)
+}
+
+// SPEC §9.1 (R526): a match once and no answer after it does not veto a placed
+// server's own recreated socket, and the same-named server is left as it was.
+func TestPlacedServerWithAFullQueueKeepsItsPanesWhenDiagnosticsStopAnswering(t *testing.T) {
+	f := placeServer(t)
+	pid := serverProcess(t, f.placedPath)
+	recreateSocket(t, f) // the marker names the socket that was there before
+	namedPath := startServerIn(t, f.label, f.named, "DECK_HOME=named-data")
+	named := Client{Socket: f.label, socketPath: namedPath}
+	sessions, environment := sessionNames(t, named), serverEnvironmentOf(t, named)
+	number := fileNumber(t, f.placedPath)
+	suspendProcess(t, pid, f.placedPath)
+	calls := diagnosticsAnswering(t, func(call int) (uint32, bool) { return number, call == 1 })
+	inPaneOf(t, f.placedPath, f.named)
+	binary, servers := recordedTmux(t)
+	client := ClientFor(f.label, false)
+	client.Binary, client.Timeout = binary, 200*time.Millisecond // the stuck server's command waits it out
+	requireReaches(t, client, f.placedPath)
+	if *calls == 0 {
+		t.Fatal("the diagnostics were not asked")
+	}
+	// The record exists also when no command gets as far as it in time.
+	if output, err := exec.Command(binary, "-S", f.placedPath, "-V").CombinedOutput(); err != nil {
+		t.Fatalf("tmux -V: %v: %s", err, output)
+	}
+	launch := Launch{Slug: "new", CWD: t.TempDir(), Command: []string{"true"}}
+	if _, err := client.Create(context.Background(), launch); err == nil {
+		t.Error("a launch on a server that does not answer succeeded")
+	}
+	if sent := servers(); slices.ContainsFunc(sent, func(server string) bool { return server != "-S "+f.placedPath }) {
+		t.Errorf("a launch from the placed server's pane sent commands elsewhere: %q", sent)
+	}
+	if got := sessionNames(t, named); !slices.Equal(got, sessions) {
+		t.Errorf("the same-named server holds sessions %q, want %q", got, sessions)
+	}
+	if got := differingNames(environment, serverEnvironmentOf(t, named)); len(got) != 0 {
+		t.Errorf("the same-named server's global environment changed: %q", got)
+	}
+}
+
+// A matching number, once or each time, authenticates no replacement: a stalled
+// process's socket at the path, or where a link there leads.
+func TestMatchingDiagnosticsDoNotAuthenticateAReplacement(t *testing.T) {
+	for _, row := range []struct {
+		name  string
+		known func(call int) bool
+		put   func(from, to string) error
+	}{
+		{name: "once, renamed into place", known: func(call int) bool { return call == 1 }, put: os.Rename},
+		{name: "once, linked to", known: func(call int) bool { return call == 1 }, put: os.Symlink},
+		{name: "each time, renamed into place", known: func(int) bool { return true }, put: os.Rename},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := placeServer(t)
+			recreateSocket(t, f)
+			moved, other := f.placedPath+"-moved", f.placedPath+"-other"
+			killAtCleanup(t, moved)
+			if err := os.Rename(f.placedPath, moved); err != nil {
+				t.Fatal(err)
+			}
+			stalledServer(t, other)
+			if err := row.put(other, f.placedPath); err != nil {
+				t.Fatal(err)
+			}
+			number := fileNumber(t, f.placedPath)
+			diagnosticsAnswering(t, func(call int) (uint32, bool) { return number, row.known(call) })
+			destinationPath := startServerIn(t, f.label, f.named, "DECK_HOME=destination-data")
+			requireLaunchOnDestination(t, f, destinationPath)
+		})
+	}
+}
+
+// Diagnostics rule a process out only when they tell every socket it listens
+// on: one that is left untold may be the one at the path.
+func TestOnlyCompleteDiagnosticsRuleOutASocket(t *testing.T) {
+	directory := socketDirectory(t)
+	path := filepath.Join(directory, "s")
+	stalledServer(t, path)
+	stalledServer(t, filepath.Join(directory, "second"))
+	other := fileNumber(t, path) + 1
+	for _, row := range []struct {
+		name   string
+		answer func(call int) (uint32, bool)
+		holds  bool
+	}{
+		{name: "none told", answer: func(int) (uint32, bool) { return 0, false }, holds: true},
+		{name: "only the first told, another file", answer: func(call int) (uint32, bool) { return other, call == 1 }, holds: true},
+		{name: "the first not told", answer: func(call int) (uint32, bool) { return other, call != 1 }, holds: true},
+		{name: "all told, another file", answer: func(int) (uint32, bool) { return other, true }},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			diagnosticsAnswering(t, row.answer)
+			if got := holdsSocketAt(os.Getpid(), path); got != row.holds {
+				t.Errorf("holdsSocketAt = %t, want %t", got, row.holds)
+			}
+		})
 	}
 }
 

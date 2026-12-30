@@ -3413,9 +3413,11 @@ every session reads `stopped · resumable`, and `r` brings one back:
     file it records, and for another file only when the kernel tells that the marked process listens
     on it. Linux tells that by the reference counts in its list of unix sockets: a few connections
     that wait for a place in the queue, 200 ms at most, raise the count of the one socket they wait
-    for, and its number is among the marked process's. Its unix socket diagnostics, where it has
-    them, rule out a file that is none of that process's first; they tell only a file's number, so
-    they never decide for one. This asks tmux nothing and sends the process on that socket nothing.
+    for, and its number is among the marked process's. Its unix socket diagnostics, asked once for
+    each such decision, can rule a file out before that: only when they tell the file of every socket
+    that process listens on and none has its number. Where the kernel has none, or they tell only
+    some, they rule out nothing. They tell only a file's number, so they never decide for one.
+    This asks tmux nothing and sends the process on that socket nothing.
     The name a socket was bound by counts for nothing. So a placed server that is too busy to take a
     connection keeps its panes, also on a socket it has recreated and no command has reached since,
     and another process's socket on that path is never taken for its own. (macOS refuses a
