@@ -31,7 +31,7 @@ func forQwen(p payload, mapping Mapping, result *Result) (Mapping, []string) {
 			allowedFrom, inSession = noCurrentStatusMatches, true
 		}
 	}
-	result.Status, result.Reason, result.InSession = mapping.Status, reason, inSession
+	result.Status, result.Reason, result.InSession = mapping.Status, cleanToolName(reason), inSession
 	return mapping, allowedFrom
 }
 

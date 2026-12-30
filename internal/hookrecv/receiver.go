@@ -310,7 +310,7 @@ func ReceiveFrom(ctx context.Context, db Store, raw []byte, origin Origin, at in
 	reason := payloadReason(p, mapping)
 	allowedFrom := sessionEndAllowedFrom(p, reason)
 	result := Result{
-		Status: mapping.Status, Kind: mapping.Kind, Reason: reason,
+		Status: mapping.Status, Kind: mapping.Kind, Reason: cleanToolName(reason),
 		Message:   payloadField(p, mapping.MessageField),
 		InSession: allowedFrom != nil,
 	}

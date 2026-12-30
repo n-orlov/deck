@@ -7,9 +7,15 @@ import (
 	"unicode/utf8"
 )
 
-// cleanToolName is a hook's tool name without its control characters (C0, DEL
-// and C1; R518). The name becomes a row's reason, which the footer and the
-// event log draw, and it comes from whatever tool the agent has loaded.
+// reasonKeys are the top-level payload fields besides `tool_name` whose value
+// becomes a stored reason (R529). `error` is Qwen's text; the object another
+// harness sends under that key is left as it is.
+var reasonKeys = []string{"source", "notification_type", "error_type", "reason", "stopReason", "error"}
+
+// cleanToolName is a hook's tool name, or another value that becomes a row's
+// reason, without its control characters (C0, DEL and C1; R518, R529). The
+// footer and the event log draw the reason, and its text is the agent's or a
+// tool's, not deck's. What a hook means is decided before this.
 func cleanToolName(name string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -19,15 +25,18 @@ func cleanToolName(name string) string {
 	}, name)
 }
 
-// withCleanToolName is the payload as it is stored, with `tool_name` and agy's
-// `toolCall.name` cleaned as cleanToolName does. A payload whose names are
-// clean already is returned exactly as it arrived.
-func withCleanToolName(raw []byte) []byte {
+// withCleanNames is the payload as it is stored, with `tool_name`, agy's
+// `toolCall.name` and the reasonKeys cleaned as cleanToolName does. A payload
+// whose values are clean already is returned exactly as it arrived.
+func withCleanNames(raw []byte) []byte {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return raw
 	}
 	changed := cleanStoredName(fields, "tool_name")
+	for _, key := range reasonKeys {
+		changed = cleanStoredName(fields, key) || changed
+	}
 	var call map[string]json.RawMessage
 	if json.Unmarshal(fields["toolCall"], &call) == nil && cleanStoredName(call, "name") {
 		fields["toolCall"], changed = encodeStored(call, fields["toolCall"]), true

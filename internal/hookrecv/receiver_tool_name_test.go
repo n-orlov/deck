@@ -44,7 +44,7 @@ func TestCleanToolNamePayloadIsStoredAsItArrived(t *testing.T) {
 		`{"toolCall": null}`,
 		`[1]`,
 	} {
-		if got := string(withCleanToolName([]byte(raw))); got != raw {
+		if got := string(withCleanNames([]byte(raw))); got != raw {
 			t.Errorf("stored %s as %s", raw, got)
 		}
 	}

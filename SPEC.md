@@ -2650,7 +2650,15 @@ silently. Budget: read stdin, one `UPDATE`, one `INSERT`, dispatch the event hoo
 loaded, so it is untrusted. `deck _hook` removes every control character (C0, DEL and C1) from a
 hook's `tool_name`, and from agy's `toolCall.name`, before the name is used or stored, for every
 kind: neither the row's reason (the footer, `DECK_EVENT_REASON`) nor the stored event (the event
-log) holds one. A payload whose tool name has none is stored as it arrived, apart from what §3.4,
+log) holds one.
+
+The values of `source`, `notification_type`, `error_type`, `reason` and `stopReason`, and qwen's
+`error` text, are untrusted in the same way and are cleaned in the same way (R529, #222), both where
+they become the row's status reason or an event's reason and in the stored event payload. What an
+event means is still decided from the value as it came, so cleaning never turns an unknown value into
+a known one: a `SessionEnd` whose `reason` is `clear` with a control character in it stops the row. The
+last assistant message is not one of these values and keeps its line breaks. A payload in which the
+tool name and these values hold no control character is stored as it arrived, apart from what §3.4,
 §8.5 and §8.6 withhold.
 
 The event set, the payload fields (`session_id`, `cwd`, `transcript_path`,

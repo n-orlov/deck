@@ -19,7 +19,7 @@ func storedPayload(p payload, raw []byte) []byte {
 	if p.EventName == "PostToolUse" {
 		raw = withoutToolContent(raw)
 	}
-	return withCleanToolName(raw)
+	return withCleanNames(raw)
 }
 
 // withoutPromptText is the payload as it is stored in the events table: the
