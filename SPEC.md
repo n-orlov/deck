@@ -3400,8 +3400,11 @@ every session reads `stopped · resumable`, and `r` brings one back:
     value than the server `TMUX` names, the launch puts the new server's socket where the launching
     deck's own `TMUX_TMPDIR` says, by path (`tmux -S`), so that deck goes on reaching it, and the
     new server holds the first server's value or none. Beside that socket deck writes a marker,
-    `<socket>.deck-placed`, holding that value; a server deck starts by name on the same socket
-    removes it. In a pane of a server that its name alone does not lead to, a deck process whose
+    `<socket>.deck-placed`, holding that value and which server process it describes (its pid and
+    start time, taken from the socket without running tmux). It marks that process only, also
+    after the process recreates its socket: once that server has stopped, the marker says nothing
+    about another server on the same socket, however that one was started. A launch that starts a
+    server on the socket removes an earlier marker first. In a pane of a server that its name alone does not lead to, a deck process whose
     socket name is that server's decides with its first tmux command that needs a server which one
     it uses:
     - A **hook** uses the server that holds its pane, the one `TMUX` names, whatever its own
@@ -3409,7 +3412,7 @@ every session reads `stopped · resumable`, and `r` brings one back:
       the name leads. Only when the pane's server is gone does it use the one the name leads to.
     - `-ctl` and the TUI, which can launch, use the server `TMUX` names when their `TMUX_TMPDIR` is
       that server's; a process with another one asked for another place and gets it. A marked server
-      that matches is the one; otherwise, when a server answers where the name leads, that server is
+      whose marker matches is the one; otherwise, when a server answers where the name leads, that server is
       used and the server `TMUX` names is sent no command; only when none answers there is the
       server `TMUX` names asked for its `TMUX_TMPDIR`.
 

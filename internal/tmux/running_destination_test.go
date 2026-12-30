@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -219,12 +220,12 @@ func TestServerStartedByNameHasNoPlacedMarker(t *testing.T) {
 	if err := prepareSocketDirectory(filepath.Dir(path)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path+placedMarkerSuffix, []byte(placedMarker("/elsewhere")), 0o600); err != nil {
+	if err := os.WriteFile(path+placedMarkerSuffix, []byte(placedMarker("/elsewhere", "1@1")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	launchDump(t, client, "one", "", nil)
-	if markedFor(path, "/elsewhere") {
-		t.Errorf("the marker of an earlier placed server is still beside the socket")
+	if _, err := os.Stat(path + placedMarkerSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the marker of an earlier placed server is still beside the socket: %v", err)
 	}
 }
 

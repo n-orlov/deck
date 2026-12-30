@@ -46,6 +46,9 @@ type Client struct {
 	// candidate, when set, is a server by path that may be the one Socket
 	// names; the first command decides (ClientFor, located).
 	candidate *paneServerCandidate
+	// markDirectory, when set, is the TMUX_TMPDIR a server this launch starts
+	// by path gets, to be written beside its socket (markPlaced).
+	markDirectory *string
 }
 
 // Version is the parsed tmux version reported by `tmux -V`.
@@ -1157,10 +1160,13 @@ func (c Client) bootstrap(ctx context.Context, environ []string) error {
 	cmd := c.command(bootstrapCtx, args...)
 	cmd.Env = environ
 	output, err := cmd.CombinedOutput()
+	// A server started by path is marked also when the rest of the invocation
+	// failed or was cut short: it runs, and its panes must reach it.
+	unmarked := c.markPlaced(context.WithoutCancel(ctx))
 	if err != nil {
 		return fmt.Errorf("bootstrap tmux server on socket %q: %w: %s", c.Socket, err, strings.TrimSpace(string(output)))
 	}
-	return nil
+	return unmarked
 }
 
 // AttachSample is one look at a session while a full attach holds it (R321):
