@@ -109,10 +109,7 @@ func (s Service) observeName(ctx context.Context, session store.Session, hint Na
 	if !obs.Observed && obs.Generated == "" {
 		return false, false, nil
 	}
-	if err := s.placeName(ctx, session, &obs); err != nil {
-		return false, false, err
-	}
-	holders, err := s.holdersOfNewName(ctx, session, obs.Name)
+	holders, err := s.placeName(ctx, session, &obs)
 	if err != nil {
 		return false, false, err
 	}
@@ -124,15 +121,6 @@ func (s Service) observeName(ctx context.Context, session store.Session, hint Na
 		return false, obs.Observed, nil
 	}
 	return true, obs.Observed, s.announceAdopted(ctx, session.ID, obs, holders)
-}
-
-// holdersOfNewName is the tombstoned rows a rename of session to name would
-// reap; a name the row already has reaps none.
-func (s Service) holdersOfNewName(ctx context.Context, session store.Session, name string) ([]string, error) {
-	if name == session.Name {
-		return nil, nil
-	}
-	return s.tombstonedNameHolders(ctx, name)
 }
 
 // announceAdopted follows a committed adoption: the renamed event hook, and
@@ -181,8 +169,9 @@ func harnessName(raw string) string {
 
 // placeName fills what an observation needs to rename the row: the row's
 // present name in comparison form, the event source and the name the row
-// would take, placed past collisions.
-func (s Service) placeName(ctx context.Context, session store.Session, obs *store.NameObservation) error {
+// would take, placed past collisions. holders are the tombstoned rows such a
+// rename would reap; the name the row already has reaps none.
+func (s Service) placeName(ctx context.Context, session store.Session, obs *store.NameObservation) (holders []string, err error) {
 	obs.RowName = agent.SanitiseHarnessName(session.Name)
 	obs.Source = "harness:" + session.Agent
 	obs.Name = session.Name
@@ -191,11 +180,13 @@ func (s Service) placeName(ctx context.Context, session store.Session, obs *stor
 		name = obs.Generated
 	}
 	if name == "" || name == obs.RowName {
-		return nil
+		return nil, nil
 	}
-	unique, err := s.uniqueAdoptedName(ctx, session.ID, name)
-	obs.Name = unique
-	return err
+	obs.Name, err = s.uniqueAdoptedName(ctx, session.ID, name)
+	if err != nil || obs.Name == session.Name {
+		return nil, err
+	}
+	return s.tombstonedNameHolders(ctx, obs.Name)
 }
 
 // FollowConversationNamed commits a hook's new conversation id together with
@@ -211,23 +202,25 @@ func (s Service) FollowConversationNamed(ctx context.Context, sessionID, convers
 	if err != nil || session.Agent == "shell" || !s.adoptionOn(session) {
 		return false, err
 	}
+	err = s.commitConversationNamed(ctx, session, conversationID, title, hint)
+	return err == nil, err
+}
+
+func (s Service) commitConversationNamed(ctx context.Context, session store.Session, conversationID, title string, hint NameHint) error {
 	obs := store.NameObservation{Observed: true, Chosen: title}
-	if err := s.placeName(ctx, session, &obs); err != nil {
-		return false, err
-	}
-	holders, err := s.tombstonedNameHolders(ctx, obs.Name)
+	holders, err := s.placeName(ctx, session, &obs)
 	if err != nil {
-		return false, err
+		return err
 	}
-	outcome, err := s.Store.SetConversationIDNamed(ctx, sessionID, conversationID, "hook", hint.guard(session), obs, s.Clock.Now().UnixMilli())
+	outcome, err := s.Store.SetConversationIDNamed(ctx, session.ID, conversationID, "hook", hint.guard(session), obs, s.Clock.Now().UnixMilli())
 	if err != nil {
-		return false, err
+		return err
 	}
 	if outcome.Renamed {
 		// Both are committed by now: a file left behind is no reason to fail.
-		_ = s.announceAdopted(ctx, sessionID, obs, holders)
+		_ = s.announceAdopted(ctx, session.ID, obs, holders)
 	}
-	return true, nil
+	return nil
 }
 
 // nameProbe fills the probe input for session: the user's home, the working

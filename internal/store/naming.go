@@ -84,32 +84,43 @@ type namingChange struct {
 	sent              []sentName
 }
 
+func (c namingChange) renames() bool { return c.person || c.generated }
+
 func (c namingChange) writes(row namingRow) bool {
 	return c.baseline != row.guard.Baseline || c.baselineRead != row.guard.BaselineRead || !slices.Equal(c.sent, row.sent)
 }
 
-// decideName applies R536's rules. A chosen name that is neither the baseline
-// nor a sent name is a person's rename in the agent, except that a user row's
-// first observation only sets the baseline. A name deck cannot give a row (it
-// makes no slug) renames nothing.
+// decideName applies R536's rules to one observation of one row.
 func decideName(row namingRow, obs NameObservation) namingChange {
 	change := namingChange{baseline: row.guard.Baseline, baselineRead: row.guard.BaselineRead, sent: row.sent}
-	usable := Slug(obs.Name) != ""
+	repeat := row.guard.BaselineRead && obs.Chosen == row.guard.Baseline
 	if obs.Chosen != "" {
-		repeat := row.guard.BaselineRead && obs.Chosen == row.guard.Baseline
 		var echo bool
 		change.sent, echo = observeSentName(row.sent, obs.Chosen, repeat)
-		firstOfUserRow := row.nameSource == "user" && !row.guard.BaselineRead
-		change.person = usable && !echo && !repeat && obs.Chosen != obs.RowName && !firstOfUserRow
+		change.person = !echo && !repeat && personRename(row, obs)
 	}
+	change.generated = obs.Chosen == "" && generatedRename(row, obs)
 	// Every observation becomes the baseline, except that none never
 	// replaces a name.
 	if obs.Observed && (obs.Chosen != "" || !row.guard.BaselineRead) {
 		change.baseline, change.baselineRead = obs.Chosen, true
 	}
-	change.generated = usable && obs.Chosen == "" && obs.Generated != "" && obs.Generated != obs.RowName &&
-		row.nameSource != "user" && row.pending == ""
 	return change
+}
+
+// personRename reports whether a chosen name that is neither the baseline nor a
+// sent name renames the row. A user row's first observation only sets the
+// baseline, and a name that makes no slug cannot name a row.
+func personRename(row namingRow, obs NameObservation) bool {
+	firstOfUserRow := row.nameSource == "user" && !row.guard.BaselineRead
+	return !firstOfUserRow && obs.Chosen != obs.RowName && Slug(obs.Name) != ""
+}
+
+// generatedRename reports whether a name the agent made up renames the row: a
+// derived or harness one with no pushed name waiting for its echo.
+func generatedRename(row namingRow, obs NameObservation) bool {
+	return obs.Generated != "" && obs.Generated != obs.RowName && Slug(obs.Name) != "" &&
+		row.nameSource != "user" && row.pending == ""
 }
 
 // observeSentName uses up the oldest unseen sent entry of an observed name and
@@ -188,21 +199,29 @@ func (s *Store) CommitNameObservation(ctx context.Context, sessionID string, bef
 	if !found || row.guard != before {
 		return NameOutcome{Dropped: true}, nil
 	}
-	if change := decideName(row, obs); !change.person && !change.generated && !change.writes(row) {
+	if change := decideName(row, obs); !change.renames() && !change.writes(row) {
 		return NameOutcome{}, nil
 	}
+	return s.namingTx(ctx, "name observation", func(tx *sql.Tx) (NameOutcome, error) {
+		return commitObservationTx(ctx, tx, sessionID, before, obs, at)
+	})
+}
+
+// namingTx runs write in one transaction. An error takes back all of it and
+// reports no outcome.
+func (s *Store) namingTx(ctx context.Context, what string, write func(*sql.Tx) (NameOutcome, error)) (NameOutcome, error) {
 	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
-		return NameOutcome{}, fmt.Errorf("begin name observation: %w", err)
+		return NameOutcome{}, fmt.Errorf("begin %s: %w", what, err)
 	}
 	defer done()
 	defer rollbackTx(tx)
-	outcome, err := commitObservationTx(ctx, tx, sessionID, before, obs, at)
+	outcome, err := write(tx)
 	if err != nil {
 		return NameOutcome{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return NameOutcome{}, fmt.Errorf("commit name observation: %w", err)
+		return NameOutcome{}, fmt.Errorf("commit %s: %w", what, err)
 	}
 	return outcome, nil
 }
@@ -216,12 +235,12 @@ func (s *Store) SetConversationIDNamed(ctx context.Context, sessionID, conversat
 	if sessionID == "" || conversationID == "" || at == 0 {
 		return NameOutcome{}, errors.New("session id, conversation id and timestamp are required")
 	}
-	tx, done, err := s.beginWithin(ctx)
-	if err != nil {
-		return NameOutcome{}, fmt.Errorf("begin set conversation_id: %w", err)
-	}
-	defer done()
-	defer rollbackTx(tx)
+	return s.namingTx(ctx, "set conversation_id", func(tx *sql.Tx) (NameOutcome, error) {
+		return setConversationNamedTx(ctx, tx, sessionID, conversationID, source, before, obs, at)
+	})
+}
+
+func setConversationNamedTx(ctx context.Context, tx *sql.Tx, sessionID, conversationID, source string, before NameGuard, obs NameObservation, at int64) (NameOutcome, error) {
 	// The new id resets the baseline, so the guard is compared before it.
 	row, found, err := readNamingRow(ctx, tx, sessionID)
 	if err != nil {
@@ -236,19 +255,14 @@ func (s *Store) SetConversationIDNamed(ctx context.Context, sessionID, conversat
 		VALUES (?, ?, 'set_conversation_id', ?, ?)`, sessionID, at, source, conversationID); err != nil {
 		return NameOutcome{}, fmt.Errorf("record set conversation_id event: %w", err)
 	}
-	outcome := NameOutcome{Dropped: true}
-	if current {
-		if row, _, err = readNamingRow(ctx, tx, sessionID); err != nil {
-			return NameOutcome{}, err
-		}
-		if outcome, err = applyObservationTx(ctx, tx, sessionID, row, obs, at); err != nil {
-			return NameOutcome{}, err
-		}
+	if !current {
+		return NameOutcome{Dropped: true}, nil
 	}
-	if err := tx.Commit(); err != nil {
-		return NameOutcome{}, fmt.Errorf("commit set conversation_id: %w", err)
+	row, _, err = readNamingRow(ctx, tx, sessionID)
+	if err != nil {
+		return NameOutcome{}, err
 	}
-	return outcome, nil
+	return applyObservationTx(ctx, tx, sessionID, row, obs, at)
 }
 
 func commitObservationTx(ctx context.Context, tx *sql.Tx, sessionID string, before NameGuard, obs NameObservation, at int64) (NameOutcome, error) {

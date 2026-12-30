@@ -586,21 +586,28 @@ func followConversation(ctx context.Context, db Store, p payload, session store.
 	// exception (the caller skips this): its conversation belongs to the
 	// replaced pane, so moving the row's identity onto it would hand the row
 	// the id of a conversation that is already over.
-	if follow != nil && p.harnessTitle() != "" {
-		handled, err := follow(ctx, session.ID, p.ConversationID, p.adoptHint(session.NameGuard()))
-		if err != nil {
-			// Never the id without its name: neither was committed, and
-			// setting the id here would record a half of the change.
-			return fmt.Errorf("update conversation id and name: %w", err)
-		}
-		if handled {
-			return nil
-		}
+	handled, err := followNamed(ctx, p, session, follow)
+	if err != nil {
+		// Never the id without its name: neither was committed, and setting
+		// the id here would record a half of the change.
+		return fmt.Errorf("update conversation id and name: %w", err)
+	}
+	if handled {
+		return nil
 	}
 	if err := db.SetConversationID(ctx, session.ID, p.ConversationID, "hook", at); err != nil {
 		return fmt.Errorf("update conversation id: %w", err)
 	}
 	return nil
+}
+
+// followNamed hands a conversation change to follow when the hook carries a
+// name of the new conversation.
+func followNamed(ctx context.Context, p payload, session store.Session, follow FollowFunc) (handled bool, err error) {
+	if follow == nil || p.harnessTitle() == "" {
+		return false, nil
+	}
+	return follow(ctx, session.ID, p.ConversationID, p.adoptHint(session.NameGuard()))
 }
 
 func payloadField(p payload, name string) string {
