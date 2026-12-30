@@ -312,8 +312,8 @@ func TestReviewNoLivePaneRefusalIgnoresAnotherSessionsCapture(t *testing.T) {
 // actually selects beta, EVEN THOUGH the row cursor index never changes
 // (0 both before and after -- filtering simply narrows the list down to
 // beta at that same position) -- and clearing the filter with Esc back to
-// the full, unfiltered list (which lands the cursor on alpha again) must
-// never resurrect the old banner.
+// the full, unfiltered list, then walking back onto alpha, must never
+// resurrect the old banner.
 func TestReviewFilteringToAnotherSessionDoesNotResurrectRefusal(t *testing.T) {
 	m := New(nil, config.Settings{}, "")
 	m.sessions = []store.Session{
@@ -353,8 +353,15 @@ func TestReviewFilteringToAnotherSessionDoesNotResurrectRefusal(t *testing.T) {
 		t.Fatalf("esc did not clear the filter: filtering=%v filterQuery=%q", m.filtering, m.filterQuery)
 	}
 	session, ok = m.selectedSession()
+	if !ok || session.ID != "s-beta" {
+		t.Fatalf("selected session after clearing the filter = (%+v, %v), want beta still: beta did not leave the list (R540)", session, ok)
+	}
+	// Walk back onto alpha, the refused row, for the resurrection check.
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	m = next.(Model)
+	session, ok = m.selectedSession()
 	if !ok || session.ID != "s-alpha" {
-		t.Fatalf("selected session after clearing the filter = (%+v, %v), want alpha again (test assumption for the resurrection check)", session, ok)
+		t.Fatalf("selected session after up = (%+v, %v), want alpha", session, ok)
 	}
 	if m.entryRefusal.active {
 		t.Fatalf("clearing the filter resurrected alpha's old refusal: %+v, want it to stay cleared", m.entryRefusal)

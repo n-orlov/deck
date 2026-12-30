@@ -126,10 +126,11 @@ func (m Model) filteredSessions() []store.Session {
 // renameView's updateRenameDialog also bypasses it for its own
 // backspace/typing cases while still being a single free-text field.
 // Every edit recomputes m.sessions immediately (SPEC's "incrementally")
-// and re-lands the selection on the nearest still-visible row so an
+// and keeps the selection's place (R540, selection_place.go) so an
 // already-narrowed list never leaves the cursor on a row the new query
 // just hid.
 func (m Model) updateFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	var place screenPlace
 	switch msg.String() {
 	case "esc":
 		// SPEC §11.10 "esc clears the query and returns to the unfiltered
@@ -138,10 +139,12 @@ func (m Model) updateFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// field with the query still applied.
 		selectedGroupHadNoRows := m.selectedGroupHadNoRows()
 		prevSession, prevOk := m.selectedSession()
+		place := m.screenPlace()
 		m.filtering = false
 		m.filterQuery = ""
 		m.filterEdit = lineedit.Editor{}
 		m.sessions = m.filteredSessions()
+		m.keepSelectionPlace(place)
 		m.selectVisibleStopAfterReload(selectedGroupHadNoRows)
 		m.followSelectionViewport()
 		// cure-01-01-2 (R143/R148, SPEC §11.9): clearing the filter must never
@@ -170,6 +173,8 @@ func (m Model) updateFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
+		// R540: taken while m.sessions is still the list on the screen.
+		place = m.screenPlace()
 		m.filterEdit = edited.Fit(m.filterFieldWidth(), m.filterEditStyle())
 		if m.filterEdit.Value() == m.filterQuery {
 			// A caret move: the query is unchanged, so nothing re-narrows.
@@ -193,6 +198,7 @@ func (m Model) updateFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	selectedGroupHadNoRows := m.selectedGroupHadNoRows()
 	prevSession, prevOk := m.selectedSession()
 	m.sessions = m.filteredSessions()
+	m.keepSelectionPlace(place)
 	m.selectVisibleStopAfterReload(selectedGroupHadNoRows)
 	// cure-01-03 (R142, SPEC §11): a query edit (this shared tail --
 	// backspace or a typed rune, never esc/enter above, which each return

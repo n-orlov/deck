@@ -1912,6 +1912,8 @@ type batchDeleteGraceExpired int
 // every session batchDeleteUndoSessionIDs named.
 type sessionsBulkRestored struct {
 	errs []error
+	// restored holds the ids that came back, in the order they were restored.
+	restored []string
 }
 
 // sessionsBulkReaped carries every session batchDeleteGraceExpired reaped
@@ -1944,6 +1946,8 @@ type sessionUnarchived struct {
 	session         store.Session
 	err             error
 	teardownHookRan bool
+	// undo marks the archive window's `u`, which selects the row it restores.
+	undo bool
 }
 
 // sessionReaped carries task 106's grace-window expiry result back: a
@@ -3150,6 +3154,8 @@ func (m Model) onSessionsLoaded(msg sessionsLoaded) (tea.Model, tea.Cmd) {
 	// convention -- a failed groups read leaves m.allGroups at its
 	// previous value rather than wiping it, and a groups-read failure
 	// never blocks the sessions half of this message from applying.
+	// R540: taken before the group list or the sessions change.
+	place := m.screenPlace()
 	if msg.groupsErr == nil {
 		m.allGroups = msg.groups
 		m.refreshSettingsGroupsAfterReload()
@@ -3159,7 +3165,7 @@ func (m Model) onSessionsLoaded(msg sessionsLoaded) (tea.Model, tea.Cmd) {
 		m.sessionsReloadNote = "Cannot read sessions: " + msg.err.Error()
 	} else {
 		m.sessionsReloadNote = ""
-		m.applyReloadedSessions(msg)
+		m.applyReloadedSessions(msg, place)
 	}
 	return m, nil
 }
@@ -3210,11 +3216,11 @@ func (m *Model) refreshSettingsGroupsAfterReload() {
 // applyReloadedSessions is onSessionsLoaded's success path: it installs the
 // freshly loaded session list and re-derives selection, scroll and the entry
 // refusal from it.
-func (m *Model) applyReloadedSessions(msg sessionsLoaded) {
+func (m *Model) applyReloadedSessions(msg sessionsLoaded, place screenPlace) {
 	// cure-01-01-3 (R143/R148, SPEC §11.9): the pre-reload selected
 	// session identity, captured before m.baseSessions/m.sessions/
 	// m.selected are touched below by ANYTHING this branch does --
-	// the sort/resort, the preserve-by-id-then-clamp dance, the
+	// the sort/resort, the keeping of the selection's place, the
 	// header promotion, and the newly-created-session intent below
 	// all move m.selected through this same reload, and
 	// clearEntryRefusalIfSelectedSessionChanged (entry_refusal.go)
@@ -3232,14 +3238,6 @@ func (m *Model) applyReloadedSessions(msg sessionsLoaded) {
 	// groupSessions' own "first appearance in m.sessions"
 	// bucketing already promises once m.sessions is in this
 	// order.
-	var selectedID string
-	selectedWasRow := false
-	if idx, ok := m.selected.SessionIndex(); ok {
-		selectedWasRow = true
-		if idx >= 0 && idx < len(m.sessions) {
-			selectedID = m.sessions[idx].ID
-		}
-	}
 	// cure-01-05 follow-up (task 022 sweep): fail-before was
 	// cmd/deck's TestDeckBinaryRefreshesAllConcurrentClients timing
 	// out waiting for "resumable" at 2bb61a8 -- a concurrent client
@@ -3301,13 +3299,10 @@ func (m *Model) applyReloadedSessions(msg sessionsLoaded) {
 	// first-appearance-within-a-bucket rule).
 	m.baseSessions = m.sortReloaded(msg.sessions)
 	m.sessions = m.filteredSessions()
-	// A header cursor (task 012/D.1) needs none of this: its own
-	// identity is a durable group id, never an m.sessions index, so
-	// a reload that changes which indices exist never invalidates
-	// it -- this preserve-by-id/clamp dance is a ROW cursor's own
-	// problem exclusively.
-	m.preserveSelectedRow(selectedWasRow, selectedID)
-	// cure-01-05 (R137/F6): the preserve-by-id/clamp dance above only
+	// A row selection stays on its session, or takes the place that
+	// session held on the screen (R540, selection_place.go).
+	m.keepSelectionPlace(place)
+	// cure-01-05 (R137/F6): keeping the place above only
 	// ever produces a row index that is IN BOUNDS -- it says nothing
 	// about whether that row (or an untouched header cursor) is a
 	// stop this reload's own sidebar still renders as visible. A
@@ -3352,7 +3347,7 @@ func (m *Model) applyReloadedSessions(msg sessionsLoaded) {
 	m.applyPendingSelectIntent()
 	// cure-01-05 (R136/SPEC §11: "the viewport follows the
 	// selection"): whatever m.selected ended up as above -- the SAME
-	// row/header the preserve-by-id path kept, the stop
+	// row/header keepSelectionPlace settled on, the stop
 	// cursorNamesVisibleStop's fallback just normalized onto, or
 	// pendingSelectSessionID's own fresh row -- may have moved to a
 	// different rendered position than it held before this reload
@@ -3374,9 +3369,9 @@ func (m *Model) applyReloadedSessions(msg sessionsLoaded) {
 	// m.sessions above, not the pre-reload snapshot.
 	m.clearEntryRefusalIfSessionStarted(msg.generation)
 	// cure-01-01-3 (R143/R148, SPEC §11.9): every other lifetime edge
-	// this reload can cause -- the preserve-by-id dance landing on a
-	// DIFFERENT session (never possible by id, but the clamp-to-last
-	// fallback and the visible-stop normalization above can both
+	// this reload can cause -- keepSelectionPlace landing on a
+	// DIFFERENT session (only when the selected one left the list, which,
+	// like the visible-stop normalization above, can
 	// change WHICH session ends up selected), the selected row
 	// disappearing outright (removed mid-refusal, restored later),
 	// and the newly-created-session intent (pendingSelectSessionID)
@@ -3400,18 +3395,6 @@ func (m *Model) sortReloaded(loaded []store.Session) []store.Session {
 		return sortSessionsByAttentionStableHeld(m.baseSessions, loaded, m.engagementHold())
 	default:
 		return sortSessionsByOrder(m.baseSessions, loaded, order, m.settings.OutputBucket)
-	}
-}
-
-// preserveSelectedRow keeps a selected ROW on its session across a reload (by
-// id), clamping to the last row when that session is gone.
-func (m *Model) preserveSelectedRow(selectedWasRow bool, selectedID string) {
-	if selectedWasRow {
-		if idx := indexOfSessionID(m.sessions, selectedID); idx >= 0 {
-			m.selected = rowCursor(idx)
-		} else if idx, _ := m.selected.SessionIndex(); idx >= len(m.sessions) {
-			m.selected = rowCursor(max(0, len(m.sessions)-1))
-		}
 	}
 }
 
@@ -3463,9 +3446,8 @@ func (m Model) onArchivedSessionsLoaded(msg archivedSessionsLoaded) (tea.Model, 
 	// an archive match disappearing can empty a selected header's
 	// bucket entirely, or leave a row cursor's OWN session gone while
 	// the survivor's group is folded. Mirrors sessionsLoaded's own
-	// preserve-by-id-then-normalize dance immediately above; no
-	// pendingSelectSessionID override applies here (an archived-pool
-	// refresh is never a local creation) and no header ever gains a
+	// keep-the-place-then-normalize steps; the only pending intent this
+	// pool can satisfy is an undo's restore, and no header ever gains a
 	// row from this path, so selectVisibleStopAfterReload's promotion
 	// branch is never armed (false).
 	//
@@ -3477,26 +3459,15 @@ func (m Model) onArchivedSessionsLoaded(msg archivedSessionsLoaded) (tea.Model, 
 	// selection onto a different session (or off the selected row
 	// entirely) as an ordinary session-list refresh is.
 	prevSelectedSession, prevSelectedOK := m.selectedSession()
-	var selectedID string
-	selectedWasRow := false
-	if idx, ok := m.selected.SessionIndex(); ok {
-		selectedWasRow = true
-		if idx >= 0 && idx < len(m.sessions) {
-			selectedID = m.sessions[idx].ID
-		}
-	}
+	place := m.screenPlace()
 	if msg.err == nil {
 		m.archivedSessions = msg.sessions
 	}
 	m.sessions = m.filteredSessions()
-	if selectedWasRow {
-		if idx := indexOfSessionID(m.sessions, selectedID); idx >= 0 {
-			m.selected = rowCursor(idx)
-		} else if idx, _ := m.selected.SessionIndex(); idx >= len(m.sessions) {
-			m.selected = rowCursor(max(0, len(m.sessions)-1))
-		}
-	}
+	m.keepSelectionPlace(place)
 	m.selectVisibleStopAfterReload(false)
+	// An undo's restored session may be an archived one.
+	m.applyPendingSelectIntent()
 	// R142/GH #40: an archived-pool refresh is a background reload
 	// too, so a live wheel drift keeps its own (re-clamped) offset
 	// here exactly as it does in sessionsLoaded above.
@@ -3731,7 +3702,7 @@ func (m Model) onSessionArchived(msg sessionArchived) (tea.Model, tea.Cmd) {
 	// the toast says was archived -- a client sampling it saw both together.
 	// Hide the row in this same Update, exactly as onSessionDeleted does;
 	// m.loadSessions below stays the authoritative reconciliation.
-	m.dropSessionRow(msg.session.ID)
+	m.dropSessionRows(msg.session.ID)
 	cmds := []tea.Cmd{m.loadSessions, tea.Tick(m.settings.Undo, func(_ time.Time) tea.Msg { return archiveUndoExpired(archiveGeneration) })}
 	if msg.hookMessage != "" {
 		// task 042 (findings §1): the archive itself already committed --
@@ -3795,7 +3766,7 @@ func (m Model) onSessionDeleted(msg sessionDeleted) (tea.Model, tea.Cmd) {
 	// Update call, so this frame already reflects the deletion; the
 	// m.loadSessions reload below still runs to pick up any other
 	// concurrent change and remains the authoritative reconciliation.
-	m.dropSessionRow(msg.session.ID)
+	m.dropSessionRows(msg.session.ID)
 	cmds := []tea.Cmd{m.loadSessions, tea.Tick(m.settings.DeleteGrace, func(_ time.Time) tea.Msg { return deleteGraceExpired(generation) })}
 	if msg.hookMessage != "" {
 		// task 042 (findings §1): mirrors the sessionArchived branch above
@@ -3805,36 +3776,6 @@ func (m Model) onSessionDeleted(msg sessionDeleted) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.raiseTeardownHookNote(msg.hookMessage))
 	}
 	return m, tea.Batch(cmds...)
-}
-
-// dropSessionRow removes a just-deleted or just-archived session from
-// baseSessions and the derived view, then keeps the cursor on the row it was
-// on (by id), or clamps it into range when that row was the dropped one.
-func (m *Model) dropSessionRow(deletedID string) {
-	var selectedID string
-	selectedWasRow := false
-	if idx, ok := m.selected.SessionIndex(); ok {
-		selectedWasRow = true
-		if idx >= 0 && idx < len(m.sessions) {
-			selectedID = m.sessions[idx].ID
-		}
-	}
-	filtered := m.baseSessions[:0:0]
-	for _, s := range m.baseSessions {
-		if s.ID != deletedID {
-			filtered = append(filtered, s)
-		}
-	}
-	m.baseSessions = filtered
-	m.sessions = m.filteredSessions()
-	if !selectedWasRow {
-		return
-	}
-	if idx := indexOfSessionID(m.sessions, selectedID); idx >= 0 {
-		m.selected = rowCursor(idx)
-	} else if idx, _ := m.selected.SessionIndex(); idx >= len(m.sessions) {
-		m.selected = rowCursor(max(0, len(m.sessions)-1))
-	}
 }
 
 // raiseTeardownHookNote shows a delete's post-destroy hook message and
@@ -3866,7 +3807,8 @@ func (m Model) onSessionRestored(msg sessionRestored) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.setAttachError("")
-	return m, m.loadSessions
+	m.selectRestored(msg.session.ID)
+	return m, m.reloadAfterRestore()
 }
 
 func (m Model) onSessionUnarchived(msg sessionUnarchived) (tea.Model, tea.Cmd) {
@@ -3882,6 +3824,13 @@ func (m Model) onSessionUnarchived(msg sessionUnarchived) (tea.Model, tea.Cmd) {
 		// notes' [ui] note_timeout tick (R283), which Update schedules.
 		m.archiveUndoneRebuildNote = true
 		m.archiveUndoneRebuildGeneration++
+	}
+	if msg.undo {
+		m.selectRestored(msg.session.ID)
+	} else {
+		// `U`: the row has left the archived list (R540). The reload below
+		// lists it again at its place among the live rows.
+		m.dropSessionRows(msg.session.ID)
 	}
 	// Both loads, not just loadSessions: the row is in m.sessions only
 	// because m.archivedSessions still holds it (requirement 33's
@@ -3964,6 +3913,9 @@ func (m Model) onSessionsBulkDeleted(msg sessionsBulkDeleted) (tea.Model, tea.Cm
 	m.deleteConfirming = false
 	m.deleteNote = ""
 	m.setAttachError(bulkDeleteAttachError(sum.firstErr, sum.firstPurgeErr))
+	// Every deleted row leaves in one step, archived ones included (the
+	// reload below does not reread the filter's archived pool).
+	m.dropSessionRows(sum.succeeded...)
 	cmds := []tea.Cmd{m.loadSessions}
 	if len(sum.hookNotes) > 0 {
 		// Same DECK_UNDO_MS window and same generation counter as the
@@ -4105,14 +4057,17 @@ func (m Model) onSessionsBulkReaped(msg sessionsBulkReaped) (tea.Model, tea.Cmd)
 }
 
 func (m Model) onSessionsBulkRestored(msg sessionsBulkRestored) (tea.Model, tea.Cmd) {
+	if len(msg.restored) > 0 {
+		m.selectRestored(msg.restored[0])
+	}
 	for _, err := range msg.errs {
 		if err != nil {
 			m.setAttachError("Cannot restore: " + err.Error())
-			return m, m.loadSessions
+			return m, m.reloadAfterRestore()
 		}
 	}
 	m.setAttachError("")
-	return m, m.loadSessions
+	return m, m.reloadAfterRestore()
 }
 
 func (m Model) onUIStatePersisted(msg uiStatePersisted) (tea.Model, tea.Cmd) {

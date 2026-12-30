@@ -56,17 +56,19 @@ func viewportFollowTestModel(n, height int) Model {
 // filter query can narrow the list down to exactly one of them: "keep"
 // sessions first (indices 0..nKeep-1), "drop" sessions after
 // (nKeep..nKeep+nDrop-1) -- selecting the LAST drop session and then
-// filtering down to "keep" alone forces nearestVisibleSelection to clamp
-// onto the last KEEP session (task 008 gotcha: the old index is simply out
-// of range for the narrowed array), landing the cursor at the very bottom
-// of the newly-filtered list.
+// filtering down to "keep" alone takes the selected row and its whole group
+// off the screen, so the selection goes to the stop above (R540): the last
+// KEEP session, at the very bottom of the newly-filtered list.
 func viewportFollowFilterTestModel(nKeep, nDrop, height int) Model {
 	var sessions []store.Session
+	// Distinct group ids, as the store gives named groups. "akeep" sorts above
+	// "drop", so the departed drop row's place goes to the last keep row above.
+	keepID, dropID := int64(1), int64(2)
 	for i := 0; i < nKeep; i++ {
-		sessions = append(sessions, store.Session{ID: fmt.Sprintf("keep%02d", i), Name: fmt.Sprintf("keep%02d", i), CWD: "/work/keep", GroupName: "keep"})
+		sessions = append(sessions, store.Session{ID: fmt.Sprintf("keep%02d", i), Name: fmt.Sprintf("keep%02d", i), CWD: "/work/keep", GroupName: "akeep", GroupID: &keepID})
 	}
 	for i := 0; i < nDrop; i++ {
-		sessions = append(sessions, store.Session{ID: fmt.Sprintf("drop%02d", i), Name: fmt.Sprintf("drop%02d", i), CWD: "/work/drop", GroupName: "drop"})
+		sessions = append(sessions, store.Session{ID: fmt.Sprintf("drop%02d", i), Name: fmt.Sprintf("drop%02d", i), CWD: "/work/drop", GroupName: "drop", GroupID: &dropID})
 	}
 	m := New(nil, config.Settings{}, "")
 	m.sessions = sessions
@@ -320,7 +322,7 @@ func TestViewportFollowsC(t *testing.T) {
 // (filter.go's updateFilter, both the default typing case and the esc
 // case call m.setSelection(m.nearestVisibleSelection(m.selected))).
 // Selecting the LAST "drop" session (29) and then typing a query that
-// narrows the list down to the 20 "keep" sessions clamps that stale index
+// narrows the list down to the 20 "keep" sessions moves the selection
 // onto the last KEEP session (19) -- landing the cursor at the bottom of
 // the newly-filtered, still-scrollable list. Failure against 2752c9e:
 // sidebarScroll stays 0 (seeded flush at the top of the UNfiltered list)
@@ -344,7 +346,7 @@ func TestViewportFollowsFilterQueryEdit(t *testing.T) {
 		t.Fatalf("query %q left %d sessions, want 20 (the keep group alone)", m.filterQuery, len(m.sessions))
 	}
 	if m.selected != rowCursor(19) {
-		t.Fatalf("selected = %d after filtering, want 19 (clamped onto the last keep session)", m.selected)
+		t.Fatalf("selected = %d after filtering, want 19 (the last keep session, above the departed group)", m.selected)
 	}
 	assertSelectionInView(t, m, "/ query edit")
 }

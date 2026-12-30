@@ -4297,6 +4297,18 @@ hold them side by side.
   after it, and the viewport scrolls to keep it visible rather than the selection sliding to
   whatever now occupies that index. This is stated here because the sort is now user-visible
   and switchable at runtime: changing the order is a view operation, not a navigation one.
+- **The selection keeps its place.** When the selected session leaves the list, the selection
+  goes to the stop that takes its place on the screen: the next session of the same group, else
+  the previous one of that group, else the group's own header, else (the header is gone too) the
+  nearest stop below, then above. With no group headers on the screen the list is one group. It
+  is worked out from the order on the screen before the removal, never from the sort order
+  behind it, and it skips the rows that left at the same time. This covers delete, archive,
+  un-archive in the archived list (the archived rows a `/` query lists: the row is listed again
+  among the live ones, and the selection stays behind), a filter that no longer matches, a
+  cleared filter that takes an archived row away, and a removal by another deck or `-ctl`. A
+  re-sort still never moves the selection, and clearing a filter keeps a session that is still
+  listed. `u` after a delete or an archive selects the restored session (the first of a marked
+  set), unfolding its group.
 - **A newly created session is selected as soon as it appears.** Creating a session is an
   explicit act aimed at that session, so the list selects it on the load that first contains
   it and scrolls it into view, in every sort order and whether or not grouping is on. This

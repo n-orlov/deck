@@ -58,6 +58,11 @@ func TestUnarchiveKeyActsOnAnArchivedRowFoundThroughTheFilter(t *testing.T) {
 		t.Fatalf("setup failed: the archived row is not on screen inside the filter results:\n%s", model.View())
 	}
 
+	// The query dropped the selected session and its whole group, so the
+	// selection sits on the header below them (R540); step onto the row.
+	got, _ = model.Update(key("down"))
+	model = got.(Model)
+
 	got, cmd := model.Update(key("U"))
 	model = got.(Model)
 	if cmd == nil {

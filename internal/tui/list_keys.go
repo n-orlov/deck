@@ -347,21 +347,10 @@ func (m Model) keyEscape(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// needs this preserve-by-id step -- unfiltering cannot make a group
 	// id go stale the way it can a row's numeric position.
 	if !hadMarks && m.filterQuery != "" {
-		var selectedID string
-		selectedWasRow := false
-		if idx, ok := m.selected.SessionIndex(); ok {
-			selectedWasRow = true
-			if idx >= 0 && idx < len(m.sessions) {
-				selectedID = m.sessions[idx].ID
-			}
-		}
+		place := m.screenPlace()
 		m.filterQuery = ""
 		m.sessions = m.filteredSessions()
-		if selectedWasRow {
-			if idx := indexOfSessionID(m.sessions, selectedID); idx >= 0 {
-				m.selected = rowCursor(idx)
-			}
-		}
+		m.keepSelectionPlace(place)
 		if !m.cursorNamesVisibleStop(m.selected) {
 			m.selected = m.nearestVisibleSelection(m.selected)
 		}
@@ -849,6 +838,9 @@ func (m Model) undoBatchDelete() (Model, tea.Cmd, bool) {
 		for _, id := range ids {
 			_, err := restoreSvc(context.Background(), id)
 			result.errs = append(result.errs, err)
+			if err == nil {
+				result.restored = append(result.restored, id)
+			}
 		}
 		return result
 	}, true
@@ -877,7 +869,7 @@ func (m Model) undoArchive() (Model, tea.Cmd, bool) {
 	m.archiveUndoGeneration++
 	return m, func() tea.Msg {
 		unarchived, err := m.unarchiveSvc(context.Background(), sessionID)
-		return sessionUnarchived{session: unarchived, err: err, teardownHookRan: hookRan}
+		return sessionUnarchived{session: unarchived, err: err, teardownHookRan: hookRan, undo: true}
 	}, true
 }
 
