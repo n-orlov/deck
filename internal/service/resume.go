@@ -434,10 +434,17 @@ func (s Service) resumeArgv(session store.Session, adapter agent.Adapter, caps a
 func (s Service) relaunchFresh(session store.Session, adapter agent.Adapter, conversationID string) bool {
 	relauncher, ok := adapter.(agent.FreshRelauncher)
 	caps := adapter.Capabilities()
-	if !ok || (lockedConversation(session) && !caps.FreshRelaunchWhenLocked) {
+	if !ok || !relaunchLooks(session, caps) {
 		return false
 	}
 	return relauncher.RelaunchFresh(s.transcriptInput(session, caps, conversationID))
+}
+
+// relaunchLooks reports whether a relaunch looks for the transcript of the
+// session's conversation: always, but for a locked one of an adapter that
+// resumes it whatever is there.
+func relaunchLooks(session store.Session, caps agent.Caps) bool {
+	return caps.FreshRelaunchWhenLocked || !lockedConversation(session)
 }
 
 // lockedConversation reports a row locked to its resume pin.

@@ -147,6 +147,17 @@ func (Qwen) RelaunchFresh(in TranscriptInput) bool {
 	return len(paths) > 0
 }
 
+// RelaunchTranscriptExists reports whether the lookup of RelaunchFresh finds
+// the conversation's transcript (R542), even one whose metadata cannot be read.
+func (Qwen) RelaunchTranscriptExists(in TranscriptInput) bool {
+	for _, path := range qwenTranscriptCandidates(in) {
+		if transcriptStateAt(path).exists() {
+			return true
+		}
+	}
+	return false
+}
+
 // Probe classifies a pane with the rules declared for qwen.
 func (Qwen) Probe(pane string) (string, string) { return probe("qwen", pane) }
 

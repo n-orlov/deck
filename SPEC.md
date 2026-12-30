@@ -3632,12 +3632,12 @@ every session reads `stopped · resumable`, and `r` brings one back:
 - **A used conversation, and a lost one (R542).** A conversation is **used** once deck has seen a
   message in it: a prompt or stop hook that names its id (stored as `user_prompt_submitted` or
   `stop`; a hook of a launch deck has since replaced marks nothing), or, for Claude and Qwen Code, a
-  transcript file that exists when deck looks for it to relaunch (cases 2 and 7; a locked Claude
-  conversation is not looked for). The row keeps the mark for its current conversation
-  (`conversation_used`) and for the locked one (`resume_pin_used`). A new current id is unused until
-  a message of it, unless it is the locked one, whose mark it takes; locking a conversation keeps
-  its mark, and unlocking drops the locked one's. The upgrade to schema 22 (§4) marks the rows that
-  already had a message. A conversation is **lost** when it is used and the lookup of case 1
+  transcript file that exists when deck looks for it to relaunch (cases 2 and 7; in cases 3, 4 and
+  5 deck does not look, so the relaunch marks nothing). The row keeps the mark for its current
+  conversation (`conversation_used`) and for the locked one (`resume_pin_used`). A new current id is
+  unused until a message of it, unless it is the locked one, whose mark it takes; locking a
+  conversation keeps its mark, and unlocking drops the locked one's. The upgrade to schema 22 (§4)
+  marks the rows that already had a message. A conversation is **lost** when it is used and the lookup of case 1
   (Claude) or case 7 (Qwen Code) positively finds no transcript. It is the conversation a relaunch
   would resume, so the locked one of a locked row. Nothing else is lost: not a lookup that fails or
   cannot be made (cases 2, 4, 5 and 7), not a locked Claude conversation (case 3), not the

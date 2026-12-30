@@ -231,6 +231,17 @@ type FreshRelauncher interface {
 	RelaunchFresh(in TranscriptInput) bool
 }
 
+// RelaunchTranscriptFinder is an optional interface of an adapter whose agent
+// can lose a conversation deck has seen a message in (R542). It is the other
+// answer of the lookup RelaunchFresh makes: whether an entry that can be the
+// transcript exists. A location that lookup does not search (the agent's
+// config is relocated, the home directory is unknown) and a failed lookup
+// answer false to both.
+type RelaunchTranscriptFinder interface {
+	FreshRelauncher
+	RelaunchTranscriptExists(in TranscriptInput) bool
+}
+
 // MintsOwnConversationID reports a resumable agent that mints its own
 // conversation id (codex): a row of it holds none until the agent reports one,
 // and a row left with none when its process has ended never had a conversation,

@@ -33,14 +33,13 @@ func conversationUsed(session store.Session) bool {
 }
 
 // markTranscriptFound records conversationID as used when its transcript is
-// there as deck looks for it to relaunch (R542). Only the agents that can lose
-// a conversation are looked at.
+// there as deck looks for it to relaunch (R542). It looks exactly where the
+// relaunch decision does (relaunchFresh): only for an agent that can lose a
+// conversation, and not for a locked one that is resumed whatever is there.
 func (s Service) markTranscriptFound(ctx context.Context, session store.Session, adapter agent.Adapter, conversationID string) error {
+	finder, ok := adapter.(agent.RelaunchTranscriptFinder)
 	caps := adapter.Capabilities()
-	if _, ok := adapter.(agent.FreshRelauncher); !ok || !caps.AssignsConversationID {
-		return nil
-	}
-	if _, found := adapter.TranscriptPaths(s.transcriptInput(session, caps, conversationID)); !found {
+	if !ok || !relaunchLooks(session, caps) || !finder.RelaunchTranscriptExists(s.transcriptInput(session, caps, conversationID)) {
 		return nil
 	}
 	if err := s.Store.MarkConversationUsed(ctx, session.ID, conversationID); err != nil {

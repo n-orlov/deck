@@ -80,11 +80,27 @@ const claudeConfigDirKey = "CLAUDE_CONFIG_DIR"
 // not-exist (permission denied, an I/O error, ...), and an entry that exists
 // whose metadata cannot be read.
 func (Claude) RelaunchFresh(in TranscriptInput) bool {
-	if in.Home == "" || !safeConversationID(in.ConversationID) || in.Env[claudeConfigDirKey] != "" {
+	if !claudeRelaunchLooks(in) {
 		return false
 	}
 	_, state := claudeTranscriptLookup(in)
 	return state == transcriptAbsent
+}
+
+// RelaunchTranscriptExists reports whether the lookup of RelaunchFresh finds
+// the conversation's transcript (R542), even one whose metadata cannot be read.
+func (Claude) RelaunchTranscriptExists(in TranscriptInput) bool {
+	if !claudeRelaunchLooks(in) {
+		return false
+	}
+	_, state := claudeTranscriptLookup(in)
+	return state.exists()
+}
+
+// claudeRelaunchLooks reports whether a relaunch can tell where the transcript
+// of the conversation in is, and so looks for it.
+func claudeRelaunchLooks(in TranscriptInput) bool {
+	return in.Home != "" && safeConversationID(in.ConversationID) && in.Env[claudeConfigDirKey] == ""
 }
 
 // transcriptState is the outcome of looking for a transcript file.
@@ -99,7 +115,15 @@ const (
 	// transcriptAbsent: the filesystem confirmed that nothing is there (or
 	// that the entry is a directory, which is no transcript).
 	transcriptAbsent
+	// transcriptUnreadable: an entry exists whose target cannot be read (a
+	// dangling symlink, a permission or I/O error).
+	transcriptUnreadable
 )
+
+// exists reports that a transcript is there, readable or not.
+func (s transcriptState) exists() bool {
+	return s == transcriptPresent || s == transcriptUnreadable
+}
 
 // claudeTranscriptLookup computes the expected transcript path and classifies
 // what is there. Lstat is used first, so an entry that exists (a symlink, a
@@ -134,9 +158,7 @@ func transcriptStateAt(path string) transcriptState {
 	case err == nil:
 		return transcriptPresent
 	default:
-		// The entry exists but cannot be read (a dangling symlink, a
-		// permission or I/O error on its target): never absent.
-		return transcriptUnknown
+		return transcriptUnreadable // never absent
 	}
 }
 

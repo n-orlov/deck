@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/n-orlov/deck/internal/agent"
@@ -206,38 +207,93 @@ func TestOnlyClaudeAndQwenConversationsAreLost(t *testing.T) {
 	r.want("start fresh", true, false)
 }
 
-// R542: a transcript found when deck looks for it to relaunch marks the
-// conversation used, so its later removal is a loss.
-func TestRelaunchThatFindsTheTranscriptMarksTheConversationUsed(t *testing.T) {
-	home := isolateAgentHome(t)
-	cwd := t.TempDir()
-	stubExecutableOnPath(t, "claude")
-	svc, db, _, _ := newAgentTestService(t, nil, "used-relaunch")
-	ctx := context.Background()
-	created, err := svc.CreateAgent(ctx, AgentCreateInput{Name: "Claude: used", CWD: cwd, Agent: "claude", PermissionProfile: "safe"})
+// relaunchWithTranscript stops a new session of agentName that no hook ever
+// reported on, records its transcript, lets arrange change the row, relaunches
+// it and returns the row and the service.
+func relaunchWithTranscript(t *testing.T, agentName string, configEnv map[string]string, arrange func(*store.Store, store.Session)) (Service, store.Session, string) {
+	t.Helper()
+	home, cwd, ctx := isolateAgentHome(t), t.TempDir(), context.Background()
+	t.Setenv("QWEN_HOME", "")
+	t.Setenv("QWEN_RUNTIME_DIR", "")
+	stubExecutableOnPath(t, agentName)
+	svc, db, _, _ := newAgentTestService(t, configEnv, "used-relaunch")
+	svc.Agents.Register(agent.NewQwen())
+	created, err := svc.CreateAgent(ctx, AgentCreateInput{Name: "used " + agentName, CWD: cwd, Agent: agentName, PermissionProfile: "safe"})
 	if err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
-	recordClaudeTranscript(t, home, cwd, created.ConversationID)
+	if agentName == "claude" {
+		recordClaudeTranscript(t, home, cwd, created.ConversationID)
+	} else {
+		recordQwenTranscript(t, filepath.Join(home, ".qwen"), strings.ReplaceAll(cwd, "/", "-"), created.ConversationID)
+	}
 	if err := svc.TMux.Kill(ctx, created.Slug); err != nil {
 		t.Fatalf("kill original pane: %v", err)
 	}
 	stopSession(t, db, created.ID)
+	arrange(db, created)
 	row, err := db.GetSession(ctx, created.ID)
-	if err != nil || row.ConversationUsed {
-		t.Fatalf("before the relaunch: used = %v, %v; want unused", row.ConversationUsed, err)
+	if err != nil || row.ConversationUsed || row.ResumePinUsed {
+		t.Fatalf("before the relaunch: used = %v, locked used = %v, %v; want unused", row.ConversationUsed, row.ResumePinUsed, err)
 	}
 	if _, _, err := svc.Resume(ctx, created.ID); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
-	row, err = db.GetSession(ctx, created.ID)
-	if err != nil || !row.ConversationUsed {
-		t.Fatalf("after the relaunch: used = %v, %v; want used", row.ConversationUsed, err)
-	}
-	if err := os.RemoveAll(filepath.Join(home, ".claude")); err != nil {
+	if row, err = db.GetSession(ctx, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	if !svc.ConversationLost(row) {
-		t.Fatal("the used conversation with no transcript is not lost")
+	return svc, row, home
+}
+
+func lockCurrent(t *testing.T) func(*store.Store, store.Session) {
+	return func(db *store.Store, session store.Session) {
+		t.Helper()
+		if err := db.SetResumePin(context.Background(), session.ID, session.ConversationID, "user", 3); err != nil {
+			t.Fatal(err)
+		}
 	}
+}
+
+// R542: a transcript found when deck looks for it to relaunch marks the
+// conversation used, so its later removal is a loss.
+func TestRelaunchThatFindsTheTranscriptMarksTheConversationUsed(t *testing.T) {
+	notLocked := func(*store.Store, store.Session) {}
+	for name, tc := range map[string]struct {
+		agent   string
+		arrange func(*store.Store, store.Session)
+	}{
+		"claude":      {"claude", notLocked},
+		"qwen":        {"qwen", notLocked},
+		"locked qwen": {"qwen", lockCurrent(t)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, row, home := relaunchWithTranscript(t, tc.agent, nil, tc.arrange)
+			if !conversationUsed(row) {
+				t.Fatal("after the relaunch: unused, want used")
+			}
+			if err := os.RemoveAll(filepath.Join(home, "."+tc.agent)); err != nil {
+				t.Fatal(err)
+			}
+			if !svc.ConversationLost(row) {
+				t.Fatal("the used conversation with no transcript is not lost")
+			}
+		})
+	}
+}
+
+// R542, SPEC §9.1 cases 3 and 4: a relaunch that resumes whatever is there
+// looks for no transcript, so the one that is there marks nothing.
+func TestRelaunchThatDoesNotLookMarksNothing(t *testing.T) {
+	t.Run("case 3: locked Claude", func(t *testing.T) {
+		_, row, _ := relaunchWithTranscript(t, "claude", nil, lockCurrent(t))
+		if row.ConversationUsed || row.ResumePinUsed {
+			t.Fatalf("used = %v, locked used = %v; want neither", row.ConversationUsed, row.ResumePinUsed)
+		}
+	})
+	t.Run("case 4: CLAUDE_CONFIG_DIR", func(t *testing.T) {
+		_, row, _ := relaunchWithTranscript(t, "claude", map[string]string{"CLAUDE_CONFIG_DIR": t.TempDir()}, func(*store.Store, store.Session) {})
+		if row.ConversationUsed {
+			t.Fatal("used, want unused: the transcript's location is unknown")
+		}
+	})
 }

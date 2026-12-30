@@ -103,6 +103,9 @@ func TestClaudeRelaunchFreshDistinguishesAbsenceFromLookupFailure(t *testing.T) 
 		if claude.RelaunchFresh(in(home)) {
 			t.Error("RelaunchFresh = true, want false: the entry exists, so it must be resumed")
 		}
+		if !claude.RelaunchTranscriptExists(in(home)) {
+			t.Error("RelaunchTranscriptExists = false, want true: the entry exists")
+		}
 		if p, ok := claude.TranscriptPaths(in(home)); ok {
 			t.Errorf("TranscriptPaths = (%q, true) for a dangling symlink, want false", p)
 		}

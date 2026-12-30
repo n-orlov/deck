@@ -299,6 +299,21 @@ func TestClaudeRelaunchFreshOnlyWhenTranscriptIsKnownAbsent(t *testing.T) {
 			t.Errorf("%s: RelaunchFresh = %v, want %v", tc.name, got, tc.want)
 		}
 	}
+
+	// R542: the same lookup finds a transcript only where it looks for one.
+	for _, tc := range []struct {
+		name string
+		in   TranscriptInput
+		want bool
+	}{
+		{"case 1: no transcript", TranscriptInput{Home: empty, CWD: cwd, ConversationID: id}, false},
+		{"case 2: a transcript exists", TranscriptInput{Home: withTranscript, CWD: cwd, ConversationID: id}, true},
+		{"case 4: CLAUDE_CONFIG_DIR is set", TranscriptInput{Home: withTranscript, CWD: cwd, ConversationID: id, Env: map[string]string{"CLAUDE_CONFIG_DIR": "/elsewhere"}}, false},
+	} {
+		if got := claude.RelaunchTranscriptExists(tc.in); got != tc.want {
+			t.Errorf("%s: RelaunchTranscriptExists = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }
 
 // R207 case 6: Pi and shell never ask for a fresh relaunch, and Codex never
