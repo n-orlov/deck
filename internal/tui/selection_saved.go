@@ -99,26 +99,30 @@ func (m Model) savedCursor(saved store.SavedSelection) (sidebarCursor, bool) {
 		if group.GroupID != saved.GroupID {
 			continue
 		}
-		if saved.SessionID == "" || len(group.Sessions) == 0 || m.isGroupCollapsed(group.GroupID) {
-			return headerCursor(group.GroupID), true
+		if idx, ok := rowTakingSavedPlace(group.Sessions, saved); ok && !m.isGroupCollapsed(group.GroupID) {
+			return rowCursor(idx), true
 		}
-		return rowCursor(group.Sessions[rowTakingSavedPlace(group.Sessions, saved)].Index), true
+		return headerCursor(group.GroupID), true
 	}
 	return sidebarCursor{}, false
 }
 
-// rowTakingSavedPlace is R540 for a session that left between two starts: of
-// the rows saved with it that the group still lists, the next one, else the
-// previous one. When all of those have left too, the row now at its position.
-// rows is not empty.
-func rowTakingSavedPlace(rows []indexedSession, saved store.SavedSelection) int {
+// rowTakingSavedPlace is R540 for a session that left between two starts: the
+// m.sessions index of the next row saved with it that the group still lists,
+// else of the previous one. ok is false when all of those have left too, and
+// for a saved header, which has no rows: the group's header is next then, and
+// a row that joined the group since never takes the place.
+func rowTakingSavedPlace(rows []indexedSession, saved store.SavedSelection) (index int, ok bool) {
 	at := slices.Index(saved.Rows, saved.SessionID)
+	if at < 0 {
+		return 0, false
+	}
 	previous := slices.Clone(saved.Rows[:at])
 	slices.Reverse(previous)
 	for _, id := range slices.Concat(saved.Rows[at+1:], previous) {
 		if i := slices.IndexFunc(rows, func(row indexedSession) bool { return row.Session.ID == id }); i >= 0 {
-			return i
+			return rows[i].Index, true
 		}
 	}
-	return min(at, len(rows)-1)
+	return 0, false
 }

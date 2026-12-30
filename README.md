@@ -36,7 +36,7 @@ immutable.
 deck
 ```
 
-Deck opens on the session (or group) that was selected when it was last quit; if that session is gone, on its neighbour in the same group.
+Deck opens on the session (or group) that was selected when it was last quit; if that session is gone, on its neighbour in the same group, or on the group itself when no neighbour is left.
 
 `deck help` (or `deck --help`, `deck -h`) prints the forms of the command line. A profile named `help` is opened with `DECK_PROFILE=help deck`.
 

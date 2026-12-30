@@ -4317,8 +4317,9 @@ hold them side by side.
   to exit wins. A starting deck applies it to the first list it loads. It selects the
   saved session whatever its name or group now is; behind a folded group it selects that
   group's header, and the group stays folded. A session that is no longer listed is replaced by
-  the rule above, from its saved place in its saved group: the next row saved with it, else the
-  previous one, else (all of them gone) the row now at its position, else the header. When the
+  the rule above, from its saved place in its saved group: the next row saved with it that is
+  still in the group, else the previous one, else (all of them gone) the group's header, never a
+  row that joined the group since. When the
   group is gone too, the selection is the ordinary default. A saved value that cannot be read
   is ignored, and the next exit replaces it. An explicit request to select a session at start
   wins over the saved one, and so does a selection made before the first list arrives. A crash

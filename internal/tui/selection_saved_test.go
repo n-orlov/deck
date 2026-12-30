@@ -77,14 +77,18 @@ func TestDeckOpensOnTheSessionItWasLeftOn(t *testing.T) {
 			f.storeDelete("o2")
 			f.storeMove("o3", "main")
 		}, "o4"},
-		{"gone with every row listed beside it: the row now in its position", "g2", func(f *placeFixture) {
+		{"gone with every row listed beside it: the header, not a row that joined since", "g2", func(f *placeFixture) {
 			for _, id := range []string{"g1", "g2", "g3"} {
 				f.storeDelete(id)
 			}
 			f.storeMove("o1", "main")
 			f.storeMove("o2", "main")
 			f.storeMove("o3", "main")
-		}, "o2"},
+		}, "header:main"},
+		{"gone and the only one, with a row that joined since: the header", "s1", func(f *placeFixture) {
+			f.storeDelete("s1")
+			f.storeMove("o1", "single")
+		}, "header:single"},
 		{"gone and the only one: the header", "s1", func(f *placeFixture) { f.storeDelete("s1") }, "header:single"},
 		{"gone together with its group: today's default", "s1", func(f *placeFixture) {
 			f.storeDelete("s1")
