@@ -41,34 +41,81 @@ func processStart(pid int) (string, error) {
 }
 
 // listensAt reports whether the process pid listens on the socket at path. It
-// asks the kernel, not the process, and makes no connection. A process whose
-// descriptors cannot be read, or a kernel without unix socket diagnostics, is a
-// no.
+// asks the kernel, not the process, and makes no connection.
 func listensAt(pid int, path string) bool {
 	var file unix.Stat_t
 	if err := unix.Stat(path, &file); err != nil {
 		return false
 	}
-	descriptors := "/proc/" + strconv.Itoa(pid) + "/fd"
-	entries, _ := os.ReadDir(descriptors)
-	diagnostics, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_SOCK_DIAG)
+	table, err := os.ReadFile("/proc/net/unix")
 	if err != nil {
 		return false
 	}
-	defer func() { _ = unix.Close(diagnostics) }()
+	// The kernel reports the low 32 bits of the file's number.
+	return heldListener(unixListeners(string(table)), socketsOf(pid), path, uint32(file.Ino&0xffffffff), listenerFile)
+}
+
+// socketsOf are the numbers of the sockets the process pid holds, as text;
+// none when they cannot be read.
+func socketsOf(pid int) map[string]bool {
+	descriptors := "/proc/" + strconv.Itoa(pid) + "/fd"
+	entries, _ := os.ReadDir(descriptors)
+	sockets := map[string]bool{}
 	for _, entry := range entries {
 		target, _ := os.Readlink(descriptors + "/" + entry.Name())
-		number, isSocket := strings.CutPrefix(target, "socket:[")
-		socket, err := strconv.ParseUint(strings.TrimSuffix(number, "]"), 10, 32)
-		if !isSocket || err != nil {
-			continue
-		}
-		// The kernel reports the low 32 bits of the file's number.
-		if bound, ok := listenerFile(diagnostics, uint32(socket)); ok && bound == uint32(file.Ino&0xffffffff) {
-			return true
+		if number, ok := strings.CutPrefix(target, "socket:["); ok {
+			sockets[strings.TrimSuffix(number, "]")] = true
 		}
 	}
-	return false
+	return sockets
+}
+
+// unixListener is a listening socket of /proc/net/unix: its number and the path
+// it was bound by, empty for one bound otherwise.
+type unixListener struct{ number, path string }
+
+func unixListeners(table string) []unixListener {
+	var listeners []unixListener
+	for line := range strings.Lines(table) {
+		// Num RefCount Protocol Flags Type St Inode Path
+		fields := strings.Fields(line)
+		if len(fields) < 8 || fields[3] != listeningFlags {
+			continue
+		}
+		listener := unixListener{number: fields[6]}
+		if _, name, ok := strings.Cut(strings.TrimSuffix(line, "\n"), " /"); ok {
+			listener.path = "/" + name
+		}
+		listeners = append(listeners, listener)
+	}
+	return listeners
+}
+
+// listeningFlags is the Flags column of a listening socket (__SO_ACCEPTCON).
+const listeningFlags = "00010000"
+
+// heldListener reports whether one of the held sockets listens on the file at
+// path, whose number is file. boundFile answers the number of the file a
+// listening socket was bound to, and false on a kernel that does not tell:
+// there the path each socket was bound by decides, unless a socket of another
+// process was bound by it too.
+func heldListener(listeners []unixListener, held map[string]bool, path string, file uint32, boundFile func(string) (uint32, bool)) bool {
+	oursByPath, othersByPath := false, false
+	for _, listener := range listeners {
+		isByPath := listener.path == path
+		if !held[listener.number] {
+			othersByPath = othersByPath || isByPath
+			continue
+		}
+		bound, known := boundFile(listener.number)
+		if known && bound == file {
+			return true
+		}
+		if isByPath && !known {
+			oursByPath = true
+		}
+	}
+	return oursByPath && !othersByPath
 }
 
 // The unix part of the kernel's socket diagnostics (linux/unix_diag.h).
@@ -84,8 +131,38 @@ const (
 
 // listenerFile is the inode number of the file that the unix socket numbered
 // socket was bound to, when it is a listening one. It follows the file when
-// that is renamed, and is not the number of another file at the same path.
-func listenerFile(diagnostics int, socket uint32) (uint32, bool) {
+// that is renamed, and is not the number of another file at the same path. A
+// kernel without unix socket diagnostics does not tell it.
+func listenerFile(socket string) (uint32, bool) {
+	number, err := strconv.ParseUint(socket, 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	reply, err := askDiagnostics(diagnosticsRequest(uint32(number)))
+	if err != nil {
+		return 0, false
+	}
+	return repliedFile(reply)
+}
+
+// askDiagnostics sends one request to the kernel and returns its reply, which
+// is there by the time the request is sent.
+func askDiagnostics(request []byte) ([]byte, error) {
+	diagnostics, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_SOCK_DIAG)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(diagnostics) }()
+	if err := unix.Sendto(diagnostics, request, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
+		return nil, err
+	}
+	reply := make([]byte, 4096)
+	size, _, err := unix.Recvfrom(diagnostics, reply, unix.MSG_DONTWAIT)
+	return reply[:max(size, 0)], err
+}
+
+// diagnosticsRequest asks for the file of the one listening socket.
+func diagnosticsRequest(socket uint32) []byte {
 	order := binary.NativeEndian
 	request := make([]byte, diagHeader+diagRequest)
 	order.PutUint32(request[0:], diagHeader+diagRequest)
@@ -98,37 +175,33 @@ func listenerFile(diagnostics int, socket uint32) (uint32, bool) {
 	order.PutUint32(body[12:], diagShowFile)
 	order.PutUint32(body[16:], diagAnyCookie)
 	order.PutUint32(body[20:], diagAnyCookie)
-	if err := unix.Sendto(diagnostics, request, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
-		return 0, false
-	}
-	// The kernel has answered by the time the request is sent.
-	reply := make([]byte, 4096)
-	size, _, err := unix.Recvfrom(diagnostics, reply, unix.MSG_DONTWAIT)
-	if err != nil {
-		return 0, false
-	}
-	messages, err := syscall.ParseNetlinkMessage(reply[:size])
+	return request
+}
+
+// repliedFile reads the bound file's number from the kernel's reply about one
+// socket; an error reply, and one about a socket that does not listen, has none.
+func repliedFile(reply []byte) (uint32, bool) {
+	messages, err := syscall.ParseNetlinkMessage(reply)
 	if err != nil || len(messages) != 1 || messages[0].Header.Type != unix.SOCK_DIAG_BY_FAMILY {
 		return 0, false
 	}
-	return repliedFile(messages[0].Data)
-}
-
-// repliedFile reads the bound file's number from the diagnostics of one socket.
-func repliedFile(data []byte) (uint32, bool) {
+	data := messages[0].Data
 	if len(data) < diagReply || data[2] != stateListening {
 		return 0, false
 	}
+	return fileAttribute(data[diagReply:])
+}
+
+// fileAttribute finds the file's number among the attributes of a reply, each
+// a length, a kind and a value, padded to four bytes.
+func fileAttribute(attributes []byte) (uint32, bool) {
 	order := binary.NativeEndian
-	for attributes := data[diagReply:]; len(attributes) >= 4; {
+	for len(attributes) >= 8 {
 		length := int(order.Uint16(attributes))
-		if length < 4 || length > len(attributes) {
-			break
-		}
-		if order.Uint16(attributes[2:]) == diagFile && length >= 8 {
+		if order.Uint16(attributes[2:]) == diagFile {
 			return order.Uint32(attributes[4:]), true
 		}
-		attributes = attributes[min((length+3)&^3, len(attributes)):]
+		attributes = attributes[min(max(length+3, 4)&^3, len(attributes)):]
 	}
 	return 0, false
 }

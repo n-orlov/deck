@@ -3405,14 +3405,16 @@ every session reads `stopped · resumable`, and `r` brings one back:
     the process recreates its socket: once that server has stopped, the marker says nothing about
     another server on the same socket, however that one was started. Nor does it when another process
     has taken the socket while that server still runs: when the socket's queue is full, so that no
-    connection can tell whose it is, the kernel's socket diagnostics say without waiting whether the
-    marked process listens on it (Linux; elsewhere a full queue is a refused connection, and the
-    marker then says nothing). A launch that starts a server on the socket removes an earlier marker
-    first. The marker is written within the bound of the command that starts the server and never
-    waits past it; a server left without one is asked, as below. In a pane of a server that its name
-    alone does not lead to, a deck process whose socket name is that server's decides with each tmux
-    command which server it uses, from the servers that run at that moment, so a long-lived TUI
-    reaches the server a new `deck -ctl` would:
+    connection can tell whose it is, the kernel is asked, without waiting, whether the marked process
+    listens on that socket file (Linux; elsewhere a full queue is a refused connection, and the
+    marker then says nothing). A kernel without unix socket diagnostics does not tell the file; there
+    the path the marked process bound its socket by decides, unless another process has bound one by
+    it too. A launch that starts a server on the socket removes an earlier marker first. The marker
+    is written within the bound of the command that starts the server and never waits past it; a
+    server left without one is asked, as below. In a pane of a server that its name alone does not
+    lead to, a deck process whose socket name is that server's decides with each tmux command which
+    server it uses, from the servers that run at that moment, so a long-lived TUI reaches the server
+    a new `deck -ctl` would:
     - A **hook** uses the server that holds its pane, the one `TMUX` names, whatever its own
       `TMUX_TMPDIR` is, with or without a marker, and also when a same-named server answers where
       the name leads. Only when the pane's server is gone does it use the one the name leads to. It
