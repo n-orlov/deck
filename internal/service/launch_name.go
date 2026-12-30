@@ -1,8 +1,10 @@
 package service
 
 import (
+	"context"
 	"strings"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
 )
 
@@ -24,4 +26,18 @@ func launchName(session store.Session) string {
 		return ""
 	}
 	return strings.TrimSpace(session.Name)
+}
+
+// noteLaunchName records the name a launch passes to its agent as a sent name
+// (SPEC §8). newConversation reports whether the launch argv is the adapter's
+// Launch, not its Resume: an adapter that names only new conversations passes none then. A
+// name that is typed after launch is recorded by the push that types it.
+func (s Service) noteLaunchName(ctx context.Context, adapter agent.Adapter, session store.Session, newConversation func() bool) {
+	mode := adapter.Capabilities().Name.LaunchName
+	if mode != agent.NameLaunchFlag && (mode != agent.NameLaunchFlagNewSessionOnly || !newConversation()) {
+		return
+	}
+	if name, ok := agent.SanitisePushName(session.Agent, launchName(session)); ok {
+		s.noteSentName(ctx, adapter, session.ID, name)
+	}
 }

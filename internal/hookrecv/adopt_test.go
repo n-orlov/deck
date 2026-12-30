@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/store"
 )
 
 // TestAdoptTriggersFireFromTheFourHookPaths: Stop, UserPromptSubmit, Copilot's
@@ -68,7 +70,7 @@ func TestSessionTitleIsOptionalAndHintsTheAdoption(t *testing.T) {
 		db := newHookStore(t)
 		createHookSession(t, db, "row-1", "claude", "c-1")
 		var hint AdoptHint
-		origin := Origin{SessionID: "row-1", Adopt: func(_ context.Context, _ string, h AdoptHint) { hint = h }}
+		origin := Origin{SessionID: "row-1", Adopt: func(_ context.Context, _ string, h AdoptHint) { hint = payloadHint(h) }}
 		result, err := ReceiveFrom(context.Background(), db, []byte(payload), origin, 100)
 		if err != nil {
 			t.Fatal(err)
@@ -90,4 +92,11 @@ func TestSessionTitleIsOptionalAndHintsTheAdoption(t *testing.T) {
 	if without != with || statusWithout != statusWith || statusWith != "idle" {
 		t.Fatalf("session_title changed the hook's own write: %#v/%s vs %#v/%s", without, statusWithout, with, statusWith)
 	}
+}
+
+// payloadHint is a hint without the row's guard values, which come from the
+// row's lookup and not from the payload.
+func payloadHint(h AdoptHint) AdoptHint {
+	h.Before = store.NameGuard{}
+	return h
 }

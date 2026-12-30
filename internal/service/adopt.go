@@ -13,14 +13,10 @@ import (
 // Adopting one would rename a row to the harness's own product name.
 var harnessPlaceholders = map[string]bool{"Claude Code": true, "GitHub Copilot": true, "π": true}
 
-// adoptionEligible reports whether a row may take a name from its harness:
-// only a 'derived' or 'harness' row, never a 'user' one (which is frozen), on
-// a live agent conversation deck has bound.
+// adoptionEligible reports whether the agent's name for a row can be observed:
+// a live agent conversation deck has bound, whatever the row's name_source.
 func adoptionEligible(session store.Session) bool {
-	if session.Agent == "shell" || session.ConversationID == "" {
-		return false
-	}
-	return session.NameSource == "derived" || session.NameSource == "harness"
+	return session.Agent != "shell" && session.ConversationID != ""
 }
 
 // adoptionOn reports whether name adoption and rename push are enabled for
@@ -33,23 +29,31 @@ func (s Service) adoptionOn(session store.Session) bool {
 	return s.AdoptNames == nil || s.AdoptNames()
 }
 
-// AdoptName reads the harness's current name for one session and adopts it
-// (SPEC §8 "Adopting a harness name"). It is the entry the hook paths call
-// (Stop, UserPromptSubmit, agentStop, session_info_changed); the reconcile
-// tick reaches the same code through adoptOnTick. The returned bool reports
-// whether the row was renamed. A row that is not eligible, an adapter whose
-// caps do not claim ReadName and a name that is empty, equal to the current
-// one or a harness placeholder all leave the row untouched.
+// AdoptName reads the harness's current name for one session and applies the
+// naming rules to it (SPEC §8 "Adopting a harness name"). It is the entry the
+// hook paths call (Stop, UserPromptSubmit, agentStop, session_info_changed);
+// the reconcile tick reaches the same code through adoptOnTick. The returned
+// bool reports whether the row was renamed.
 func (s Service) AdoptName(ctx context.Context, sessionID string) (bool, error) {
 	return s.AdoptNameWith(ctx, sessionID, NameHint{})
 }
 
 // NameHint is what a trigger hook's payload adds to an adoption: the transcript
 // file the agent named and the title it reports a human chose. Both are
-// optional and untrusted; the zero value adds nothing.
+// optional and untrusted. Before holds the guard values taken when the hook's
+// row was looked up; nil means take them from the row read now.
 type NameHint struct {
 	TranscriptPath string
 	SessionTitle   string
+	Before         *store.NameGuard
+}
+
+// guard is the guard values an observation of session is committed against.
+func (h NameHint) guard(session store.Session) store.NameGuard {
+	if h.Before != nil {
+		return *h.Before
+	}
+	return session.NameGuard()
 }
 
 // AdoptNameWith is AdoptName for a hook that carried a hint.
@@ -64,59 +68,165 @@ func (s Service) AdoptNameWith(ctx context.Context, sessionID string, hint NameH
 	return s.adoptRow(ctx, session, hint)
 }
 
-// adoptOnTick is adoption on a reconcile pass: a row that is gone, terminal or
-// not eligible is skipped, and a failure is never allowed to fail the pass.
+// adoptOnTick is adoption on a reconcile pass: a row that is gone or terminal
+// only has its pending push settled, and a failure is never allowed to fail
+// the pass.
 func (s Service) adoptOnTick(ctx context.Context, session store.Session) {
 	if s.Agents == nil {
 		return
 	}
 	s.applyLaunchName(ctx, session)
-	if session.PendingHarnessName != "" {
-		s.settlePush(ctx, session)
-		return
-	}
-	if rowIsTerminal(session) || !adoptionEligible(session) || !s.adoptionOn(session) {
+	if rowIsTerminal(session) {
+		if session.PendingHarnessName != "" {
+			s.settlePush(ctx, session)
+		}
 		return
 	}
 	_, _ = s.adoptRow(ctx, session, NameHint{})
 }
 
+// adoptRow observes the agent's name for the row, then settles a push that is
+// still waiting for its echo.
 func (s Service) adoptRow(ctx context.Context, session store.Session, hint NameHint) (bool, error) {
+	renamed, _, err := s.observeName(ctx, session, hint)
 	if session.PendingHarnessName != "" {
-		// A pushed name is awaiting its echo: settle that first, adopt nothing.
-		s.settlePushWith(ctx, session, hint)
-		return false, nil
+		if fresh, readErr := s.Store.GetSession(ctx, session.ID); readErr == nil && fresh.PendingHarnessName != "" {
+			s.settlePushWith(ctx, fresh, hint)
+		}
 	}
+	return renamed, err
+}
+
+// observeName reads the agent's name and commits it under the naming rules.
+// observed reports that the agent's own store or hook answered and the answer
+// was not dropped.
+func (s Service) observeName(ctx context.Context, session store.Session, hint NameHint) (renamed, observed bool, err error) {
 	if !adoptionEligible(session) || !s.adoptionOn(session) {
-		return false, nil
+		return false, false, nil
 	}
-	if title := usableHarnessName(hint.SessionTitle, session); title != "" {
-		// A title the harness reports in its own hook is a name a human chose.
-		return s.applyAdoption(ctx, session, title, true)
+	before := hint.guard(session)
+	obs := s.readObservation(ctx, session, hint)
+	if !obs.Observed && obs.Generated == "" {
+		return false, false, nil
+	}
+	if err := s.placeName(ctx, session, &obs); err != nil {
+		return false, false, err
+	}
+	holders, err := s.holdersOfNewName(ctx, session, obs.Name)
+	if err != nil {
+		return false, false, err
+	}
+	outcome, err := s.Store.CommitNameObservation(ctx, session.ID, before, obs, s.Clock.Now().UnixMilli())
+	if err != nil || outcome.Dropped {
+		return false, false, err
+	}
+	if !outcome.Renamed {
+		return false, obs.Observed, nil
+	}
+	return true, obs.Observed, s.announceAdopted(ctx, session.ID, obs, holders)
+}
+
+// holdersOfNewName is the tombstoned rows a rename of session to name would
+// reap; a name the row already has reaps none.
+func (s Service) holdersOfNewName(ctx context.Context, session store.Session, name string) ([]string, error) {
+	if name == session.Name {
+		return nil, nil
+	}
+	return s.tombstonedNameHolders(ctx, name)
+}
+
+// announceAdopted follows a committed adoption: the renamed event hook, and
+// the files of a tombstoned row whose name was taken over.
+func (s Service) announceAdopted(ctx context.Context, sessionID string, obs store.NameObservation, holders []string) error {
+	s.offerRenamed(ctx, sessionID, obs.Source, obs.Name)
+	if err := s.reapedHolderFiles(ctx, holders); err != nil {
+		return fmt.Errorf("clean up the session reaped by adopting name %q: %w", obs.Name, err)
+	}
+	return nil
+}
+
+// readObservation asks the hook's hint, else the adapter, for the agent's
+// name. A title the harness reports in its own hook is a name a human chose. A
+// pane title is never an observation; it can only be a generated name.
+func (s Service) readObservation(ctx context.Context, session store.Session, hint NameHint) store.NameObservation {
+	if title := harnessName(hint.SessionTitle); title != "" {
+		return store.NameObservation{Observed: true, Chosen: title}
 	}
 	adapter, ok := s.Agents.Lookup(session.Agent)
 	if !ok {
-		return false, nil
+		return store.NameObservation{}
 	}
-	name, explicit, ok := agent.ReadName(adapter, s.nameProbe(ctx, adapter, session, hint))
-	if !ok {
-		return false, nil
+	answered := false
+	probe := s.nameProbe(ctx, adapter, session, hint)
+	probe.Answered = &answered
+	name, explicit, ok := agent.ReadName(adapter, probe)
+	switch {
+	case ok && explicit:
+		return store.NameObservation{Observed: true, Chosen: harnessName(name)}
+	case ok:
+		return store.NameObservation{Observed: answered, Generated: harnessName(name)}
 	}
-	name = usableHarnessName(name, session)
-	if name == "" {
-		return false, nil
-	}
-	return s.applyAdoption(ctx, session, name, explicit)
+	return store.NameObservation{Observed: answered}
 }
 
-// usableHarnessName sanitises a harness-reported title and returns it, or ""
-// when it is empty, equal to the row's current name or a placeholder.
-func usableHarnessName(raw string, session store.Session) string {
+// harnessName is a harness-reported title in the form deck compares and stores
+// it, or "" for one that is empty or a placeholder.
+func harnessName(raw string) string {
 	name := agent.SanitiseHarnessName(raw)
-	if name == session.Name || harnessPlaceholders[name] {
+	if harnessPlaceholders[name] {
 		return ""
 	}
 	return name
+}
+
+// placeName fills what an observation needs to rename the row: the row's
+// present name in comparison form, the event source and the name the row
+// would take, placed past collisions.
+func (s Service) placeName(ctx context.Context, session store.Session, obs *store.NameObservation) error {
+	obs.RowName = agent.SanitiseHarnessName(session.Name)
+	obs.Source = "harness:" + session.Agent
+	obs.Name = session.Name
+	name := obs.Chosen
+	if name == "" {
+		name = obs.Generated
+	}
+	if name == "" || name == obs.RowName {
+		return nil
+	}
+	unique, err := s.uniqueAdoptedName(ctx, session.ID, name)
+	obs.Name = unique
+	return err
+}
+
+// FollowConversationNamed commits a hook's new conversation id together with
+// the name the hook carries, as the first observation of that conversation.
+// handled is false when there is no such name to commit, and the caller then
+// only follows the conversation.
+func (s Service) FollowConversationNamed(ctx context.Context, sessionID, conversationID string, hint NameHint) (bool, error) {
+	title := harnessName(hint.SessionTitle)
+	if s.Store == nil || s.Clock == nil || title == "" {
+		return false, nil
+	}
+	session, err := s.Store.GetSession(ctx, sessionID)
+	if err != nil || session.Agent == "shell" || !s.adoptionOn(session) {
+		return false, err
+	}
+	obs := store.NameObservation{Observed: true, Chosen: title}
+	if err := s.placeName(ctx, session, &obs); err != nil {
+		return false, err
+	}
+	holders, err := s.tombstonedNameHolders(ctx, obs.Name)
+	if err != nil {
+		return false, err
+	}
+	outcome, err := s.Store.SetConversationIDNamed(ctx, sessionID, conversationID, "hook", hint.guard(session), obs, s.Clock.Now().UnixMilli())
+	if err != nil {
+		return false, err
+	}
+	if outcome.Renamed {
+		return true, s.announceAdopted(ctx, sessionID, obs, holders)
+	}
+	return true, nil
 }
 
 // nameProbe fills the probe input for session: the user's home, the working
@@ -178,54 +288,6 @@ func (s Service) resolveProbeKey(ctx context.Context, key string) string {
 	}
 	v, _, _ := s.TMux.ServerEnvironment(ctx, key)
 	return v
-}
-
-// applyAdoption renames session to the harness's name. An explicit name (a
-// human chose it inside the harness) is recorded as name_source=user, which
-// freezes the row; any other is name_source=harness. The event source is
-// harness:<kind>. The tmux slug is never written. An explicit name that
-// differs from the stored one freezes the row even when suffix resolution
-// leaves the displayed name unchanged (provenance only: no rename, no event).
-func (s Service) applyAdoption(ctx context.Context, session store.Session, name string, explicit bool) (bool, error) {
-	unique, err := s.uniqueAdoptedName(ctx, session.ID, name)
-	if err != nil {
-		return false, err
-	}
-	if unique == session.Name {
-		return false, s.freezeUnchangedName(ctx, session.ID, explicit)
-	}
-	holders, err := s.tombstonedNameHolders(ctx, unique)
-	if err != nil {
-		return false, err
-	}
-	adopted, err := s.Store.AdoptSessionName(ctx, session.ID, unique, "harness:"+session.Agent, adoptedNameSource(explicit), s.Clock.Now().UnixMilli())
-	if err != nil || !adopted {
-		return false, err
-	}
-	s.offerRenamed(ctx, session.ID, "harness:"+session.Agent, unique)
-	if err := s.reapedHolderFiles(ctx, holders); err != nil {
-		return true, fmt.Errorf("clean up the session reaped by adopting name %q: %w", unique, err)
-	}
-	return true, nil
-}
-
-// adoptedNameSource is the name_source an adopted name is recorded with.
-func adoptedNameSource(explicit bool) string {
-	if explicit {
-		return "user"
-	}
-	return "harness"
-}
-
-// freezeUnchangedName handles a collision suffix that resolved back to the
-// stored name: nothing to rename, but a name a human chose in the harness
-// still freezes the row.
-func (s Service) freezeUnchangedName(ctx context.Context, sessionID string, explicit bool) error {
-	if !explicit {
-		return nil
-	}
-	_, err := s.Store.FreezeSessionName(ctx, sessionID)
-	return err
 }
 
 // uniqueAdoptedName returns name, or name-2, name-3, ... for the first one no

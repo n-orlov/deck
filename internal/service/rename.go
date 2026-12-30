@@ -30,6 +30,9 @@ func (s Service) Rename(ctx context.Context, sessionID, newName string) (store.S
 	if trimmed == "" {
 		return store.Session{}, errors.New("new name is required")
 	}
+	// SPEC §8 (R536): the agent's chosen name is read first, so a rename
+	// typed there a moment earlier is older than this one.
+	observed := s.observeBeforeRename(ctx, sessionID)
 	// SPEC §9.2 (R77): if this name (or its slug) is held only by a
 	// tombstoned row, RenameSession reaps that row inside its own
 	// transaction, exactly like CreateSession does for CreateShell/
@@ -40,7 +43,7 @@ func (s Service) Rename(ctx context.Context, sessionID, newName string) (store.S
 	if err != nil {
 		return store.Session{}, err
 	}
-	if err := s.Store.RenameSession(ctx, sessionID, trimmed, "user", s.Clock.Now().UnixMilli()); err != nil {
+	if err := s.Store.RenameSessionByUser(ctx, sessionID, trimmed, !observed, s.Clock.Now().UnixMilli()); err != nil {
 		return store.Session{}, err
 	}
 	if err := s.reapedHolderFiles(ctx, reapedHolders); err != nil {
@@ -48,4 +51,18 @@ func (s Service) Rename(ctx context.Context, sessionID, newName string) (store.S
 	}
 	s.offerRenamed(ctx, sessionID, "user", trimmed)
 	return s.Store.GetSession(ctx, sessionID)
+}
+
+// observeBeforeRename applies the naming rules to what the agent holds now and
+// reports whether it answered. A read that fails never stops the rename.
+func (s Service) observeBeforeRename(ctx context.Context, sessionID string) bool {
+	if s.Agents == nil {
+		return false
+	}
+	session, err := s.Store.GetSession(ctx, sessionID)
+	if err != nil {
+		return false
+	}
+	_, observed, err := s.observeName(ctx, session, NameHint{})
+	return err == nil && observed
 }

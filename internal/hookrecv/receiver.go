@@ -328,7 +328,7 @@ func ReceiveFrom(ctx context.Context, db Store, raw []byte, origin Origin, at in
 	write := newHookWrite(mapping, session, reason, eventKind, allowedFrom, injectedLaunchGeneration, &result)
 	result, err = persistHook(ctx, db, p, mapping, session, raw, origin, at, write, result)
 	if err == nil {
-		adoptAfterHook(ctx, origin, p, result)
+		adoptAfterHook(ctx, origin, p, session.NameGuard(), result)
 	}
 	return result, err
 }
@@ -383,14 +383,20 @@ func newHookWrite(mapping Mapping, session store.Session, reason, eventKind stri
 // adoptAfterHook hands a landed trigger hook's row to origin.Adopt. A hook of
 // a launch deck has replaced describes a pane that is gone, so it triggers
 // nothing.
-func adoptAfterHook(ctx context.Context, origin Origin, p payload, result Result) {
+func adoptAfterHook(ctx context.Context, origin Origin, p payload, before store.NameGuard, result Result) {
 	if origin.Adopt == nil || result.Superseded {
 		return
 	}
 	if !AdoptionTrigger(p.EventName) && !p.carriesSessionName() {
 		return
 	}
-	origin.Adopt(ctx, result.SessionID, AdoptHint{TranscriptPath: p.TranscriptFile, SessionTitle: p.harnessTitle()})
+	origin.Adopt(ctx, result.SessionID, p.adoptHint(before))
+}
+
+// adoptHint is what this hook adds to the adoption of its row. before holds
+// the row's guard values from its lookup, taken before the hook was stored.
+func (p payload) adoptHint(before store.NameGuard) AdoptHint {
+	return AdoptHint{TranscriptPath: p.TranscriptFile, SessionTitle: p.harnessTitle(), Before: before}
 }
 
 // carriesSessionName reports a SessionStart that names Pi's session: the one
@@ -424,7 +430,7 @@ type hookWrite struct {
 // records a Copilot transcript. A superseded launch does only the write.
 func persistHook(ctx context.Context, db Store, p payload, mapping Mapping, session store.Session, raw []byte, origin Origin, at int64, w hookWrite, result Result) (Result, error) {
 	if !result.Superseded {
-		if err := followConversation(ctx, db, p, session, at); err != nil {
+		if err := followConversation(ctx, db, p, session, origin.Follow, at); err != nil {
 			return result, err
 		}
 	}
@@ -568,7 +574,9 @@ func (p payload) namesConversation() bool {
 // followConversation moves the row onto the live conversation of a hook that
 // names it (see namesConversation). An id that is not one plain path component
 // (it holds a separator or a glob character, R460) is never stored.
-func followConversation(ctx context.Context, db Store, p payload, session store.Session, at int64) error {
+// A hook that changes the conversation and carries its name commits the two
+// together through follow.
+func followConversation(ctx context.Context, db Store, p payload, session store.Session, follow FollowFunc, at int64) error {
 	if !p.namesConversation() || p.ConversationID == "" || p.ConversationID == session.ConversationID || !agent.SafeConversationID(p.ConversationID) {
 		return nil
 	}
@@ -578,6 +586,14 @@ func followConversation(ctx context.Context, db Store, p payload, session store.
 	// exception (the caller skips this): its conversation belongs to the
 	// replaced pane, so moving the row's identity onto it would hand the row
 	// the id of a conversation that is already over.
+	if follow != nil && p.harnessTitle() != "" {
+		handled, err := follow(ctx, session.ID, p.ConversationID, p.adoptHint(session.NameGuard()))
+		if err == nil && handled {
+			return nil
+		}
+		// A name that could not be committed never holds the row back from
+		// its conversation.
+	}
 	if err := db.SetConversationID(ctx, session.ID, p.ConversationID, "hook", at); err != nil {
 		return fmt.Errorf("update conversation id: %w", err)
 	}

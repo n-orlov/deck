@@ -27,7 +27,7 @@ func TestPiSessionNamePayloadHintsTheAdoption(t *testing.T) {
 			db := newHookStore(t)
 			createHookSession(t, db, "row-1", "pi", "c-1")
 			var hints []AdoptHint
-			origin := Origin{SessionID: "row-1", Adopt: func(_ context.Context, _ string, h AdoptHint) { hints = append(hints, h) }}
+			origin := Origin{SessionID: "row-1", Adopt: func(_ context.Context, _ string, h AdoptHint) { hints = append(hints, payloadHint(h)) }}
 			if _, err := ReceiveFrom(context.Background(), db, []byte(tc.payload), origin, 100); err != nil {
 				t.Fatal(err)
 			}

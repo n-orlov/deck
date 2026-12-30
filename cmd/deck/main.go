@@ -741,12 +741,14 @@ func runHook(ctx context.Context, settings config.Settings, stdin io.Reader, std
 	// receiver can tell a hook from the current launch apart from a late hook
 	// from a launch deck has already replaced (issue #11, R74). Absent when
 	// this pane's launch took no lease, which Receive reads as "no token".
+	adopt, follow := hookAdopter(db, logger, settings)
 	result, err := hookrecv.ReceiveFrom(ctx, timed, trimmed, hookrecv.Origin{
 		SessionID:        os.Getenv("DECK_SESSION_ID"),
 		LaunchGeneration: os.Getenv(agent.LaunchGenerationEnv),
 		Event:            os.Getenv(agent.CopilotHookEventEnv),
 		CopilotRoot:      hookrecv.CopilotRoot(os.Getenv, os.UserHomeDir),
-		Adopt:            hookAdopter(db, logger, settings),
+		Adopt:            adopt,
+		Follow:           follow,
 	}, settings.Clock.Now().UnixMilli())
 	if err != nil {
 		return err

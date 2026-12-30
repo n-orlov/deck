@@ -1092,7 +1092,7 @@ CREATE TABLE sessions (
   archived_at        INTEGER NOT NULL DEFAULT 0,
   pinned_at          INTEGER NOT NULL DEFAULT 0, -- sidebar pin (§11); 0 = not pinned, else when it was pinned
   name_source        TEXT NOT NULL DEFAULT 'user' CHECK (name_source IN ('user','derived','harness')), -- who last wrote `name`: user = typed in deck, derived = deck's default from the cwd or first prompt, harness = adopted from the agent's own session title
-  name_adopted       INTEGER NOT NULL DEFAULT 0 CHECK (name_adopted IN (0,1)), -- 1 = `name` came from the harness (adopted, or frozen as `user` because a human chose it inside the harness); such a name never reaches a launch or resume argv, and a rename typed in deck clears it
+  name_adopted       INTEGER NOT NULL DEFAULT 0 CHECK (name_adopted IN (0,1)), -- 1 = `name` came from the harness (adopted, or recorded as `user` because a human chose it inside the harness); such a name never reaches a launch or resume argv, and a rename typed in deck clears it
   pending_harness_name TEXT,                -- the name deck pushed into the running harness and has not yet seen confirmed (§8 Pushing a rename); NULL = nothing pending
   pending_harness_name_at INTEGER,          -- when it was seen (ms); NULL together with pending_harness_name
   harness_name_adopt INTEGER,               -- tri-state per-session adoption override: NULL = inherit the global setting, 1 = adopt, 0 = never adopt
@@ -1198,8 +1198,8 @@ Invariants:
 - Schema version 13 adds `name_adopted` to `sessions`. A migrated row keeps the origin schema 12
   recorded: it reads 1 when its `name_source` is `harness`, or when its latest `renamed` event
   came from a harness (`reason` `harness` or `harness:<kind>`) and named its current name (an
-  explicit harness title adopted or frozen as `user`); every other migrated row reads 0. A harness
-  adoption (including one frozen as `name_source = user`) sets it to 1, in the same transaction
+  explicit harness title adopted or recorded as `user`); every other migrated row reads 0. A harness
+  adoption (including one recorded as `name_source = user`) sets it to 1, in the same transaction
   as the name; a rename typed in deck sets it back to 0.
   A rename writes `name_source` in the same transaction as `name` and the `renamed` event, whose
   `reason` is the source of the rename; a source other than `derived` or `harness` is `user`.
@@ -2425,7 +2425,7 @@ returns "no answer" and the spy records zero calls.
 empty string means pass no name. `internal/service` fills them from the row only when
 `name_source` is `user` and `name_adopted` is 0, and never with a blank name. A `derived` or
 `harness` row therefore launches with no name flag, so the agent keeps generating its own title,
-and a name a human chose inside the harness (adopted as `explicit`, frozen as `user`) is not
+and a name a human chose inside the harness (adopted as `explicit`, recorded as `user`) is not
 passed back either: only a name entered in deck reaches an argv.
 
 #### Adopting a harness name (R251)
@@ -2434,26 +2434,76 @@ Adoption, and the push of the next section, run for a row only while the setting
 row's own `harness_name_adopt` override when set, otherwise the global `adopt_harness_names`
 (§11.4). When it is off, neither the hook triggers nor the tick adopt, and a rename is not pushed.
 
-deck reads the agent's own name for a row and adopts it. Adoption runs from exactly these
-triggers and no others: the `Stop`, `UserPromptSubmit`, `agentStop` and `session_info_changed`
-hooks (after the hook's status write has landed), and the existing reconcile tick. The tick is
-the pass that already runs; adoption adds no ticker, goroutine or poll of its own. A hook of a
-launch deck has replaced, and one that resolves to no row, triggers nothing. `session_info_changed`
-is a hook event that carries no status: it is recorded, never applied.
+deck reads the agent's own name for a row and adopts it, so **the last rename wins**, wherever it
+was typed (R536). Adoption runs from these triggers and no others: the `Stop`,
+`UserPromptSubmit`, `agentStop` and `session_info_changed` hooks (after the hook's status write has
+landed), a `SessionStart` that changes the conversation id and carries a name, the existing
+reconcile tick, and the read a rename in deck makes first. The tick is the pass that already runs;
+adoption adds no ticker, goroutine or poll of its own. A hook of a launch deck has replaced, and one
+that resolves to no row, triggers nothing. `session_info_changed` is a hook event that carries no
+status: it is recorded, never applied.
 
-Only a row whose `name_source` is `derived` or `harness` is eligible, only on a bound
-conversation id, and only through `agent.ReadName` on an adapter whose caps claim it. A `user`
-row is frozen: adoption never changes it. For an eligible row the outcome is one of:
+Every row of an agent kind with a bound conversation id is observed, a `user` row included, only
+through `agent.ReadName` (or the title a hook carries) on an adapter whose caps claim it. These
+words name what is read and kept:
+
+- A **chosen name** is one the adapter reports as `explicit`, or the title a hook carries.
+- An **observation** is an answer the agent's own store or hook gave: a chosen name, or *none*. A
+  source that could not be read is no observation, and neither is a pane title.
+- The **baseline** (`name_baseline`) is the last observation for the row's current conversation, or
+  *not read yet*.
+- A **sent name** (`sent_names`) is a name deck passed at launch or pushed for the current
+  conversation; the last 8 are kept. A pushed name is one from the moment before its first key is
+  sent, and a push of which nothing was sent takes it back. The first observation of a sent name
+  uses it up, and nothing else does. A read that only repeats the baseline counts as that
+  observation only when no name sent before it is still unseen, so an old title read again is not
+  mistaken for the echo of the same name sent after another.
+- Each rename of the row, typed or adopted, starts a new **rename revision** (`rename_revision`).
+
+Names are compared in the form `SanitiseHarnessName` gives them (below), a sent name from the text
+really sent. A placeholder (`Claude Code`, `GitHub Copilot`, `π`) is no name.
+
+**A chosen name that is neither the baseline nor a sent name is a person's rename inside the
+agent.** It renames the row whatever its `name_source`: a `renamed` event with source
+`harness:<kind>`, `name_source = user`, `name_adopted = 1`, and a push that is due or unconfirmed is
+dropped. The rules that bound it:
+
+1. A chosen name equal to the row's present name renames nothing. Every observation becomes the
+   baseline after the comparison, except that *none* never replaces a name.
+2. For a `user` row the first observation only sets the baseline and never renames, so an old title
+   does not undo a deck name (after an upgrade, say).
+3. When the row's conversation id changes, the sent names are cleared and the baseline is *not read
+   yet*. The first id of a launch that had none is not a change: it keeps the sent names and the
+   push that is due or unconfirmed.
+4. A rename in deck reads the agent's chosen name first, by the same rules, so a rename typed in
+   the agent a moment earlier is the older one; the deck name is then stored and wins. When that
+   read gives no observation (or adoption is off), the rename goes on and the baseline becomes *not
+   read yet*, so the next observation cannot undo it. An echo never changes the name deck shows.
+5. A generated title (Claude's `ai-title`, a pane title, Copilot without `user_named`) never renames
+   a `user` row.
+
+For a `derived` or `harness` row a generated name is adopted as follows, unless a pushed name is
+still waiting for its echo:
 
 | `ReadName` result | outcome |
 |---|---|
 | no answer, or an empty name | row unchanged |
 | equal to the row's current name | row unchanged |
-| a placeholder (`Claude Code`, `GitHub Copilot`, `π`) | row unchanged |
+| a placeholder | row unchanged |
 | any other name | row renamed; `renamed` event with source `harness:<kind>`; `name_source = harness` |
 | the same, and another row already holds the name or its slug | the name takes the first free suffix `-2`, `-3`, ... |
-| a name the harness reports as `explicit` (a human chose it inside the harness) and that differs from deck's | row renamed as above with `name_source = user`, which freezes it from then on |
-| the same, but suffix resolution leaves the displayed name unchanged | no rename, no `renamed` event and the slug untouched, yet `name_source = user`: the row is frozen from then on |
+
+A chosen name takes the same suffix. When the suffix leaves the displayed name unchanged there is
+no rename, no `renamed` event and the slug is untouched, yet a chosen name still makes the row
+`name_source = user`.
+
+**One transaction, guarded.** The comparison, the rename and the baseline are one store
+transaction. It commits only while the conversation id, the launch generation, the rename revision
+and the baseline are still those from before the agent was read; otherwise the observation is
+dropped and the next pass reads again. For a name a hook carries, these values are taken when the
+hook's row is looked up, before the hook is stored. A hook that itself changes the conversation id
+commits the change and its name together, the name as the first observation of the new
+conversation.
 
 A harness title is untrusted input, so `agent.SanitiseHarnessName` cleans it before any of the
 checks above: terminal escape sequences (CSI, OSC and their string forms), C0 and C1 control
@@ -2465,7 +2515,7 @@ whitespace collapse; a leading glyph prefix (the Claude `✳` and spinner frames
 stripped, as are leading `#` characters (a stored name never starts with `#`, §3.2); and the result is cut to 200 runes. A title that is empty after cleaning is no answer, so
 nothing is adopted. The adopted name is stored as data only: it is never put in a shell command or
 in a launch or resume argv (a `derived` or `harness` row launches with no name, R250, and neither
-does a row frozen on an explicit harness name, R253), and adoption sends no
+does a row made `user` by a name chosen inside the harness, R253), and adoption sends no
 keystroke.
 
 A name is taken when another row holds the same name or slug, or the same name after that cleaning
@@ -2473,8 +2523,8 @@ A name is taken when another row holds the same name or slug, or the same name a
 differing only by an invisible character get a `-2` suffix.
 
 Adoption writes the display name only. The tmux session name `deck_<slug>` is never changed. The
-`name_source` check and the write share one store transaction, so a user rename that lands
-meanwhile is not overwritten, and an adoption failure never fails a hook or a reconcile pass.
+guarded transaction above means a rename typed in deck meanwhile is not overwritten, and an adoption
+failure never fails a hook or a reconcile pass.
 
 #### Pushing a rename (R252)
 
@@ -2520,7 +2570,8 @@ The rename itself always stands; a refused or failed push never fails it.
 
 After a send, an adapter that claims an observation source has the pushed name held in
 `pending_harness_name`, stamped with the send time. While a name is pending, the hook and tick
-observe path does not adopt anything for that row. When the observed harness name equals the pending
+observe path adopts no generated name for that row; a rename typed inside the agent is still adopted
+and drops the push. When the observed harness name equals the pending
 name, the push is confirmed: the field clears, and the echo is not adopted, so `name_source` and
 `name` are unchanged by it. When a pending name stays unconfirmed for 30 seconds, the push failed:
 deck records exactly one `harness_rename_failed` event, clears the field, and never sends the
@@ -2604,8 +2655,7 @@ in this order, and the first source that answers wins:
 
 1. The hook's `session_title`, an optional payload field (a payload without it behaves exactly as
    before). A non-empty one that differs from the row's name, after sanitising, and is not a
-   placeholder is adopted as a name a human chose: `name_source = user`, which freezes the row. Only
-   a `derived` or `harness` row takes it; a `user` row is never changed.
+   placeholder is a chosen name, under the rules of "Adopting a harness name".
 2. The tail of the transcript: the hook's `transcript_path`, or, when the hook named none (the
    reconcile tick), the conversation's own file under `<claude config dir>/projects/<cwd>/<id>.jsonl`.
    The hook's path is used only when, cleaned and symlink-resolved, it is an existing regular `.jsonl`
@@ -2618,9 +2668,11 @@ in this order, and the first source that answers wins:
    hang the read (R270). It opens the file read-only and reads from the end, at most 512 KiB; when it starts
    mid-file the cut first line is dropped, and a last line that is not a complete JSON object (a
    write in progress) is skipped. It understands three record shapes, `custom-title`
-   (`customTitle`), `agent-name` (`agentName`) and `ai-title` (`aiTitle`), and the last such record
-   in the tail wins. `custom-title` and `agent-name` are names a human chose (`explicit`, so
-   `name_source = user`); an `ai-title` is not (`name_source = harness`).
+   (`customTitle`), `agent-name` (`agentName`) and `ai-title` (`aiTitle`). `custom-title` and
+   `agent-name` are names a human chose (`explicit`), and the last of them in the tail wins over an
+   `ai-title` anywhere in it (R537); an `ai-title` is generated and answers only when the tail holds
+   no chosen name. A transcript that was read is an observation (a chosen name or *none*); one that
+   could not be read is none at all.
 3. The pane title, read with its own `display-message -p -t =deck_<slug>: #{pane_title}` call per
    pane and only when the transcript gave no title (`paneFactsFormat` never carries it, since a
    title is free text). Claude puts an activity glyph and a space in front of its title (`✳ `, or a
@@ -2868,10 +2920,10 @@ Codex does not say whether a human chose a name, so the explicit/generated disti
 **best-effort heuristic**: the first name read for a `derived` row is Codex's generated title
 (`name_source = harness`); a later read that differs from the name deck adopted (ignoring a
 collision suffix `-2`, `-3`) was changed after the generated title, which Codex writes only once,
-so a human chose it inside Codex (`/rename`), and the row becomes `name_source = user`, which
-freezes it. A name changed by deck's own push is held back by the pending-name echo of §8 "Pushing
+so a human chose it inside Codex (`/rename`): a chosen name, under the rules of "Adopting a
+harness name". A name changed by deck's own push is held back by the pending-name echo of §8 "Pushing
 a rename" before it reaches this comparison. It can be wrong in the corners: a name a human typed before the
-first prompt is adopted as generated, and only a further change freezes the row.
+first prompt is adopted as generated, and only a further change makes the row `user`.
 
 ---
 
@@ -2920,9 +2972,9 @@ subscribes `session_info_changed` (Pi's name-change event, fired by `/name` and
 `session_info_changed`, `session_id`, `name` (empty when Pi's name is undefined) and `cleared`
 (true exactly when Pi's name was removed). `_hook` decodes `session_name`, `name` and `cleared`
 as optional fields: `session_name` on `SessionStart` and `name` on `session_info_changed` are the
-name the harness reports a human chose, and hand the row to name adoption (§8) as a hint, so a
-`derived` or `harness` row takes that name with `name_source=user` (Pi never titles a session
-itself, so every Pi name is explicit) and a `user` row stays frozen. A `SessionStart` without
+name the harness reports a human chose, and hand the row to name adoption (§8) as a hint (Pi never
+titles a session itself, so every Pi name is explicit), so the row takes it with `name_source=user`
+under the rules of "Adopting a harness name". A `SessionStart` without
 `session_name` triggers no adoption, a cleared name carries no hint and leaves deck's name
 unchanged, and a payload without the fields behaves exactly as it did before they existed. The
 status write is untouched: `session_info_changed` writes the event only. `cmd/fake-pi` plays a
@@ -3040,7 +3092,7 @@ socket, device or symlink is refused before it is read (`lstat`, then an `O_NONB
 open), so a FIFO with no writer is "no name" and never blocks the read (R270). A `user_named: false` file with a
 non-empty `name` is Copilot's own generated title: adopted as `name_source = harness`. A
 `user_named: true` file whose name differs from deck's was chosen by a human (`-n`, `/rename`):
-adopted as a name a human chose, which freezes the row. No `name`, a blank one, an `id` that
+adopted as a name a human chose, under the rules of "Adopting a harness name". No `name`, a blank one, an `id` that
 names another conversation, an unsafe conversation id, a missing or unparsable file are all "no
 name". So is a file whose `user_named` marker is absent, null or not a YAML boolean node: a
 string-typed value (`!!str yes`, a quoted `"true"`) or a YAML 1.1 word (`yes`, `off`) is not

@@ -140,7 +140,13 @@ func (s Service) sendRename(ctx context.Context, adapter agent.Adapter, session 
 	if !ok {
 		return s.refusePush(ctx, session, "the "+session.Agent+" adapter declined to build a rename")
 	}
-	if err := s.sendPaced(ctx, adapter, session.Slug, keys); err != nil {
+	// A pushed name is a sent one before any key goes out, so a fast echo is
+	// never taken for a rename typed in the agent.
+	s.noteSentName(ctx, adapter, session.ID, pushed)
+	if typed, err := s.sendPaced(ctx, adapter, session.Slug, keys); err != nil {
+		if !typed {
+			s.forgetSentName(ctx, adapter, session.ID, pushed)
+		}
 		return s.failPush(ctx, session, fmt.Sprintf("the keystrokes could not be sent: %v", err))
 	}
 	s.markPending(ctx, adapter, session, pushed)
@@ -149,20 +155,37 @@ func (s Service) sendRename(ctx context.Context, adapter agent.Adapter, session 
 
 // sendPaced sends the plan, holding the adapter's PushGap before its final key
 // when it declares one. The wait goes through Service.Pause, never a sleep
-// on the wall clock the caller cannot see.
-func (s Service) sendPaced(ctx context.Context, adapter agent.Adapter, slug string, keys []string) error {
+// on the wall clock the caller cannot see. typed reports that part of the plan
+// reached the pane, whatever failed after it.
+func (s Service) sendPaced(ctx context.Context, adapter agent.Adapter, slug string, keys []string) (typed bool, err error) {
 	gap := agent.PushGap(adapter)
 	if gap <= 0 || len(keys) < 2 {
-		return s.panePort().SendPlan(ctx, slug, keys)
+		err = s.panePort().SendPlan(ctx, slug, keys)
+		return err == nil, err
 	}
 	last := len(keys) - 1
 	if err := s.panePort().SendPlan(ctx, slug, keys[:last]); err != nil {
-		return err
+		return false, err
 	}
 	if err := s.pause(ctx, gap); err != nil {
-		return err
+		return true, err
 	}
-	return s.panePort().SendPlan(ctx, slug, keys[last:])
+	return true, s.panePort().SendPlan(ctx, slug, keys[last:])
+}
+
+// noteSentName records a name given to the agent, in the form an observation
+// of it will have. An adapter that reports no name back never echoes one.
+func (s Service) noteSentName(ctx context.Context, adapter agent.Adapter, sessionID, sent string) {
+	if form := agent.SanitiseHarnessName(sent); form != "" && adapter.Capabilities().Name.ClaimsRead() {
+		_ = s.Store.AddSentName(ctx, sessionID, form)
+	}
+}
+
+// forgetSentName takes back a name of which nothing was sent.
+func (s Service) forgetSentName(ctx context.Context, adapter agent.Adapter, sessionID, sent string) {
+	if form := agent.SanitiseHarnessName(sent); form != "" && adapter.Capabilities().Name.ClaimsRead() {
+		_ = s.Store.RemoveSentName(ctx, sessionID, form)
+	}
 }
 
 func (s Service) pause(ctx context.Context, d time.Duration) error {
@@ -184,7 +207,11 @@ func (s Service) pause(ctx context.Context, d time.Duration) error {
 // the status gate nor the dialog check applies. done=false means the channel
 // is unavailable and the keystroke plan is the fallback.
 func (s Service) pushThroughControl(ctx context.Context, adapter agent.Adapter, session store.Session, pushed string) (PushResult, bool) {
+	s.noteSentName(ctx, adapter, session.ID, pushed)
 	delivered, err := agent.PushControl(adapter, agent.ControlPushInput{DeckHome: s.DeckHome, ConversationID: session.ConversationID, Name: pushed})
+	if err != nil || !delivered {
+		s.forgetSentName(ctx, adapter, session.ID, pushed)
+	}
 	if err != nil {
 		return s.failPush(ctx, session, fmt.Sprintf("the control file could not be written: %v", err)), true
 	}
@@ -295,7 +322,8 @@ func (s Service) settlePushWith(ctx context.Context, session store.Session, hint
 // observedPending reports whether the harness's own current name is the one
 // deck pushed.
 func (s Service) observedPending(ctx context.Context, session store.Session, hint NameHint) bool {
-	if agent.SanitiseHarnessName(hint.SessionTitle) == session.PendingHarnessName {
+	pending := agent.SanitiseHarnessName(session.PendingHarnessName)
+	if agent.SanitiseHarnessName(hint.SessionTitle) == pending {
 		return true
 	}
 	adapter, ok := s.Agents.Lookup(session.Agent)
@@ -306,5 +334,5 @@ func (s Service) observedPending(ctx context.Context, session store.Session, hin
 	// still read: the adapter itself refuses every source that needs a bound
 	// id, so only the id-free pane title can answer.
 	name, _, ok := agent.ReadName(adapter, s.nameProbe(ctx, adapter, session, hint))
-	return ok && agent.SanitiseHarnessName(name) == session.PendingHarnessName
+	return ok && agent.SanitiseHarnessName(name) == pending
 }

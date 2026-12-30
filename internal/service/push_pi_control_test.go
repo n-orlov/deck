@@ -158,6 +158,9 @@ func TestPiControlFileEchoIsNotAdoptedAsAUserRename(t *testing.T) {
 		if err := svc.Store.SetPendingHarnessName(ctx, id, "pushed name", svc.Clock.Now().UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
+		if err := svc.Store.AddSentName(ctx, id, "pushed name"); err != nil {
+			t.Fatal(err)
+		}
 		echoHook(t, svc, id, "pushed name")
 		got, _ := svc.Store.GetSession(ctx, id)
 		if got.Name != "old name" || got.NameSource != "derived" || got.PendingHarnessName != "" {

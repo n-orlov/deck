@@ -44,14 +44,22 @@ var claudeOpen = func(path string) (io.ReadSeekCloser, int64, error) {
 }
 
 // ReadName returns Claude's current name for the conversation: the last
-// custom-title, agent-name or ai-title record in the tail of the transcript
-// (the path the hook named, else the conversation's own transcript), else the
-// pane title with Claude's glyph prefix stripped. custom-title and agent-name
-// are names a human chose (explicit); an ai-title and a pane title are not.
-// ~/.claude/sessions/<pid>.json is never opened.
+// custom-title or agent-name record in the tail of the transcript (the path
+// the hook named, else the conversation's own transcript), else the last
+// ai-title record there, else the pane title with Claude's glyph prefix
+// stripped. custom-title and agent-name are names a human chose (explicit); an
+// ai-title and a pane title are not. in.Answered is set when the transcript
+// could be read. ~/.claude/sessions/<pid>.json is never opened.
 func (Claude) ReadName(in NameProbeInput) (string, bool, bool) {
-	if name, explicit, ok := claudeTranscriptName(claudeNamePath(in)); ok {
-		return name, explicit, true
+	if path := claudeNamePath(in); path != "" {
+		if tail, read := claudeReadTail(path); read {
+			if in.Answered != nil {
+				*in.Answered = true
+			}
+			if name, explicit, ok := claudeLastTitle(tail); ok {
+				return name, explicit, true
+			}
+		}
 	}
 	if in.PaneTitle == nil {
 		return "", false, false
@@ -149,18 +157,6 @@ func claudePaneGlyphs(glyph string) bool {
 	return strings.ContainsRune("✳✶✻✽✢·", r) || (r >= 0x2800 && r <= 0x28FF)
 }
 
-// claudeTranscriptName reads the title records at the end of path.
-func claudeTranscriptName(path string) (name string, explicit, ok bool) {
-	if path == "" {
-		return "", false, false
-	}
-	tail, ok := claudeReadTail(path)
-	if !ok {
-		return "", false, false
-	}
-	return claudeLastTitle(tail)
-}
-
 // claudeReadTail returns up to claudeTailBytes from the end of path. When the
 // read starts mid-file, the first (cut) line is dropped.
 func claudeReadTail(path string) ([]byte, bool) {
@@ -221,20 +217,29 @@ func (r claudeTitleRecord) title() (string, bool, bool) {
 }
 
 // claudeLastTitle scans lines from the end and returns the last non-blank
-// title record. A line that is not a complete JSON object (a partial last
-// line) is skipped.
+// title a human chose (custom-title, agent-name); a generated ai-title, however
+// late it was written, answers only when the data holds no chosen one (R537).
+// A line that is not a complete JSON object (a partial last line) is skipped.
 func claudeLastTitle(data []byte) (string, bool, bool) {
 	lines := bytes.Split(data, []byte{'\n'})
+	generated := ""
 	for i := len(lines) - 1; i >= 0; i-- {
 		var rec claudeTitleRecord
 		if json.Unmarshal(lines[i], &rec) != nil {
 			continue
 		}
-		if title, explicit, ok := rec.title(); ok && strings.TrimSpace(title) != "" {
-			return title, explicit, true
+		title, explicit, ok := rec.title()
+		if !ok || strings.TrimSpace(title) == "" {
+			continue
+		}
+		if explicit {
+			return title, true, true
+		}
+		if generated == "" {
+			generated = title
 		}
 	}
-	return "", false, false
+	return generated, false, generated != ""
 }
 
 // readAllUntil is io.ReadAll that gives up (with an error) once done is

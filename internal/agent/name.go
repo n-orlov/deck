@@ -88,6 +88,10 @@ type NameProbeInput struct {
 	// row (name_source=harness), or empty when none was. Codex gives no
 	// explicit/generated flag, so its ReadName compares against it.
 	AdoptedName string
+	// Answered, when not nil, is set by ReadName when the agent's own store
+	// was read, whether or not it holds a name a person chose. A source that
+	// could not be read, and a pane title, leave it unset.
+	Answered *bool
 	// PaneTitle reads the agent's pane title (tmux #{pane_title}) when
 	// called, or is nil when no pane is available. It is a func so the read
 	// happens only for an adapter that falls back to it.

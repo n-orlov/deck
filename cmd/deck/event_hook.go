@@ -98,24 +98,31 @@ func hookEventHookSource(settings config.Settings) func() service.EventHookDispa
 	return func() service.EventHookDispatcher { return dispatcher }
 }
 
+// hookNameHint is a hook's name hint as the service takes it.
+func hookNameHint(hint hookrecv.AdoptHint) service.NameHint {
+	return service.NameHint{TranscriptPath: hint.TranscriptPath, SessionTitle: hint.SessionTitle, Before: &hint.Before}
+}
+
 // hookAdopter is the name adoption a trigger hook (Stop, UserPromptSubmit,
 // agentStop, session_info_changed) runs after its status write (SPEC §8). It
 // reads the harness's name for the row and never fails or delays the hook for
 // more than that one read: an error is dropped. It is nil, so nothing is
 // adopted, when config.toml is broken (SPEC §6.5): a session's own setting
 // does not outrank that.
-func hookAdopter(db *store.Store, logger *audit.Logger, settings config.Settings) func(context.Context, string, hookrecv.AdoptHint) {
+func hookAdopter(db *store.Store, logger *audit.Logger, settings config.Settings) (func(context.Context, string, hookrecv.AdoptHint), hookrecv.FollowFunc) {
 	if settings.BrokenConfig != "" {
-		return nil
+		return nil, nil
 	}
 	sessions := service.Service{
 		Store: db, TMux: tmux.HookClientFor(settings.Socket), Audit: logger, Clock: settings.Clock,
 		Agents: newAgentRegistry(), ConfigEnv: settings.Env, EventHook: hookEventHookSource(settings),
 		AdoptNames: func() bool { return settings.AdoptHarnessNames },
 	}
-	return func(ctx context.Context, sessionID string, hint hookrecv.AdoptHint) {
-		_, _ = sessions.AdoptNameWith(ctx, sessionID, service.NameHint{
-			TranscriptPath: hint.TranscriptPath, SessionTitle: hint.SessionTitle,
-		})
+	adopt := func(ctx context.Context, sessionID string, hint hookrecv.AdoptHint) {
+		_, _ = sessions.AdoptNameWith(ctx, sessionID, hookNameHint(hint))
 	}
+	follow := func(ctx context.Context, sessionID, conversationID string, hint hookrecv.AdoptHint) (bool, error) {
+		return sessions.FollowConversationNamed(ctx, sessionID, conversationID, hookNameHint(hint))
+	}
+	return adopt, follow
 }

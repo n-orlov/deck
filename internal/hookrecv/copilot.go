@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/n-orlov/deck/internal/store"
 )
 
 // Origin is where a hook call came from: the pane environment the `_hook`
@@ -27,7 +29,14 @@ type Origin struct {
 	// is an adoption trigger (see AdoptionTrigger): the caller reads the
 	// harness's name for that row (SPEC §8). Its failure never fails the hook.
 	Adopt func(ctx context.Context, sessionID string, hint AdoptHint)
+	// Follow, when set, commits a new conversation id together with the name
+	// the same hook carries.
+	Follow FollowFunc
 }
+
+// FollowFunc commits a hook's new conversation id and name together. handled
+// is false when it committed nothing and the receiver is to set the id itself.
+type FollowFunc func(ctx context.Context, sessionID, conversationID string, hint AdoptHint) (handled bool, err error)
 
 // AdoptHint is what a trigger hook's own payload says about the row's name:
 // the transcript file the agent named and the title it reports, both
@@ -38,6 +47,9 @@ type AdoptHint struct {
 	// SessionTitle is the payload's session_title: a name the harness reports
 	// a human chose.
 	SessionTitle string
+	// Before holds the row's guard values, taken when the hook's row was
+	// looked up and before the hook was stored (SPEC §8).
+	Before store.NameGuard
 }
 
 // CopilotRoot resolves the copilot root the way the adapter does: COPILOT_HOME

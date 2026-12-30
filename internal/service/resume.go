@@ -475,6 +475,9 @@ func (s Service) buildResumeLaunch(ctx context.Context, session store.Session, a
 	if err != nil {
 		return nil, nil, err
 	}
+	s.noteLaunchName(ctx, adapter, session, func() bool {
+		return freshOnce || s.relaunchFresh(session, adapter, launchInput.ConversationID)
+	})
 
 	// login_shell=1 is mutually exclusive with relying on captured_path, as
 	// at create time (SPEC §6.4).
@@ -591,6 +594,10 @@ func (s Service) recordResumeReady(ctx context.Context, session store.Session) e
 func (s Service) consumeFreshOnce(ctx context.Context, session store.Session, conversationID string) error {
 	if err := s.Store.SetConversationID(ctx, session.ID, conversationID, "resume-fresh-once", s.Clock.Now().UnixMilli()); err != nil {
 		return fmt.Errorf("persist fresh conversation id for session %q: %w", session.Name, err)
+	}
+	// The new id cleared the sent names, the launch name among them.
+	if adapter, ok := s.Agents.Lookup(session.Agent); ok {
+		s.noteLaunchName(ctx, adapter, session, func() bool { return true })
 	}
 	if err := s.Store.ConsumeFreshOnce(ctx, session.ID, "resume-fresh-once", s.Clock.Now().UnixMilli()); err != nil {
 		return fmt.Errorf("revert fresh-once resume state for session %q: %w", session.Name, err)

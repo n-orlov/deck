@@ -285,6 +285,7 @@ func (s Service) buildAgentLaunch(ctx context.Context, input AgentCreateInput, p
 		DeckExecutable: s.DeckExecutable, DeckSessionID: session.ID, DeckHome: s.DeckHome,
 		Name: launchName(session),
 	}
+	s.noteLaunchName(ctx, plan.adapter, session, func() bool { return true })
 	argv, err := plan.adapter.Launch(launchInput)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("build launch argv for agent session %q: %w", session.Name, err)

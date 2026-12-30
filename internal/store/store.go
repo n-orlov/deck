@@ -375,6 +375,14 @@ type Session struct {
 	// the push was sent.
 	PendingHarnessName   string
 	PendingHarnessNameAt int64
+	// NameBaseline and NameBaselineRead are the last observation of the
+	// agent's chosen name for the current conversation ("" with read true is
+	// *none*); SentNames are the names deck passed or pushed to it that have
+	// not been seen yet; RenameRevision counts the row's renames (SPEC §8).
+	NameBaseline     string
+	NameBaselineRead bool
+	SentNames        []string
+	RenameRevision   int64
 	// HarnessNameAdopt is the sessions.harness_name_adopt tri-state (SPEC
 	// §11.4): nil inherits adopt_harness_names, otherwise the session's own
 	// on/off for adopting the harness's name and pushing renames into it.
@@ -887,17 +895,21 @@ func scanSession(row interface {
 	var paneExitStatus, eventHookEnabled sql.NullInt64
 	var eventHookEvents, pendingName sql.NullString
 	var pendingAt, nameAdopt sql.NullInt64
-	var nameAdopted int
+	var nameAdopted, baselineRead int
+	var sentNamesJSON string
 	if err := row.Scan(&session.ID, &session.Name, &session.Slug, &session.CWD,
 		&session.Agent, &session.CapturedPath, &session.Status, &session.StatusReason, &session.StatusSource,
 		&session.StatusAt, &session.CreatedAt, &killedByUser, &paneExitStatus, &crashTail,
 		&session.NotifyEpoch, &lastMessage, &session.SeenStatusAt, &launchArgsJSON, &envJSON, &preLaunch, &postDestroy,
 		&loginShell, &session.PermissionProfile, &permissionProfileReason, &conversationID, &resumePin, &session.ResumeState,
 		&groupID, &groupName, &session.LastProbeAt, &session.LastOutputAt, &session.LastSeenAt, &session.ProbeMissStreak, &session.LastEventAt, &envDirty, &session.DeletedAt, &session.ArchivedAt, &launchDirty,
-		&leaseOwner, &session.PinnedAt, &session.HookExecutable, &eventHookEnabled, &eventHookEvents, &session.NameSource, &pendingName, &pendingAt, &nameAdopt, &nameAdopted, &session.HookAt, &session.StatusSeq); err != nil {
+		&leaseOwner, &session.PinnedAt, &session.HookExecutable, &eventHookEnabled, &eventHookEvents, &session.NameSource, &pendingName, &pendingAt, &nameAdopt, &nameAdopted, &session.HookAt, &session.StatusSeq,
+		&session.NameBaseline, &baselineRead, &sentNamesJSON, &session.RenameRevision); err != nil {
 		return Session{}, err
 	}
 	session.NameAdopted = nameAdopted != 0
+	session.NameBaselineRead = baselineRead != 0
+	session.SentNames = decodeSentNames(sentNamesJSON)
 	session.EventHookEnabled, session.EventHookEvents = decodeEventHook(eventHookEnabled, eventHookEvents)
 	session.PendingHarnessName, session.PendingHarnessNameAt = pendingName.String, pendingAt.Int64
 	session.HarnessNameAdopt, _ = decodeEventHook(nameAdopt, sql.NullString{})
@@ -945,7 +957,8 @@ const sessionColumns = `sessions.id, sessions.name, slug, cwd, agent, captured_p
 		launch_args, env, pre_launch, post_destroy, login_shell, permission_profile, permission_profile_reason, conversation_id, resume_pin, resume_state,
 		sessions.group_id, groups.name, last_probe_at, last_output_at, last_seen_at, probe_miss_streak, COALESCE((SELECT MAX(events.at) FROM events WHERE events.session_id = sessions.id), 0), env_dirty, deleted_at, archived_at, launch_dirty,
 		COALESCE(launch_lease_owner, ''), pinned_at, COALESCE(hook_executable, ''),
-		event_hook_enabled, event_hook_events, name_source, pending_harness_name, pending_harness_name_at, harness_name_adopt, name_adopted, hook_at, status_seq`
+		event_hook_enabled, event_hook_events, name_source, pending_harness_name, pending_harness_name_at, harness_name_adopt, name_adopted, hook_at, status_seq,
+		name_baseline, name_baseline_read, sent_names, rename_revision`
 
 // sessionsFromClause is every sessionColumns-backed query's shared FROM:
 // a LEFT JOIN against groups so GroupName resolves (or reads back empty
@@ -1756,8 +1769,20 @@ func (s *Store) SetConversationID(ctx context.Context, sessionID, conversationID
 		source = "user"
 	}
 	return s.mutateSessionWithEvent(ctx, sessionID, "conversation_id", "set_conversation_id", source, conversationID, at,
-		`UPDATE sessions SET conversation_id = ? WHERE id = ?`, conversationID)
+		setConversationSQL, conversationID, conversationID, conversationID, conversationID)
 }
+
+// conversationChangedSQL is true when a row that had a conversation id is
+// given another. The first id of a launch that had none is not a change (R536).
+const conversationChangedSQL = `(COALESCE(conversation_id, '') <> '' AND conversation_id <> ?)`
+
+// setConversationSQL gives a row a conversation id. A change clears the sent
+// names and leaves the name baseline not read yet (SPEC §8).
+const setConversationSQL = `UPDATE sessions SET
+	sent_names = CASE WHEN ` + conversationChangedSQL + ` THEN '[]' ELSE sent_names END,
+	name_baseline = CASE WHEN ` + conversationChangedSQL + ` THEN '' ELSE name_baseline END,
+	name_baseline_read = CASE WHEN ` + conversationChangedSQL + ` THEN 0 ELSE name_baseline_read END,
+	conversation_id = ? WHERE id = ?`
 
 // ForgetConversationID takes staleID off the row once deck has launched the
 // session without it, because the agent no longer has that conversation. A row
@@ -1767,7 +1792,12 @@ func (s *Store) ForgetConversationID(ctx context.Context, sessionID, staleID, so
 		return errors.New("session id and conversation id are required")
 	}
 	return s.mutateSessionWithEvent(ctx, sessionID, "conversation_id", "forget_conversation_id", source, staleID, at,
-		`UPDATE sessions SET conversation_id = CASE WHEN conversation_id = ? THEN NULL ELSE conversation_id END WHERE id = ?`, staleID)
+		`UPDATE sessions SET
+			sent_names = CASE WHEN conversation_id = ? THEN '[]' ELSE sent_names END,
+			name_baseline = CASE WHEN conversation_id = ? THEN '' ELSE name_baseline END,
+			name_baseline_read = CASE WHEN conversation_id = ? THEN 0 ELSE name_baseline_read END,
+			conversation_id = CASE WHEN conversation_id = ? THEN NULL ELSE conversation_id END WHERE id = ?`,
+		staleID, staleID, staleID, staleID)
 }
 
 // SetPermissionProfile persists a new permission profile for an existing
@@ -2338,7 +2368,7 @@ func writeSessionNameTx(ctx context.Context, tx *sql.Tx, sessionID, newName, nam
 	// Note: only the `name` column is written here -- `slug` is deliberately
 	// left out of this UPDATE, which is the entire mechanism by which the
 	// live tmux session (named from the ORIGINAL slug) is left untouched.
-	result, err := tx.ExecContext(ctx, `UPDATE sessions SET name = ?, name_source = ?, name_adopted = ? WHERE id = ?`, newName, nameSource, adopted, sessionID)
+	result, err := tx.ExecContext(ctx, `UPDATE sessions SET name = ?, name_source = ?, name_adopted = ?, rename_revision = rename_revision + 1 WHERE id = ?`, newName, nameSource, adopted, sessionID)
 	if err != nil {
 		if strings.Contains(err.Error(), "sessions.name") || strings.Contains(err.Error(), "UNIQUE constraint failed: sessions.name") {
 			return fmt.Errorf("session name %q already exists", newName)

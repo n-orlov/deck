@@ -210,3 +210,33 @@ func TestClaudeReadNameIsDispatchedThroughTheCaps(t *testing.T) {
 		t.Fatalf("agent.ReadName = (%q, %v)", name, ok)
 	}
 }
+
+// R537: the last custom-title or agent-name in the tail is the chosen name,
+// however late an ai-title was written after it.
+func TestClaudeReadNameChosenNameBeatsALaterAITitle(t *testing.T) {
+	for record, want := range map[string]string{
+		`{"type":"custom-title","customTitle":"mine"}`: "mine",
+		`{"type":"agent-name","agentName":"planner"}`:  "planner",
+	} {
+		body := `{"type":"ai-title","aiTitle":"first guess"}` + "\n" + record + "\n" +
+			`{"type":"ai-title","aiTitle":"later guess"}` + "\n"
+		answered := false
+		probe := rootedTranscript(t, []byte(body))
+		probe.Answered = &answered
+		name, explicit, ok := NewClaude().ReadName(probe)
+		if name != want || !explicit || !ok || !answered {
+			t.Fatalf("ReadName = (%q, %v, %v) answered=%v, want %q chosen", name, explicit, ok, answered, want)
+		}
+	}
+}
+
+// A transcript that cannot be read is no answer of Claude's own store, and a
+// pane title does not make it one.
+func TestClaudeReadNameLeavesAnUnreadTranscriptUnanswered(t *testing.T) {
+	answered := false
+	probe := rootedTranscript(t, nil)
+	probe.TranscriptPath, probe.PaneTitle, probe.Answered = "", func() string { return "✳ pane" }, &answered
+	if name, _, ok := NewClaude().ReadName(probe); name != "pane" || !ok || answered {
+		t.Fatalf("ReadName = %q, %v, answered=%v", name, ok, answered)
+	}
+}
