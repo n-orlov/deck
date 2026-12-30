@@ -215,8 +215,16 @@ pipeline {
       archiveArtifacts artifacts: 'dist/*', allowEmptyArchive: true, fingerprint: true
       script {
         if (env.RELEASE_SHA) {
-          def text = params.VERSION + ' from ' + env.RELEASE_SHA +
-                     ' (<a href="' + htmlEscape(env.CI_BUILD_URL ?: '') + '">CI build</a>)'
+          // The build URL comes from the candidate file, so it is a link only
+          // when it is under this Jenkins's own https URL; any other one is
+          // shown as text.
+          def jenkinsURL = env.JENKINS_URL ?: ''
+          def buildURL = htmlEscape(env.CI_BUILD_URL ?: '')
+          def ciBuild = 'CI build ' + buildURL
+          if (jenkinsURL.startsWith('https://') && (env.CI_BUILD_URL ?: '').startsWith(jenkinsURL)) {
+            ciBuild = '<a href="' + buildURL + '">CI build</a>'
+          }
+          def text = params.VERSION + ' from ' + env.RELEASE_SHA + ' (' + ciBuild + ')'
           if (env.RELEASE_URL) {
             text += ': <a href="' + env.RELEASE_URL + '">GitHub release</a>'
           } else if (params.DRY_RUN) {

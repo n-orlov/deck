@@ -94,21 +94,38 @@ func TestJenkinsfileReleaseRefusesNotTipOfMain(t *testing.T) {
 	}
 }
 
+// The lines of post { always } that put the CI build URL into the summary: a
+// link only under this Jenkins's own https URL, else the same escaped text.
+const (
+	releaseBuildURLEscaped = `htmlEscape(env.CI_BUILD_URL ?: '')`
+	releaseBuildURLIsOurs  = `if (jenkinsURL.startsWith('https://') && (env.CI_BUILD_URL ?: '').startsWith(jenkinsURL)) {`
+)
+
+var releaseSummaryBuildURL = []string{
+	`def jenkinsURL = env.JENKINS_URL ?: ''`,
+	`def buildURL = ` + releaseBuildURLEscaped,
+	`def ciBuild = 'CI build ' + buildURL`,
+	releaseBuildURLIsOurs,
+	`ciBuild = '<a href="' + buildURL + '">CI build</a>'`,
+	`}`,
+	`def text = params.VERSION + ' from ' + env.RELEASE_SHA + ' (' + ciBuild + ')'`,
+}
+
 // TestJenkinsfileReleaseEscapesBuildURL: every use of CI_BUILD_URL is its
-// assignment, the console echo, or an htmlEscape call, and htmlEscape's
+// assignment, the console echo, the condition that decides on the link (which
+// yields only true or false) or an htmlEscape call, and htmlEscape's
 // replacements, applied in their order, leave nothing that ends an attribute
 // or opens a tag.
 func TestJenkinsfileReleaseEscapesBuildURL(t *testing.T) {
 	jf := readRepoFile(t, "Jenkinsfile.release")
-	const escaped = `htmlEscape(env.CI_BUILD_URL ?: '')`
 	uses := 0
 	for _, l := range jenkinsfileLines(jf) {
-		if strings.HasPrefix(l, "env.CI_BUILD_URL = sh(") ||
+		if strings.HasPrefix(l, "env.CI_BUILD_URL = sh(") || l == releaseBuildURLIsOurs ||
 			l == `echo 'Releasing ' + env.RELEASE_SHA + ' from ' + env.CI_BUILD_URL` {
 			continue
 		}
-		uses += strings.Count(l, escaped)
-		if strings.Contains(strings.ReplaceAll(l, escaped, ""), "CI_BUILD_URL") {
+		uses += strings.Count(l, releaseBuildURLEscaped)
+		if strings.Contains(strings.ReplaceAll(l, releaseBuildURLEscaped, ""), "CI_BUILD_URL") {
 			t.Errorf("Jenkinsfile.release line %q uses the raw CI_BUILD_URL", l)
 		}
 	}
@@ -116,9 +133,9 @@ func TestJenkinsfileReleaseEscapesBuildURL(t *testing.T) {
 	if !ok {
 		t.Fatal("Jenkinsfile.release has no pipeline-level post { } block")
 	}
-	if uses != 1 || !strings.Contains(post, `' (<a href="' + `+escaped+` + '">CI build</a>)'`) ||
+	if uses != 1 || !strings.Contains(post, `def buildURL = `+releaseBuildURLEscaped) ||
 		!strings.Contains(post, "text: text)") {
-		t.Errorf("the addSummary text does not link the escaped build URL (%d escaped uses)", uses)
+		t.Errorf("the addSummary text does not carry the escaped build URL (%d escaped uses)", uses)
 	}
 
 	body, ok := groovyFunc(jf, "htmlEscape")
@@ -176,6 +193,32 @@ func TestJenkinsfileReleaseKeepsOnlyACheckedSha(t *testing.T) {
 	for _, bad := range []string{"", sha[:39], sha + "0", sha + "\n<b>", `<a href="https://evil.invalid">x</a>`, sha[:39] + "<"} {
 		if full.MatchString(bad) {
 			t.Errorf("the check %q accepts %q", check[1], bad)
+		}
+	}
+}
+
+// TestJenkinsfileReleaseLinksOnlyToJenkins: R530.3 (#225). The summary links
+// the build URL only when JENKINS_URL, read so that unset is empty, is an
+// https URL and the build URL starts with it; otherwise the URL is the escaped
+// plain text the summary starts from.
+func TestJenkinsfileReleaseLinksOnlyToJenkins(t *testing.T) {
+	_, post, ok := strings.Cut(readRepoFile(t, "Jenkinsfile.release"), "\n  post {")
+	if !ok {
+		t.Fatal("Jenkinsfile.release has no pipeline-level post { } block")
+	}
+	lines := jenkinsfileLines(post)
+	want := releaseSummaryBuildURL
+	at := slices.Index(lines, want[0])
+	if at < 0 || len(lines) < at+len(want) || !slices.Equal(lines[at:at+len(want)], want) {
+		t.Fatalf("post { } does not build the summary's build URL as\n%s", strings.Join(want, "\n"))
+	}
+	// Nothing outside those lines sets their values again or writes a second
+	// link to the build.
+	rest := slices.Concat(lines[:at], lines[at+len(want):])
+	again := regexp.MustCompile(`\b(jenkinsURL|buildURL|ciBuild)\b|>CI build<`)
+	for _, l := range rest {
+		if again.MatchString(l) {
+			t.Errorf("post { } line %q touches the build URL again", l)
 		}
 	}
 }
