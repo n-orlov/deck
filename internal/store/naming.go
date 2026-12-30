@@ -64,16 +64,7 @@ type NameOutcome struct {
 type namingRow struct {
 	name, nameSource, pending string
 	guard                     NameGuard
-	sent                      []sentName
-}
-
-// sentName is one entry of the sent_names column. Repeat marks a name that is
-// used up, but by a read that only repeated the baseline while a name sent
-// before it was unseen: that read may have been the agent's old name, with the
-// echo still to come. The next other name read decides (settleRepeats).
-type sentName struct {
-	Name   string `json:"name"`
-	Repeat bool   `json:"repeat,omitempty"`
+	sent                      []string
 }
 
 // namingChange is what the rules make of one observation of one row.
@@ -81,7 +72,7 @@ type namingChange struct {
 	person, generated bool
 	baseline          string
 	baselineRead      bool
-	sent              []sentName
+	sent              []string
 }
 
 func (c namingChange) renames() bool { return c.person || c.generated }
@@ -96,7 +87,7 @@ func decideName(row namingRow, obs NameObservation) namingChange {
 	repeat := row.guard.BaselineRead && obs.Chosen == row.guard.Baseline
 	if obs.Chosen != "" {
 		var echo bool
-		change.sent, echo = observeSentName(row.sent, obs.Chosen, repeat)
+		change.sent, echo = observeSentName(row.sent, obs.Chosen)
 		change.person = !echo && !repeat && personRename(row, obs)
 	}
 	change.generated = obs.Chosen == "" && generatedRename(row, obs)
@@ -123,42 +114,15 @@ func generatedRename(row namingRow, obs NameObservation) bool {
 		row.nameSource != "user" && row.pending == ""
 }
 
-// observeSentName uses up the oldest unseen sent entry of an observed name and
-// reports whether there was one. repeat reports that the observation only
-// repeats the baseline.
-func observeSentName(sent []sentName, name string, repeat bool) (rest []sentName, echo bool) {
-	rest = settleRepeats(sent, name)
-	at := unseenIndex(rest, name)
+// observeSentName uses up the oldest sent entry of an observed name and reports
+// whether there was one. Any observation of the name does, one that repeats the
+// baseline included, and nothing puts a used name back.
+func observeSentName(sent []string, name string) (rest []string, echo bool) {
+	at := slices.Index(sent, name)
 	if at < 0 {
-		return rest, false
+		return sent, false
 	}
-	if repeat && slices.ContainsFunc(rest[:at], func(e sentName) bool { return !e.Repeat }) {
-		rest[at].Repeat = true
-		return rest, true
-	}
-	return slices.Delete(rest, at, at+1), true
-}
-
-// settleRepeats decides the entries marked Repeat once another name is
-// observed. If that is the echo of a name sent before the entry, the read that
-// marked it was too early to be its echo, so it is unseen again. Otherwise the
-// read was its echo and the entry goes.
-func settleRepeats(sent []sentName, observed string) []sentName {
-	settled := make([]sentName, 0, len(sent))
-	for i, entry := range sent {
-		if entry.Repeat && entry.Name != observed {
-			if unseenIndex(sent[:i], observed) < 0 {
-				continue
-			}
-			entry.Repeat = false
-		}
-		settled = append(settled, entry)
-	}
-	return settled
-}
-
-func unseenIndex(sent []sentName, name string) int {
-	return slices.Index(sent, sentName{Name: name})
+	return slices.Delete(slices.Clone(sent), at, at+1), true
 }
 
 func readNamingRow(ctx context.Context, q interface {
@@ -360,25 +324,17 @@ func (s *Store) RenameSessionByUser(ctx context.Context, sessionID, newName stri
 // AddSentName records a name deck passed or pushed to the row's conversation,
 // keeping the last 8 that are not seen yet.
 func (s *Store) AddSentName(ctx context.Context, sessionID, name string) error {
-	return s.editSentNames(ctx, sessionID, name, func(sent []sentName) []sentName {
-		sent = append(sent, sentName{Name: name})
-		for unseen, i := 0, len(sent)-1; i >= 0; i-- {
-			if !sent[i].Repeat {
-				unseen++
-			}
-			if unseen == sentNamesKept {
-				return sent[i:]
-			}
-		}
-		return sent
+	return s.editSentNames(ctx, sessionID, name, func(sent []string) []string {
+		sent = append(sent, name)
+		return sent[max(0, len(sent)-sentNamesKept):]
 	})
 }
 
 // RemoveSentName takes back the newest entry of a name that was never sent.
 func (s *Store) RemoveSentName(ctx context.Context, sessionID, name string) error {
-	return s.editSentNames(ctx, sessionID, name, func(sent []sentName) []sentName {
+	return s.editSentNames(ctx, sessionID, name, func(sent []string) []string {
 		for i := len(sent) - 1; i >= 0; i-- {
-			if sent[i].Name == name {
+			if sent[i] == name {
 				return slices.Delete(sent, i, i+1)
 			}
 		}
@@ -386,7 +342,7 @@ func (s *Store) RemoveSentName(ctx context.Context, sessionID, name string) erro
 	})
 }
 
-func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit func([]sentName) []sentName) error {
+func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit func([]string) []string) error {
 	if sessionID == "" || name == "" {
 		return errors.New("session id and sent name are required")
 	}
@@ -412,27 +368,15 @@ func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit 
 
 // decodeSentNames reads the sent_names column; anything it cannot read is no
 // sent name.
-func decodeSentNames(raw string) []sentName {
-	var sent []sentName
+func decodeSentNames(raw string) []string {
+	var sent []string
 	if json.Unmarshal([]byte(raw), &sent) != nil {
 		return nil
 	}
 	return sent
 }
 
-// unseenSentNames is the names in the sent_names column that no observation
-// has used up.
-func unseenSentNames(raw string) []string {
-	var names []string
-	for _, entry := range decodeSentNames(raw) {
-		if !entry.Repeat {
-			names = append(names, entry.Name)
-		}
-	}
-	return names
-}
-
-func encodeSentNames(sent []sentName) string {
+func encodeSentNames(sent []string) string {
 	if len(sent) == 0 {
 		return "[]"
 	}

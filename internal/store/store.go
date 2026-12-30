@@ -909,7 +909,7 @@ func scanSession(row interface {
 	}
 	session.NameAdopted = nameAdopted != 0
 	session.NameBaselineRead = baselineRead != 0
-	session.SentNames = unseenSentNames(sentNamesJSON)
+	session.SentNames = decodeSentNames(sentNamesJSON)
 	session.EventHookEnabled, session.EventHookEvents = decodeEventHook(eventHookEnabled, eventHookEvents)
 	session.PendingHarnessName, session.PendingHarnessNameAt = pendingName.String, pendingAt.Int64
 	session.HarnessNameAdopt, _ = decodeEventHook(nameAdopt, sql.NullString{})

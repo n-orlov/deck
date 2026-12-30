@@ -533,27 +533,24 @@ func TestNamingTwoQuickDeckRenamesKeepTheSecond(t *testing.T) {
 	}
 }
 
-// A repeated read of the old name is not the echo of the same name sent again
-// after another one: that echo must still be recognised when it comes.
-func TestNamingUnchangedReadDoesNotUseUpALaterSentName(t *testing.T) {
+// A name sent twice is expected twice: the first observation uses up one of the
+// two, the second the other, and the third is a name a person chose.
+func TestNamingNameSentTwiceIsUsedUpOncePerObservation(t *testing.T) {
 	r := newNameRig(t)
 	r.row("swift-otter", "user")
-	r.write(custom("x"))
+	r.write(userTurn)
 	r.pass()
-	r.deckRename("y")
-	r.deckRename("x")
-	r.deckRename("z")
-	r.pass()
-	for _, echo := range []string{"y", "x"} {
-		r.write(custom(echo))
-		r.pass()
-		r.want("z", "user", echo, true)
+	for _, name := range []string{"x", "y", "x", "z"} {
+		r.deckRename(name)
 	}
-	// The echo used it up: x is now a name a person chose.
-	r.write(custom("x"))
-	r.pass()
-	r.want("z", "user", "x", true)
-	r.write(custom("other"), custom("other"))
+	for i, left := range [][]string{{"y", "x", "z"}, {"x", "z"}, {"z"}} {
+		r.write(custom([]string{"x", "y", "x"}[i]))
+		r.pass()
+		if got := r.get(); got.Name != "z" || !slices.Equal(got.SentNames, left) {
+			t.Fatalf("after echo %d: name=%q sent=%q, want z and %q", i, got.Name, got.SentNames, left)
+		}
+	}
+	r.write(custom("elsewhere"))
 	r.pass()
 	r.write(custom("x"))
 	r.pass()
@@ -579,6 +576,30 @@ func TestNamingFirstObservationUsesUpASentNameEqualToTheBaseline(t *testing.T) {
 	r.write(custom("elsewhere"))
 	r.pass()
 	r.want("elsewhere", "user", "elsewhere", true)
+	r.write(custom("x"))
+	r.pass()
+	r.want("x", "user", "x", true)
+}
+
+// The observation of another sent name does not bring a used one back: x is
+// used up by its first observation, y is then seen, and x after that is a
+// person's rename.
+func TestNamingUsedSentNameStaysUsedAfterAnotherEcho(t *testing.T) {
+	r := newNameRig(t)
+	r.row("swift-otter", "user")
+	r.write(custom("x"))
+	r.pass()
+	for _, name := range []string{"y", "x", "z"} {
+		r.deckRename(name)
+	}
+	r.write(custom("x"))
+	r.pass()
+	r.write(custom("y"))
+	r.pass()
+	r.want("z", "user", "y", true)
+	if got := r.get().SentNames; !slices.Equal(got, []string{"z"}) {
+		t.Fatalf("sent names = %q, want only z", got)
+	}
 	r.write(custom("x"))
 	r.pass()
 	r.want("x", "user", "x", true)

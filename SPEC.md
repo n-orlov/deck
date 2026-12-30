@@ -1099,7 +1099,7 @@ CREATE TABLE sessions (
   hook_executable    TEXT,                      -- absolute path of the deck binary the agent's hook command was last launched with (§11.4); NULL = none recorded
   name_baseline      TEXT NOT NULL DEFAULT '', -- the last chosen name observed for the current conversation (schema v22); '' with name_baseline_read = 1 = none
   name_baseline_read INTEGER NOT NULL DEFAULT 0 CHECK (name_baseline_read IN (0,1)), -- 0 = the baseline is not read yet
-  sent_names         TEXT NOT NULL DEFAULT '[]', -- JSON list of {name, repeat}: the last 8 names deck passed at launch or pushed for the current conversation and has not yet observed; repeat marks one that a read of the unchanged baseline used up (§8)
+  sent_names         TEXT NOT NULL DEFAULT '[]', -- JSON list: the last 8 names deck passed at launch or pushed for the current conversation and has not yet observed (§8)
   rename_revision    INTEGER NOT NULL DEFAULT 0, -- counts the row's renames, typed or adopted
   push_due_name      TEXT,                      -- the name a push still has to bring to the agent; NULL = no push due
   push_due_reason    TEXT,                      -- why that name has not reached the agent; NULL = none
@@ -2455,10 +2455,9 @@ words name what is read and kept:
 - A **sent name** (`sent_names`) is a name deck passed at launch or pushed for the current
   conversation; the last 8 are kept. A pushed name is one from the moment before its first key is
   sent, and a push of which nothing was sent takes it back. The first observation of a sent name
-  uses it up, and nothing else does. One case is decided late: the read only repeats the baseline
-  while a name sent earlier is still unseen, so it may be the old title and not the echo. If the next
-  other name read is one of those earlier names, the echo is still to come and the name counts as
-  sent again; any other name leaves it used up.
+  uses it up, also when it only repeats the baseline, and nothing else does. A later observation of
+  another name does not bring it back. A name deck sends twice is two sent names, used up one after
+  the other.
 - Each rename of the row, typed or adopted, starts a new **rename revision** (`rename_revision`).
 
 Names are compared in the form `SanitiseHarnessName` gives them (below), a sent name from the text
