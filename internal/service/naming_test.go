@@ -314,6 +314,15 @@ func (s renameDuringStore) UpdateSessionStatus(ctx context.Context, in store.Sta
 
 func (r nameRig) hook(db hookrecv.Store, payload string) {
 	r.t.Helper()
+	if err := r.receive(db, payload, func() {}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// receive stores one hook as `deck _hook` does. moved runs between the lookup
+// of the hook's row and the change of its conversation.
+func (r nameRig) receive(db hookrecv.Store, payload string, moved func()) error {
+	r.t.Helper()
 	before := func(h hookrecv.AdoptHint) NameHint {
 		return NameHint{TranscriptPath: h.TranscriptPath, SessionTitle: h.SessionTitle, Before: &h.Before}
 	}
@@ -325,12 +334,12 @@ func (r nameRig) hook(db hookrecv.Store, payload string) {
 			}
 		},
 		Follow: func(ctx context.Context, id, conversation string, h hookrecv.AdoptHint) (bool, error) {
+			moved()
 			return r.svc.FollowConversationNamed(ctx, id, conversation, before(h))
 		},
 	}
-	if _, err := hookrecv.ReceiveFrom(context.Background(), db, []byte(payload), origin, 200); err != nil {
-		r.t.Fatal(err)
-	}
+	_, err := hookrecv.ReceiveFrom(context.Background(), db, []byte(payload), origin, 200)
+	return err
 }
 
 // A hook's guard values are those of its row's lookup: a rename that lands
@@ -343,10 +352,11 @@ func TestNamingHookGuardIsTakenAtTheRowLookup(t *testing.T) {
 	r.want("deck name", "user", "", false)
 }
 
+const resumedIntoTwo = `{"hook_event_name":"SessionStart","source":"resume","session_id":"conv-2","session_title":"title of two"}`
+
 // A hook that changes the conversation id commits the id and its name
 // together, the name as the first observation of the new conversation.
 func TestNamingHookThatChangesTheConversationCommitsItsName(t *testing.T) {
-	const payload = `{"hook_event_name":"SessionStart","source":"resume","session_id":"conv-2","session_title":"title of two"}`
 	for _, tc := range []struct{ source, wantName, wantSource string }{
 		{"derived", "title of two", "user"},
 		{"user", "swift-otter", "user"},
@@ -358,7 +368,7 @@ func TestNamingHookThatChangesTheConversationCommitsItsName(t *testing.T) {
 			if tc.source == "user" {
 				r.pass()
 			}
-			r.hook(r.db, payload)
+			r.hook(r.db, resumedIntoTwo)
 			r.want(tc.wantName, tc.wantSource, "title of two", true)
 			if got := r.get().ConversationID; got != "conv-2" {
 				t.Fatalf("conversation = %q", got)
@@ -367,6 +377,75 @@ func TestNamingHookThatChangesTheConversationCommitsItsName(t *testing.T) {
 				t.Fatal("the conversation change was not recorded once")
 			}
 		})
+	}
+}
+
+// The name of a hook that changes the conversation is dropped when any guard
+// value moved after the row's lookup, the baseline alone included. The id still
+// changes, and the next pass reads the new conversation's name.
+func TestNamingHookThatChangesTheConversationIsGuarded(t *testing.T) {
+	for what, move := range map[string]func(r nameRig){
+		"baseline": func(r nameRig) {
+			r.write(custom("swift-otter"))
+			r.pass()
+			r.want("swift-otter", "derived", "swift-otter", true)
+		},
+		"deck rename": func(r nameRig) {
+			if err := r.db.RenameSession(context.Background(), "row-a", "deck name", "user", 9); err != nil {
+				r.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			r := newNameRig(t)
+			r.row("swift-otter", "derived")
+			r.write(userTurn)
+			r.pass()
+			var present store.Session
+			if err := r.receive(r.db, resumedIntoTwo, func() { move(r); present = r.get() }); err != nil {
+				t.Fatal(err)
+			}
+			r.want(present.Name, present.NameSource, "", false)
+			if got := r.get().ConversationID; got != "conv-2" {
+				t.Fatalf("conversation = %q", got)
+			}
+		})
+	}
+}
+
+// When the name of a hook that changes the conversation cannot be written, the
+// id is not written either, and the hook reports it.
+func TestNamingHookThatChangesTheConversationCommitsNoHalf(t *testing.T) {
+	r := newNameRig(t)
+	r.row("swift-otter", "derived")
+	if _, err := r.db.DB().Exec(`CREATE TRIGGER no_rename BEFORE INSERT ON events WHEN NEW.kind = 'renamed'
+		BEGIN SELECT RAISE(ABORT, 'rename refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	err := r.receive(r.db, resumedIntoTwo, func() {})
+	if err == nil || !strings.Contains(err.Error(), "rename refused") {
+		t.Fatalf("err = %v, want the refused rename", err)
+	}
+	r.want("swift-otter", "derived", "", false)
+	if got := r.get().ConversationID; got != "conv-1" || r.events("set_conversation_id", "hook") != 0 {
+		t.Fatalf("conversation = %q without its name", got)
+	}
+}
+
+// A title that makes no slug cannot name a row: it renames nothing, is the
+// baseline all the same, and does not hold a hook back from its conversation.
+func TestNamingTitleWithoutASlugRenamesNothing(t *testing.T) {
+	r := newNameRig(t)
+	r.row("swift-otter", "user")
+	r.write(userTurn)
+	r.pass()
+	r.write(custom("計画"))
+	r.pass()
+	r.want("swift-otter", "user", "計画", true)
+	r.hook(r.db, strings.ReplaceAll(resumedIntoTwo, "title of two", "計画"))
+	r.want("swift-otter", "user", "計画", true)
+	if got := r.get().ConversationID; got != "conv-2" {
+		t.Fatalf("conversation = %q", got)
 	}
 }
 
@@ -470,6 +549,39 @@ func TestNamingUnchangedReadDoesNotUseUpALaterSentName(t *testing.T) {
 		r.pass()
 		r.want("z", "user", echo, true)
 	}
+	// The echo used it up: x is now a name a person chose.
+	r.write(custom("x"))
+	r.pass()
+	r.want("z", "user", "x", true)
+	r.write(custom("other"), custom("other"))
+	r.pass()
+	r.write(custom("x"))
+	r.pass()
+	r.want("x", "user", "x", true)
+}
+
+// The first observation of a sent name uses it up, also when it equals the
+// baseline and the echo of an earlier name was never seen. A rename in the
+// agent and then back to that name therefore shows both.
+func TestNamingFirstObservationUsesUpASentNameEqualToTheBaseline(t *testing.T) {
+	r := newNameRig(t)
+	r.row("swift-otter", "user")
+	r.write(custom("x"))
+	r.pass()
+	for _, name := range []string{"y", "x", "z"} {
+		r.deckRename(name)
+	}
+	r.write(custom("x"))
+	r.pass()
+	if got := r.get().SentNames; !slices.Equal(got, []string{"y", "z"}) {
+		t.Fatalf("sent names = %q, want x used up", got)
+	}
+	r.write(custom("elsewhere"))
+	r.pass()
+	r.want("elsewhere", "user", "elsewhere", true)
+	r.write(custom("x"))
+	r.pass()
+	r.want("x", "user", "x", true)
 }
 
 // R536 (d): a deck name that starts with "✳ " survives its echo, and the push

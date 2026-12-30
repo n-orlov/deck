@@ -64,7 +64,16 @@ type NameOutcome struct {
 type namingRow struct {
 	name, nameSource, pending string
 	guard                     NameGuard
-	sent                      []string
+	sent                      []sentName
+}
+
+// sentName is one entry of the sent_names column. Repeat marks a name that is
+// used up, but by a read that only repeated the baseline while a name sent
+// before it was unseen: that read may have been the agent's old name, with the
+// echo still to come. The next other name read decides (settleRepeats).
+type sentName struct {
+	Name   string `json:"name"`
+	Repeat bool   `json:"repeat,omitempty"`
 }
 
 // namingChange is what the rules make of one observation of one row.
@@ -72,7 +81,7 @@ type namingChange struct {
 	person, generated bool
 	baseline          string
 	baselineRead      bool
-	sent              []string
+	sent              []sentName
 }
 
 func (c namingChange) writes(row namingRow) bool {
@@ -81,28 +90,64 @@ func (c namingChange) writes(row namingRow) bool {
 
 // decideName applies R536's rules. A chosen name that is neither the baseline
 // nor a sent name is a person's rename in the agent, except that a user row's
-// first observation only sets the baseline. A sent name is used up by its
-// first observation; a read that only repeats the baseline is that observation
-// only when no name sent before it is still unseen.
+// first observation only sets the baseline. A name deck cannot give a row (it
+// makes no slug) renames nothing.
 func decideName(row namingRow, obs NameObservation) namingChange {
 	change := namingChange{baseline: row.guard.Baseline, baselineRead: row.guard.BaselineRead, sent: row.sent}
+	usable := Slug(obs.Name) != ""
 	if obs.Chosen != "" {
 		repeat := row.guard.BaselineRead && obs.Chosen == row.guard.Baseline
-		sent := slices.Index(row.sent, obs.Chosen)
-		if sent == 0 || (sent > 0 && !repeat) {
-			change.sent = slices.Delete(slices.Clone(row.sent), sent, sent+1)
-		}
+		var echo bool
+		change.sent, echo = observeSentName(row.sent, obs.Chosen, repeat)
 		firstOfUserRow := row.nameSource == "user" && !row.guard.BaselineRead
-		change.person = sent < 0 && !repeat && obs.Chosen != obs.RowName && !firstOfUserRow
+		change.person = usable && !echo && !repeat && obs.Chosen != obs.RowName && !firstOfUserRow
 	}
 	// Every observation becomes the baseline, except that none never
 	// replaces a name.
 	if obs.Observed && (obs.Chosen != "" || !row.guard.BaselineRead) {
 		change.baseline, change.baselineRead = obs.Chosen, true
 	}
-	change.generated = obs.Chosen == "" && obs.Generated != "" && obs.Generated != obs.RowName &&
+	change.generated = usable && obs.Chosen == "" && obs.Generated != "" && obs.Generated != obs.RowName &&
 		row.nameSource != "user" && row.pending == ""
 	return change
+}
+
+// observeSentName uses up the oldest unseen sent entry of an observed name and
+// reports whether there was one. repeat reports that the observation only
+// repeats the baseline.
+func observeSentName(sent []sentName, name string, repeat bool) (rest []sentName, echo bool) {
+	rest = settleRepeats(sent, name)
+	at := unseenIndex(rest, name)
+	if at < 0 {
+		return rest, false
+	}
+	if repeat && slices.ContainsFunc(rest[:at], func(e sentName) bool { return !e.Repeat }) {
+		rest[at].Repeat = true
+		return rest, true
+	}
+	return slices.Delete(rest, at, at+1), true
+}
+
+// settleRepeats decides the entries marked Repeat once another name is
+// observed. If that is the echo of a name sent before the entry, the read that
+// marked it was too early to be its echo, so it is unseen again. Otherwise the
+// read was its echo and the entry goes.
+func settleRepeats(sent []sentName, observed string) []sentName {
+	settled := make([]sentName, 0, len(sent))
+	for i, entry := range sent {
+		if entry.Repeat && entry.Name != observed {
+			if unseenIndex(sent[:i], observed) < 0 {
+				continue
+			}
+			entry.Repeat = false
+		}
+		settled = append(settled, entry)
+	}
+	return settled
+}
+
+func unseenIndex(sent []sentName, name string) int {
+	return slices.Index(sent, sentName{Name: name})
 }
 
 func readNamingRow(ctx context.Context, q interface {
@@ -164,8 +209,9 @@ func (s *Store) CommitNameObservation(ctx context.Context, sessionID string, bef
 
 // SetConversationIDNamed is SetConversationID for a hook that changes the
 // conversation and carries its name: the two commit together, the name as the
-// first observation of the new conversation. The name is dropped, and the id
-// still changes, when the row moved on since before was taken.
+// first observation of the new conversation, and an error commits neither. When
+// the row moved on since before was taken, the name is dropped and only the id
+// changes.
 func (s *Store) SetConversationIDNamed(ctx context.Context, sessionID, conversationID, source string, before NameGuard, obs NameObservation, at int64) (NameOutcome, error) {
 	if sessionID == "" || conversationID == "" || at == 0 {
 		return NameOutcome{}, errors.New("session id, conversation id and timestamp are required")
@@ -176,6 +222,12 @@ func (s *Store) SetConversationIDNamed(ctx context.Context, sessionID, conversat
 	}
 	defer done()
 	defer rollbackTx(tx)
+	// The new id resets the baseline, so the guard is compared before it.
+	row, found, err := readNamingRow(ctx, tx, sessionID)
+	if err != nil {
+		return NameOutcome{}, err
+	}
+	current := found && row.guard == before
 	if err := updateOneSessionTx(ctx, tx, sessionID, "conversation_id", setConversationSQL,
 		[]any{conversationID, conversationID, conversationID, conversationID}); err != nil {
 		return NameOutcome{}, err
@@ -184,14 +236,14 @@ func (s *Store) SetConversationIDNamed(ctx context.Context, sessionID, conversat
 		VALUES (?, ?, 'set_conversation_id', ?, ?)`, sessionID, at, source, conversationID); err != nil {
 		return NameOutcome{}, fmt.Errorf("record set conversation_id event: %w", err)
 	}
-	after := before
-	if before.ConversationID != "" && before.ConversationID != conversationID {
-		after.Baseline, after.BaselineRead = "", false
-	}
-	after.ConversationID = conversationID
-	outcome, err := commitObservationTx(ctx, tx, sessionID, after, obs, at)
-	if err != nil {
-		return NameOutcome{}, err
+	outcome := NameOutcome{Dropped: true}
+	if current {
+		if row, _, err = readNamingRow(ctx, tx, sessionID); err != nil {
+			return NameOutcome{}, err
+		}
+		if outcome, err = applyObservationTx(ctx, tx, sessionID, row, obs, at); err != nil {
+			return NameOutcome{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return NameOutcome{}, fmt.Errorf("commit set conversation_id: %w", err)
@@ -207,8 +259,15 @@ func commitObservationTx(ctx context.Context, tx *sql.Tx, sessionID string, befo
 	if !found || row.guard != before {
 		return NameOutcome{Dropped: true}, nil
 	}
+	return applyObservationTx(ctx, tx, sessionID, row, obs, at)
+}
+
+// applyObservationTx writes what the rules make of obs for row, the row as this
+// transaction reads it.
+func applyObservationTx(ctx context.Context, tx *sql.Tx, sessionID string, row namingRow, obs NameObservation, at int64) (NameOutcome, error) {
 	change := decideName(row, obs)
 	var outcome NameOutcome
+	var err error
 	switch {
 	case change.person:
 		outcome.Renamed, err = adoptChosenTx(ctx, tx, sessionID, row, obs, at)
@@ -285,19 +344,27 @@ func (s *Store) RenameSessionByUser(ctx context.Context, sessionID, newName stri
 }
 
 // AddSentName records a name deck passed or pushed to the row's conversation,
-// keeping the last 8.
+// keeping the last 8 that are not seen yet.
 func (s *Store) AddSentName(ctx context.Context, sessionID, name string) error {
-	return s.editSentNames(ctx, sessionID, name, func(sent []string) []string {
-		sent = append(sent, name)
-		return sent[max(0, len(sent)-sentNamesKept):]
+	return s.editSentNames(ctx, sessionID, name, func(sent []sentName) []sentName {
+		sent = append(sent, sentName{Name: name})
+		for unseen, i := 0, len(sent)-1; i >= 0; i-- {
+			if !sent[i].Repeat {
+				unseen++
+			}
+			if unseen == sentNamesKept {
+				return sent[i:]
+			}
+		}
+		return sent
 	})
 }
 
 // RemoveSentName takes back the newest entry of a name that was never sent.
 func (s *Store) RemoveSentName(ctx context.Context, sessionID, name string) error {
-	return s.editSentNames(ctx, sessionID, name, func(sent []string) []string {
+	return s.editSentNames(ctx, sessionID, name, func(sent []sentName) []sentName {
 		for i := len(sent) - 1; i >= 0; i-- {
-			if sent[i] == name {
+			if sent[i].Name == name {
 				return slices.Delete(sent, i, i+1)
 			}
 		}
@@ -305,7 +372,7 @@ func (s *Store) RemoveSentName(ctx context.Context, sessionID, name string) erro
 	})
 }
 
-func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit func([]string) []string) error {
+func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit func([]sentName) []sentName) error {
 	if sessionID == "" || name == "" {
 		return errors.New("session id and sent name are required")
 	}
@@ -331,15 +398,27 @@ func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit 
 
 // decodeSentNames reads the sent_names column; anything it cannot read is no
 // sent name.
-func decodeSentNames(raw string) []string {
-	var sent []string
-	if json.Unmarshal([]byte(raw), &sent) != nil || len(sent) == 0 {
+func decodeSentNames(raw string) []sentName {
+	var sent []sentName
+	if json.Unmarshal([]byte(raw), &sent) != nil {
 		return nil
 	}
 	return sent
 }
 
-func encodeSentNames(sent []string) string {
+// unseenSentNames is the names in the sent_names column that no observation
+// has used up.
+func unseenSentNames(raw string) []string {
+	var names []string
+	for _, entry := range decodeSentNames(raw) {
+		if !entry.Repeat {
+			names = append(names, entry.Name)
+		}
+	}
+	return names
+}
+
+func encodeSentNames(sent []sentName) string {
 	if len(sent) == 0 {
 		return "[]"
 	}

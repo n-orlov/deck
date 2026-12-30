@@ -133,3 +133,35 @@ func TestSentNamesFollowTheConversation(t *testing.T) {
 		t.Fatalf("a new conversation kept %q", got)
 	}
 }
+
+// Only names no observation has used up count towards the 8 that are kept.
+func TestSentNamesKeepEightUnseen(t *testing.T) {
+	ctx := context.Background()
+	st, _ := namingStore(t, "conv-1")
+	add := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if err := st.AddSentName(ctx, "s1", name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	observe := func(name string) {
+		t.Helper()
+		if outcome, err := st.CommitNameObservation(ctx, "s1", namingRead(t, st).NameGuard(), chosen(name), 5); err != nil || outcome.Dropped {
+			t.Fatalf("observe %q: %+v, %v", name, outcome, err)
+		}
+	}
+	observe("x")
+	add("a", "x")
+	observe("x")
+	add("b", "c", "d", "e", "f", "g", "h")
+	want := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	if got := namingRead(t, st).SentNames; !slices.Equal(got, want) {
+		t.Fatalf("sent names = %q, want %q", got, want)
+	}
+	add("i")
+	if got := namingRead(t, st).SentNames; !slices.Equal(got, append(want[1:], "i")) {
+		t.Fatalf("sent names = %q, want the last 8", got)
+	}
+}

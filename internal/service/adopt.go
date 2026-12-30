@@ -201,7 +201,7 @@ func (s Service) placeName(ctx context.Context, session store.Session, obs *stor
 // FollowConversationNamed commits a hook's new conversation id together with
 // the name the hook carries, as the first observation of that conversation.
 // handled is false when there is no such name to commit, and the caller then
-// only follows the conversation.
+// only follows the conversation. An error means neither was committed.
 func (s Service) FollowConversationNamed(ctx context.Context, sessionID, conversationID string, hint NameHint) (bool, error) {
 	title := harnessName(hint.SessionTitle)
 	if s.Store == nil || s.Clock == nil || title == "" {
@@ -224,7 +224,8 @@ func (s Service) FollowConversationNamed(ctx context.Context, sessionID, convers
 		return false, err
 	}
 	if outcome.Renamed {
-		return true, s.announceAdopted(ctx, sessionID, obs, holders)
+		// Both are committed by now: a file left behind is no reason to fail.
+		_ = s.announceAdopted(ctx, sessionID, obs, holders)
 	}
 	return true, nil
 }

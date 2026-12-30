@@ -1099,7 +1099,7 @@ CREATE TABLE sessions (
   hook_executable    TEXT,                      -- absolute path of the deck binary the agent's hook command was last launched with (§11.4); NULL = none recorded
   name_baseline      TEXT NOT NULL DEFAULT '', -- the last chosen name observed for the current conversation (schema v22); '' with name_baseline_read = 1 = none
   name_baseline_read INTEGER NOT NULL DEFAULT 0 CHECK (name_baseline_read IN (0,1)), -- 0 = the baseline is not read yet
-  sent_names         TEXT NOT NULL DEFAULT '[]', -- JSON list of the last 8 names deck passed at launch or pushed for the current conversation and has not yet observed
+  sent_names         TEXT NOT NULL DEFAULT '[]', -- JSON list of {name, repeat}: the last 8 names deck passed at launch or pushed for the current conversation and has not yet observed; repeat marks one that a read of the unchanged baseline used up (§8)
   rename_revision    INTEGER NOT NULL DEFAULT 0, -- counts the row's renames, typed or adopted
   push_due_name      TEXT,                      -- the name a push still has to bring to the agent; NULL = no push due
   push_due_reason    TEXT,                      -- why that name has not reached the agent; NULL = none
@@ -2455,9 +2455,10 @@ words name what is read and kept:
 - A **sent name** (`sent_names`) is a name deck passed at launch or pushed for the current
   conversation; the last 8 are kept. A pushed name is one from the moment before its first key is
   sent, and a push of which nothing was sent takes it back. The first observation of a sent name
-  uses it up, and nothing else does. A read that only repeats the baseline counts as that
-  observation only when no name sent before it is still unseen, so an old title read again is not
-  mistaken for the echo of the same name sent after another.
+  uses it up, and nothing else does. One case is decided late: the read only repeats the baseline
+  while a name sent earlier is still unseen, so it may be the old title and not the echo. If the next
+  other name read is one of those earlier names, the echo is still to come and the name counts as
+  sent again; any other name leaves it used up.
 - Each rename of the row, typed or adopted, starts a new **rename revision** (`rename_revision`).
 
 Names are compared in the form `SanitiseHarnessName` gives them (below), a sent name from the text
@@ -2495,7 +2496,8 @@ still waiting for its echo:
 
 A chosen name takes the same suffix. When the suffix leaves the displayed name unchanged there is
 no rename, no `renamed` event and the slug is untouched, yet a chosen name still makes the row
-`name_source = user`.
+`name_source = user`. A name that makes no slug (§3.2: no letter `a`-`z` and no digit) cannot name a row: it
+renames nothing and is still the baseline.
 
 **One transaction, guarded.** The comparison, the rename and the baseline are one store
 transaction. It commits only while the conversation id, the launch generation, the rename revision
@@ -2503,7 +2505,9 @@ and the baseline are still those from before the agent was read; otherwise the o
 dropped and the next pass reads again. For a name a hook carries, these values are taken when the
 hook's row is looked up, before the hook is stored. A hook that itself changes the conversation id
 commits the change and its name together, the name as the first observation of the new
-conversation.
+conversation; when the guard values have moved by then, the baseline alone included, the name is
+dropped and only the id changes. When the name cannot be written, neither is the id, and the hook
+fails as for an id that cannot be stored.
 
 A harness title is untrusted input, so `agent.SanitiseHarnessName` cleans it before any of the
 checks above: terminal escape sequences (CSI, OSC and their string forms), C0 and C1 control
@@ -2524,7 +2528,8 @@ differing only by an invisible character get a `-2` suffix.
 
 Adoption writes the display name only. The tmux session name `deck_<slug>` is never changed. The
 guarded transaction above means a rename typed in deck meanwhile is not overwritten, and an adoption
-failure never fails a hook or a reconcile pass.
+failure never fails a hook or a reconcile pass, except for a name that belongs to a conversation
+change (above).
 
 #### Pushing a rename (R252)
 

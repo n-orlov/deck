@@ -588,11 +588,14 @@ func followConversation(ctx context.Context, db Store, p payload, session store.
 	// the id of a conversation that is already over.
 	if follow != nil && p.harnessTitle() != "" {
 		handled, err := follow(ctx, session.ID, p.ConversationID, p.adoptHint(session.NameGuard()))
-		if err == nil && handled {
+		if err != nil {
+			// Never the id without its name: neither was committed, and
+			// setting the id here would record a half of the change.
+			return fmt.Errorf("update conversation id and name: %w", err)
+		}
+		if handled {
 			return nil
 		}
-		// A name that could not be committed never holds the row back from
-		// its conversation.
 	}
 	if err := db.SetConversationID(ctx, session.ID, p.ConversationID, "hook", at); err != nil {
 		return fmt.Errorf("update conversation id: %w", err)

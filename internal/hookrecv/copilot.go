@@ -36,6 +36,8 @@ type Origin struct {
 
 // FollowFunc commits a hook's new conversation id and name together. handled
 // is false when it committed nothing and the receiver is to set the id itself.
+// An error means neither was committed, and it fails the hook, as a conversation
+// id that cannot be stored does.
 type FollowFunc func(ctx context.Context, sessionID, conversationID string, hint AdoptHint) (handled bool, err error)
 
 // AdoptHint is what a trigger hook's own payload says about the row's name:
