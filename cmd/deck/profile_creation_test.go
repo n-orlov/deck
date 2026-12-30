@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,23 +16,19 @@ import (
 )
 
 // TestRunRefusesUnknownProfileWhenStdinIsNotATerminal pins SPEC §3.4's
-// "if stdin is not a terminal deck refuses" rule (R153): a strings.Reader
-// stdin is never an *os.File, so confirmAndCreateProfile's own isFile
-// check can never see it as a terminal -- exactly the shape run()'s real
-// non-interactive callers (a script, a CI job, `deck work < /dev/null`)
-// present. The exact prompt text is still printed (SPEC: "refuses with the
-// same message"), exit is 1 (never 2, never 0), and nothing is created --
-// launch order stops at confirm, never reaching config.LoadFromProfile's
-// own directory-touching callers below it.
+// "if stdin is not a terminal deck refuses" rule (R153, R528): a
+// strings.Reader stdin is never an *os.File, so confirmAndCreateProfile can
+// never see it as a terminal. The refusal is one line without a question, exit
+// is 1 (never 2, never 0), and nothing is created.
 func TestRunRefusesUnknownProfileWhenStdinIsNotATerminal(t *testing.T) {
 	env := tempDeckEnv(t)
 	code, _, stderr := runWithEnv(t, env, "work")
 	if code != 1 {
 		t.Fatalf("run(deck work) with non-TTY stdin, unknown profile: exit = %d, want 1 (stderr=%q)", code, stderr)
 	}
-	want := `deck: no profile "work" yet (known: default). Create it? [y/N]`
-	if !strings.Contains(stderr, want) {
-		t.Fatalf("run(deck work) stderr = %q, want it to contain %q", stderr, want)
+	want := `deck: no profile "work" yet (known: default); create it with: deck --create-profile work` + "\n"
+	if stderr != want {
+		t.Fatalf("run(deck work) stderr = %q, want %q", stderr, want)
 	}
 	assertEmptyDirs(t, env)
 }

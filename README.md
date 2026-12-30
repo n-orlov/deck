@@ -38,6 +38,8 @@ deck
 
 `deck help` (or `deck --help`, `deck -h`) prints the forms of the command line. A profile named `help` is opened with `DECK_PROFILE=help deck`.
 
+`deck work` opens the profile `work`, a separate deck, and asks before it creates one that does not exist. Without a terminal it refuses instead; a script creates the profile with `deck --create-profile work`.
+
 | key | action |
 |-----|--------|
 | `n` | new session (shell / claude / pi / codex / copilot / qwen / agy) |

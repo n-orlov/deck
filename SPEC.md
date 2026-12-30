@@ -986,9 +986,19 @@ so that work and home, or two organisations, never share a session list. (It is 
   unknown → create → launch. An unknown valid name asks once on the terminal —
   `deck: no profile "wrok" yet (known: default, work). Create it? [y/N]` — and only `y`
   creates it; anything else exits 1 and creates nothing. **If stdin is not a terminal deck
-  refuses** with the same message, exit 1, and creates nothing. Creation copies the default
-  profile's `config.toml` once, if it has one, and the two files are independent from then on;
-  `state.db` and `log/` come from the normal first-launch path. **Whether a profile exists is
+  asks nothing and refuses** in one line that names the profile, the known profiles and the
+  command that creates it —
+  `deck: no profile "wrok" yet (known: default, work); create it with: deck --create-profile wrok`
+  — exit 1, and creates nothing; `deck <name>`, `DECK_PROFILE=<name> deck` and `deck new …`
+  alike (`-ctl` keeps its own refusal, above, on a terminal and off it).
+  **`deck --create-profile <name>` creates the profile exactly as the answer `y` does**, prints
+  one line, opens no TUI, asks nothing and exits 0, on a terminal and off it. For a profile that
+  exists (`default` included) it says so, changes nothing and exits 0. An invalid name, a
+  missing name or a further argument is a usage error: exit 2, nothing created. Like `--version`
+  it is answered before the configuration is loaded and before tmux is looked for.
+  Creation copies the default profile's `config.toml` once, if it has one, and the two files are
+  independent from then on; `state.db` and `log/` come from the normal first-launch path.
+  **Whether a profile exists is
   a directory scan** of the data root's `profiles/` (`$XDG_DATA_HOME/deck/profiles/`, or
   `$DECK_HOME/profiles/`) — there is no registry to drift from the disk; creation makes the
   profile's config, data and log directories together.

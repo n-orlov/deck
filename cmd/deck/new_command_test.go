@@ -180,8 +180,9 @@ func TestRunNewAcceptsCopilotAndReachesTheCreateService(t *testing.T) {
 func TestBareNewIsStillTheProfileNamedNew(t *testing.T) {
 	env := tempDeckEnv(t)
 	code, _, stderr := runWithEnv(t, env, "new")
-	if code != 1 || !strings.Contains(stderr, `no profile "new" yet`) {
-		t.Fatalf("bare deck new: exit=%d stderr=%q, want the profile-creation refusal", code, stderr)
+	want := `deck: no profile "new" yet (known: default); create it with: deck --create-profile new` + "\n"
+	if code != 1 || stderr != want {
+		t.Fatalf("bare deck new: exit=%d stderr=%q, want 1 and %q", code, stderr, want)
 	}
 }
 

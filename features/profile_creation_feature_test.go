@@ -23,6 +23,29 @@ func registerProfileCreationSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^deck client "([^"]+)" screen shows the creation prompt for profile "([^"]+)"$`, clientShowsCreationPrompt)
 	sc.Step(`^deck client "([^"]+)" answers the creation prompt with "([^"]*)"$`, clientAnswersCreationPrompt)
 	sc.Step(`^the profile "([^"]+)" data and log directories exist under the scenario's data root$`, profileDirectoriesExist)
+	sc.Step(`^deck is launched without a terminal for the not-yet-existing profile "([^"]+)"$`, launchWithoutTerminal)
+	sc.Step(`^the launch is refused in one line that names the command creating profile "([^"]+)"$`, launchRefusedWithoutTerminal)
+}
+
+// launchWithoutTerminal runs `deck <profile>` with a pipe for stdin.
+func launchWithoutTerminal(ctx context.Context, profile string) error {
+	return ctlRunDeckInput(ctx, []string{profile}, false, "")
+}
+
+// launchRefusedWithoutTerminal asserts SPEC §3.4's refusal without a
+// terminal: exit 1 and, with no question, exactly the one line that names the
+// command creating the profile ("known" is "default", as in
+// clientShowsCreationPrompt).
+func launchRefusedWithoutTerminal(ctx context.Context, profile string) error {
+	_, run, err := ctlLastRun(ctx)
+	if err != nil {
+		return err
+	}
+	want := fmt.Sprintf("deck: no profile %q yet (known: default); create it with: deck --create-profile %s\n", profile, profile)
+	if run.exitCode != 1 || run.stdout != "" || run.stderr != want {
+		return fmt.Errorf("deck %s without a terminal: exit %d, stdout %q, stderr %q, want 1 and %q", profile, run.exitCode, run.stdout, run.stderr, want)
+	}
+	return nil
 }
 
 // profileCreationPromptTimeout bounds the wait for the creation prompt.

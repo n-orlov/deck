@@ -14,3 +14,9 @@ Feature: Profiles: independent decks side by side (SPEC §3.4)
     And the profile "acme" session "acme-first" is a live tmux session on socket "deck-acme"
     And the profile "acme" data and log directories exist under the scenario's data root
     And deck client "newprofile" exits cleanly
+
+  @requirement-528-no-question-without-a-terminal
+  Scenario: launching an unknown profile name without a terminal is refused in one line that names the command creating it
+    When deck is launched without a terminal for the not-yet-existing profile "acme"
+    Then the launch is refused in one line that names the command creating profile "acme"
+    And no profile directory named "acme" exists

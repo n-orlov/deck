@@ -70,9 +70,9 @@ func loadStartupSettings(isHook bool, positional string) (config.Settings, error
 	return load(os.Getenv, os.UserHomeDir, positional)
 }
 
-// runEarlyVerb answers `deck help`, --version, --schema, --profiles and
-// `deck update` before any config or tmux check, so they work on a machine
-// with neither.
+// runEarlyVerb answers `deck help`, --version, --schema, --profiles,
+// --create-profile and `deck update` before any config or tmux check, so they
+// work on a machine with neither.
 func runEarlyVerb(args []string, stdout, stderr io.Writer) (int, bool) {
 	switch {
 	case isHelpRequest(args):
@@ -85,6 +85,8 @@ func runEarlyVerb(args []string, stdout, stderr io.Writer) (int, bool) {
 		return 0, true
 	case isProfilesRequest(args):
 		return profilesVerb(stdout), true
+	case isCreateProfileRequest(args):
+		return runCreateProfileCommand(args, os.Getenv, os.UserHomeDir, stdout, stderr), true
 	case isUpdateRequest(args):
 		return runUpdateCommand(args, stdout, stderr), true
 	}
@@ -467,26 +469,25 @@ func validateResolvedProfile(positional string, positionalProvided bool, getenv 
 // confirmAndCreateProfile implements SPEC §3.4's typo guard for a profile
 // name that validateResolvedProfile already accepted as syntactically
 // valid but config.ProfileExists (run by the caller, run()) found no
-// directory for yet: "an unknown valid name asks once on the terminal ...
-// and only y creates it; anything else exits 1 and creates nothing ...
-// [if] stdin is not a terminal deck refuses with the same message, exit 1,
-// and creates nothing." It returns 0 to let run() continue to
-// config.LoadFromProfile/launch, or the exit code run() must return
-// immediately (always 1 here -- SPEC names no other code for this path).
+// directory for yet: on a terminal it asks once and only y creates the
+// profile; when stdin is not a terminal it asks nothing and refuses in one
+// line that names the command that creates the profile. It returns 0 to let
+// run() continue to config.LoadFromProfile/launch, or the exit code run() must
+// return immediately (always 1 here -- SPEC names no other code for this path).
 func confirmAndCreateProfile(profile string, getenv func(string) string, userHome func() (string, error), stdin io.Reader, stderr io.Writer) int {
 	known, err := config.KnownProfiles(getenv, userHome)
 	if err != nil {
 		sayln(stderr, "deck profile:", err)
 		return 1
 	}
-	prompt := fmt.Sprintf("deck: no profile %q yet (known: %s). Create it? [y/N]", profile, strings.Join(known, ", "))
+	missing := fmt.Sprintf("deck: no profile %q yet (known: %s)", profile, strings.Join(known, ", "))
 	file, isFile := stdin.(*os.File)
 	if !isFile || !term.IsTerminal(file.Fd()) {
-		// Non-terminal stdin: refuse with the same message, without ever
-		// waiting to read an answer that could never arrive interactively.
-		sayln(stderr, prompt)
+		// No question where no answer can be given.
+		sayf(stderr, "%s; create it with: deck %s %s\n", missing, createProfileFlag, profile)
 		return 1
 	}
+	prompt := missing + ". Create it? [y/N]"
 	say(stderr, prompt+" ")
 	answer, _ := bufio.NewReader(stdin).ReadString('\n')
 	// SPEC §3.4: "only y creates it" -- exactly a lowercase y, with only
