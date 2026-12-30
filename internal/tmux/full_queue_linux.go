@@ -10,8 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Who owns a socket whose queue of connections is full, where the kernel does
-// not tell the files of sockets. A connection that waits for a place in the
+// Who owns a socket whose queue of connections is full. A connection that waits for a place in the
 // queue holds a reference to the listening socket it waits for, and the kernel
 // counts the references of each socket in its list of unix sockets. So a few
 // connections that wait together show which socket stands at the path: the one

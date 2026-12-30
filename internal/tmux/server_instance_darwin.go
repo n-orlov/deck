@@ -13,6 +13,18 @@ func peerPID(descriptor int) (int, error) {
 	return unix.GetsockoptInt(descriptor, unix.SOL_LOCAL, unix.LOCAL_PEERPID)
 }
 
+// socketFile names the file that a connection to path reaches, by its device,
+// its number and when it was made, or is empty without one. A socket keeps all
+// three while it is renamed or its mode or times change. Another one has
+// others, also where it stands at the path or where a link at the path leads.
+func socketFile(path string) string {
+	var file unix.Stat_t
+	if err := unix.Stat(path, &file); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d:%d.%d", file.Dev, file.Ino, file.Btim.Sec, file.Btim.Nsec)
+}
+
 // queueMayBeFull reports whether err, of a connection to a socket, is what a
 // full queue gives. This system refuses such a connection as it does one to a
 // socket nothing listens on.

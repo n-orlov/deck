@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -177,5 +178,58 @@ func TestLabelSocketPathIsWhereTmuxPutsIt(t *testing.T) {
 				t.Errorf("labelSocketPath = %q, %v; tmux uses %q", got, err, want)
 			}
 		})
+	}
+}
+
+// socketFile names the file itself, not the link that leads there or anything
+// a later file at the path can be given.
+func TestSocketFileNamesTheFileThatStandsThere(t *testing.T) {
+	directory := t.TempDir()
+	path, link := filepath.Join(directory, "s"), filepath.Join(directory, "link")
+	write := func(path string) {
+		t.Helper()
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(path)
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	first := socketFile(path)
+	if first == "" || socketFile(link) != first {
+		t.Errorf("a link names %q, want the file's %q", socketFile(link), first)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := path + "-moved"
+	if err := os.Rename(path, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(moved, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if got := socketFile(moved); got != first {
+		t.Errorf("the moved file is named %q, want %q", got, first)
+	}
+	if got := socketFile(link); got != "" {
+		t.Errorf("a link to nothing names %q", got)
+	}
+	if err := os.Remove(moved); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond) // more than a tick of the file system's clock
+	// Most file systems give one of the next files the freed number.
+	for i := range 64 {
+		next := path + "-" + strconv.Itoa(i)
+		write(next)
+		if err := os.Chtimes(next, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+		if socketFile(next) == first {
+			t.Fatal("a later file with the first one's times has its name")
+		}
 	}
 }

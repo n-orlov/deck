@@ -77,6 +77,41 @@ func TestLaunchOnRunningDestinationIgnoresAStalledSocketPutInPlace(t *testing.T)
 			}
 			stalledServer(t, f.placedPath)
 		}},
+		{name: "put where an unchanged link at the path leads", lose: func(t *testing.T, f placedFixture) {
+			// The marked server goes on under yet another name, the link stays.
+			moved, linked := f.placedPath+"-moved", f.placedPath+"-linked"
+			reachThroughLinks(t, f, linked)
+			if err := os.Rename(linked, moved); err != nil {
+				t.Fatal(err)
+			}
+			stalledServer(t, linked)
+		}},
+		{name: "renamed to where an unchanged chain of links leads", lose: func(t *testing.T, f placedFixture) {
+			moved, linked, other := f.placedPath+"-moved", f.placedPath+"-linked", f.placedPath+"-other"
+			reachThroughLinks(t, f, f.placedPath+"-link", linked)
+			if err := os.Rename(linked, moved); err != nil {
+				t.Fatal(err)
+			}
+			stalledServer(t, other)
+			if err := os.Rename(other, linked); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "in a directory that a second link of an unchanged link leads to now", lose: func(t *testing.T, f placedFixture) {
+			first, second, directory := socketDirectory(t), socketDirectory(t), f.placedPath+"-dir"
+			if err := os.Symlink(first, directory); err != nil {
+				t.Fatal(err)
+			}
+			reachThroughLinks(t, f, filepath.Join(directory, "s"))
+			killAtCleanup(t, filepath.Join(first, "s"))
+			stalledServer(t, filepath.Join(second, "s"))
+			if err := os.Remove(directory); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(second, directory); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "renamed into place while the marked server is stuck too", lose: func(t *testing.T, f placedFixture) {
 			recreateSocket(t, f)
 			suspendServer(t, f.placedPath)
@@ -97,6 +132,51 @@ func TestLaunchOnRunningDestinationIgnoresAStalledSocketPutInPlace(t *testing.T)
 			}
 		})
 	}
+}
+
+// reachThroughLinks moves the placed server's socket to the last of names, has
+// the path lead there by a symbolic link to each name in turn, and has a deck in
+// the server's pane reach it so.
+func reachThroughLinks(t *testing.T, f placedFixture, names ...string) {
+	t.Helper()
+	if err := os.Rename(f.placedPath, names[len(names)-1]); err != nil {
+		t.Fatal(err)
+	}
+	link := f.placedPath
+	for _, name := range names {
+		if err := os.Symlink(name, link); err != nil {
+			t.Fatal(err)
+		}
+		link = name
+	}
+	inPaneOf(t, f.placedPath, f.named)
+	requireReaches(t, ClientFor(f.label, false), f.placedPath)
+	t.Setenv("TMUX", "")
+	t.Setenv("DECK_SESSION_ID", "")
+}
+
+// The number of a socket's file is not enough where the kernel tells it: a file
+// on another file system can have the same one.
+func TestLaunchOnRunningDestinationIgnoresAStalledSocketWithTheMarkedNumber(t *testing.T) {
+	f := placeServer(t)
+	moved, other := f.placedPath+"-moved", f.placedPath+"-other"
+	if err := os.Rename(f.placedPath, moved); err != nil {
+		t.Fatal(err)
+	}
+	killAtCleanup(t, moved)
+	stalledServer(t, other)
+	if err := os.Symlink(other, f.placedPath); err != nil {
+		t.Fatal(err)
+	}
+	var stalled unix.Stat_t
+	if err := unix.Stat(other, &stalled); err != nil {
+		t.Fatal(err)
+	}
+	asked := boundFile
+	boundFile = func(string) (uint32, bool) { return uint32(stalled.Ino & 0xffffffff), true }
+	t.Cleanup(func() { boundFile = asked })
+	destinationPath := startServerIn(t, f.label, f.named, "DECK_HOME=destination-data")
+	requireLaunchOnDestination(t, f, destinationPath)
 }
 
 // The control: a genuinely placed server that takes no connection keeps its
@@ -127,6 +207,23 @@ func TestPlacedServerWithAFullQueueWithoutSocketDiagnostics(t *testing.T) {
 		{name: "its socket moved away and back", change: awayAndBack},
 		// As tmux does while a client is attached.
 		{name: "its socket's mode changed", change: chmod},
+		{name: "its socket's times changed", change: func(t *testing.T, f placedFixture) {
+			if err := os.Chtimes(f.placedPath, time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "on a socket that links lead to", change: func(t *testing.T, f placedFixture) {
+			reachThroughLinks(t, f, f.placedPath+"-link", f.placedPath+"-linked")
+		}},
+		{name: "on a socket that a link no command used leads to", change: func(t *testing.T, f placedFixture) {
+			moved := f.placedPath + "-moved"
+			if err := os.Rename(f.placedPath, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(moved, f.placedPath); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "on a socket it recreated and was reached on", change: recreateAndReachSocket},
 		{name: "on a socket it recreated and no command reached", change: recreateSocket},
 		{name: "on a socket it recreated twice", change: func(t *testing.T, f placedFixture) {

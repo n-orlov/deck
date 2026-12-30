@@ -3398,31 +3398,34 @@ every session reads `stopped · resumable`, and `r` brings one back:
     inherited like any other variable.
   - `TMUX_TMPDIR`, by which tmux places a named socket, is no exception. When the pane has another
     value than the server `TMUX` names, the launch puts the new server's socket where the launching
-    deck's own `TMUX_TMPDIR` says, by path (`tmux -S`), so that deck goes on reaching it, and the new
-    server holds the first server's value or none. Beside that socket deck writes a marker,
+    deck's own `TMUX_TMPDIR` says, by path (`tmux -S`), so that deck goes on reaching it, and the
+    new server holds the first server's value or none. Beside that socket deck writes a marker,
     `<socket>.deck-placed`, holding that value, which server process it describes (its pid and start
     time, taken from the socket without running tmux) and which file that process's socket is (its
-    device, number and modification time, which a rename and a mode change keep). It marks that
-    process only, also after the process recreates its socket: once that server has stopped, the
-    marker says nothing about another server on the same socket, however that one was started. Nor
-    does it when another process has taken the socket's path while that server still runs. A
-    connection tells which process listens there, and deck then records the file it found that
-    process on, a recreated one too. When the socket's queue is full, so that no connection can
-    tell, the marker holds for the very file it records, and for another file only when the kernel
-    tells that the marked process listens on it. Linux tells that by its unix socket diagnostics,
-    and without them by the reference counts in its list of unix sockets: a few connections that
-    wait for a place in the queue, 200 ms at most, raise the count of the one socket they wait for,
-    and its number is among the marked process's. This asks tmux nothing and sends the process on
-    that socket nothing. The name a socket was bound by counts for nothing. So a placed server that
-    is too busy to take a connection keeps its panes, also on a socket it has recreated and no
-    command has reached since, and another process's socket on that path is never taken for its own.
-    (macOS refuses a connection to a full queue and does not tell whose the socket is: there only
-    the recorded file is known for the server's.) A launch that starts a server on the
-    socket removes an earlier marker first. The marker is written within the bound of the command
-    that starts the server and never waits past it; a server left without one is asked, as below. In
-    a pane of a server that its name alone does not lead to, a deck process whose socket name is
-    that server's decides with each tmux command which server it uses, from the servers that run at
-    that moment, so a long-lived TUI reaches the server a new `deck -ctl` would:
+    device, number and creation time, which a rename and a mode change keep; its modification time
+    on a file system that keeps no creation time). Where a symbolic link stands at the path, that is
+    the file it leads to. It marks that process only, also after the process recreates its socket:
+    once that server has stopped, the marker says nothing about another server on the same socket,
+    however that one was started. Nor does it when another process has taken the socket's path, or
+    the place a link there leads to, while that server still runs. A connection tells which process
+    listens there, and deck then records the file it found that process on, a recreated one too.
+    When the socket's queue is full, so that no connection can tell, the marker holds for the very
+    file it records, and for another file only when the kernel tells that the marked process listens
+    on it. Linux tells that by the reference counts in its list of unix sockets: a few connections
+    that wait for a place in the queue, 200 ms at most, raise the count of the one socket they wait
+    for, and its number is among the marked process's. Its unix socket diagnostics, where it has
+    them, rule out a file that is none of that process's first; they tell only a file's number, so
+    they never decide for one. This asks tmux nothing and sends the process on that socket nothing.
+    The name a socket was bound by counts for nothing. So a placed server that is too busy to take a
+    connection keeps its panes, also on a socket it has recreated and no command has reached since,
+    and another process's socket on that path is never taken for its own. (macOS refuses a
+    connection to a full queue and does not tell whose the socket is: there only the recorded file
+    is known for the server's.) A launch that starts a server on the socket removes an earlier
+    marker first. The marker is written within the bound of the command that starts the server and
+    never waits past it; a server left without one is asked, as below. In a pane of a server that
+    its name alone does not lead to, a deck process whose socket name is that server's decides with
+    each tmux command which server it uses, from the servers that run at that moment, so a
+    long-lived TUI reaches the server a new `deck -ctl` would:
     - A **hook** uses the server that holds its pane, the one `TMUX` names, whatever its own
       `TMUX_TMPDIR` is, with or without a marker, and also when a same-named server answers where
       the name leads. Only when the pane's server is gone does it use the one the name leads to. It

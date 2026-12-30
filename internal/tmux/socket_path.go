@@ -235,22 +235,6 @@ func writeMarker(path, content string) error {
 	return os.Rename(next, path+placedMarkerSuffix)
 }
 
-// socketFile names the file at path by its device, number and modification
-// time, or is empty without one. A socket keeps all three while it is renamed
-// or its mode changes. Another one has others, also where it was given the
-// number of a removed file or stands at its path.
-func socketFile(path string) string {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return ""
-	}
-	status, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return ""
-	}
-	return fmt.Sprintf("%d:%d:%d", status.Dev, status.Ino, info.ModTime().UnixNano())
-}
-
 // sameSocketFile is the socket file at path if it is still the one before, and
 // empty if it changed, so that nothing learned in between is said of it.
 func sameSocketFile(path, before string) string {
@@ -273,8 +257,9 @@ func isSocketFile(path, file string) bool {
 // at path is full, so that a connection tells nothing, the marker holds for
 // the very socket file it names, and for another one only when the kernel
 // tells that the marked process listens on it: another process may have taken
-// the path while the marked one still runs. The marker then keeps the socket
-// that process was found on, also one it made anew.
+// the path, or the place a link at the path leads to, while the marked one
+// still runs. The marker then keeps the socket that process was found on, also
+// one it made anew.
 func markedFor(path, directory string) bool {
 	marked, file, ok := readMarker(path, directory)
 	pid, runs := runningInstance(marked)

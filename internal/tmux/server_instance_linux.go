@@ -3,6 +3,7 @@ package tmux
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strconv"
@@ -41,23 +42,42 @@ func processStart(pid int) (string, error) {
 	return fields[19], nil
 }
 
+// socketFile names the file that a connection to path reaches, by its device,
+// its number and when it was made (last changed, where the file system does not
+// tell), or is empty without one. A socket keeps all three while it is renamed
+// or its mode or times change. Another one has others, also where it was given
+// the number and the times of a removed file, or stands at its path or where a
+// link at the path leads.
+func socketFile(path string) string {
+	var file unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, path, 0, unix.STATX_BASIC_STATS|unix.STATX_BTIME, &file); err != nil {
+		return ""
+	}
+	made := file.Btime
+	if file.Mask&unix.STATX_BTIME == 0 {
+		made = file.Mtime
+	}
+	return fmt.Sprintf("%d.%d:%d:%d.%d", file.Dev_major, file.Dev_minor, file.Ino, made.Sec, made.Nsec)
+}
+
 // queueMayBeFull reports whether err, of a connection to a socket, is what a
 // full queue gives.
 func queueMayBeFull(err error) bool { return errors.Is(err, unix.EAGAIN) }
 
 // holdsSocketAt reports whether the process pid listens on the socket at path,
-// whose queue is full so that no connection tells. The kernel is asked for the
-// files of the process's sockets, and one that does not tell them for the
-// socket a connection waits for (queueIsOf).
+// whose queue is full so that no connection tells. Where the kernel tells the
+// files of the process's sockets, one of them has to be there. That names only
+// the file's number, which a file on another file system can share, so the
+// socket that connections wait for decides (queueIsOf).
 func holdsSocketAt(pid int, path string) bool {
-	if len(listenerFiles(pid)) > 0 {
-		return listensAt(pid, path)
+	if len(listenerFiles(pid)) > 0 && !listensAt(pid, path) {
+		return false
 	}
 	return queueIsOf(pid, path)
 }
 
-// listensAt reports whether the process pid listens on the socket file at
-// path. It asks the kernel, not the process, and makes no connection. A kernel
+// listensAt reports whether the process pid listens on a socket file with the
+// number of the one at path. It asks the kernel, not the process, and makes no connection. A kernel
 // that does not tell the files of sockets answers for none: the name a socket
 // was bound by says nothing about the file that stands there now.
 func listensAt(pid int, path string) bool {
