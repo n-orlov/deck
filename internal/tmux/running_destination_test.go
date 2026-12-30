@@ -70,6 +70,22 @@ func inPaneOf(t *testing.T, path, directory string) {
 	t.Setenv("TMUX_TMPDIR", directory)
 }
 
+// inRealPaneOf is inPaneOf with the pid of the server in TMUX, as tmux sets it.
+func inRealPaneOf(t *testing.T, path, directory string) {
+	t.Helper()
+	inPaneOf(t, path, directory)
+	t.Setenv("TMUX", path+","+serverPID(t, path)+",0")
+}
+
+func serverPID(t *testing.T, path string) string {
+	t.Helper()
+	output, err := exec.Command("tmux", "-S", path, "display-message", "-p", "#{pid}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(output))
+}
+
 func TestLaunchDoesNotReadSourceWhenDestinationIsAlreadyRunning(t *testing.T) {
 	destinationDirectory, sourceDirectory := socketDirectory(t), socketDirectory(t)
 	t.Setenv("TMUX_TMPDIR", destinationDirectory)
@@ -252,7 +268,7 @@ func TestHookClientUsesThePanesServerWhileItRuns(t *testing.T) {
 	named := privateClient(t, "hook")
 	launchDump(t, named, "named", "", nil)
 	ownPath := startServerIn(t, named.Socket, ownDirectory)
-	inPaneOf(t, ownPath, namedDirectory)
+	inRealPaneOf(t, ownPath, namedDirectory)
 
 	if got := sessionNames(t, HookClientFor(named.Socket)); !slices.Equal(got, []string{"deck_source"}) {
 		t.Errorf("a hook reaches sessions %q, want those of its pane's server", got)

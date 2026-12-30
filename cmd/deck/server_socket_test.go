@@ -218,7 +218,7 @@ func TestHookAsksThePanesServerInsideItsBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(raw), "-S "+server+" show-environment -gs\n"; got != want {
+	if got, want := string(raw), "-S "+server+" display-message -p #{pid}\n"; got != want {
 		t.Errorf("tmux calls = %q, want the one question %q", got, want)
 	}
 }

@@ -31,6 +31,9 @@ const temporaryDirectoryVariable = "TMUX_TMPDIR"
 // which process it is (serverInstance).
 const placedMarkerSuffix = ".deck-placed"
 
+// placedServerKey begins the marker's second line, the server process.
+const placedServerKey = "SERVER="
+
 // ClientFor is the Client a deck process uses for the server on socket. It is
 // the server named by -L, except in a pane of a server with that very name
 // that lies elsewhere: there it is the pane's own server, as long as the
@@ -38,7 +41,7 @@ const placedMarkerSuffix = ".deck-placed"
 // it (a hook uses HookClientFor). A process that was given another TMUX_TMPDIR
 // asked for another server and gets that one. ClientFor itself runs no tmux:
 // the first command that needs a server decides which of the two it is
-// (located).
+// (located), and each later one checks that the decision still holds.
 func ClientFor(socket string, mouse bool) Client {
 	client := Client{Socket: socket, Mouse: mouse}
 	named, inPane := paneServerSocket()
@@ -57,11 +60,14 @@ func ClientFor(socket string, mouse bool) Client {
 // lies elsewhere than its name leads to that server's own answer decides, not
 // the marker, the hook's TMUX_TMPDIR (a profile may set one for the pane) or a
 // server that answers where the name leads. Only when the pane's server is
-// gone is it the one named by -L.
+// gone, also when another one has taken its socket, is it the one named by -L.
 func HookClientFor(socket string) Client {
 	client := ClientFor(socket, false)
 	if client.candidate != nil {
 		client.candidate.isHooks = true
+		if fields := strings.Split(os.Getenv("TMUX"), ","); len(fields) >= 3 {
+			client.candidate.pid = fields[len(fields)-2]
+		}
 	}
 	return client
 }
@@ -71,58 +77,104 @@ func HookClientFor(socket string) Client {
 // it, and so the answer.
 type paneServerCandidate struct {
 	path string
-	// isHooks is whether the Client is a hook's (HookClientFor).
+	// isHooks is whether the Client is a hook's (HookClientFor), and pid the
+	// process that TMUX says is the server of the hook's pane.
 	isHooks bool
-	// isOurs is whether it is the server this Client is for; nil until it
-	// has answered.
-	isOurs atomic.Pointer[bool]
+	pid     string
+	// answer is the last one a server at path gave; nil before the first.
+	answer atomic.Pointer[serverAnswer]
+}
+
+// serverAnswer is whether the server process instance is the one a Client is
+// for. It says nothing about another process on the same socket.
+type serverAnswer struct {
+	instance string
+	isOurs   bool
 }
 
 // located is this Client with its server decided: the pane's own by path, or
-// the one named by -L. For a hook, and where neither the marker nor an
-// answering -L server decides it (decidedUnasked), the pane's server is asked.
-// It is asked at most until ctx ends, so a command and the question before it
-// share the command's one bound. A server that did not answer in time decides
-// nothing: the caller gets the error, never a Client for what may be the wrong
-// server, and the next command asks again.
+// the one named by -L. Every command decides again, from what runs now, so a
+// Client that is kept reaches the server a new one would. For a hook, and
+// where neither the marker nor an answering -L server decides it
+// (decidedUnasked), the pane's server is asked, once for each server process.
+// All of it lasts at most until ctx ends, so a command and the question before
+// it share the command's one bound. A server that did not answer in time
+// decides nothing: the caller gets the error, never a Client for what may be
+// the wrong server, and the next command asks again.
 func (c Client) located(ctx context.Context) (Client, error) {
 	candidate := c.candidate
 	if candidate == nil {
 		return c, nil
 	}
+	bounded, cancel := context.WithTimeout(ctx, c.timeout())
+	defer cancel()
 	c.candidate = nil
 	own := c
 	own.socketPath = candidate.path
-	isOurs := candidate.isOurs.Load()
-	if isOurs == nil {
-		var answer, decided bool
-		if !candidate.isHooks {
-			answer, decided = c.decidedUnasked(ctx, candidate.path)
-		}
-		if !decided {
-			global, err := own.globalEnvironment(ctx)
-			if cutShort(err) {
-				return Client{}, err
-			}
-			// tmux exits with an error where no server answers.
-			var refused *exec.ExitError
-			answer = !errors.As(err, &refused) && (candidate.isHooks || err == nil && sameTemporaryDirectory(environList(global)))
-		}
-		isOurs = &answer
-		candidate.isOurs.Store(isOurs)
+	var isOurs, decided bool
+	if !candidate.isHooks {
+		isOurs, decided = c.decidedUnasked(bounded, candidate.path)
 	}
-	if *isOurs {
+	if !decided {
+		var err error
+		if isOurs, err = candidate.asked(bounded, own); err != nil {
+			return Client{}, err
+		}
+	}
+	if isOurs {
 		return own, nil
 	}
 	return c, nil
 }
 
+// asked is what the server at the candidate's path, which own reaches, answers
+// to whether it is the one the Client is for. The answer is kept for the
+// server process that gave it; one whose process cannot be told is asked each
+// time. The process is told before it is asked: were it replaced in between,
+// the answer would be kept for the process that is gone.
+func (p *paneServerCandidate) asked(ctx context.Context, own Client) (bool, error) {
+	instance, unknown := serverInstance(ctx, p.path)
+	if known := p.answer.Load(); unknown == nil && known != nil && known.instance == instance {
+		return known.isOurs, nil
+	}
+	ask := own.hasTemporaryDirectory
+	if p.isHooks {
+		ask = own.isProcess(p.pid)
+	}
+	isOurs, err := ask(ctx)
+	if cutShort(err) {
+		return false, err
+	}
+	// tmux exits with an error where no server answers.
+	isOurs = isOurs && err == nil
+	if unknown == nil {
+		p.answer.Store(&serverAnswer{instance: instance, isOurs: isOurs})
+	}
+	return isOurs, nil
+}
+
+// hasTemporaryDirectory asks this Client's server whether its TMUX_TMPDIR is
+// this process's.
+func (c Client) hasTemporaryDirectory(ctx context.Context) (bool, error) {
+	global, err := c.globalEnvironment(ctx)
+	return err == nil && sameTemporaryDirectory(environList(global)), err
+}
+
+// isProcess is the question to this Client's server whether it is the process
+// pid. An empty pid is any.
+func (c Client) isProcess(pid string) func(context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		output, err := c.run(ctx, "display-message", "-p", "#{pid}")
+		return err == nil && (pid == "" || strings.TrimSpace(string(output)) == pid), err
+	}
+}
+
 // decidedUnasked decides, where it can without a word to the server at path,
 // whether that server is the one this Client is for. It is when deck marked
-// that very server as placed for this process's TMUX_TMPDIR. Otherwise a server that answers
-// where the name leads is the one this process asked for, and the other is
-// left alone: it may be the server a launch would take an environment from,
-// which a launch onto a running server never reads.
+// that very server as placed for this process's TMUX_TMPDIR. Otherwise a
+// server that answers where the name leads is the one this process asked for,
+// and the other is left alone: it may be the server a launch would take an
+// environment from, which a launch onto a running server never reads.
 func (c Client) decidedUnasked(ctx context.Context, path string) (isOurs, decided bool) {
 	if c.markedFor(ctx, path, os.Getenv(temporaryDirectoryVariable)) {
 		return true, true
@@ -152,32 +204,38 @@ func placedDirectory(directory string) string {
 // placedMarker is what the marker of the server process instance, given
 // directory as its TMUX_TMPDIR, holds.
 func placedMarker(directory, instance string) string {
-	return placedDirectory(directory) + "SERVER=" + instance + "\n"
+	return placedDirectory(directory) + placedServerKey + instance + "\n"
 }
 
 // markedFor reports whether the server that listens at path now is marked as
 // placed with directory as its TMUX_TMPDIR. A marker left by a server that
-// has stopped does not mark the one that took its socket.
+// has stopped does not mark the one that took its socket, which is then not
+// even connected to.
 func (c Client) markedFor(ctx context.Context, path, directory string) bool {
 	marker, err := os.ReadFile(path + placedMarkerSuffix) //nolint:gosec // G304: beside the socket TMUX names to this process; only compared
-	if err != nil || !strings.HasPrefix(string(marker), placedDirectory(directory)) {
+	if err != nil {
+		return false
+	}
+	marked, ok := strings.CutPrefix(string(marker), placedDirectory(directory)+placedServerKey)
+	if marked = strings.TrimSuffix(marked, "\n"); !ok || !instanceRuns(marked) {
 		return false
 	}
 	bounded, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
 	instance, err := serverInstance(bounded, path)
-	return err == nil && string(marker) == placedMarker(directory, instance)
+	return err == nil && instance == marked
 }
 
 // markPlaced writes the marker of the server this Client has just started by
-// path. A server whose process cannot be told stays unmarked, and so is asked.
+// path. It waits for a server that takes no connection yet only until ctx ends,
+// the bound of the invocation that started the server; when that is over
+// already it tries once, without waiting. A server whose process cannot be told
+// stays unmarked, and so is asked.
 func (c Client) markPlaced(ctx context.Context) error {
 	if c.markDirectory == nil {
 		return nil
 	}
-	bounded, cancel := context.WithTimeout(ctx, c.timeout())
-	defer cancel()
-	instance, err := serverInstance(bounded, c.socketPath)
+	instance, err := serverInstance(ctx, c.socketPath)
 	if err != nil {
 		return nil
 	}

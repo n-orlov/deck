@@ -3,6 +3,7 @@ package tmux
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,7 +61,7 @@ func TestClientForReachesThePanesOwnServer(t *testing.T) {
 // The question to the pane's server is part of the first command that needs a
 // server: ClientFor asks nothing, a server that does not answer costs the
 // command its own bound and nothing more, no other server is reached in its
-// place, and one answer is enough.
+// place, and one answer of a server process is enough.
 func TestClientForAsksThePanesServerInsideTheCommandsBound(t *testing.T) {
 	fake := fakeTmuxClient(t, `echo "$1 $3" >>"$0.sent"
 [ -e "$0.answers" ] || exec sleep 10
@@ -68,7 +69,14 @@ func TestClientForAsksThePanesServerInsideTheCommandsBound(t *testing.T) {
 echo "TMUX_TMPDIR=\"$TMUX_TMPDIR\"; export TMUX_TMPDIR;"`)
 	t.Setenv("TMUX_TMPDIR", socketDirectory(t))
 	t.Setenv("DECK_SESSION_ID", "a-session")
-	t.Setenv("TMUX", filepath.Join(socketDirectory(t), "named")+",1,0")
+	server := filepath.Join(socketDirectory(t), "named")
+	t.Setenv("TMUX", server+",1,0")
+	// The process that listens stands for the server the fake tmux reaches.
+	listener, err := net.Listen("unix", server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
 	if err := os.WriteFile(fake.Binary+".sent", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

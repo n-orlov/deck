@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -45,11 +47,25 @@ func serverInstance(ctx context.Context, path string) (string, error) {
 	return fmt.Sprintf("%d@%s", pid, started), nil
 }
 
+// instanceRuns reports whether the process that serverInstance named instance
+// still runs. It opens no connection.
+func instanceRuns(instance string) bool {
+	number, started, _ := strings.Cut(instance, "@")
+	pid, err := strconv.Atoi(number)
+	if err != nil || pid <= 0 {
+		return false
+	}
+	now, err := processStart(pid)
+	return err == nil && now == started
+}
+
 // dialServer connects to the socket at path, waiting until ctx ends for a
-// place in a full queue.
+// place in a full queue. The first attempt is made also when ctx is over: a
+// connect to a unix socket succeeds or fails at once.
 func dialServer(ctx context.Context, path string) (net.Conn, error) {
+	attempt := context.WithoutCancel(ctx)
 	for {
-		connection, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+		connection, err := (&net.Dialer{}).DialContext(attempt, "unix", path)
 		if !errors.Is(err, syscall.EAGAIN) {
 			return connection, err
 		}

@@ -3404,21 +3404,24 @@ every session reads `stopped · resumable`, and `r` brings one back:
     start time, taken from the socket without running tmux). It marks that process only, also
     after the process recreates its socket: once that server has stopped, the marker says nothing
     about another server on the same socket, however that one was started. A launch that starts a
-    server on the socket removes an earlier marker first. In a pane of a server that its name alone does not lead to, a deck process whose
-    socket name is that server's decides with its first tmux command that needs a server which one
-    it uses:
+    server on the socket removes an earlier marker first. The marker is written within the bound of
+    the command that starts the server and never waits past it; a server left without one is asked,
+    as below. In a pane of a server that its name alone does not lead to, a deck process whose
+    socket name is that server's decides with each tmux command which server it uses, from the
+    servers that run at that moment, so a long-lived TUI reaches the server a new `deck -ctl` would:
     - A **hook** uses the server that holds its pane, the one `TMUX` names, whatever its own
       `TMUX_TMPDIR` is, with or without a marker, and also when a same-named server answers where
-      the name leads. Only when the pane's server is gone does it use the one the name leads to.
+      the name leads. Only when the pane's server is gone does it use the one the name leads to. It
+      is gone also when another server has taken its socket, which its pid, held in `TMUX`, tells.
     - `-ctl` and the TUI, which can launch, use the server `TMUX` names when their `TMUX_TMPDIR` is
       that server's; a process with another one asked for another place and gets it. A marked server
-      whose marker matches is the one; otherwise, when a server answers where the name leads, that server is
-      used and the server `TMUX` names is sent no command; only when none answers there is the
-      server `TMUX` names asked for its `TMUX_TMPDIR`.
+      whose marker matches is the one; otherwise, when a server answers where the name leads, that
+      server is used and the server `TMUX` names is sent no command; only when none answers there is
+      the server `TMUX` names asked for its `TMUX_TMPDIR`.
 
-    The pane's server is asked inside that command's own bound, so a hook's bounds (§3.1) hold and
-    a `SessionEnd` hook still runs no tmux. When there is no answer in time the command fails, and
-    a launch is refused, rather than reaching another server.
+    The pane's server is asked once for each server process, inside that command's own bound, so a
+    hook's bounds (§3.1) hold and a `SessionEnd` hook still runs no tmux. When there is no answer in
+    time the command fails, and a launch is refused, rather than reaching another server.
   - On a server that is **already running**, a launch first removes the pane variables from its
     global environment. Nothing else is removed, no running session is touched, and no other
     server's environment is taken.

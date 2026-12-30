@@ -187,13 +187,9 @@ func recreateSocket(t *testing.T, f placedFixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := exec.Command("tmux", "-S", f.placedPath, "display-message", "-p", "#{pid}").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(output)))
+	pid, err := strconv.Atoi(serverPID(t, f.placedPath))
 	if err != nil || pid <= 1 {
-		t.Fatalf("server pid: %q, %v", output, err)
+		t.Fatalf("server pid: %d, %v", pid, err)
 	}
 	if err := syscall.Kill(pid, syscall.SIGUSR1); err != nil {
 		t.Fatal(err)

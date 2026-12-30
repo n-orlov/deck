@@ -1161,8 +1161,12 @@ func (c Client) bootstrap(ctx context.Context, environ []string) error {
 	cmd.Env = environ
 	output, err := cmd.CombinedOutput()
 	// A server started by path is marked also when the rest of the invocation
-	// failed or was cut short: it runs, and its panes must reach it.
-	unmarked := c.markPlaced(context.WithoutCancel(ctx))
+	// failed or was cut short: it runs, and its panes must reach it. The marker
+	// has no time of its own beyond the invocation's.
+	var unmarked error
+	if cmd.Process != nil {
+		unmarked = c.markPlaced(bootstrapCtx)
+	}
 	if err != nil {
 		return fmt.Errorf("bootstrap tmux server on socket %q: %w: %s", c.Socket, err, strings.TrimSpace(string(output)))
 	}
