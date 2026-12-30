@@ -444,6 +444,7 @@ func persistHook(ctx context.Context, db Store, p payload, mapping Mapping, sess
 		EventKind:              w.eventKind,
 		Payload:                string(raw),
 		LastMessage:            payloadField(p, mapping.MessageField),
+		UsedConversationID:     usedConversation(p, w.eventKind),
 		AllowedCurrentStatuses: w.allowedFrom,
 		AdvancesHookClock:      !result.Superseded && p.agyToolDone(),
 	}); err != nil {
@@ -453,6 +454,16 @@ func persistHook(ctx context.Context, db Store, p payload, mapping Mapping, sess
 		return result, nil
 	}
 	return result, recordCopilotTranscript(ctx, db, p, origin.CopilotRoot, session.ID, at)
+}
+
+// usedConversation is the conversation a hook shows deck a message of (R542):
+// the one a prompt or stop hook names. A superseded launch's event kind is
+// neither, so its hook marks nothing.
+func usedConversation(p payload, eventKind string) string {
+	if eventKind == "user_prompt_submitted" || eventKind == "stop" {
+		return p.ConversationID
+	}
+	return ""
 }
 
 // receiveMismatch records the single event of a Copilot payload whose sessionId

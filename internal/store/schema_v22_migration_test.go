@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"reflect"
@@ -200,6 +201,67 @@ func TestSchemaV22FreshAndMigratedSessionsColumnsMatch(t *testing.T) {
 	for name := range schemaV22Columns() {
 		if _, ok := fresh[name]; !ok {
 			t.Errorf("fresh database has no sessions.%s", name)
+		}
+	}
+}
+
+// TestSchemaV22MarksConversationsThatHadAMessage: at the upgrade a row with a
+// stored last message or a user_prompt_submitted event has its current id, and
+// a locked one, marked as used (R542). Rows with neither stay unmarked.
+func TestSchemaV22MarksConversationsThatHadAMessage(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "state.db")
+	buildSchemaV21Fixture(t, path)
+	fixture, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []struct {
+		id, lastMessage, event   string
+		conversation, lockedInto any
+	}{
+		{id: "said", lastMessage: "done", conversation: "conv-s"},
+		{id: "said-locked", lastMessage: "done", conversation: "conv-sl", lockedInto: "conv-pin-1"},
+		{id: "prompted", event: "user_prompt_submitted", conversation: "conv-p"},
+		{id: "prompted-locked", event: "user_prompt_submitted", conversation: "conv-pl", lockedInto: "conv-pin-2"},
+		{id: "said-without-id", lastMessage: "done"},
+		{id: "superseded-only", event: "user_prompt_submitted.superseded", conversation: "conv-x", lockedInto: "conv-pin-3"},
+		{id: "empty-message", conversation: "conv-e"},
+	} {
+		if _, err := fixture.Exec(`INSERT INTO sessions (id, name, slug, cwd, agent, captured_path, status, status_source, status_at, created_at, conversation_id, resume_pin, last_message)
+			VALUES (?, ?, ?, '/w', 'claude', '/bin', 'idle', 'hook', 5, 1, ?, ?, ?)`,
+			r.id, r.id, r.id, r.conversation, r.lockedInto, r.lastMessage); err != nil {
+			t.Fatal(err)
+		}
+		if r.event != "" {
+			if _, err := fixture.Exec(`INSERT INTO events (session_id, at, kind) VALUES (?, 3, ?)`, r.id, r.event); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := fixture.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := OpenPath(home, path)
+	if err != nil {
+		t.Fatalf("open v21 fixture for migration: %v", err)
+	}
+	defer st.Close()
+
+	want := map[string][2]bool{
+		"said": {true, false}, "said-locked": {true, true},
+		"prompted": {true, false}, "prompted-locked": {true, true},
+		"said-without-id": {false, false}, "superseded-only": {false, false}, "empty-message": {false, false},
+		"typed": {false, false}, "derived": {false, false}, "harness": {false, false},
+	}
+	for id, marks := range want {
+		session, err := st.GetSession(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := [2]bool{session.ConversationUsed, session.ResumePinUsed}; got != marks {
+			t.Errorf("%s: used (current, locked) = %v, want %v", id, got, marks)
 		}
 	}
 }

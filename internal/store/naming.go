@@ -212,7 +212,7 @@ func setConversationNamedTx(ctx context.Context, tx *sql.Tx, sessionID, conversa
 	}
 	current := found && row.guard == before
 	if err := updateOneSessionTx(ctx, tx, sessionID, "conversation_id", setConversationSQL,
-		[]any{conversationID, conversationID, conversationID, conversationID}); err != nil {
+		setConversationArgs(conversationID)); err != nil {
 		return NameOutcome{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)

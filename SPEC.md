@@ -1111,8 +1111,8 @@ CREATE TABLE sessions (
   push_claim_until   INTEGER NOT NULL DEFAULT 0, -- ms at which the claim expires
   pane_lock_owner    TEXT,                      -- who holds the pane: a push attempt or a message delivery; NULL = free
   pane_lock_until    INTEGER NOT NULL DEFAULT 0, -- ms at which the pane lock expires
-  conversation_used  INTEGER NOT NULL DEFAULT 0 CHECK (conversation_used IN (0,1)), -- 1 = deck has seen a message in the current conversation
-  resume_pin_used    INTEGER NOT NULL DEFAULT 0 CHECK (resume_pin_used IN (0,1)), -- the same for the locked conversation (resume_pin)
+  conversation_used  INTEGER NOT NULL DEFAULT 0 CHECK (conversation_used IN (0,1)), -- 1 = deck has seen a message in the current conversation (§9.1)
+  resume_pin_used    INTEGER NOT NULL DEFAULT 0 CHECK (resume_pin_used IN (0,1)), -- the same for the locked conversation (resume_pin) (§9.1)
   deleted_at         INTEGER NOT NULL DEFAULT 0  -- tombstone; purged after grace (§9.2)
 );
 
@@ -1235,8 +1235,10 @@ Invariants:
   rewrites no row.
 - Schema version 22 adds the columns listed above from `name_baseline` to `resume_pin_used`. Every one
   is nullable or has a default, so no other column of a migrated row changes, and a migrated row reads:
-  baseline not read yet, no sent names, rename revision `0`, no push due, no claim, no pane lock, and
-  neither conversation used. They are for three things. `name_baseline`, `name_baseline_read`,
+  baseline not read yet, no sent names, rename revision `0`, no push due, no claim and no pane lock.
+  A row with a stored last message or a `user_prompt_submitted` event has its current conversation, and
+  a locked one, marked as used (§9.1); every other migrated row has neither used. The columns are for
+  three things. `name_baseline`, `name_baseline_read`,
   `sent_names` and `rename_revision` let the naming rules (§8) tell a rename made inside the agent
   from deck's own echo and order it against a rename typed in deck. The `push_*` columns keep a push
   due until it lands (§8), with its reason, number of sends, one-event marks and expiring claim, and
@@ -3627,6 +3629,19 @@ every session reads `stopped · resumable`, and `r` brings one back:
   Where an adapter reads a transcript from a cwd-derived path, the stored cwd is cleaned first: Pi's transcript directory (`$HOME/.pi/agent/sessions/--<cwd>--`) is encoded from the cleaned cwd, so a trailing slash, a doubled slash or a `.`/`..` element finds the same transcript. Codex (located by a plain suffix match on the conversation id) and Copilot (`session-state/<id>/events.jsonl`) never read the cwd, so its spelling cannot change their result.
 
   `resume_state = fresh-once` is unchanged: it launches a new conversation id once.
+- **A used conversation, and a lost one (R542).** A conversation is **used** once deck has seen a
+  message in it: a prompt or stop hook that names its id (stored as `user_prompt_submitted` or
+  `stop`; a hook of a launch deck has since replaced marks nothing), or, for Claude and Qwen Code, a
+  transcript file that exists when deck looks for it to relaunch (cases 2 and 7; a locked Claude
+  conversation is not looked for). The row keeps the mark for its current conversation
+  (`conversation_used`) and for the locked one (`resume_pin_used`). A new current id is unused until
+  a message of it, unless it is the locked one, whose mark it takes; locking a conversation keeps
+  its mark, and unlocking drops the locked one's. The upgrade to schema 22 (§4) marks the rows that
+  already had a message. A conversation is **lost** when it is used and the lookup of case 1
+  (Claude) or case 7 (Qwen Code) positively finds no transcript. It is the conversation a relaunch
+  would resume, so the locked one of a locked row. Nothing else is lost: not a lookup that fails or
+  cannot be made (cases 2, 4, 5 and 7), not a locked Claude conversation (case 3), not the
+  conversation a one-shot "start fresh" leaves behind, and no conversation of another kind.
 - `shell` sessions "resume" by recreating the shell with their history file, replayed
   scrollback, and last known working directory (§9.4). A shell session never re-runs a
   previous command on resume.

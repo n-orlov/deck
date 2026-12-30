@@ -434,15 +434,25 @@ func (s Service) resumeArgv(session store.Session, adapter agent.Adapter, caps a
 func (s Service) relaunchFresh(session store.Session, adapter agent.Adapter, conversationID string) bool {
 	relauncher, ok := adapter.(agent.FreshRelauncher)
 	caps := adapter.Capabilities()
-	locked := session.ResumeState == "pinned" && session.ResumePin != ""
-	if !ok || (locked && !caps.FreshRelaunchWhenLocked) {
+	if !ok || (lockedConversation(session) && !caps.FreshRelaunchWhenLocked) {
 		return false
 	}
+	return relauncher.RelaunchFresh(s.transcriptInput(session, caps, conversationID))
+}
+
+// lockedConversation reports a row locked to its resume pin.
+func lockedConversation(session store.Session) bool {
+	return session.ResumeState == "pinned" && session.ResumePin != ""
+}
+
+// transcriptInput is what an adapter needs to look for the transcript of the
+// session's conversation conversationID.
+func (s Service) transcriptInput(session store.Session, caps agent.Caps, conversationID string) agent.TranscriptInput {
 	home, _ := os.UserHomeDir() // "" when unknown
-	return relauncher.RelaunchFresh(agent.TranscriptInput{
+	return agent.TranscriptInput{
 		Home: home, CWD: session.CWD, ConversationID: conversationID,
 		Env: s.transcriptEnv(caps.TranscriptEnvKeys, session),
-	})
+	}
 }
 
 // transcriptEnv resolves the session environment keys an adapter's transcript
@@ -471,6 +481,9 @@ func (s Service) resolveTranscriptKey(key string, session store.Session) string 
 // buildResumeLaunch resolves the pane command and environment of the resumed
 // launch; every error is the launch-failure cause Resume records.
 func (s Service) buildResumeLaunch(ctx context.Context, session store.Session, adapter agent.Adapter, caps agent.Caps, launchInput agent.LaunchInput, freshOnce bool) ([]string, map[string]string, error) {
+	if err := s.markTranscriptFound(ctx, session, adapter, launchInput.ConversationID); err != nil {
+		return nil, nil, err
+	}
 	argv, err := s.resumeArgv(session, adapter, caps, launchInput, freshOnce)
 	if err != nil {
 		return nil, nil, err

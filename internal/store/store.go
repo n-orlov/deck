@@ -383,6 +383,10 @@ type Session struct {
 	NameBaselineRead bool
 	SentNames        []string
 	RenameRevision   int64
+	// ConversationUsed and ResumePinUsed report a message seen in the current
+	// and in the locked conversation (R542).
+	ConversationUsed bool
+	ResumePinUsed    bool
 	// HarnessNameAdopt is the sessions.harness_name_adopt tri-state (SPEC
 	// §11.4): nil inherits adopt_harness_names, otherwise the session's own
 	// on/off for adopting the harness's name and pushing renames into it.
@@ -602,6 +606,9 @@ type StatusUpdateInput struct {
 	// its error verdict. The first pane observation wins.
 	PaneExitStatus *int
 	CrashTail      string
+	// UsedConversationID is the conversation a prompt or stop hook showed a
+	// message of (R542). It is marked used whether or not the verdict wins.
+	UsedConversationID string
 	// LastMessage is sourced from the hook payload, not the transcript. It is
 	// stored as valid UTF-8 no larger than 2 KiB.
 	LastMessage string
@@ -904,7 +911,8 @@ func scanSession(row interface {
 		&loginShell, &session.PermissionProfile, &permissionProfileReason, &conversationID, &resumePin, &session.ResumeState,
 		&groupID, &groupName, &session.LastProbeAt, &session.LastOutputAt, &session.LastSeenAt, &session.ProbeMissStreak, &session.LastEventAt, &envDirty, &session.DeletedAt, &session.ArchivedAt, &launchDirty,
 		&leaseOwner, &session.PinnedAt, &session.HookExecutable, &eventHookEnabled, &eventHookEvents, &session.NameSource, &pendingName, &pendingAt, &nameAdopt, &nameAdopted, &session.HookAt, &session.StatusSeq,
-		&session.NameBaseline, &baselineRead, &sentNamesJSON, &session.RenameRevision); err != nil {
+		&session.NameBaseline, &baselineRead, &sentNamesJSON, &session.RenameRevision,
+		&session.ConversationUsed, &session.ResumePinUsed); err != nil {
 		return Session{}, err
 	}
 	session.NameAdopted = nameAdopted != 0
@@ -958,7 +966,7 @@ const sessionColumns = `sessions.id, sessions.name, slug, cwd, agent, captured_p
 		sessions.group_id, groups.name, last_probe_at, last_output_at, last_seen_at, probe_miss_streak, COALESCE((SELECT MAX(events.at) FROM events WHERE events.session_id = sessions.id), 0), env_dirty, deleted_at, archived_at, launch_dirty,
 		COALESCE(launch_lease_owner, ''), pinned_at, COALESCE(hook_executable, ''),
 		event_hook_enabled, event_hook_events, name_source, pending_harness_name, pending_harness_name_at, harness_name_adopt, name_adopted, hook_at, status_seq,
-		name_baseline, name_baseline_read, sent_names, rename_revision`
+		name_baseline, name_baseline_read, sent_names, rename_revision, conversation_used, resume_pin_used`
 
 // sessionsFromClause is every sessionColumns-backed query's shared FROM:
 // a LEFT JOIN against groups so GroupName resolves (or reads back empty
@@ -1409,6 +1417,9 @@ func (s *Store) UpdateSessionStatus(ctx context.Context, input StatusUpdateInput
 	if err := applyStatusVerdict(ctx, tx, input, cur); err != nil {
 		return err
 	}
+	if err := markUsedTx(ctx, tx, input.SessionID, input.UsedConversationID); err != nil {
+		return err
+	}
 
 	return recordStatusEventTx(ctx, tx, input)
 }
@@ -1769,7 +1780,7 @@ func (s *Store) SetConversationID(ctx context.Context, sessionID, conversationID
 		source = "user"
 	}
 	return s.mutateSessionWithEvent(ctx, sessionID, "conversation_id", "set_conversation_id", source, conversationID, at,
-		setConversationSQL, conversationID, conversationID, conversationID, conversationID)
+		setConversationSQL, setConversationArgs(conversationID)...)
 }
 
 // conversationChangedSQL is true when a row that had a conversation id is
@@ -1777,12 +1788,20 @@ func (s *Store) SetConversationID(ctx context.Context, sessionID, conversationID
 const conversationChangedSQL = `(COALESCE(conversation_id, '') <> '' AND conversation_id <> ?)`
 
 // setConversationSQL gives a row a conversation id. A change clears the sent
-// names and leaves the name baseline not read yet (SPEC §8).
+// names and leaves the name baseline not read yet (SPEC §8). The new id is
+// used only when the row already knows that of it (R542).
 const setConversationSQL = `UPDATE sessions SET
+	conversation_used = ` + heldUsedSQL + `,
 	sent_names = CASE WHEN ` + conversationChangedSQL + ` THEN '[]' ELSE sent_names END,
 	name_baseline = CASE WHEN ` + conversationChangedSQL + ` THEN '' ELSE name_baseline END,
 	name_baseline_read = CASE WHEN ` + conversationChangedSQL + ` THEN 0 ELSE name_baseline_read END,
 	conversation_id = ? WHERE id = ?`
+
+// setConversationArgs fills setConversationSQL's placeholders, the session id
+// apart.
+func setConversationArgs(conversationID string) []any {
+	return []any{conversationID, conversationID, conversationID, conversationID, conversationID, conversationID}
+}
 
 // ForgetConversationID takes staleID off the row once deck has launched the
 // session without it, because the agent no longer has that conversation. A row
@@ -1796,8 +1815,9 @@ func (s *Store) ForgetConversationID(ctx context.Context, sessionID, staleID, so
 			sent_names = CASE WHEN conversation_id = ? THEN '[]' ELSE sent_names END,
 			name_baseline = CASE WHEN conversation_id = ? THEN '' ELSE name_baseline END,
 			name_baseline_read = CASE WHEN conversation_id = ? THEN 0 ELSE name_baseline_read END,
+			conversation_used = CASE WHEN conversation_id = ? THEN 0 ELSE conversation_used END,
 			conversation_id = CASE WHEN conversation_id = ? THEN NULL ELSE conversation_id END WHERE id = ?`,
-		staleID, staleID, staleID, staleID)
+		staleID, staleID, staleID, staleID, staleID)
 }
 
 // SetPermissionProfile persists a new permission profile for an existing
@@ -2123,7 +2143,8 @@ func (s *Store) SetResumePin(ctx context.Context, sessionID, conversationID, sou
 		source = "user"
 	}
 	return s.mutateSessionWithEvent(ctx, sessionID, "resume_pin", "set_resume_pin", source, conversationID, at,
-		`UPDATE sessions SET resume_pin = ?, resume_state = 'pinned' WHERE id = ?`, conversationID)
+		`UPDATE sessions SET resume_pin_used = `+heldUsedSQL+`, resume_pin = ?, resume_state = 'pinned' WHERE id = ?`,
+		conversationID, conversationID, conversationID)
 }
 
 // SetResumeStateAuto clears any pin and returns the session to the default
@@ -2136,7 +2157,7 @@ func (s *Store) SetResumeStateAuto(ctx context.Context, sessionID, source string
 		source = "user"
 	}
 	return s.mutateSessionWithEvent(ctx, sessionID, "resume_state", "set_resume_state", source, "auto", at,
-		`UPDATE sessions SET resume_pin = NULL, resume_state = 'auto' WHERE id = ?`)
+		`UPDATE sessions SET resume_pin = NULL, resume_pin_used = 0, resume_state = 'auto' WHERE id = ?`)
 }
 
 // SetResumeStateFreshOnce arms a one-shot "start fresh" launch: the very next
@@ -3632,11 +3653,12 @@ var schemaV21 = []string{
 }
 
 // schemaV22 adds the state of the naming rules (R536), of a push that is kept
-// until it lands (R538) and of a lost conversation (R542, R543), R535. It only
-// adds nullable or defaulted columns, so an existing row keeps what it held and
+// until it lands (R538) and of a lost conversation (R542, R543), R535. It adds
+// nullable or defaulted columns, so an existing row keeps what it held and
 // reads as: baseline not read yet, no sent names, rename revision 0, no due
-// push, no claim, no pane lock, no conversation used. See SPEC §4 for what each
-// column holds.
+// push, no claim, no pane lock. Its one UPDATE writes the two used marks it
+// added and no other column: a row that had a message starts as used, any
+// other as unused. See SPEC §4 for what each column holds.
 var schemaV22 = []string{
 	`ALTER TABLE sessions ADD COLUMN name_baseline TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE sessions ADD COLUMN name_baseline_read INTEGER NOT NULL DEFAULT 0 CHECK (name_baseline_read IN (0,1))`,
@@ -3654,6 +3676,13 @@ var schemaV22 = []string{
 	`ALTER TABLE sessions ADD COLUMN pane_lock_until INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE sessions ADD COLUMN conversation_used INTEGER NOT NULL DEFAULT 0 CHECK (conversation_used IN (0,1))`,
 	`ALTER TABLE sessions ADD COLUMN resume_pin_used INTEGER NOT NULL DEFAULT 0 CHECK (resume_pin_used IN (0,1))`,
+	// R542: a row that stored a last message or a prompt event had a message,
+	// so its current conversation, and a locked one, start as used.
+	`UPDATE sessions SET
+		conversation_used = (COALESCE(conversation_id, '') <> ''),
+		resume_pin_used = (COALESCE(resume_pin, '') <> '')
+		WHERE COALESCE(last_message, '') <> '' OR EXISTS (SELECT 1 FROM events
+			WHERE events.session_id = sessions.id AND events.kind = 'user_prompt_submitted')`,
 }
 
 // StatusEpisode names one status episode of a row: the status_at stamp and the
