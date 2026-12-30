@@ -76,7 +76,7 @@ pipeline {
                           selector: params.CI_BUILD ? specific(params.CI_BUILD) : lastSuccessful(stable: true)
           } catch (err) {
             error('no release candidate in deck/ci main ' + (params.CI_BUILD ? '#' + params.CI_BUILD : 'last successful build') +
-                  ': only a fully green main build is releasable (' + err.getMessage() + ')')
+                  ': only a fully green main build is releasable, and a docs-only push is not one: start deck/ci main by hand first (' + err.getMessage() + ')')
           }
           def sha = sh(returnStdout: true, script: '''
             python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$CANDIDATE"

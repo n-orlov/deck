@@ -230,8 +230,24 @@ gates read the union of every shard) and never writes
 "not run" where no merged results exist. Example:
 `ONLY_STAGES=lint` runs Lint alone.
 
+**Docs-only push:** a push to `main` whose every changed file is on a closed
+list skips the Gate map and Merge + Quality; Prepare, the reports and the
+notification still run, and the build description says "docs only". The list is
+`prds/**/*.md` and lives in `ci/docs-only.sh`. Nothing under `docs/` is on it,
+because tests read `docs/ci.md` and `docs/spikes/captures/**`.
+
+- The comparison is with the last commit that passed every stage, not with the
+  previous commit: a green `main` build archives it as
+  `ci-results/tested-commit.txt`, and a docs-only build passes it on.
+- The build before must be `SUCCESS`. After a red or aborted one, or when the
+  commits cannot be compared, everything runs.
+- A build started by hand, by the timer or by a replay, an `EXTENDED` or
+  `ONLY_STAGES` build and every other branch never skip this way.
+- A docs-only build is not a release candidate. To release when the tip of
+  `main` is one, start `deck/ci` `main` by hand first.
+
 **Release candidate:** a `main` build that ends `SUCCESS` (not unstable, not
-failed) with `ONLY_STAGES` empty writes and archives
+failed), with `ONLY_STAGES` empty and not docs-only, writes and archives
 `ci-results/release-candidate.json` --
 `{"commit": …, "build_url": …, "build_number": …}` -- in `post { success }`,
 which runs after the reports; the final reporting nodes (Telegram, CI summary)
@@ -959,8 +975,8 @@ Stages (`Jenkinsfile.release`):
 
 1. **Candidate** -- copies `ci-results/release-candidate.json` from
    `deck/ci/main` (build `CI_BUILD`, or the last stable one). A build without
-   that file was not a fully green whole-suite build -- red, unstable, or an
-   `ONLY_STAGES` partial build -- and the release stops there. Its commit must
+   that file was not a fully green whole-suite build -- red, unstable, an
+   `ONLY_STAGES` partial build or a docs-only push -- and the release stops there. Its commit must
    be a full 40-hex sha, or the stage fails.
 2. **Checkout** -- checks out `main`, refuses a candidate commit that is not the
    tip of `origin/main`, and detaches at that commit. Everything after this runs

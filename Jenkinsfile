@@ -17,7 +17,8 @@
 // failed, the extended lane off, ONLY_STAGES) still appears, its body
 // echoing why it was skipped. ONLY_STAGES runs chosen stages alone; such a
 // partial build never merges, never gates and never writes a release
-// candidate.
+// candidate. A push to main that changes only PRDs since the last green build
+// (ci/docs-only.sh) skips the map and the gates the same way (docsOnly).
 //
 // main also runs nightly (03:17) in the extended lane (-race on every shard,
 // fresh vulnerability databases, three clean-state stability runs of every shard), which the
@@ -187,6 +188,10 @@ pipeline {
               if (nightly) {
                 currentBuild.description = 'extended (-race, stability)'
               }
+              env.DOCS_ONLY_BASE = nightly ? '' : docsOnlyBase()
+              if (docsOnly()) {
+                currentBuild.description = 'docs only: tests not run, not a release candidate'
+              }
             }
           }
         }
@@ -252,6 +257,8 @@ pipeline {
         script {
           if (env.PREPARE_FAILED == 'true') {
             echo 'skipped: Prepare failed, nothing to merge'
+          } else if (docsOnly()) {
+            echo 'skipped: only PRDs changed since ' + env.DOCS_ONLY_BASE + ', which passed every gate'
           } else if (!onlyStages().isEmpty()) {
             echo 'skipped: ONLY_STAGES selects a partial build; the gates read the union of every shard, so a partial build never merges or gates (and never writes a release candidate)'
           } else {
@@ -358,6 +365,11 @@ pipeline {
           // sh(returnStatus: true) and reach the helper's cause
           // classification unchanged.
           def reportStatus = sh(script: 'ALLURE_CACHE_DIR="$HOME/.cache/deck-allure" ci/jenkins-report.sh "$DECK_CI_OUT" previous/allure-history', returnStatus: true)
+          if (docsOnly()) {
+            // No results, so no new history: hand the previous one on, or the
+            // next build's Allure trend starts from nothing.
+            sh 'if [ -d previous/allure-history ] && [ ! -e allure-history ]; then cp -r previous/allure-history allure-history; fi'
+          }
           publishHTML([reportName: 'Allure', reportDir: 'allure-report', reportFiles: 'index.html',
                        keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
           script {
@@ -427,10 +439,17 @@ pipeline {
             if (!(env.DECK_CI_SHA ==~ /^[0-9a-f]{40}$/)) {
               error('release candidate: DECK_CI_SHA is not a full commit sha from the checkout: ' + env.DECK_CI_SHA)
             }
-            writeFile file: 'ci-results/release-candidate.json',
-                      text: '{"commit": "' + env.DECK_CI_SHA + '", "build_url": "' + env.BUILD_URL +
-                            '", "build_number": ' + env.BUILD_NUMBER + '}\n'
-            archiveArtifacts artifacts: 'ci-results/release-candidate.json', fingerprint: true
+            // The next push build compares itself with tested-commit.txt. A
+            // docs-only build proves nothing new: it passes on the commit it
+            // was compared with, and is no release candidate.
+            writeFile file: 'ci-results/tested-commit.txt', text: (docsOnly() ? env.DOCS_ONLY_BASE : env.DECK_CI_SHA) + '\n'
+            archiveArtifacts artifacts: 'ci-results/tested-commit.txt'
+            if (!docsOnly()) {
+              writeFile file: 'ci-results/release-candidate.json',
+                        text: '{"commit": "' + env.DECK_CI_SHA + '", "build_url": "' + env.BUILD_URL +
+                              '", "build_number": ' + env.BUILD_NUMBER + '}\n'
+              archiveArtifacts artifacts: 'ci-results/release-candidate.json', fingerprint: true
+            }
           }
         }
       }
@@ -464,7 +483,7 @@ pipeline {
             }
             def watched = env.BRANCH_NAME == 'main' || env.CI_NIGHTLY == 'true'
             notifyTelegram(notifyOn: 'ALL', silent: watched ? null : true,
-                           extra: env.CI_NIGHTLY == 'true' ? 'nightly (extended lane)' : null)
+                           extra: env.CI_NIGHTLY == 'true' ? 'nightly (extended lane)' : docsOnly() ? 'docs only, tests not run' : null)
           }
         }
         catchError(buildResult: 'SUCCESS', catchInterruptions: false,
@@ -556,8 +575,59 @@ def onlyStagesNamesExtended() {
   return false
 }
 
+// Whether this build skips the heavy stages: Prepare found that only plain
+// documents changed since a commit that passed all of them.
+def docsOnly() {
+  return env.DOCS_ONLY_BASE ? true : false
+}
+
+// The tested commit this build differs from only in plain documents
+// (ci/docs-only.sh holds the list), or '' when everything must run. Only a
+// push to main can skip: a build that a person, a timer or a replay started
+// runs everything, which is also how a docs-only tip gets its release
+// candidate. The build before this one must be SUCCESS, so a push after a red
+// or aborted build never turns main green untested. Runs in Prepare, inside
+// the checkout.
+def docsOnlyBase() {
+  if (env.BRANCH_NAME != 'main' || !onlyStages().isEmpty() || !startedByPush()) {
+    return ''
+  }
+  def previous = currentBuild.previousBuild
+  if (previous == null || previous.result != 'SUCCESS') {
+    return ''
+  }
+  try {
+    copyArtifacts projectName: env.JOB_NAME, selector: specific('' + previous.number),
+                  filter: 'ci-results/tested-commit.txt', target: 'docs-only', flatten: true,
+                  optional: true, fingerprintArtifacts: false
+  } catch (err) {
+    if (isUserAbort(err)) {
+      throw err
+    }
+    echo 'docs-only: no (' + firstLine(err) + '); running everything'
+    return ''
+  }
+  if (sh(script: 'ci/docs-only.sh docs-only/tested-commit.txt', returnStatus: true) != 0) {
+    return ''
+  }
+  return readFile('docs-only/tested-commit.txt').trim()
+}
+
+// Whether a push, seen as an event or by branch indexing, is all that started
+// this build.
+def startedByPush() {
+  def causes = currentBuild.getBuildCauses()
+  for (int i = 0; i < causes.size(); i++) {
+    def kind = '' + causes[i]._class
+    if (kind != 'jenkins.branch.BranchEventCause' && kind != 'jenkins.branch.BranchIndexingCause') {
+      return false
+    }
+  }
+  return causes.size() > 0
+}
+
 // Why a map stage does not run in this build ('' when it does): Prepare
-// failed, the extended lane is off (a stability lane outside nightly/EXTENDED
+// failed, only plain documents changed (docsOnly), the extended lane is off (a stability lane outside nightly/EXTENDED
 // and an ONLY_STAGES that names it), or ONLY_STAGES leaves it out. `names`
 // are the stage's id, its selection and its group, as stageSelected reads
 // them.
@@ -567,6 +637,9 @@ def outOfScope(List names, boolean ext) {
   }
   if (ext && env.CI_NIGHTLY != 'true') {
     return 'the extended lane is off (nightly or EXTENDED)'
+  }
+  if (docsOnly()) {
+    return 'only PRDs changed since ' + env.DOCS_ONLY_BASE
   }
   if (!stageSelected(names)) {
     return 'ONLY_STAGES does not select it'
