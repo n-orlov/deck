@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -108,5 +109,68 @@ func TestAgyPaneWithoutComposerFooterOrDialogHasNoVerdict(t *testing.T) {
 		if status, reason := NewAgy().Probe(pane); status != "" || reason != "" {
 			t.Errorf("%s: Probe = (%q, %q), want no verdict", name, status, reason)
 		}
+	}
+}
+
+// agyCapture is one of the recorded Antigravity CLI panes.
+func agyCapture(t *testing.T, name string) string {
+	t.Helper()
+	pane, err := os.ReadFile(filepath.Join("..", "..", "docs", "spikes", "captures", "agy", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pane)
+}
+
+// TestAgyTrustDialogIsReadFromItsBlock (R530): the captured folder-trust dialog
+// reads as folder trust with its two options, also when a narrow pane wraps the
+// question and the permission paragraph.
+func TestAgyTrustDialogIsReadFromItsBlock(t *testing.T) {
+	captured := agyCapture(t, "waiting-trust.txt")
+	narrow := claudeTrustEdited(t, captured, "Do you trust the contents of this project?",
+		"Do you trust the contents of\nthis project?")
+	narrow = claudeTrustEdited(t, narrow, "Antigravity CLI requires permission to read, edit, and execute files here.",
+		"Antigravity CLI requires\npermission to read, edit, and\nexecute files here.")
+	want := TrustDialog{Options: []string{"Yes, I trust this folder", "No, exit"}, Selected: 0}
+	for name, pane := range map[string]string{"as captured": captured, "narrow": narrow} {
+		t.Run(name, func(t *testing.T) {
+			if status, reason := probe("agy", pane); status != "waiting" || reason != "folder trust" {
+				t.Errorf("probe = %q, %q, want waiting, folder trust", status, reason)
+			}
+			if got, ok := ReadTrustDialog(Agy{}, pane); !ok || !reflect.DeepEqual(got, want) {
+				t.Errorf("ReadTrustDialog = %+v, %v, want %+v", got, ok, want)
+			}
+		})
+	}
+}
+
+// TestAgyQuotedTrustWordingIsNotADialog (R530): on a permission dialog whose
+// header has gone from the pane, the trust dialog quoted above it changes
+// nothing and offers no option. The header is its first line alone, or
+// everything above the numbered options.
+func TestAgyQuotedTrustWordingIsNotADialog(t *testing.T) {
+	permission := agyCapture(t, "waiting-permission.txt")
+	wording, _, found := strings.Cut(agyCapture(t, "waiting-trust.txt"), "  ↑/↓ Navigate")
+	if !found {
+		t.Fatal("the trust capture no longer holds its key hint")
+	}
+	lineCut := claudeTrustEdited(t, permission, "Requesting permission for:\n", "")
+	headerCut := claudeTrustEdited(t, permission, "Requesting permission for:\n   touch zz.txt\n\nRun this command?\n", "")
+	for name, tc := range map[string]struct{ cut, above string }{
+		"line cut, quoted in the transcript":   {lineCut, "Command\n"},
+		"line cut, quoted in the dialog":       {lineCut, "Run this command?"},
+		"header cut, quoted in the transcript": {headerCut, "Command\n"},
+		"header cut, quoted over the options":  {headerCut, "> 1. Yes, run command"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pane := claudeTrustEdited(t, tc.cut, tc.above, wording+tc.above)
+			wantStatus, wantReason := probe("agy", tc.cut)
+			if status, reason := probe("agy", pane); status != wantStatus || reason != wantReason {
+				t.Errorf("probe = %q, %q, want %q, %q", status, reason, wantStatus, wantReason)
+			}
+			if got, ok := ReadTrustDialog(Agy{}, pane); ok {
+				t.Errorf("ReadTrustDialog = %+v, want none", got)
+			}
+		})
 	}
 }

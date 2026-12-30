@@ -58,6 +58,12 @@ func TestReadTrustDialogRefusesOtherScreens(t *testing.T) {
 	twoCursors := claudeTrustEdited(t, claude, "   Yes, I trust", " ❯ Yes, I trust")
 	older := "Do you trust the files in this folder?\n\n ❯ 1. Yes, proceed\n   2. No, exit\n\n enter to confirm · esc to cancel\n"
 	strayLine := claudeTrustEdited(t, claude, " ❯ No, exit", "   of something\n ❯ No, exit")
+	agy := agyCapture(t, "waiting-trust.txt")
+	agyNoQuestion := claudeTrustEdited(t, agy, "Do you trust the contents of this project?\n", "")
+	agyOtherQuestion := claudeTrustEdited(t, agy, "of this project?", "of this project? Surely.")
+	agyNoPermission := claudeTrustEdited(t, agy, "Antigravity CLI requires permission", "Antigravity CLI asks")
+	agyWrappedOption := claudeTrustEdited(t, agy, "> Yes, I trust this folder", "> Yes, I trust\nthis folder")
+	agyOtherOption := claudeTrustEdited(t, agy, "  No, exit", "  Never")
 	quoted := "● The dialog reads:\n\n" + strings.TrimRight(claude, "\n") + "\n\n● That is all.\n\n" + claudeComposer
 	for name, tc := range map[string]struct {
 		adapter Adapter
@@ -71,6 +77,11 @@ func TestReadTrustDialogRefusesOtherScreens(t *testing.T) {
 		"claude stray line":     {NewClaude(), strayLine},
 		"agy permission":        {Agy{}, claudeTrustCapture(t, "../agy/waiting-permission.txt")},
 		"agy claude dialog":     {Agy{}, claude},
+		"agy no question":       {Agy{}, agyNoQuestion},
+		"agy other question":    {Agy{}, agyOtherQuestion},
+		"agy no permission":     {Agy{}, agyNoPermission},
+		"agy wrapped option":    {Agy{}, agyWrappedOption},
+		"agy other option":      {Agy{}, agyOtherOption},
 		"codex claude dialog":   {Codex{}, claude},
 		"copilot claude dialog": {Copilot{}, claude},
 	} {

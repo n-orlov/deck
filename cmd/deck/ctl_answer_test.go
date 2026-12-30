@@ -639,3 +639,32 @@ func TestCtlAnswerWaitAfterNoEndsWhenThePaneDoes(t *testing.T) {
 		t.Fatalf("exit=%d stdout=%q stderr=%q, want 7", code, stdout, stderr)
 	}
 }
+
+// R530: on agy's permission dialog whose header has gone from the pane, the
+// trust dialog quoted above it is no folder-trust dialog: answer is exit 4 and
+// sends no key. The header is its first line alone, or everything above the
+// numbered options.
+func TestCtlAnswerQuotedTrustWordingSendsNoKey(t *testing.T) {
+	permission := ctlPromptCapture(t, "agy", "waiting-permission.txt")
+	wording, _, found := strings.Cut(ctlPromptCapture(t, "agy", "waiting-trust.txt"), "  ↑/↓ Navigate")
+	if !found {
+		t.Fatal("the trust capture no longer holds its key hint")
+	}
+	for name, tc := range map[string]struct{ header, above string }{
+		"line cut":   {"Requesting permission for:\n", "Run this command?"},
+		"header cut": {"Requesting permission for:\n   touch zz.txt\n\nRun this command?\n", "> 1. Yes, run command"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cut := strings.Replace(permission, tc.header, "", 1)
+			quoted := strings.Replace(cut, tc.above, wording+tc.above, 1)
+			if cut == permission || quoted == cut {
+				t.Fatal("the permission capture no longer holds the lines this test edits")
+			}
+			s := startCtlDialog(t, "agy", "quoted", map[string]string{"quoted": strings.TrimRight(quoted, "\n ")})
+			code, stdout, stderr := runWithEnv(t, s.env, "-ctl", "answer", "asking", answerYes)
+			if keys := s.keys(t); code != 4 || stdout != "" || len(keys) != 0 {
+				t.Fatalf("exit=%d stdout=%q stderr=%q keys=%v, want exit 4 and no key", code, stdout, stderr, keys)
+			}
+		})
+	}
+}

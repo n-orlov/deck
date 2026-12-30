@@ -61,7 +61,7 @@ func TrustDialogFrame(a Adapter, screen string) string {
 
 func (Claude) trustMarks() (hint, cursor string) { return "enter to confirm", "❯" }
 
-func (Agy) trustMarks() (hint, cursor string) { return agyNavigateHint, ">" }
+func (Agy) trustMarks() (hint, cursor string) { return agyNavigateHint, agyCursor }
 
 // TrustDialog reads Claude's `Trust this …?` dialog; the older `Do you trust
 // the files in this folder` one is not read.
@@ -82,7 +82,7 @@ func (a Agy) TrustDialog(screen string) (TrustDialog, bool) {
 // trustOptions reads the options of a pane its kind's probe calls folder trust:
 // the block of lines right above the key hint, one of them under the cursor.
 // Their labels start `Yes, ` or `No, `; any other line is the rest of a label
-// that a narrow pane wrapped.
+// that a narrow pane wrapped (claude only: agy's probe takes one line each).
 func trustOptions(kind, screen, hint, cursor string) (TrustDialog, bool) {
 	if _, reason := probe(kind, screen); reason != "folder trust" {
 		return TrustDialog{}, false
@@ -111,17 +111,31 @@ func trustOptions(kind, screen, hint, cursor string) (TrustDialog, bool) {
 // blockAbove is the run of non-blank lines, trimmed, that ends above the last
 // line starting with hint, blank lines between them skipped.
 func blockAbove(screen, hint string) []string {
+	if above := paragraphsAbove(screen, hint); len(above) > 0 {
+		return above[0]
+	}
+	return nil
+}
+
+// paragraphsAbove are the runs of non-blank lines, trimmed, above the last
+// line starting with hint, the nearest first.
+func paragraphsAbove(screen, hint string) [][]string {
 	lines := strings.Split(screen, "\n")
 	end := len(lines) - 1
 	for end >= 0 && !strings.HasPrefix(strings.TrimSpace(lines[end]), hint) {
 		end--
 	}
-	for end--; end >= 0 && strings.TrimSpace(lines[end]) == ""; {
-		end--
-	}
+	var paragraphs [][]string
 	var block []string
-	for ; end >= 0 && strings.TrimSpace(lines[end]) != ""; end-- {
-		block = append([]string{strings.TrimSpace(lines[end])}, block...)
+	for end--; end >= 0; end-- {
+		if line := strings.TrimSpace(lines[end]); line != "" {
+			block = append([]string{line}, block...)
+		} else if block != nil {
+			paragraphs, block = append(paragraphs, block), nil
+		}
 	}
-	return block
+	if block != nil {
+		paragraphs = append(paragraphs, block)
+	}
+	return paragraphs
 }

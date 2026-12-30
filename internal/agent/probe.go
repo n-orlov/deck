@@ -74,7 +74,7 @@ var probeRules = []probeRule{
 	// before running; the trust dialog has no such footer.
 	{kind: "agy", contains: []string{"Requesting permission for:"}, match: agyDialogOpen, status: "waiting", reason: "permission prompt"},
 	{kind: "agy", contains: []string{"Question ", "esc Skip"}, match: agyDialogOpen, status: "waiting", reason: "question"},
-	{kind: "agy", contains: []string{"Do you trust the contents of this project?"}, match: agyDialogOpen, status: "waiting", reason: "folder trust"},
+	{kind: "agy", contains: []string{agyNavigateHint}, match: agyTrustDialog, status: "waiting", reason: "folder trust"},
 	{kind: "agy", contains: []string{agyCancelHint}, match: agyWorking, status: "running", reason: "working indicator"},
 	{kind: "agy", contains: []string{"─"}, match: agyComposerDrawn, status: "idle", reason: "composer ready"},
 

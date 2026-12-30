@@ -3327,15 +3327,22 @@ Verdicts, in this order, the first that holds:
 |---|---|
 | the line above the footer is a dialog's key hint and the pane holds `Requesting permission for:` | `waiting`, reason `permission prompt` |
 | that hint, and the pane holds `Question ` and `esc Skip` | `waiting`, reason `question` |
-| that hint, and the pane holds `Do you trust the contents of this project?` | `waiting`, reason `folder trust` |
+| that hint ends the folder-trust block (below) | `waiting`, reason `folder trust` |
 | the last non-blank line starts with `esc to cancel` | `running`, reason `working indicator` |
 | the line above the last non-blank one is a rule: the composer is drawn | `idle`, reason `composer ready` |
 | anything else (a starting screen) | none |
 
+The folder-trust block is read going up from the key hint, blank lines between its parts: the
+options, each on one line that starts `Yes, ` or `No, ` after the cursor mark `>`; the paragraph that
+starts `Antigravity CLI requires permission`; and the paragraph
+`Do you trust the contents of this project?`. A narrow pane may wrap the two paragraphs, not an
+option. A pane without this block is judged as if the wording were not on it, so a dialog that quotes
+it, its own header gone from the pane, is not folder trust, and `-ctl` reads no option from it.
+
 The permission and question dialogs end in the same `esc to cancel` footer as a turn, so `waiting`
-is decided before `running`; the trust dialog has no such footer. Blank lines are not counted, and
-every rule reads by position, so the same words quoted in the transcript or in the composer's draft
-decide nothing. A draft, which leaves only the model's name on the footer, every mode's placeholder
+is decided before `running`; the trust dialog has no such footer. Blank lines are not counted in these
+positions, and every rule reads by position, so the same words quoted in the transcript or in the
+composer's draft decide nothing. A draft, which leaves only the model's name on the footer, every mode's placeholder
 and an interrupted turn are all `idle`; `--dangerously-skip-permissions` draws no marker, so the pane
 does not show that mode. Goldens: the real captures in `internal/agent/testdata/probes/agy/`
 (`agy-PROVENANCE.md`).
