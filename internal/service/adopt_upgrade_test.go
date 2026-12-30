@@ -24,6 +24,22 @@ func openAsSchema12(t *testing.T, seed func(*store.Store)) *store.Store {
 	}
 	seed(db)
 	for _, statement := range []string{
+		`ALTER TABLE sessions DROP COLUMN name_baseline`,
+		`ALTER TABLE sessions DROP COLUMN name_baseline_read`,
+		`ALTER TABLE sessions DROP COLUMN sent_names`,
+		`ALTER TABLE sessions DROP COLUMN rename_revision`,
+		`ALTER TABLE sessions DROP COLUMN push_due_name`,
+		`ALTER TABLE sessions DROP COLUMN push_due_reason`,
+		`ALTER TABLE sessions DROP COLUMN push_sends`,
+		`ALTER TABLE sessions DROP COLUMN push_refused_recorded`,
+		`ALTER TABLE sessions DROP COLUMN push_failed_recorded`,
+		`ALTER TABLE sessions DROP COLUMN push_claim_owner`,
+		`ALTER TABLE sessions DROP COLUMN push_claim_revision`,
+		`ALTER TABLE sessions DROP COLUMN push_claim_until`,
+		`ALTER TABLE sessions DROP COLUMN pane_lock_owner`,
+		`ALTER TABLE sessions DROP COLUMN pane_lock_until`,
+		`ALTER TABLE sessions DROP COLUMN conversation_used`,
+		`ALTER TABLE sessions DROP COLUMN resume_pin_used`,
 		`ALTER TABLE sessions DROP COLUMN name_adopted`,
 		`ALTER TABLE sessions DROP COLUMN last_output_at`,
 		`ALTER TABLE sessions DROP COLUMN probe_miss_streak`,
