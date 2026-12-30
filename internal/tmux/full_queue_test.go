@@ -6,7 +6,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"syscall"
@@ -118,14 +117,15 @@ func suspendServer(t *testing.T, path string) {
 }
 
 // A placed server too busy to take a connection is still the one of its panes,
-// though a same-named one answers where the name leads.
+// though a same-named one answers where the name leads. A socket it made anew
+// is known for its own once a command has reached it there.
 func TestPlacedServerWithAFullQueueKeepsItsPanes(t *testing.T) {
 	for _, row := range []struct {
 		name   string
 		change func(*testing.T, placedFixture)
 	}{
 		{name: "on its first socket", change: func(*testing.T, placedFixture) {}},
-		{name: "on a socket it recreated", change: recreateSocket},
+		{name: "on a socket it recreated", change: recreateAndReachSocket},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			f := placeServer(t)
@@ -180,26 +180,13 @@ func TestLaunchOnASuspendedDestinationReadsNoOtherServer(t *testing.T) {
 	}
 }
 
-// Only the process that listens on the socket at a path listens there.
-func TestListensAtTellsTheListeningProcess(t *testing.T) {
-	// Started first, so that it does not inherit the listening descriptor.
-	other := exec.Command("sleep", "600")
-	if err := other.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
-	path := filepath.Join(socketDirectory(t), "s")
-	stalledServer(t, path)
-	if !listensAt(os.Getpid(), path) {
-		t.Error("the listening process is not told")
-	}
-	if listensAt(other.Process.Pid, path) {
-		t.Error("a process that listens nowhere is told")
-	}
-	if err := os.Rename(path, path+"-moved"); err != nil {
-		t.Fatal(err)
-	}
-	if listensAt(os.Getpid(), path) {
-		t.Error("a process listens at a path without a file")
-	}
+// recreateAndReachSocket is recreateSocket followed by a command of a deck in
+// the placed server's pane.
+func recreateAndReachSocket(t *testing.T, f placedFixture) {
+	t.Helper()
+	recreateSocket(t, f)
+	inPaneOf(t, f.placedPath, f.named)
+	requireReaches(t, ClientFor(f.label, false), f.placedPath)
+	t.Setenv("TMUX", "")
+	t.Setenv("DECK_SESSION_ID", "")
 }

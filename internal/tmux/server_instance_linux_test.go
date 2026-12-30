@@ -2,65 +2,176 @@ package tmux
 
 import (
 	"encoding/binary"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
 
-// SPEC §9.1 (R526): which of the sockets in the kernel's table is the one at a
-// path. File 7 is at the path; socket 1 is the marked server's.
-func TestHeldListenerTellsWhoseSocketIsAtThePath(t *testing.T) {
-	const (
-		header    = "Num       RefCount Protocol Flags    Type St Inode Path\n"
-		ours      = "0000000000000000: 00000002 00000000 00010000 0001 01 1 /run/a b\n"
-		connected = "0000000000000000: 00000003 00000000 00000000 0001 03 1 /run/a b\n"
-		elsewhere = "0000000000000000: 00000002 00000000 00010000 0001 01 1 /run/c /run/a b\n"
-		others    = "0000000000000000: 00000002 00000000 00010000 0001 01 2 /run/a b\n"
-		unbound   = "0000000000000000: 00000002 00000000 00000000 0002 01 3\n"
-	)
+// withoutSocketDiagnostics is a kernel that does not tell the file a socket
+// was bound to.
+func withoutSocketDiagnostics(t *testing.T) {
+	t.Helper()
+	asked := boundFile
+	boundFile = func(string) (uint32, bool) { return 0, false }
+	t.Cleanup(func() { boundFile = asked })
+}
+
+// SPEC §9.1 (R526): without unix socket diagnostics, a stalled process's socket
+// that stands where the marked server's was is not the marked server's,
+// however it got there.
+func TestLaunchOnRunningDestinationIgnoresAStalledSocketPutInPlace(t *testing.T) {
+	// replace moves the marked server's socket away and has put place the
+	// stalled process's, bound by another name, at its path.
+	replace := func(t *testing.T, f placedFixture, put func(from, to string) error) {
+		t.Helper()
+		moved, other := f.placedPath+"-moved", f.placedPath+"-other"
+		if err := os.Rename(f.placedPath, moved); err != nil {
+			t.Fatal(err)
+		}
+		killAtCleanup(t, moved)
+		stalledServer(t, other)
+		if err := put(other, f.placedPath); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, row := range []struct {
-		name  string
-		table string
-		// file is what the kernel tells of socket 1; 0 is nothing.
-		file uint32
-		want bool
+		name string
+		lose func(*testing.T, placedFixture)
 	}{
-		{name: "ours by its file", table: ours, file: 7, want: true},
-		{name: "ours by its file, bound by another path", table: elsewhere, file: 7, want: true},
-		{name: "ours by its file, beside a former one", table: others + ours, file: 7, want: true},
-		{name: "ours lost the path", table: ours, file: 8},
-		{name: "ours lost the path to another", table: ours + others, file: 8},
-		{name: "ours by its path alone", table: unbound + ours, want: true},
-		{name: "another bound by the same path", table: ours + others},
-		{name: "another bound by the same path, listed first", table: others + ours},
-		{name: "ours bound by another path", table: elsewhere},
-		{name: "ours only connected", table: connected},
-		{name: "only another", table: others},
+		{name: "renamed into place", lose: func(t *testing.T, f placedFixture) {
+			replace(t, f, os.Rename)
+		}},
+		{name: "renamed into place with the marked socket's times", lose: func(t *testing.T, f placedFixture) {
+			marked, err := os.Lstat(f.placedPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replace(t, f, os.Rename)
+			if err := os.Chtimes(f.placedPath, marked.ModTime(), marked.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "linked to from the path", lose: func(t *testing.T, f placedFixture) {
+			replace(t, f, os.Symlink)
+		}},
+		{name: "renamed over a socket the server made anew", lose: func(t *testing.T, f placedFixture) {
+			recreateAndReachSocket(t, f)
+			replace(t, f, os.Rename)
+		}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			got := heldListener(unixListeners(header+row.table), map[string]bool{"1": true, "3": true}, "/run/a b", 7, func(socket string) (uint32, bool) {
-				if socket != "1" {
-					t.Errorf("socket %s was asked for", socket)
-				}
-				return row.file, row.file != 0
-			})
-			if got != row.want {
-				t.Errorf("heldListener = %t, want %t", got, row.want)
+			withoutSocketDiagnostics(t)
+			f := placeServer(t)
+			placed := serverProcess(t, f.placedPath)
+			row.lose(t, f)
+			destinationPath := startServerIn(t, f.label, f.named, "DECK_HOME=destination-data")
+			requireLaunchOnDestination(t, f, destinationPath)
+			if err := syscall.Kill(placed, 0); err != nil {
+				t.Fatalf("the marked server does not run any more: %v", err)
 			}
 		})
+	}
+}
+
+// The control: a genuinely placed server that takes no connection keeps its
+// panes without diagnostics too, on the socket a connection has found it on. A
+// socket it made anew that no command has reached is not verified, and does
+// not override a running destination.
+func TestPlacedServerWithAFullQueueWithoutSocketDiagnostics(t *testing.T) {
+	for _, row := range []struct {
+		name   string
+		change func(*testing.T, placedFixture)
+		isOurs bool
+	}{
+		{name: "on its first socket", change: func(*testing.T, placedFixture) {}, isOurs: true},
+		{name: "its socket moved away and back", isOurs: true, change: func(t *testing.T, f placedFixture) {
+			moved := f.placedPath + "-moved"
+			if err := os.Rename(f.placedPath, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(moved, f.placedPath); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		// As tmux does while a client is attached.
+		{name: "its socket's mode changed", isOurs: true, change: func(t *testing.T, f placedFixture) {
+			if err := os.Chmod(f.placedPath, 0o770); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "on a socket it recreated and was reached on", change: recreateAndReachSocket, isOurs: true},
+		{name: "on a socket it recreated and no command reached", change: recreateSocket},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			withoutSocketDiagnostics(t)
+			f := placeServer(t)
+			row.change(t, f)
+			destinationPath := startServerIn(t, f.label, f.named)
+			suspendServer(t, f.placedPath)
+			inPaneOf(t, f.placedPath, f.named)
+			want := destinationPath
+			if row.isOurs {
+				want = f.placedPath
+			}
+			requireReaches(t, ClientFor(f.label, false), want)
+		})
+	}
+}
+
+// Where the kernel tells the file of a socket, it verifies a socket a placed
+// server made anew though no connection has.
+func TestKernelVerifiesARecreatedSocket(t *testing.T) {
+	f := placeServer(t)
+	recreateSocket(t, f)
+	destinationPath := startServerIn(t, f.label, f.named)
+	suspendServer(t, f.placedPath)
+	inPaneOf(t, f.placedPath, f.named)
+	want := destinationPath
+	if kernelTellsSocketFiles(t) {
+		want = f.placedPath
+	}
+	requireReaches(t, ClientFor(f.label, false), want)
+}
+
+// Only the process that listens on the socket file at a path listens there,
+// and nothing is said without the kernel's answer.
+func TestListensAtTellsTheListeningProcess(t *testing.T) {
+	// Started first, so that it does not inherit the listening descriptor.
+	other := exec.Command("sleep", "600")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+	path := filepath.Join(socketDirectory(t), "s")
+	tells := kernelTellsSocketFiles(t)
+	stalledServer(t, path)
+	if listensAt(os.Getpid(), path) != tells {
+		t.Errorf("the listening process is told: %t, want %t", !tells, tells)
+	}
+	if listensAt(other.Process.Pid, path) {
+		t.Error("a process that listens nowhere is told")
+	}
+	if err := os.Rename(path, path+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if listensAt(os.Getpid(), path) {
+		t.Error("a process listens at a path without a file")
 	}
 }
 
 // Where the kernel tells the file of a socket, neither moving that file nor
 // putting another in its place misleads.
 func TestListensAtFollowsTheSocketFile(t *testing.T) {
-	path := filepath.Join(socketDirectory(t), "s")
-	stalledServer(t, path)
-	if !kernelTellsSocketFiles() {
+	if !kernelTellsSocketFiles(t) {
 		t.Skip("this kernel has no unix socket diagnostics")
 	}
+	path := filepath.Join(socketDirectory(t), "s")
+	stalledServer(t, path)
 	moved := path + "-moved"
 	if err := os.Rename(path, moved); err != nil {
 		t.Fatal(err)
@@ -76,9 +187,15 @@ func TestListensAtFollowsTheSocketFile(t *testing.T) {
 	}
 }
 
-// kernelTellsSocketFiles is whether any listening socket of this process has
-// an answer.
-func kernelTellsSocketFiles() bool {
+// kernelTellsSocketFiles is whether the kernel answers for a socket that this
+// process listens on.
+func kernelTellsSocketFiles(t *testing.T) bool {
+	t.Helper()
+	listener, err := net.Listen("unix", filepath.Join(socketDirectory(t), "probe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
 	for socket := range socketsOf(os.Getpid()) {
 		if _, ok := listenerFile(socket); ok {
 			return true

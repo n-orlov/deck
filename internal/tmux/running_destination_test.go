@@ -236,7 +236,7 @@ func TestServerStartedByNameHasNoPlacedMarker(t *testing.T) {
 	if err := prepareSocketDirectory(filepath.Dir(path)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path+placedMarkerSuffix, []byte(placedMarker("/elsewhere", "1@1")), 0o600); err != nil {
+	if err := os.WriteFile(path+placedMarkerSuffix, []byte(placedMarker("/elsewhere", "1@1", "")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	launchDump(t, client, "one", "", nil)

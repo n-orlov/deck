@@ -40,20 +40,27 @@ func processStart(pid int) (string, error) {
 	return fields[19], nil
 }
 
-// listensAt reports whether the process pid listens on the socket at path. It
-// asks the kernel, not the process, and makes no connection.
+// listensAt reports whether the process pid listens on the socket file at
+// path. It asks the kernel, not the process, and makes no connection. A kernel
+// that does not tell the files of sockets answers for none: the name a socket
+// was bound by says nothing about the file that stands there now.
 func listensAt(pid int, path string) bool {
 	var file unix.Stat_t
 	if err := unix.Stat(path, &file); err != nil {
 		return false
 	}
-	table, err := os.ReadFile("/proc/net/unix")
-	if err != nil {
-		return false
+	for socket := range socketsOf(pid) {
+		// The kernel reports the low 32 bits of the file's number.
+		if bound, known := boundFile(socket); known && bound == uint32(file.Ino&0xffffffff) {
+			return true
+		}
 	}
-	// The kernel reports the low 32 bits of the file's number.
-	return heldListener(unixListeners(string(table)), socketsOf(pid), path, uint32(file.Ino&0xffffffff), listenerFile)
+	return false
 }
+
+// boundFile is listenerFile; a test puts a kernel that does not tell in its
+// place.
+var boundFile = listenerFile
 
 // socketsOf are the numbers of the sockets the process pid holds, as text;
 // none when they cannot be read.
@@ -68,54 +75,6 @@ func socketsOf(pid int) map[string]bool {
 		}
 	}
 	return sockets
-}
-
-// unixListener is a listening socket of /proc/net/unix: its number and the path
-// it was bound by, empty for one bound otherwise.
-type unixListener struct{ number, path string }
-
-func unixListeners(table string) []unixListener {
-	var listeners []unixListener
-	for line := range strings.Lines(table) {
-		// Num RefCount Protocol Flags Type St Inode Path
-		fields := strings.Fields(line)
-		if len(fields) < 8 || fields[3] != listeningFlags {
-			continue
-		}
-		listener := unixListener{number: fields[6]}
-		if _, name, ok := strings.Cut(strings.TrimSuffix(line, "\n"), " /"); ok {
-			listener.path = "/" + name
-		}
-		listeners = append(listeners, listener)
-	}
-	return listeners
-}
-
-// listeningFlags is the Flags column of a listening socket (__SO_ACCEPTCON).
-const listeningFlags = "00010000"
-
-// heldListener reports whether one of the held sockets listens on the file at
-// path, whose number is file. boundFile answers the number of the file a
-// listening socket was bound to, and false on a kernel that does not tell:
-// there the path each socket was bound by decides, unless a socket of another
-// process was bound by it too.
-func heldListener(listeners []unixListener, held map[string]bool, path string, file uint32, boundFile func(string) (uint32, bool)) bool {
-	oursByPath, othersByPath := false, false
-	for _, listener := range listeners {
-		isByPath := listener.path == path
-		if !held[listener.number] {
-			othersByPath = othersByPath || isByPath
-			continue
-		}
-		bound, known := boundFile(listener.number)
-		if known && bound == file {
-			return true
-		}
-		if isByPath && !known {
-			oursByPath = true
-		}
-	}
-	return oursByPath && !othersByPath
 }
 
 // The unix part of the kernel's socket diagnostics (linux/unix_diag.h).

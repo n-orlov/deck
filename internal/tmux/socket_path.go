@@ -20,18 +20,24 @@ import (
 // that server's panes, the name alone does not lead to the socket and deck
 // names the path instead. Beside the socket of a server it places by path deck
 // leaves a marker, so that such a server is known without asking it. The
-// marker describes that one server process: once it has stopped, the marker
-// says nothing about another server on the same socket.
+// marker describes that one server process and the socket it was seen to
+// listen on: once it has stopped, or where another socket stands, the marker
+// says nothing about another server on the same path.
 
 const temporaryDirectoryVariable = "TMUX_TMPDIR"
 
 // placedMarkerSuffix names the marker beside the socket of a server deck
-// placed by path. The marker holds the TMUX_TMPDIR that server was given and
-// which process it is (serverInstance).
+// placed by path. The marker holds the TMUX_TMPDIR that server was given,
+// which process it is (serverInstance) and which file its socket is
+// (socketFile).
 const placedMarkerSuffix = ".deck-placed"
 
-// placedServerKey begins the marker's second line, the server process.
-const placedServerKey = "SERVER="
+// placedServerKey and placedSocketKey begin the marker's second line, the
+// server process, and its third, the socket.
+const (
+	placedServerKey = "SERVER="
+	placedSocketKey = "SOCKET="
+)
 
 // ClientFor is the Client a deck process uses for the server on socket. It is
 // the server named by -L, except in a pane of a server with that very name
@@ -200,33 +206,89 @@ func placedDirectory(directory string) string {
 }
 
 // placedMarker is what the marker of the server process instance, given
-// directory as its TMUX_TMPDIR, holds.
-func placedMarker(directory, instance string) string {
-	return placedDirectory(directory) + placedServerKey + instance + "\n"
+// directory as its TMUX_TMPDIR and seen to listen on the socket file, holds.
+func placedMarker(directory, instance, file string) string {
+	return placedDirectory(directory) + placedServerKey + instance + "\n" + placedSocketKey + file + "\n"
+}
+
+// readMarker is the server process and the socket file of the marker beside
+// path, when it is one of a server given directory as its TMUX_TMPDIR.
+func readMarker(path, directory string) (instance, file string, ok bool) {
+	marker, err := os.ReadFile(path + placedMarkerSuffix) //nolint:gosec // G304: beside the socket TMUX names to this process; only compared
+	if err != nil {
+		return "", "", false
+	}
+	lines, ok := strings.CutPrefix(string(marker), placedDirectory(directory)+placedServerKey)
+	instance, lines, _ = strings.Cut(lines, "\n")
+	file, _ = strings.CutPrefix(strings.TrimSuffix(lines, "\n"), placedSocketKey)
+	return instance, file, ok
+}
+
+// writeMarker puts the marker beside path in one step, so that a reader never
+// sees a part of it.
+func writeMarker(path, content string) error {
+	next := path + placedMarkerSuffix + "." + strconv.Itoa(os.Getpid())
+	defer func() { _ = os.Remove(next) }()
+	if err := os.WriteFile(next, []byte(content), 0o600); err != nil { //nolint:gosec // G703: beside the socket deck itself placed or TMUX names to this process
+		return err
+	}
+	return os.Rename(next, path+placedMarkerSuffix)
+}
+
+// socketFile names the file at path by its device, number and modification
+// time, or is empty without one. A socket keeps all three while it is renamed
+// or its mode changes. Another one has others, also where it was given the
+// number of a removed file or stands at its path.
+func socketFile(path string) string {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return ""
+	}
+	status, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d:%d", status.Dev, status.Ino, info.ModTime().UnixNano())
+}
+
+// sameSocketFile is the socket file at path if it is still the one before, and
+// empty if it changed, so that nothing learned in between is said of it.
+func sameSocketFile(path, before string) string {
+	if socketFile(path) != before {
+		return ""
+	}
+	return before
 }
 
 // markedFor reports whether the server that listens at path now is marked as
 // placed with directory as its TMUX_TMPDIR. A marker left by a server that
-// has stopped does not mark the one that took its socket, which is then not
-// even connected to. When the queue at path is full, so that a connection
-// cannot tell whose it is, the marked process is looked at instead: another
-// process may have taken the socket while the marked one still runs.
+// has stopped does not mark the one that took its path, which is then not
+// even connected to. A connection tells which process listens, and the marker
+// then keeps the socket that process was found on, also one it made anew.
+// When the queue at path is full, so that a connection tells nothing, the
+// marker holds only for that very socket file, or for another one that the
+// kernel says the marked process listens on: another process may have taken
+// the path while the marked one still runs.
 func markedFor(path, directory string) bool {
-	marker, err := os.ReadFile(path + placedMarkerSuffix) //nolint:gosec // G304: beside the socket TMUX names to this process; only compared
-	if err != nil {
-		return false
-	}
-	marked, ok := strings.CutPrefix(string(marker), placedDirectory(directory)+placedServerKey)
-	marked = strings.TrimSuffix(marked, "\n")
+	marked, file, ok := readMarker(path, directory)
 	pid, runs := runningInstance(marked)
 	if !ok || !runs {
 		return false
 	}
+	before := socketFile(path)
 	instance, err := instanceNow(path)
+	now := sameSocketFile(path, before)
 	if errors.Is(err, syscall.EAGAIN) {
-		return listensAt(pid, path)
+		return (now != "" && now == file) || listensAt(pid, path)
 	}
-	return err == nil && instance == marked
+	if err != nil || instance != marked {
+		return false
+	}
+	if now != "" && now != file {
+		// Not to keep it costs only this knowledge, once the server is busy.
+		_ = writeMarker(path, placedMarker(directory, marked, now))
+	}
+	return true
 }
 
 // markPlaced writes the marker of the server this Client has just started by
@@ -238,11 +300,13 @@ func (c Client) markPlaced(ctx context.Context) error {
 	if c.markDirectory == nil {
 		return nil
 	}
+	before := socketFile(c.socketPath)
 	instance, err := serverInstance(ctx, c.socketPath)
 	if err != nil {
 		return nil
 	}
-	if err := os.WriteFile(c.socketPath+placedMarkerSuffix, []byte(placedMarker(*c.markDirectory, instance)), 0o600); err != nil {
+	file := sameSocketFile(c.socketPath, before)
+	if err := writeMarker(c.socketPath, placedMarker(*c.markDirectory, instance, file)); err != nil {
 		return fmt.Errorf("mark the tmux socket: %w", err)
 	}
 	return nil
