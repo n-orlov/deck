@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,17 +18,22 @@ import (
 // client. A deck in a pane can hold a TMUX_TMPDIR of the pane's own that its
 // tmux server does not have, so for a server started from there, and inside
 // that server's panes, the name alone does not lead to the socket and deck
-// names the path instead.
+// names the path instead. Beside the socket of a server it places by path deck
+// leaves a marker, so that such a server is known without asking it.
 
 const temporaryDirectoryVariable = "TMUX_TMPDIR"
+
+// placedMarkerSuffix names the marker beside the socket of a server deck
+// placed by path. The marker holds the TMUX_TMPDIR that server was given.
+const placedMarkerSuffix = ".deck-placed"
 
 // ClientFor is the Client a deck process uses for the server on socket. It is
 // the server named by -L, except in a pane of a server with that very name
 // that lies elsewhere: there it is the pane's own server, as long as the
 // process has the server's TMUX_TMPDIR, so that a hook in the pane finds it. A
 // process that was given another TMUX_TMPDIR asked for another server and
-// gets that one. ClientFor itself runs no tmux: only the pane's server knows
-// its TMUX_TMPDIR, and the first command that needs a server asks it (located).
+// gets that one. ClientFor itself runs no tmux: the first command that needs a
+// server decides which of the two it is (located).
 func ClientFor(socket string, mouse bool) Client {
 	client := Client{Socket: socket, Mouse: mouse}
 	named, inPane := paneServerSocket()
@@ -52,10 +58,12 @@ type paneServerCandidate struct {
 }
 
 // located is this Client with its server decided: the pane's own by path, or
-// the one named by -L. The pane's server is asked at most until ctx ends, so a
-// command and the question before it share the command's one bound. A server
-// that did not answer in time decides nothing: the caller gets the error, never
-// a Client for what may be the wrong server, and the next command asks again.
+// the one named by -L. Where neither the marker nor an answering -L server
+// decides it (decidedUnasked), only the pane's server knows its TMUX_TMPDIR.
+// It is asked at most until ctx ends, so a command and the question before it
+// share the command's one bound. A server that did not answer in time decides
+// nothing: the caller gets the error, never a Client for what may be the wrong
+// server, and the next command asks again.
 func (c Client) located(ctx context.Context) (Client, error) {
 	candidate := c.candidate
 	if candidate == nil {
@@ -66,11 +74,14 @@ func (c Client) located(ctx context.Context) (Client, error) {
 	own.socketPath = candidate.path
 	isOurs := candidate.isOurs.Load()
 	if isOurs == nil {
-		global, err := own.globalEnvironment(ctx)
-		if cutShort(err) {
-			return Client{}, err
+		answer, decided := c.decidedUnasked(ctx, candidate.path)
+		if !decided {
+			global, err := own.globalEnvironment(ctx)
+			if cutShort(err) {
+				return Client{}, err
+			}
+			answer = err == nil && sameTemporaryDirectory(environList(global))
 		}
-		answer := err == nil && sameTemporaryDirectory(environList(global))
 		isOurs = &answer
 		candidate.isOurs.Store(isOurs)
 	}
@@ -78,6 +89,44 @@ func (c Client) located(ctx context.Context) (Client, error) {
 		return own, nil
 	}
 	return c, nil
+}
+
+// decidedUnasked decides, where it can without a word to the server at path,
+// whether that server is the one this Client is for. It is when deck marked it
+// as placed for this process's TMUX_TMPDIR. Otherwise a server that answers
+// where the name leads is the one this process asked for, and the other is
+// left alone: it may be the server a launch would take an environment from,
+// which a launch onto a running server never reads.
+func (c Client) decidedUnasked(ctx context.Context, path string) (isOurs, decided bool) {
+	if markedFor(path, os.Getenv(temporaryDirectoryVariable)) && listening(ctx, path) {
+		return true, true
+	}
+	byName, err := labelSocketPath(c.Socket)
+	return false, err == nil && listening(ctx, byName)
+}
+
+// listening reports whether a server accepts connections on the socket at
+// path. It runs no tmux and sends nothing.
+func listening(ctx context.Context, path string) bool {
+	connection, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	if err != nil {
+		return false
+	}
+	_ = connection.Close()
+	return true
+}
+
+// placedMarker is what the marker of a server given directory as its
+// TMUX_TMPDIR holds; an empty one is an absent one.
+func placedMarker(directory string) string {
+	return temporaryDirectoryVariable + "=" + directory + "\n"
+}
+
+// markedFor reports whether the server at path is marked as placed with
+// directory as its TMUX_TMPDIR.
+func markedFor(path, directory string) bool {
+	marker, err := os.ReadFile(path + placedMarkerSuffix) //nolint:gosec // G304: beside the socket TMUX names to this process; only compared
+	return err == nil && string(marker) == placedMarker(directory)
 }
 
 // cutShort reports whether a failed tmux command was ended before it answered:
@@ -95,17 +144,28 @@ func cutShort(err error) bool {
 // environ. When tmux would place the socket elsewhere under environ than
 // under this process's own environment, the Client names the latter by path,
 // so the launch reaches the socket every other command of this deck uses
-// while the new server keeps nothing of the pane's TMUX_TMPDIR.
+// while the new server keeps nothing of the pane's TMUX_TMPDIR. The marker
+// beside that socket says so, and a server started by name has none.
 func (c Client) placedForLaunch(environ []string) (Client, error) {
-	if c.socketPath != "" || sameTemporaryDirectory(environ) {
+	if c.socketPath != "" {
 		return c, nil
 	}
 	path, err := labelSocketPath(c.Socket)
+	if sameTemporaryDirectory(environ) {
+		if err == nil {
+			_ = os.Remove(path + placedMarkerSuffix)
+		}
+		return c, nil
+	}
 	if err != nil {
 		return Client{}, err
 	}
 	if err := prepareSocketDirectory(filepath.Dir(path)); err != nil {
 		return Client{}, err
+	}
+	directory, _ := lookupEntry(environ, temporaryDirectoryVariable)
+	if err := os.WriteFile(path+placedMarkerSuffix, []byte(placedMarker(directory)), 0o600); err != nil {
+		return Client{}, fmt.Errorf("mark the tmux socket: %w", err)
 	}
 	c.socketPath = path
 	return c, nil
