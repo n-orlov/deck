@@ -3398,17 +3398,21 @@ every session reads `stopped · resumable`, and `r` brings one back:
     inherited like any other variable.
   - `TMUX_TMPDIR`, by which tmux places a named socket, is no exception. When the pane has another
     value than the server `TMUX` names, the launch puts the new server's socket where the launching
-    deck's own `TMUX_TMPDIR` says, by path (`tmux -S`), so that deck goes on reaching it, and the
-    new server holds the first server's value or none. Beside that socket deck writes a marker,
+    deck's own `TMUX_TMPDIR` says, by path (`tmux -S`), so that deck goes on reaching it, and the new
+    server holds the first server's value or none. Beside that socket deck writes a marker,
     `<socket>.deck-placed`, holding that value and which server process it describes (its pid and
-    start time, taken from the socket without running tmux). It marks that process only, also
-    after the process recreates its socket: once that server has stopped, the marker says nothing
-    about another server on the same socket, however that one was started. A launch that starts a
-    server on the socket removes an earlier marker first. The marker is written within the bound of
-    the command that starts the server and never waits past it; a server left without one is asked,
-    as below. In a pane of a server that its name alone does not lead to, a deck process whose
-    socket name is that server's decides with each tmux command which server it uses, from the
-    servers that run at that moment, so a long-lived TUI reaches the server a new `deck -ctl` would:
+    start time, taken from the socket without running tmux). It marks that process only, also after
+    the process recreates its socket: once that server has stopped, the marker says nothing about
+    another server on the same socket, however that one was started. Nor does it when another process
+    has taken the socket while that server still runs: when the socket's queue is full, so that no
+    connection can tell whose it is, the kernel's socket diagnostics say without waiting whether the
+    marked process listens on it (Linux; elsewhere a full queue is a refused connection, and the
+    marker then says nothing). A launch that starts a server on the socket removes an earlier marker
+    first. The marker is written within the bound of the command that starts the server and never
+    waits past it; a server left without one is asked, as below. In a pane of a server that its name
+    alone does not lead to, a deck process whose socket name is that server's decides with each tmux
+    command which server it uses, from the servers that run at that moment, so a long-lived TUI
+    reaches the server a new `deck -ctl` would:
     - A **hook** uses the server that holds its pane, the one `TMUX` names, whatever its own
       `TMUX_TMPDIR` is, with or without a marker, and also when a same-named server answers where
       the name leads. Only when the pane's server is gone does it use the one the name leads to. It
@@ -3416,15 +3420,16 @@ every session reads `stopped · resumable`, and `r` brings one back:
     - `-ctl` and the TUI, which can launch, use the server `TMUX` names when their `TMUX_TMPDIR` is
       that server's; a process with another one asked for another place and gets it. A marked server
       whose marker matches is the one; otherwise, when a server answers where the name leads, that
-      server is used and the server `TMUX` names is sent no command; only when none answers there is
-      the server `TMUX` names asked for its `TMUX_TMPDIR`.
+      server is used and the server `TMUX` names is sent no command and not waited for; only when
+      none answers there is the server `TMUX` names asked for its `TMUX_TMPDIR`.
 
     The pane's server is asked once for each server process, inside that command's own bound, so a
     hook's bounds (§3.1) hold and a `SessionEnd` hook still runs no tmux. When there is no answer in
     time the command fails, and a launch is refused, rather than reaching another server.
   - On a server that is **already running**, a launch first removes the pane variables from its
     global environment. Nothing else is removed, no running session is touched, and no other
-    server's environment is taken.
+    server's environment is taken. A server that listens and does not answer is running too: the
+    launch fails on it and reads no other server.
   - The launch's two commands that can start a server, `start-server` and `new-session`, run with
     the same environment.
   - The launch's lookups of a variable answer, after the session `env` and config `[env]`, from the

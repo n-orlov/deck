@@ -57,7 +57,10 @@ func stopServer(t *testing.T, path string) {
 	if output, err := exec.Command("tmux", "-S", path, "kill-server").CombinedOutput(); err != nil {
 		t.Fatalf("stop the server: %v: %s", err, output)
 	}
-	for deadline := time.Now().Add(10 * time.Second); instanceRuns(instance); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, runs := runningInstance(instance); !runs {
+			return
+		}
 		if time.Now().After(deadline) {
 			t.Fatal("the server does not stop")
 		}
@@ -300,7 +303,7 @@ func TestServerOfALaunchCutShortIsMarked(t *testing.T) {
 	if err := client.bootstrap(ctx, os.Environ()); err == nil {
 		t.Fatal("the launch was not cut short")
 	}
-	if !client.markedFor(context.Background(), client.socketPath, directory) {
+	if !markedFor(client.socketPath, directory) {
 		t.Error("the started server is not marked")
 	}
 }

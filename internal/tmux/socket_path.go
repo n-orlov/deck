@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,7 +112,7 @@ func (c Client) located(ctx context.Context) (Client, error) {
 	own.socketPath = candidate.path
 	var isOurs, decided bool
 	if !candidate.isHooks {
-		isOurs, decided = c.decidedUnasked(bounded, candidate.path)
+		isOurs, decided = c.decidedUnasked(candidate.path)
 	}
 	if !decided {
 		var err error
@@ -174,25 +173,24 @@ func (c Client) isProcess(pid string) func(context.Context) (bool, error) {
 // that very server as placed for this process's TMUX_TMPDIR. Otherwise a
 // server that answers where the name leads is the one this process asked for,
 // and the other is left alone: it may be the server a launch would take an
-// environment from, which a launch onto a running server never reads.
-func (c Client) decidedUnasked(ctx context.Context, path string) (isOurs, decided bool) {
-	if c.markedFor(ctx, path, os.Getenv(temporaryDirectoryVariable)) {
+// environment from, which a launch onto a running server never reads. Nothing
+// here waits for a server, so one that is stuck at path takes no time from a
+// command that is not for it.
+func (c Client) decidedUnasked(path string) (isOurs, decided bool) {
+	if markedFor(path, os.Getenv(temporaryDirectoryVariable)) {
 		return true, true
 	}
-	byName, err := labelSocketPath(c.Socket)
-	return false, err == nil && listening(ctx, byName)
+	return false, c.listens()
 }
 
-// listening reports whether a server accepts connections on the socket at
-// path; one whose queue of them is full (EAGAIN) does too. It runs no tmux and
-// sends nothing.
-func listening(ctx context.Context, path string) bool {
-	connection, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
-	if err != nil {
-		return errors.Is(err, syscall.EAGAIN)
+// listens reports whether a server listens on this Client's socket, also one
+// that does not answer.
+func (c Client) listens() bool {
+	path, err := c.socketPath, error(nil)
+	if path == "" {
+		path, err = labelSocketPath(c.Socket)
 	}
-	_ = connection.Close()
-	return true
+	return err == nil && listening(path)
 }
 
 // placedDirectory is the first line of the marker of a server given directory
@@ -210,19 +208,24 @@ func placedMarker(directory, instance string) string {
 // markedFor reports whether the server that listens at path now is marked as
 // placed with directory as its TMUX_TMPDIR. A marker left by a server that
 // has stopped does not mark the one that took its socket, which is then not
-// even connected to.
-func (c Client) markedFor(ctx context.Context, path, directory string) bool {
+// even connected to. When the queue at path is full, so that a connection
+// cannot tell whose it is, the marked process is looked at instead: another
+// process may have taken the socket while the marked one still runs.
+func markedFor(path, directory string) bool {
 	marker, err := os.ReadFile(path + placedMarkerSuffix) //nolint:gosec // G304: beside the socket TMUX names to this process; only compared
 	if err != nil {
 		return false
 	}
 	marked, ok := strings.CutPrefix(string(marker), placedDirectory(directory)+placedServerKey)
-	if marked = strings.TrimSuffix(marked, "\n"); !ok || !instanceRuns(marked) {
+	marked = strings.TrimSuffix(marked, "\n")
+	pid, runs := runningInstance(marked)
+	if !ok || !runs {
 		return false
 	}
-	bounded, cancel := context.WithTimeout(ctx, c.timeout())
-	defer cancel()
-	instance, err := serverInstance(bounded, path)
+	instance, err := instanceNow(path)
+	if errors.Is(err, syscall.EAGAIN) {
+		return listensAt(pid, path)
+	}
 	return err == nil && instance == marked
 }
 

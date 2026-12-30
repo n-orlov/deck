@@ -40,7 +40,7 @@ func (c Client) forLaunch(ctx context.Context) (Client, []string, error) {
 	if err != nil {
 		return Client{}, nil, ErrPaneServerUnreadable
 	}
-	if c.ServerRunning(ctx) {
+	if c.serverExists(ctx) {
 		return c, withoutPaneVariables(os.Environ()), nil
 	}
 	environ, err := c.newServerEnvironment(ctx)
@@ -49,6 +49,13 @@ func (c Client) forLaunch(ctx context.Context) (Client, []string, error) {
 	}
 	launcher, err := c.placedForLaunch(environ)
 	return launcher, environ, err
+}
+
+// serverExists reports whether this Client, whose server is decided (located),
+// has one, so that a launch starts none. A server that listens and does not
+// answer is one too: the launch fails on it, and reads no other server.
+func (c Client) serverExists(ctx context.Context) bool {
+	return c.ServerRunning(ctx) || c.listens()
 }
 
 // newServerEnvironment is the environment the server a launch starts gets. A
@@ -82,16 +89,21 @@ func (c Client) newServerEnvironment(ctx context.Context) ([]string, error) {
 // LaunchVariable answers one variable from the environment this client's
 // server has, or, when none runs, will get when a launch starts it. A pane
 // variable, a key that environment does not hold and a key of an environment
-// that cannot be read are all absent.
+// that cannot be read are all absent, and so is every key when it cannot be
+// decided in time which server is this client's.
 func (c Client) LaunchVariable(ctx context.Context, key string) (string, bool) {
 	if slices.Contains(paneVariables, key) {
+		return "", false
+	}
+	c, err := c.located(ctx)
+	if err != nil {
 		return "", false
 	}
 	if global, err := c.globalEnvironment(ctx); err == nil {
 		value, ok := global[key]
 		return value, ok
 	}
-	if c.ServerRunning(ctx) {
+	if c.serverExists(ctx) {
 		return "", false
 	}
 	environ, err := c.newServerEnvironment(ctx)

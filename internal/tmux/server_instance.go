@@ -18,8 +18,26 @@ const backlogRetry = 5 * time.Millisecond
 // serverInstance names the process that listens on the socket at path, by its
 // pid and the moment it started, which no later server shares. It stays the
 // same when a server recreates its socket. It runs no tmux and sends nothing.
+// It waits until ctx ends for a place in a full queue; the first attempt is
+// made also when ctx is over.
 func serverInstance(ctx context.Context, path string) (string, error) {
-	connection, err := dialServer(ctx, path)
+	for {
+		instance, err := instanceNow(path)
+		if !errors.Is(err, syscall.EAGAIN) {
+			return instance, err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(backlogRetry):
+		}
+	}
+}
+
+// instanceNow is serverInstance without waiting: a socket whose queue is full
+// is EAGAIN.
+func instanceNow(path string) (string, error) {
+	connection, err := net.Dial("unix", path)
 	if err != nil {
 		return "", err
 	}
@@ -47,32 +65,26 @@ func serverInstance(ctx context.Context, path string) (string, error) {
 	return fmt.Sprintf("%d@%s", pid, started), nil
 }
 
-// instanceRuns reports whether the process that serverInstance named instance
-// still runs. It opens no connection.
-func instanceRuns(instance string) bool {
+// runningInstance is the pid of the process that serverInstance named
+// instance, and whether that process still runs. It opens no connection.
+func runningInstance(instance string) (pid int, runs bool) {
 	number, started, _ := strings.Cut(instance, "@")
 	pid, err := strconv.Atoi(number)
 	if err != nil || pid <= 0 {
-		return false
+		return 0, false
 	}
 	now, err := processStart(pid)
-	return err == nil && now == started
+	return pid, err == nil && now == started
 }
 
-// dialServer connects to the socket at path, waiting until ctx ends for a
-// place in a full queue. The first attempt is made also when ctx is over: a
-// connect to a unix socket succeeds or fails at once.
-func dialServer(ctx context.Context, path string) (net.Conn, error) {
-	attempt := context.WithoutCancel(ctx)
-	for {
-		connection, err := (&net.Dialer{}).DialContext(attempt, "unix", path)
-		if !errors.Is(err, syscall.EAGAIN) {
-			return connection, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(backlogRetry):
-		}
+// listening reports whether a server accepts connections on the socket at
+// path; one whose queue of them is full (EAGAIN) does too. It runs no tmux,
+// sends nothing and waits for nothing.
+func listening(path string) bool {
+	connection, err := net.Dial("unix", path)
+	if err != nil {
+		return errors.Is(err, syscall.EAGAIN)
 	}
+	_ = connection.Close()
+	return true
 }

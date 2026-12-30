@@ -42,7 +42,7 @@ func placeServer(t *testing.T) placedFixture {
 	}
 	f.placedPath = path
 	killAtCleanup(t, path)
-	if !(Client{}).markedFor(context.Background(), path, f.named) {
+	if !markedFor(path, f.named) {
 		t.Fatalf("the server placed by path is not marked")
 	}
 	return f
@@ -197,7 +197,7 @@ func recreateSocket(t *testing.T, f placedFixture) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		after, err := os.Lstat(f.placedPath)
-		if err == nil && !after.ModTime().Equal(before.ModTime()) && listening(context.Background(), f.placedPath) {
+		if err == nil && !after.ModTime().Equal(before.ModTime()) && listening(f.placedPath) {
 			return
 		}
 		if time.Now().After(deadline) {
