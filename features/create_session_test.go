@@ -475,7 +475,13 @@ func waitForCreatedSessionPastStarting(ctx context.Context, client *ScreenDriver
 // counting presses against a known option order, since the Group cycle
 // order depends on which real groups a scenario created.
 func cycleCreateModalGroupFieldTo(ctx context.Context, client *ScreenDriver, want string) error {
-	marker := "Group: " + want + " (left/right cycles"
+	return pressCreateModalGroupUntil(ctx, client, "\x1b[D", want)
+}
+
+// pressCreateModalGroupUntil presses key on the focused Group field until its
+// row reads want, waiting for each press to change the row before the next.
+func pressCreateModalGroupUntil(ctx context.Context, client *ScreenDriver, key, want string) error {
+	marker := groupMarker(want)
 	matchesMarker := func(frame string) bool {
 		return strings.Contains(dewrapCreateModalGroupRow(frame), marker)
 	}
@@ -489,7 +495,7 @@ func cycleCreateModalGroupFieldTo(ctx context.Context, client *ScreenDriver, wan
 	}
 	for attempt := 0; attempt < 8; attempt++ {
 		before := dewrapCreateModalGroupRow(client.Frame(false))
-		if err := client.Send("\x1b[D"); err != nil { // left arrow
+		if err := client.Send(key); err != nil {
 			return err
 		}
 		// Wait for the Group row to reflect this press before reading its
