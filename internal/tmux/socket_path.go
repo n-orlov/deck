@@ -180,8 +180,8 @@ func (c Client) isProcess(pid string) func(context.Context) (bool, error) {
 // server that answers where the name leads is the one this process asked for,
 // and the other is left alone: it may be the server a launch would take an
 // environment from, which a launch onto a running server never reads. Nothing
-// here waits for a server, so one that is stuck at path takes no time from a
-// command that is not for it.
+// here waits for a server to answer, so one that is stuck at path does not hold
+// up a command that is not for it.
 func (c Client) decidedUnasked(path string) (isOurs, decided bool) {
 	if markedFor(path, os.Getenv(temporaryDirectoryVariable)) {
 		return true, true
@@ -260,15 +260,21 @@ func sameSocketFile(path, before string) string {
 	return before
 }
 
+// isSocketFile reports whether the file at path is the one that socketFile
+// named file; an empty name is none.
+func isSocketFile(path, file string) bool {
+	return file != "" && socketFile(path) == file
+}
+
 // markedFor reports whether the server that listens at path now is marked as
 // placed with directory as its TMUX_TMPDIR. A marker left by a server that
 // has stopped does not mark the one that took its path, which is then not
-// even connected to. A connection tells which process listens, and the marker
-// then keeps the socket that process was found on, also one it made anew.
-// When the queue at path is full, so that a connection tells nothing, the
-// marker holds only for that very socket file, or for another one that the
-// kernel says the marked process listens on: another process may have taken
-// the path while the marked one still runs.
+// even connected to. A connection tells which process listens. When the queue
+// at path is full, so that a connection tells nothing, the marker holds for
+// the very socket file it names, and for another one only when the kernel
+// tells that the marked process listens on it: another process may have taken
+// the path while the marked one still runs. The marker then keeps the socket
+// that process was found on, also one it made anew.
 func markedFor(path, directory string) bool {
 	marked, file, ok := readMarker(path, directory)
 	pid, runs := runningInstance(marked)
@@ -277,14 +283,13 @@ func markedFor(path, directory string) bool {
 	}
 	before := socketFile(path)
 	instance, err := instanceNow(path)
-	now := sameSocketFile(path, before)
-	if errors.Is(err, syscall.EAGAIN) {
-		return (now != "" && now == file) || listensAt(pid, path)
+	if queueMayBeFull(err) && (isSocketFile(path, file) || holdsSocketAt(pid, path)) {
+		instance, err = marked, nil
 	}
 	if err != nil || instance != marked {
 		return false
 	}
-	keepSocketFile(path, directory, marked, file, now)
+	keepSocketFile(path, directory, marked, file, sameSocketFile(path, before))
 	return true
 }
 

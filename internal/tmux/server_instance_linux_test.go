@@ -1,13 +1,16 @@
 package tmux
 
 import (
+	"context"
 	"encoding/binary"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -33,7 +36,6 @@ func TestLaunchOnRunningDestinationIgnoresAStalledSocketPutInPlace(t *testing.T)
 		if err := os.Rename(f.placedPath, moved); err != nil {
 			t.Fatal(err)
 		}
-		killAtCleanup(t, moved)
 		stalledServer(t, other)
 		if err := put(other, f.placedPath); err != nil {
 			t.Fatal(err)
@@ -63,11 +65,30 @@ func TestLaunchOnRunningDestinationIgnoresAStalledSocketPutInPlace(t *testing.T)
 			recreateAndReachSocket(t, f)
 			replace(t, f, os.Rename)
 		}},
+		{name: "renamed over a socket the server made anew that no command reached", lose: func(t *testing.T, f placedFixture) {
+			recreateSocket(t, f)
+			replace(t, f, os.Rename)
+		}},
+		{name: "bound where the socket the server made anew was", lose: func(t *testing.T, f placedFixture) {
+			recreateSocket(t, f)
+			moved := f.placedPath + "-moved"
+			if err := os.Rename(f.placedPath, moved); err != nil {
+				t.Fatal(err)
+			}
+			stalledServer(t, f.placedPath)
+		}},
+		{name: "renamed into place while the marked server is stuck too", lose: func(t *testing.T, f placedFixture) {
+			recreateSocket(t, f)
+			suspendServer(t, f.placedPath)
+			replace(t, f, os.Rename)
+		}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			withoutSocketDiagnostics(t)
 			f := placeServer(t)
 			placed := serverProcess(t, f.placedPath)
+			// Before a row suspends the server, so that it is stopped only once it goes on.
+			killAtCleanup(t, f.placedPath+"-moved")
 			row.lose(t, f)
 			destinationPath := startServerIn(t, f.label, f.named, "DECK_HOME=destination-data")
 			requireLaunchOnDestination(t, f, destinationPath)
@@ -79,63 +100,106 @@ func TestLaunchOnRunningDestinationIgnoresAStalledSocketPutInPlace(t *testing.T)
 }
 
 // The control: a genuinely placed server that takes no connection keeps its
-// panes without diagnostics too, on the socket a connection has found it on. A
-// socket it made anew that no command has reached is not verified, and does
-// not override a running destination.
+// panes without diagnostics too: on the socket a connection has found it on,
+// and on one it made anew that no command has reached since.
 func TestPlacedServerWithAFullQueueWithoutSocketDiagnostics(t *testing.T) {
+	chmod := func(t *testing.T, f placedFixture) {
+		t.Helper()
+		if err := os.Chmod(f.placedPath, 0o770); err != nil {
+			t.Fatal(err)
+		}
+	}
+	awayAndBack := func(t *testing.T, f placedFixture) {
+		t.Helper()
+		moved := f.placedPath + "-moved"
+		if err := os.Rename(f.placedPath, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(moved, f.placedPath); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, row := range []struct {
 		name   string
 		change func(*testing.T, placedFixture)
-		isOurs bool
 	}{
-		{name: "on its first socket", change: func(*testing.T, placedFixture) {}, isOurs: true},
-		{name: "its socket moved away and back", isOurs: true, change: func(t *testing.T, f placedFixture) {
-			moved := f.placedPath + "-moved"
-			if err := os.Rename(f.placedPath, moved); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Rename(moved, f.placedPath); err != nil {
-				t.Fatal(err)
-			}
-		}},
+		{name: "on its first socket", change: func(*testing.T, placedFixture) {}},
+		{name: "its socket moved away and back", change: awayAndBack},
 		// As tmux does while a client is attached.
-		{name: "its socket's mode changed", isOurs: true, change: func(t *testing.T, f placedFixture) {
-			if err := os.Chmod(f.placedPath, 0o770); err != nil {
+		{name: "its socket's mode changed", change: chmod},
+		{name: "on a socket it recreated and was reached on", change: recreateAndReachSocket},
+		{name: "on a socket it recreated and no command reached", change: recreateSocket},
+		{name: "on a socket it recreated twice", change: func(t *testing.T, f placedFixture) {
+			recreateSocket(t, f)
+			recreateSocket(t, f)
+		}},
+		{name: "on a recreated socket whose mode changed", change: func(t *testing.T, f placedFixture) {
+			recreateSocket(t, f)
+			chmod(t, f)
+		}},
+		{name: "on a recreated socket that moved away and back", change: func(t *testing.T, f placedFixture) {
+			recreateSocket(t, f)
+			awayAndBack(t, f)
+		}},
+		// The stalled process still listens under the same name, its queue full
+		// too, but the server's own socket stands at the path again.
+		{name: "on a socket it recreated over a stalled process's", change: func(t *testing.T, f placedFixture) {
+			pid := serverProcess(t, f.placedPath)
+			if err := os.Remove(f.placedPath); err != nil {
+				t.Fatal(err)
+			}
+			stalledServer(t, f.placedPath)
+			recreateSocketOf(t, pid, f.placedPath)
+		}},
+		{name: "on a socket it recreated beside a stalled process without a file", change: func(t *testing.T, f placedFixture) {
+			recreateSocket(t, f)
+			other := f.placedPath + "-other"
+			stalledServer(t, other)
+			if err := os.Remove(other); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{name: "on a socket it recreated and was reached on", change: recreateAndReachSocket, isOurs: true},
-		{name: "on a socket it recreated and no command reached", change: recreateSocket},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			withoutSocketDiagnostics(t)
 			f := placeServer(t)
+			pid := serverProcess(t, f.placedPath)
 			row.change(t, f)
-			destinationPath := startServerIn(t, f.label, f.named)
-			suspendServer(t, f.placedPath)
+			startServerIn(t, f.label, f.named)
+			suspendProcess(t, pid, f.placedPath)
 			inPaneOf(t, f.placedPath, f.named)
-			want := destinationPath
-			if row.isOurs {
-				want = f.placedPath
+			binary, servers := recordedTmux(t)
+			client := ClientFor(f.label, false)
+			client.Binary, client.Timeout = binary, 200*time.Millisecond // the stuck server's command waits it out
+			requireReaches(t, client, f.placedPath)
+			// The record exists also when no command gets as far as it in time.
+			if output, err := exec.Command(binary, "-S", f.placedPath, "-V").CombinedOutput(); err != nil {
+				t.Fatalf("tmux -V: %v: %s", err, output)
 			}
-			requireReaches(t, ClientFor(f.label, false), want)
+			launch := Launch{Slug: "new", CWD: t.TempDir(), Command: []string{"true"}}
+			if _, err := client.Create(context.Background(), launch); err == nil {
+				t.Error("a launch on a server that does not answer succeeded")
+			}
+			if sent := servers(); slices.ContainsFunc(sent, func(server string) bool { return server != "-S "+f.placedPath }) {
+				t.Errorf("a launch from the placed server's pane sent commands elsewhere: %q", sent)
+			}
 		})
 	}
 }
 
-// Where the kernel tells the file of a socket, it verifies a socket a placed
-// server made anew though no connection has.
+// A socket a placed server made anew is verified though no connection has been
+// taken there, also by a kernel that tells the files of sockets, and the
+// marker then keeps it.
 func TestKernelVerifiesARecreatedSocket(t *testing.T) {
 	f := placeServer(t)
 	recreateSocket(t, f)
-	destinationPath := startServerIn(t, f.label, f.named)
+	startServerIn(t, f.label, f.named)
 	suspendServer(t, f.placedPath)
 	inPaneOf(t, f.placedPath, f.named)
-	want := destinationPath
-	if kernelTellsSocketFiles(t) {
-		want = f.placedPath
+	requireReaches(t, ClientFor(f.label, false), f.placedPath)
+	if _, file, ok := readMarker(f.placedPath, f.named); !ok || file != socketFile(f.placedPath) {
+		t.Errorf("the marker names the socket %q, want %q", file, socketFile(f.placedPath))
 	}
-	requireReaches(t, ClientFor(f.label, false), want)
 }
 
 // Only the process that listens on the socket file at a path listens there,

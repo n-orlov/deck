@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
 
 	"golang.org/x/sys/unix"
@@ -12,9 +13,15 @@ func peerPID(descriptor int) (int, error) {
 	return unix.GetsockoptInt(descriptor, unix.SOL_LOCAL, unix.LOCAL_PEERPID)
 }
 
-// listensAt answers false: this system refuses a connection to a full queue as
-// it does one to a socket nothing listens on, so the question does not arise.
-func listensAt(int, string) bool { return false }
+// queueMayBeFull reports whether err, of a connection to a socket, is what a
+// full queue gives. This system refuses such a connection as it does one to a
+// socket nothing listens on.
+func queueMayBeFull(err error) bool { return errors.Is(err, unix.ECONNREFUSED) }
+
+// holdsSocketAt answers false: this system does not tell which process owns a
+// socket that refuses connections, so only the file the marker names is known
+// for a running server's own.
+func holdsSocketAt(int, string) bool { return false }
 
 // processStart is when the process pid started.
 func processStart(pid int) (string, error) {

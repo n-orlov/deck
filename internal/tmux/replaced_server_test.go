@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -183,21 +182,24 @@ func TestPlacedMarkerFollowsItsServerProcess(t *testing.T) {
 // socket anew.
 func recreateSocket(t *testing.T, f placedFixture) {
 	t.Helper()
-	before, err := os.Lstat(f.placedPath)
+	recreateSocketOf(t, serverProcess(t, f.placedPath), f.placedPath)
+}
+
+// recreateSocketOf is recreateSocket for the server process pid, one this test
+// started, whose socket's path another process may have taken.
+func recreateSocketOf(t *testing.T, pid int, path string) {
+	t.Helper()
+	before, err := os.Lstat(path)
 	if err != nil {
 		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(serverPID(t, f.placedPath))
-	if err != nil || pid <= 1 {
-		t.Fatalf("server pid: %d, %v", pid, err)
 	}
 	if err := syscall.Kill(pid, syscall.SIGUSR1); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		after, err := os.Lstat(f.placedPath)
-		if err == nil && !after.ModTime().Equal(before.ModTime()) && listening(f.placedPath) {
+		after, err := os.Lstat(path)
+		if err == nil && !after.ModTime().Equal(before.ModTime()) && listening(path) {
 			return
 		}
 		if time.Now().After(deadline) {

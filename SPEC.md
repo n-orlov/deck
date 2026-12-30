@@ -3408,12 +3408,16 @@ every session reads `stopped · resumable`, and `r` brings one back:
     does it when another process has taken the socket's path while that server still runs. A
     connection tells which process listens there, and deck then records the file it found that
     process on, a recreated one too. When the socket's queue is full, so that no connection can
-    tell, the marker holds only for the very file it records, or for a file that the kernel, asked
-    without waiting, says the marked process listens on (Linux with unix socket diagnostics). The
-    name a socket was bound by counts for nothing. So without that answer a socket a server has
-    recreated and no command has reached since is not verified while the server takes no connection,
-    and a same-named server that answers where the name leads is used. (On a system that refuses a
-    connection to a full queue, the marker then says nothing.) A launch that starts a server on the
+    tell, the marker holds for the very file it records, and for another file only when the kernel
+    tells that the marked process listens on it. Linux tells that by its unix socket diagnostics,
+    and without them by the reference counts in its list of unix sockets: a few connections that
+    wait for a place in the queue, 200 ms at most, raise the count of the one socket they wait for,
+    and its number is among the marked process's. This asks tmux nothing and sends the process on
+    that socket nothing. The name a socket was bound by counts for nothing. So a placed server that
+    is too busy to take a connection keeps its panes, also on a socket it has recreated and no
+    command has reached since, and another process's socket on that path is never taken for its own.
+    (macOS refuses a connection to a full queue and does not tell whose the socket is: there only
+    the recorded file is known for the server's.) A launch that starts a server on the
     socket removes an earlier marker first. The marker is written within the bound of the command
     that starts the server and never waits past it; a server left without one is asked, as below. In
     a pane of a server that its name alone does not lead to, a deck process whose socket name is

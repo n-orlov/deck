@@ -95,7 +95,13 @@ func serverProcess(t *testing.T, path string) int {
 // its queue of connections. It goes on when the test ends.
 func suspendServer(t *testing.T, path string) {
 	t.Helper()
-	pid := serverProcess(t, path)
+	suspendProcess(t, serverProcess(t, path), path)
+}
+
+// suspendProcess is suspendServer for the server process pid, one this test
+// started, that listens at path.
+func suspendProcess(t *testing.T, pid int, path string) {
+	t.Helper()
 	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
@@ -117,8 +123,8 @@ func suspendServer(t *testing.T, path string) {
 }
 
 // A placed server too busy to take a connection is still the one of its panes,
-// though a same-named one answers where the name leads. A socket it made anew
-// is known for its own once a command has reached it there.
+// though a same-named one answers where the name leads, also on a socket it
+// made anew.
 func TestPlacedServerWithAFullQueueKeepsItsPanes(t *testing.T) {
 	for _, row := range []struct {
 		name   string
