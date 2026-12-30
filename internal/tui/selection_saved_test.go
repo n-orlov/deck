@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/n-orlov/deck/internal/config"
+	"github.com/n-orlov/deck/internal/store"
 )
 
 // exit is a normal exit of the fixture's deck.
@@ -250,4 +251,30 @@ func TestARestoredSelectionIsScrolledIntoViewWhenTheSizeArrivesLate(t *testing.T
 	if view := f.m.View(); !strings.Contains(view, "s1") {
 		t.Fatalf("the restored row is off the screen\n%s", view)
 	}
+}
+
+// A deck with no session at all saves the header it selects by itself. Restored
+// on such a deck it is still the default, so the first session to arrive under
+// it is selected, as on a deck with nothing saved.
+func TestARestoredHeaderOfAnEmptyDeckStillTakesTheFirstSession(t *testing.T) {
+	f := newPlaceFixture(t)
+	for _, row := range placeRows {
+		f.storeDelete(row.name)
+	}
+	f.start()
+	f.want("header:main", "on the empty deck")
+	f.exit()
+	f.start()
+	f.want("header:main", "after the restart")
+	if _, err := f.st.CreateSession(context.Background(), store.CreateSessionInput{
+		ID: "first", Name: "first", CWD: "/work", Agent: "shell", CapturedPath: "/bin",
+		Status: "running", StatusAt: 700, CreatedAt: 700,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SetSessionGroup(context.Background(), "first", f.groups["main"], "user", 700); err != nil {
+		t.Fatal(err)
+	}
+	f.reload()
+	f.want("first", "once a session arrives")
 }

@@ -4335,7 +4335,9 @@ hold them side by side.
   the rule above, from its saved place in its saved group: the next row saved with it that is
   still in the group, else the previous one, else (all of them gone) the group's header, never a
   row that joined the group since. When the
-  group is gone too, the selection is the ordinary default. A saved value that cannot be read
+  group is gone too, the selection is the ordinary default. A group header restored on a deck
+  with no session at all behaves as that default does: the first session to arrive under it is
+  selected. A saved value that cannot be read
   is ignored, and the next exit replaces it. An explicit request to select a session at start
   wins over the saved one, and so does a selection made before the first list arrives. A crash
   or a kill writes nothing, and neither does an exit before any list was loaded or with no stop

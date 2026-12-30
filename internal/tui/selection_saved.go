@@ -71,6 +71,11 @@ func (m Model) groupRowIDs(sessionID string) []string {
 // the first list loaded. A selection the user made before that list arrived
 // stays, and a later select intent (applyPendingSelectIntent) still overrides
 // this one. With nothing to apply, the ordinary default stays.
+//
+// A restored selection counts as the user's, so a header keeps the selection
+// when rows arrive. Except a header restored on a deck with no session at all:
+// that is where a fresh deck starts by itself, and like there the first
+// session to arrive under it takes the selection.
 func (m *Model) applySavedSelection() {
 	m.listLoaded = true
 	saved := m.savedSelection
@@ -80,7 +85,7 @@ func (m *Model) applySavedSelection() {
 	}
 	if c, ok := m.savedCursor(*saved); ok {
 		m.selected = c
-		m.selectedByUser = true
+		m.selectedByUser = saved.SessionID != "" || len(m.baseSessions) > 0
 	}
 }
 
