@@ -127,12 +127,13 @@ func carriesSessionEnv(entry string, sessionEnv map[string]string, values []stri
 // DECK_EVENT_* variables over the inherited environment. Session env values
 // are never exported here: an inherited variable that is named like a session
 // env key or that contains a session env value is dropped whole, for the
-// event's session and for the session whose pane this process runs in.
+// event's session and for the session whose pane this process runs in; so is
+// one that contains a value of the config's [env].
 func buildEnv(req Request, message string) []string {
 	s := req.Session
 	values := scrubValues(req.sessionEnvs()...)
 	keys := map[string]string{} // only its names are read
-	for _, sessionEnv := range req.sessionEnvs() {
+	for _, sessionEnv := range []map[string]string{req.SessionEnv, req.CallerEnv} {
 		maps.Copy(keys, sessionEnv)
 	}
 	env := make([]string, 0, len(req.BaseEnv)+13)

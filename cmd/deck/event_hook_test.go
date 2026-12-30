@@ -241,6 +241,40 @@ func TestHookDispatchPassesTheLastAssistantMessage(t *testing.T) {
 	}
 }
 
+// R547: `deck _hook` keeps a value of the config's [env] out of what the
+// script gets and leaves behind: its message, output and environment.
+func TestHookDispatchKeepsConfigEnvValuesFromTheScript(t *testing.T) {
+	const value = "all done"
+	f := newEventHookFixture(t, "claude", "running")
+	f.settings.Env = map[string]string{"PLAIN_NAME": value}
+	t.Setenv("COPIED_ELSEWHERE", "x "+value+" y")
+	f.capture(t, `env > "$out/environ"; echo "out all done out"`)
+	if code, stderr := f.run(hookPayloadCases[0].payload); code != 0 {
+		t.Fatalf("hook exit = %d, stderr %q", code, stderr)
+	}
+	db, err := store.Open(f.paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	run, ok, err := db.LastEventHookResult(context.Background(), "row-1")
+	if err != nil || !ok {
+		t.Fatalf("recorded hook run: ok=%v err=%v", ok, err)
+	}
+	places := map[string]string{
+		"payload": f.read(t, "stdin"), "environment": f.read(t, "environ"), "message": f.read(t, "env_message"),
+		"output": run.Output,
+	}
+	if !strings.Contains(places["output"], "out ") {
+		t.Errorf("recorded output = %q, want the script's line", places["output"])
+	}
+	for place, text := range places {
+		if strings.Contains(text, value) {
+			t.Errorf("the %s holds the [env] value: %q", place, text)
+		}
+	}
+}
+
 // Fixed arguments of an argv event_hook follow the kind (SPEC §10.1).
 func TestHookDispatchKeepsKindAsArgv1WithFixedArgumentsAfterIt(t *testing.T) {
 	f := newEventHookFixture(t, "claude", "running")

@@ -73,7 +73,8 @@ func hookResultOffersEvent(result hookrecv.Result) bool {
 }
 
 // hookDispatcher is the event-hook dispatcher of one `deck _hook` run: the
-// settings it started with, this host and build, and its own environment. Its
+// settings it started with (their [env] included, for its values to be
+// scrubbed), this host and build, and its own environment. Its
 // Store is set by the caller (the Service sets its own).
 func hookDispatcher(settings config.Settings) service.EventHookDispatcher {
 	host, _ := os.Hostname()
@@ -81,7 +82,7 @@ func hookDispatcher(settings config.Settings) service.EventHookDispatcher {
 		Policy:  notify.PolicyFromSettings(settings),
 		Timeout: settings.EventHookTimeout,
 		Deck:    notify.Deck{Host: host, Version: buildVersion()},
-		BaseEnv: os.Environ(),
+		BaseEnv: os.Environ(), ConfigEnv: settings.Env,
 	}
 }
 

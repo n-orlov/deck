@@ -1415,7 +1415,12 @@ Session `env` values are stored literally in `state.db`. Therefore:
 - `state.db` is `0600`; the parent directory is `0700`.
 - Values whose key matches `*TOKEN*|*SECRET*|*KEY*|*PASSWORD*|*CREDENTIAL*` are masked in
   every view and in event-hook payloads; reveal is a per-view explicit toggle.
-- Env values never enter `events`, event-hook payloads, or logs.
+- Env values never enter `events`, event-hook payloads, or logs. That covers the values of a
+  session's `env` and of the config's `[env]` in what an event hook is given or leaves behind
+  (§10.1). A failed tmux command's error, and so a row's status reason and the log, names the
+  tmux subcommand, its cause and tmux's own message, never its arguments: `new-session -e` and
+  `set-environment` carry env values, and one of those quoted back by tmux's message is masked
+  (deck's own `DECK_*` session context is not masked).
 - Deleted and overwritten env values are zeroed in `state.db`: it runs with
   `PRAGMA secure_delete=ON`, so freed database pages are overwritten rather than kept. Stale
   WAL frames are not rewritten; they stay in `state.db-wal` until SQLite overwrites them in a
@@ -3841,6 +3846,11 @@ argv[1]: the configured fixed arguments follow it (`script <event> <fixed>...`).
   `KEY=VALUE` masking. Only deck's own fixed vocabulary is exempt, because §10.1 fixes it: the
   variable names, the payload's keys and `version`, the offered kind and the RFC 3339 `at`; a
   value that happens to occur inside one of those is coincidence, not a copy of the session env.
+  **The values of the config's `[env]` are scrubbed the same way**, wherever a session env value
+  is: from the message, the captured output tail, every string exported in the environment or the
+  payload and every not-started error's text, and an inherited variable whose entry contains one
+  is not passed on. Its key names alone drop no variable. They are the `[env]` the dispatching
+  deck process loaded (the TUI keeps the one it started with, as its launches do).
   The spawner is `internal/notify`, which is handed the env maps only to scrub them.
 
 ### 10.2 Per-session control

@@ -78,6 +78,9 @@ deck runs `script <kind> [fixed args]` (`started`, `resumed`, `waiting`, `idle`,
 The script path must be absolute (settings refuses to save a relative one, and a relative path in
 `config.toml` is never run and shows a warning in the health lines); a NUL byte in any exported value is
 stripped.
+Values of a session's `env` and of `config.toml`'s `[env]` never reach the script: they are masked in
+what it is given and printed back, and an inherited variable holding one is not passed on, so set what
+the script needs outside those two.
 A session's own `event_hook_events` replaces the global list. Two notes apply to every script:
 
 - **No retry.** deck keeps no outbox: a script that fails, or is killed after `event_hook_timeout`

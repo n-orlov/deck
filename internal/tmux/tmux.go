@@ -218,7 +218,7 @@ func (c Client) run(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 // runIn is run with the tmux client's process environment given; nil is this
-// process's own.
+// process's own. Its error never carries the arguments (runError).
 func (c Client) runIn(ctx context.Context, environ []string, args ...string) ([]byte, error) {
 	commandCtx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
@@ -226,7 +226,7 @@ func (c Client) runIn(ctx context.Context, environ []string, args ...string) ([]
 	cmd.Env = environ
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return output, fmt.Errorf("tmux -L %s %s: %w: %s", c.Socket, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
+		return output, runError(c.Socket, args, err, output)
 	}
 	return output, nil
 }

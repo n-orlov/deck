@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,9 @@ type EventHookDispatcher struct {
 	Deck notify.Deck
 	// BaseEnv is the environment the script inherits (os.Environ()).
 	BaseEnv []string
+	// ConfigEnv mirrors config.toml's [env] table, whose values the script
+	// must never see (SPEC §10.1).
+	ConfigEnv map[string]string
 	// Spawn runs an attached spawn; nil is notify.Spawn. It is the seam a
 	// test uses to look at the store at the instant of the spawn.
 	Spawn func(context.Context, notify.Request) (notify.Result, error)
@@ -317,6 +321,7 @@ func (d EventHookDispatcher) request(session store.Session, state store.EventHoo
 		Deck:       d.Deck,
 		BaseEnv:    d.BaseEnv,
 		SessionEnv: session.Env,
+		ConfigEnv:  d.ConfigEnv,
 		Timeout:    d.Timeout,
 	}
 }
@@ -339,7 +344,7 @@ func (h hookSession) EventHookEvents() []string { return h.state.Events }
 func (h hookSession) HookFired() []notify.Fired { return notify.DecodeFired(h.state.Fired) }
 
 // LiveEventHook is the running TUI's view of the four event-hook settings
-// (SPEC §6.5): the Service that records probe, process-death and kill events
+// (SPEC §6.5) and of [env], whose values a script must never see: the Service that records probe, process-death and kill events
 // reads it per event, and the TUI sets it whenever a settings save or a config
 // reload changes a key, so the next event already follows the new value. It is
 // safe for concurrent use: reconcile runs off the UI goroutine.
@@ -363,6 +368,7 @@ func (l *LiveEventHook) Set(settings config.Settings) {
 	defer l.mu.Unlock()
 	l.d.Policy = notify.PolicyFromSettings(settings)
 	l.d.Timeout = settings.EventHookTimeout
+	l.d.ConfigEnv = maps.Clone(settings.Env)
 	l.adopt = settings.AdoptHarnessNames
 }
 

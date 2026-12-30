@@ -9,6 +9,7 @@
 // outbox and never retries.
 //
 // The package deliberately imports neither the store nor the service: the
-// caller projects a session row onto Session and passes the session's env
-// only so its values can be scrubbed (§6.4), never to export them.
+// caller projects a session row onto Session and passes the session's env and
+// the config's [env] only so their values can be scrubbed (§6.4), never to
+// export them.
 package notify

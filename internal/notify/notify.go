@@ -41,6 +41,9 @@ type Request struct {
 	// beside B's. Its values are scrubbed exactly as SessionEnv's are, also
 	// under a key both sessions hold.
 	CallerEnv map[string]string
+	// ConfigEnv is config.toml's [env] table. Its values are scrubbed exactly
+	// as SessionEnv's are; its names alone drop no inherited variable.
+	ConfigEnv map[string]string
 	// Timeout, OutputCap and MessageCap default to the config default (3 s),
 	// DefaultOutputCap and DefaultMessageCap when not positive.
 	Timeout    time.Duration
@@ -49,9 +52,9 @@ type Request struct {
 }
 
 // sessionEnvs are the env maps whose values the script must never see. They
-// stay apart: a merged map would lose one value of a key both sessions hold.
+// stay apart: a merged map would lose one value of a key two of them hold.
 func (r Request) sessionEnvs() []map[string]string {
-	return []map[string]string{r.SessionEnv, r.CallerEnv}
+	return []map[string]string{r.SessionEnv, r.CallerEnv, r.ConfigEnv}
 }
 
 // Result is the recordable fact of one spawn (SPEC §10.3).
