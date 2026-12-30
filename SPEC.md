@@ -763,8 +763,11 @@ so that work and home, or two organisations, never share a session list. (It is 
   skill's recipe after `group move` and finds the child in the parent's current group); name a child in its
   siblings' style; pick one of three modes (chat only, a task with a first message, a task plus its result) and write a self-contained
   first message; wait in the background with `-ctl wait --json` and act on each outcome (`idle`: `read` and relay,
-  flagging a reply that ends in a question; `waiting`: `read --pane` and tell the user to attach; `stopped` or
-  `error`: report); and never `stop` or `delete` a child unasked. It uses `group list` and the lazy `--group`.
+  flagging a reply that ends in a question; `waiting`: `prompt --json`, then answer a folder-trust dialog with
+  `-ctl answer` and tell the user to attach for any other; `stopped` or `error`: report); and never `stop` or `delete` a child unasked. It uses `group list` and the lazy `--group`.
+  On a folder-trust dialog it says that trust lets the folder's own settings, hooks and MCP servers run, so for a
+  repository the user did not write (a fresh clone, a download) the agent asks the user first, and it shows the
+  `No, exit` answer as a command beside the `Yes, I trust this folder` one (a test reads both).
   It says plainly that `-ctl` does more and that `deck -ctl help` and `deck -ctl <verb> --help` are
   authoritative, and its list of flags is marked a snapshot. **Truthful by test:** a test parses every
   `deck -ctl …` invocation and every `--flag` in the skill and runs them through the real ctl parsers, failing on

@@ -3,6 +3,7 @@ package skill
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -102,6 +103,35 @@ func TestBodyTeachesPositionalStdinNotDashM(t *testing.T) {
 	for _, want := range []string{"-ctl new --agent claude", "- < brief.md", `-ctl send "docs-audit" - < brief.md`, "Never write `-m -`"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("skill body lacks %q", want)
+		}
+	}
+}
+
+// R530.2 (#224): the folder-trust paragraph says what trust unlocks and to ask
+// first about a repository the user did not write, and the commands after it
+// show the refusal beside the acceptance.
+func TestBodySaysWhatFolderTrustUnlocks(t *testing.T) {
+	_, rest, ok := strings.Cut(Body(), "\nA folder-trust dialog asks ")
+	if !ok {
+		t.Fatal("skill body has no folder-trust paragraph")
+	}
+	paragraph, rest, _ := strings.Cut(rest, "\n\n")
+	prose := strings.Join(strings.Fields(paragraph), " ")
+	for _, want := range []string{
+		"Trusting a folder lets the folder's own settings, hooks and MCP servers run",
+		"for a repository the user did not write (a fresh clone, a download) ask the user first",
+	} {
+		if !strings.Contains(prose, want) {
+			t.Errorf("folder-trust paragraph lacks %q:\n%s", want, prose)
+		}
+	}
+	commands, _, _ := strings.Cut(strings.TrimPrefix(rest, "```\n"), "\n```")
+	for _, want := range []string{
+		`deck "$DECK_PROFILE" -ctl answer "docs-audit" --wait --json -- "Yes, I trust this folder"`,
+		`deck "$DECK_PROFILE" -ctl answer "docs-audit" --json -- "No, exit"`,
+	} {
+		if !slices.Contains(strings.Split(commands, "\n"), want) {
+			t.Errorf("folder-trust commands lack %q:\n%s", want, commands)
 		}
 	}
 }

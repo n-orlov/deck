@@ -103,13 +103,17 @@ Add `--timeout 30m` (a Go duration) to bound it. The JSON `outcome` decides what
 - `stopped` or `error`: report that to the user with the last text you can read. Do not retry silently.
 - `timeout`: the turn had not ended. Say so and offer to keep waiting.
 
-A folder-trust dialog asks whether the agent may run in a directory. Read `text` for the folder path, and accept
-only a folder the user's task covers. Otherwise, or when in doubt, ask the user. Answer with the whole label of one
-of the `options`, then wait with the same command (the child's first message then runs, and `--wait` ends once it
-has; a separate `wait` afterwards can end too early):
+A folder-trust dialog asks whether the agent may run in a directory. Trusting a folder lets the folder's own
+settings, hooks and MCP servers run, so for a repository the user did not write (a fresh clone, a download) ask the
+user first, even when the task is about that repository. Read `text` for the folder path, and accept only a folder
+the user's task covers. Otherwise, or when in doubt, ask the user. Answer with the whole label of one of the
+`options`. After a `Yes`, wait with the same command (the child's first message then runs, and `--wait` ends once it
+has; a separate `wait` afterwards can end too early). `No, exit` ends the child's program, so there is nothing to
+wait for:
 
 ```
 deck "$DECK_PROFILE" -ctl answer "docs-audit" --wait --json -- "Yes, I trust this folder"
+deck "$DECK_PROFILE" -ctl answer "docs-audit" --json -- "No, exit"
 ```
 
 A follow-up is `send`, then `wait` again: `deck "$DECK_PROFILE" -ctl send "docs-audit" -m "Next step"`. `send --wait`
