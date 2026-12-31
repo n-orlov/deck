@@ -2632,6 +2632,11 @@ refused, cannot be sent or is not confirmed within 30 seconds stays **due** (`pu
 running deck's reconcile tick (never a hook's pass) tries it again when the row is `idle`, no dialog
 is focused and the composer is empty.
 
+A running deck types a rename, a due name or a launch name (§8.2), outside its reconcile pass: the pass
+starts the attempt and goes on, so a wait for a composer holds up no other row's status, and it starts
+none for a session whose attempt is still running. A process with no running TUI (`-ctl`, a detached
+launch, a hook's pass) types in its own course.
+
 - One rename is sent at most 3 times in all. After the third unconfirmed send deck records one
   `harness_rename_failed` event and stops. Waiting for a good moment sends nothing and does not
   count, nor does a send of which nothing reached the pane.

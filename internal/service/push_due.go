@@ -52,7 +52,8 @@ func (s Service) pushKept(ctx context.Context, adapter agent.Adapter, session st
 }
 
 // retryPush is a running deck's next try at a due name: only while the row is
-// idle and nothing waits for its echo.
+// idle and nothing waits for its echo. A running deck makes the try outside the
+// pass (Service.Typing).
 func (s Service) retryPush(ctx context.Context, session store.Session) {
 	// A starting row is the startup naming's: a retry records nothing about it.
 	if s.Agents == nil || session.PushDueName == "" || session.Status == "starting" {
@@ -62,7 +63,9 @@ func (s Service) retryPush(ctx context.Context, session store.Session) {
 	if !ok || !keepsDue(adapter) {
 		return
 	}
-	s.attemptPush(ctx, session.ID, pushAttempt{adapter: adapter, retry: true})
+	s.Typing.start(ctx, session.ID, func(ctx context.Context) {
+		s.attemptPush(ctx, session.ID, pushAttempt{adapter: adapter, retry: true})
+	})
 }
 
 // dropPushSwitchedOffBy drops the due name when a session's own setting is

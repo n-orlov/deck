@@ -86,6 +86,10 @@ type Service struct {
 	// Only the scoped pass sets it (SessionWatch.Verdict, VerdictAt).
 	OnProbe func(status string, sampledAt int64)
 
+	// Typing, set only by a running deck's reconcile wiring, makes the pass's
+	// keyboard attempts outside the pass. nil makes them inside it.
+	Typing *PaneTyping
+
 	// Output is the R304 output clock the TUI's probing reconcile feeds
 	// sessions.last_output_at from. nil (every other caller) writes nothing.
 	Output *OutputClock

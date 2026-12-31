@@ -23,9 +23,13 @@ const EventHarnessNameSent = "harness_name_sent"
 // screen that is not ready (a modal, a banner, a working turn) just waits for
 // the next tick. Only a starting row is considered, so a harness that is
 // already past its first prompt is never typed into by this path. The attempt
-// is recorded once, before it is made, and never repeated.
+// is recorded once, before it is made, and never repeated. A running deck makes
+// it outside the pass (Service.Typing).
 func (s Service) applyLaunchName(ctx context.Context, session store.Session) {
-	_ = s.tryLaunchName(ctx, session)
+	if _, _, ok := s.launchSendTarget(session); !ok {
+		return
+	}
+	s.Typing.start(ctx, session.ID, func(ctx context.Context) { _ = s.tryLaunchName(ctx, session) })
 }
 
 // launchAttempt is one try at typing a launch name: done means nothing is left

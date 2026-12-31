@@ -541,6 +541,8 @@ func newTUIReconcile(db *store.Store, sessions service.Service, settings config.
 		sessions.Output = service.NewOutputClock(settings.OutputBucket)
 		sessions.Output.Audit = sessions.Audit
 	}
+	// A rename waits for its agent's composer: the pass does not wait with it.
+	sessions.Typing = &service.PaneTyping{}
 	return func(ctx context.Context) error {
 		if err := sessions.ReconcileWithProbes(ctx, settings.StaleAfter); err != nil {
 			return err
