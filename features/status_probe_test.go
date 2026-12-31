@@ -222,7 +222,7 @@ func waitForDatabaseVerdict(ctx context.Context, name, wantStatus, wantSource, w
 		return err
 	}
 	defer db.Close()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		var status, source, reason string
 		err := db.QueryRowContext(ctx, `SELECT status, status_source, COALESCE(status_reason, '') FROM sessions WHERE name = ?`, name).Scan(&status, &source, &reason)
@@ -246,7 +246,7 @@ func sessionHasOneLosingProbeEvent(ctx context.Context, name, kind string) error
 		return err
 	}
 	defer db.Close()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		var count int
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE session_id = (SELECT id FROM sessions WHERE name = ?) AND kind = ?`, name, kind).Scan(&count); err != nil {

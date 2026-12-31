@@ -6474,6 +6474,13 @@ in the help view.
   therefore answer those probes (or drive the program through something that does). This is
   measured behaviour of the toolchain, not a theory — `ci/SPIKE.md` has the evidence.
 
+- **Waiting for a state.** A test that waits for a state to appear (an event stored, a status
+  written, text on or gone from a screen, a client's exit) polls for it and gives up only at
+  one shared limit, `defaultWaitDeadline`, on plain and `-race` builds alike. It passes as
+  soon as the state is there. A test is strict about time only when time is its subject. A
+  step that asserts that something does *not* happen keeps its own window, and a test that
+  proves that a wait fails shortens the limit for itself.
+
 - **Where it runs.** All build and test work happens in a throwaway sibling container
   carrying Go + tmux (`ci/Dockerfile`, driven by `ci/run.sh`), with the repository
   bind-mounted from its **host** path and a named volume holding the module/build cache. Two

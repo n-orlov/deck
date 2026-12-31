@@ -66,11 +66,17 @@ func TestFakeClaudeFiresWaitsForTheHooksOwnEvent(t *testing.T) {
 		}()
 	}
 
+	// The wait that must fail gets a short limit of its own: long enough for
+	// the unrelated event to land inside it, far below the shared one.
+	limit := defaultWaitDeadline
+	defaultWaitDeadline = 2 * time.Second
+	defer func() { defaultWaitDeadline = limit }()
 	writeEventSoon("tmux.session_gone")
 	if err := fakeClaudeFires(ctx, "emitter", "SessionStart", "target", "conversation", &godog.Table{}); err == nil {
 		t.Fatal(`fakeClaudeFires reported the SessionStart hook persisted although only an unrelated "tmux.session_gone" event was written for the target`)
 	}
 
+	defaultWaitDeadline = limit
 	writeEventSoon("session_start")
 	if err := fakeClaudeFires(ctx, "emitter", "SessionStart", "target", "conversation", &godog.Table{}); err != nil {
 		t.Fatalf("fakeClaudeFires did not see the hook's own session_start event: %v", err)

@@ -153,7 +153,7 @@ func fakeClaudeFires(ctx context.Context, emitter, event, target, identity strin
 	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", paneTarget, "Enter"); err != nil {
 		return fmt.Errorf("submit %s command to fake Claude pane %q: %w", event, paneTarget, err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		var count int
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE session_id = ? AND seq > ? AND kind IN (?, ?)`,
@@ -298,7 +298,7 @@ func databaseSessionHasHookStatus(ctx context.Context, name, wantStatus, wantRea
 		return err
 	}
 	defer db.Close()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		var status, source, reason, message string
 		var acknowledged, epoch int
@@ -345,7 +345,7 @@ func databaseSessionIsRepairedTo(ctx context.Context, name, wantStatus, wantSour
 		return err
 	}
 	defer db.Close()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		var status, source, reason, message string
 		var seen, epoch int
@@ -470,7 +470,7 @@ func clientKillsNamedSession(ctx context.Context, clientName, sessionName string
 	if err := client.Send("x"); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		db, err := sql.Open("sqlite", filepath.Join(h.Home, "state.db"))
 		if err != nil {

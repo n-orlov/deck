@@ -145,7 +145,7 @@ func profileSessionSettlesAtStatus(ctx context.Context, profile, name, want stri
 	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		_, _, status, _, _, err := profileSessionRow(ctx, h, profile, name)
 		if err == nil && status == want {
@@ -236,7 +236,7 @@ func fakeClaudeInProfileFiresFromOwnPane(ctx context.Context, name, profile, eve
 	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", paneTarget, "Enter"); err != nil {
 		return fmt.Errorf("submit %s command to profile %q fake Claude pane %q: %w", event, profile, paneTarget, err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		var count int
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE session_id = ? AND kind = ?`, id, kind).Scan(&count); err != nil {

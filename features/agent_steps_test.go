@@ -2130,7 +2130,7 @@ func sessionStatusReasonContains(ctx context.Context, name, want string) error {
 		return err
 	}
 	defer db.Close()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	var got string
 	for {
 		if err := db.QueryRowContext(ctx, `SELECT COALESCE(status_reason, '') FROM sessions WHERE name = ?`, name).Scan(&got); err != nil {
@@ -2163,7 +2163,7 @@ func sessionHasEventOfKindWithReasonContaining(ctx context.Context, name, kind, 
 		return err
 	}
 	defer db.Close()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		rows, err := db.QueryContext(ctx, `SELECT COALESCE(reason, '') FROM events WHERE session_id = (SELECT id FROM sessions WHERE name = ?) AND kind = ?`, name, kind)
 		if err != nil {

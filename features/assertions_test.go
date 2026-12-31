@@ -890,7 +890,7 @@ func databaseSessionStatus(ctx context.Context, name, want string) (err error) {
 	// (e.g. an agent fixture exiting on its own into "stopped") settles on
 	// its own schedule, and this step is also used to observe several
 	// sessions created back-to-back in one scenario.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	var got string
 	for {
 		if err := db.QueryRowContext(ctx, "SELECT status FROM sessions WHERE name = ?", name).Scan(&got); err != nil {
@@ -1381,7 +1381,7 @@ func clientExitsCleanly(ctx context.Context, name string) (err error) {
 	if err := client.Send("q"); err != nil {
 		return err
 	}
-	if err := client.Stop(5 * time.Second); err != nil {
+	if err := client.Stop(defaultWaitDeadline); err != nil {
 		return fmt.Errorf("deck client %q did not exit cleanly: %w", name, err)
 	}
 	return nil

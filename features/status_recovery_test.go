@@ -75,7 +75,7 @@ func fakeClaudeResumesInSession(ctx context.Context, name string) error {
 
 	// fireResumePair (cmd/fake-claude) records a SessionEnd then a
 	// SessionStart event: wait for both to land before returning.
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		var count int
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE session_id = ?`, sessionID).Scan(&count); err != nil {
@@ -106,7 +106,7 @@ func sessionConversationIDChangedSinceResume(ctx context.Context, name string) e
 	if !ok {
 		return fmt.Errorf("session %q's conversation id was never captured before a resume", name)
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		newID, err := sessionConversationID(h, name)
 		if err != nil {

@@ -74,7 +74,7 @@ func sendCopilotCommand(ctx context.Context, name string, command map[string]any
 	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", target, "Enter"); err != nil {
 		return fmt.Errorf("submit %v command to fake Copilot pane %q: %w", command["command"], target, err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		after, err := copilotEventCounts(ctx, h, sessionID, wait)
 		if err != nil {
@@ -160,7 +160,7 @@ func sessionHasHookStatusWithReason(ctx context.Context, name, status, reason st
 		return err
 	}
 	defer db.Close()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
 		var gotStatus, gotReason, gotSource string
 		if err := db.QueryRowContext(ctx, `SELECT status, COALESCE(status_reason, ''), status_source FROM sessions WHERE name = ?`, name).Scan(&gotStatus, &gotReason, &gotSource); err != nil {

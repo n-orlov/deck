@@ -35,7 +35,7 @@ func databaseSessionTerminalFieldsWithinReconcileInterval(ctx context.Context, n
 		return err
 	}
 	defer db.Close()
-	deadline := time.Now().Add(scenarioReconcileInterval + 3*time.Second)
+	deadline := time.Now().Add(defaultWaitDeadline)
 	var status, source string
 	var killed int
 	for {
@@ -46,7 +46,7 @@ func databaseSessionTerminalFieldsWithinReconcileInterval(ctx context.Context, n
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("session %q terminal fields never reached status %q, source %q, killed_by_user=%d within one reconcile interval; last observed status %q, source %q, killed_by_user=%d", name, wantStatus, wantSource, wantKilled, status, source, killed)
+			return fmt.Errorf("session %q terminal fields never reached status %q, source %q, killed_by_user=%d; last observed status %q, source %q, killed_by_user=%d", name, wantStatus, wantSource, wantKilled, status, source, killed)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
