@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/n-orlov/deck/internal/agent"
@@ -30,7 +29,7 @@ func isolateAgentHome(t *testing.T) string {
 // conversation has received its first message, at Claude's own path.
 func recordClaudeTranscript(t *testing.T, home, cwd, conversationID string) {
 	t.Helper()
-	dir := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(cwd, string(filepath.Separator), "-"))
+	dir := filepath.Join(home, ".claude", "projects", agent.ClaudeProjectDir(cwd))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +234,7 @@ func TestResumeArgvLookupFailureResumes(t *testing.T) {
 func TestResumeArgvUnreadableTranscriptEntryResumes(t *testing.T) {
 	home := isolateAgentHome(t)
 	session := claudeRelaunchSession(t.TempDir())
-	dir := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(session.CWD, string(filepath.Separator), "-"))
+	dir := filepath.Join(home, ".claude", "projects", agent.ClaudeProjectDir(session.CWD))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

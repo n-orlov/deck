@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
 )
@@ -1087,7 +1088,7 @@ func mustCreateClaudeSessionWithTranscript(t *testing.T, db *store.Store, home, 
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	project := strings.ReplaceAll(cwd, string(filepath.Separator), "-")
+	project := agent.ClaudeProjectDir(cwd)
 	transcriptDir := filepath.Join(home, ".claude", "projects", project)
 	if err := os.MkdirAll(transcriptDir, 0o700); err != nil {
 		t.Fatal(err)

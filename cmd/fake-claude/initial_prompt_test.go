@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/agent"
 )
 
 const initialPromptText = "-fix \"it's\"  $HOME;\nsecond line"
@@ -38,7 +40,7 @@ func TestInitialPromptFiresUserPromptSubmit(t *testing.T) {
 	if !strings.Contains(stdout.String(), "fake-claude hook fired: UserPromptSubmit") {
 		t.Fatalf("output %q does not announce the hook", stdout.String())
 	}
-	transcript := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(cwdOf(t), "/", "-"), firstUUID+".jsonl")
+	transcript := filepath.Join(home, ".claude", "projects", agent.ClaudeProjectDir(cwdOf(t)), firstUUID+".jsonl")
 	body, err := os.ReadFile(transcript)
 	if err != nil {
 		t.Fatalf("transcript: %v", err)

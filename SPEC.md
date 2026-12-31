@@ -621,8 +621,11 @@ so that work and home, or two organisations, never share a session list. (It is 
   `deck [<profile>] -ctl read <session> [--pane [--lines <n>]] [--json]` prints the text of the last assistant message of
   the session's conversation, read from the agent's own transcript through its adapter, with no TUI,
   and writes no row, event or log line. Claude's adapter reads the conversation's transcript
-  (`<CLAUDE_CONFIG_DIR, else $HOME/.claude>/projects/<cwd with each path separator as "-">/<conversation
-  id>.jsonl`): the text blocks of the last `assistant` entry that has any, joined one per line. An
+  (`<CLAUDE_CONFIG_DIR, else $HOME/.claude>/projects/<folder>/<conversation id>.jsonl`, where
+  `<folder>` is the cleaned working directory with each character outside `A-Z`, `a-z` and `0-9`
+  written as `-`, and, when the working directory is reached through a link and that folder has no
+  such transcript, the folder of the directory it resolves to): the text blocks of the last
+  `assistant` entry that has any, joined one per line. An
   assistant entry of only tool calls or thinking is not a message, an entry of a sub-agent
   (`isSidechain`) is not the conversation's own, and a last line that is not yet a complete JSON
   object is ignored, so the answer is the last complete message even while the agent is writing the
@@ -2822,7 +2825,8 @@ gives (2) wins over the hook's title (1):
    before). A non-empty one that differs from the row's name, after sanitising, and is not a
    placeholder is a chosen name, under the rules of "Adopting a harness name".
 2. The tail of the transcript: the hook's `transcript_path`, or, when the hook named none (the
-   reconcile tick), the conversation's own file under `<claude config dir>/projects/<cwd>/<id>.jsonl`.
+   reconcile tick), the conversation's own file under `<claude config dir>/projects/<folder of the cwd>/<id>.jsonl` (the
+   folder of §3.4).
    The hook's path is used only when, cleaned and symlink-resolved, it is an existing regular `.jsonl`
    file inside `<claude config dir>/projects` (the session's `CLAUDE_CONFIG_DIR`, else `~/.claude`): a
    path outside that root, a `..` escape, a symlink (or a symlinked directory) that resolves outside it,
@@ -3806,10 +3810,11 @@ every session reads `stopped · resumable`, and `r` brings one back:
   1. Claude, the conversation **not locked**, the home directory known, no `CLAUDE_CONFIG_DIR`
      in the session's env layering (session env over config `[env]` over the environment the tmux
      server has or will get, above), and **no transcript file** at
-     `$HOME/.claude/projects/<cwd with separators as "-">/<conversation id>.jsonl`, where the
-     stored cwd is cleaned (`filepath.Clean`: no trailing or doubled separator, no `.` or `..`
-     element) before its separators are encoded, and the row's stored cwd is not changed →
-     `--session-id <the same uuid>`. The conversation id on the row is unchanged.
+     `$HOME/.claude/projects/<folder>/<conversation id>.jsonl` (nor, when the cwd is reached
+     through a link, in the folder of the directory it resolves to), where `<folder>` is the stored
+     cwd, cleaned (`filepath.Clean`: no trailing or doubled separator, no `.` or `..` element),
+     with each character outside `A-Z`, `a-z` and `0-9` written as `-`, and the row's stored cwd
+     is not changed → `--session-id <the same uuid>`. The conversation id on the row is unchanged.
   2. A transcript file exists → `--resume <uuid>`, even when its metadata cannot be read (a
      symlink whose target is unreadable still counts as an existing entry). Absence has to be
      *positively known*: only a filesystem answer of "does not exist" for the transcript path

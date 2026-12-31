@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+	"github.com/n-orlov/deck/internal/agent"
 )
 
 // ctlNewObserveDeadline bounds how long a step waits for a fake agent, started
@@ -114,7 +115,7 @@ func ctlFakePrompts(h *ScenarioHarness, kind, name string) ([]string, error) {
 	switch kind {
 	case "claude":
 		cwd, _ := ctlNewCWD(h)
-		pattern = filepath.Join(h.agentHOMEDir, ".claude", "projects", strings.ReplaceAll(cwd, string(os.PathSeparator), "-"), conversation+".jsonl")
+		pattern = filepath.Join(h.agentHOMEDir, ".claude", "projects", agent.ClaudeProjectDir(cwd), conversation+".jsonl")
 	case "codex":
 		pattern = filepath.Join(h.agentHOMEDir, ".codex", "sessions", "*", "*", "*", "rollout-*.jsonl")
 	case "copilot":

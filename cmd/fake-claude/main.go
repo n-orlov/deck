@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -401,9 +402,14 @@ func appendReplayReceipt(receipt replayReceipt, renderedLine string) {
 	sayf(file, "%s %s %s\n", receipt.conversationID, generation, replayDigest(renderedLine))
 }
 
+// projectDirOutside matches every character Claude Code does not keep in the
+// name of a project directory.
+var projectDirOutside = regexp.MustCompile(`[^A-Za-z0-9]`)
+
 // transcriptPath mirrors the real Claude Code layout: a project directory derived from
-// the current working directory (path separators replaced with "-"), holding one
-// "<conversation id>.jsonl" file per conversation.
+// the current working directory (every character outside [A-Za-z0-9] replaced
+// with "-"), holding one "<conversation id>.jsonl" file per conversation. Claude
+// sees the physical directory as its cwd, so a link in it is resolved.
 func transcriptPath(getenv func(string) string, getwd func() (string, error), conversationID string) (string, error) {
 	home := getenv("HOME")
 	if home == "" {
@@ -418,7 +424,10 @@ func transcriptPath(getenv func(string) string, getwd func() (string, error), co
 	if err != nil {
 		return "", fmt.Errorf("resolve cwd: %w", err)
 	}
-	project := strings.ReplaceAll(cwd, string(filepath.Separator), "-")
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = resolved
+	}
+	project := projectDirOutside.ReplaceAllString(cwd, "-")
 	return filepath.Join(home, ".claude", "projects", project, conversationID+".jsonl"), nil
 }
 

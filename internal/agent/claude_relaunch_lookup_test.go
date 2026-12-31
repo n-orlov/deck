@@ -13,7 +13,7 @@ const lookupTestID = "7f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 
 // lookupTestDir returns the project directory Claude would use for the test cwd.
 func lookupTestDir(home string) string {
-	return filepath.Join(home, ".claude", "projects", strings.ReplaceAll(lookupTestCWD, string(filepath.Separator), "-"))
+	return filepath.Join(home, ".claude", "projects", ClaudeProjectDir(lookupTestCWD))
 }
 
 // R207 case 2 (conservative): a lookup failure that is not a confirmed

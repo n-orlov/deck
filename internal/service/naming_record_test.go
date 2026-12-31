@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/agent"
 )
 
 func agentName(name string) string {
@@ -382,7 +384,7 @@ func (r nameRig) append(text string) {
 	r.t.Helper()
 	r.write()
 	row := r.get()
-	path := filepath.Join(r.home, ".claude", "projects", strings.ReplaceAll(row.CWD, "/", "-"), row.ConversationID+".jsonl")
+	path := filepath.Join(r.home, ".claude", "projects", agent.ClaudeProjectDir(row.CWD), row.ConversationID+".jsonl")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		r.t.Fatal(err)

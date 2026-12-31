@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/cucumber/godog"
+	"github.com/n-orlov/deck/internal/agent"
 )
 
 // registerHarnessNameSteps backs the @harness-names scenarios (R264): names
@@ -112,7 +112,7 @@ func claudeTranscriptFile(h *ScenarioHarness, name string) (string, error) {
 	if conversation == "" {
 		return "", fmt.Errorf("session %q has no conversation id", name)
 	}
-	project := strings.ReplaceAll(cwd, string(os.PathSeparator), "-")
+	project := agent.ClaudeProjectDir(cwd)
 	return filepath.Join(h.agentHOMEDir, ".claude", "projects", project, conversation+".jsonl"), nil
 }
 

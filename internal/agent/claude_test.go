@@ -221,7 +221,7 @@ func TestClaudeTranscriptLookupCleansCWD(t *testing.T) {
 	home := t.TempDir()
 	const id = "7f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 	clean := filepath.Join(root, "a", "b")
-	project := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(clean, string(filepath.Separator), "-"))
+	project := filepath.Join(home, ".claude", "projects", ClaudeProjectDir(clean))
 	if err := os.MkdirAll(project, 0o700); err != nil {
 		t.Fatal(err)
 	}

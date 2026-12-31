@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/racebuild"
 	"github.com/n-orlov/deck/internal/testexec"
 )
@@ -1850,7 +1851,7 @@ func sessionLastMessage(h *ScenarioHarness, name string) (string, error) {
 	if conversationID == "" {
 		return "", fmt.Errorf("session %q has no conversation id", name)
 	}
-	project := strings.ReplaceAll(h.workingDir, string(os.PathSeparator), "-")
+	project := agent.ClaudeProjectDir(h.workingDir)
 	return transcriptLastMessage(filepath.Join(h.agentHOMEDir, ".claude", "projects", project, conversationID+".jsonl"), name)
 }
 

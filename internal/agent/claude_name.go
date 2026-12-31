@@ -75,7 +75,8 @@ func (Claude) ReadName(in NameProbeInput) (string, bool, bool) {
 }
 
 // claudeNamePath is the transcript file to read: the hook's path when it is
-// usable, else the path Claude derives from the cwd and the conversation id.
+// usable, else the path Claude derives from the cwd and the conversation id
+// (claudeTranscriptCandidates).
 // The hook's path is usable only when it is an absolute, existing, regular
 // .jsonl file whose symlink-resolved path lies inside the Claude projects root
 // (<claude config dir>/projects); a missing file, a link and a non-regular file
@@ -90,8 +91,8 @@ func claudeNamePath(in NameProbeInput) string {
 	if !safeConversationID(in.ConversationID) || in.CWD == "" || root == "" {
 		return ""
 	}
-	project := strings.ReplaceAll(filepath.Clean(in.CWD), string(filepath.Separator), "-")
-	return filepath.Join(root, "projects", project, in.ConversationID+".jsonl")
+	path, _ := claudeTranscriptAt(claudeTranscriptCandidates(root, in.CWD, in.ConversationID))
+	return path
 }
 
 // claudeConfigRoot is Claude's config directory: the session's

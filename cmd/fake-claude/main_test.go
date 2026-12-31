@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/testexec"
 )
 
@@ -381,7 +382,7 @@ func TestResumeReplaysOnlyItsOwnConversationsLastMessage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getwd: %v", err)
 	}
-	project := strings.ReplaceAll(cwd, string(filepath.Separator), "-")
+	project := agent.ClaudeProjectDir(cwd)
 	if _, err := os.Stat(filepath.Join(home, ".claude", "projects", project, firstUUID+".jsonl")); err != nil {
 		t.Fatalf("expected transcript file for alpha at the real Claude path: %v", err)
 	}

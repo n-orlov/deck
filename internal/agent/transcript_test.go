@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -34,7 +33,7 @@ func TestClaudeTranscriptPathFindsRealFile(t *testing.T) {
 	home := t.TempDir()
 	cwd := "/tmp/deck-scenario/agent-session-cwd"
 	id := "20d34654-9462-4781-8b14-680862724dc7"
-	project := strings.ReplaceAll(cwd, string(filepath.Separator), "-")
+	project := ClaudeProjectDir(cwd)
 	dir := filepath.Join(home, ".claude", "projects", project)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -76,7 +75,7 @@ func TestClaudeTranscriptPathNoMatchingFileDegrades(t *testing.T) {
 
 	// Project directory exists, but no file for this id.
 	cwd := "/tmp/deck-scenario/agent-session-cwd"
-	project := strings.ReplaceAll(cwd, string(filepath.Separator), "-")
+	project := ClaudeProjectDir(cwd)
 	if err := os.MkdirAll(filepath.Join(home, ".claude", "projects", project), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +258,7 @@ func TestCodexTranscriptPathMissDegrades(t *testing.T) {
 
 func recordClaudeTranscriptFor(t *testing.T, home, cwd, id string) {
 	t.Helper()
-	dir := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(cwd, string(filepath.Separator), "-"))
+	dir := filepath.Join(home, ".claude", "projects", ClaudeProjectDir(cwd))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

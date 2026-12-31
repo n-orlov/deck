@@ -63,7 +63,7 @@ func (r nameRig) get() store.Session {
 func (r nameRig) write(records ...string) {
 	r.t.Helper()
 	row := r.get()
-	dir := filepath.Join(r.home, ".claude", "projects", strings.ReplaceAll(row.CWD, string(filepath.Separator), "-"))
+	dir := filepath.Join(r.home, ".claude", "projects", agent.ClaudeProjectDir(row.CWD))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		r.t.Fatal(err)
 	}

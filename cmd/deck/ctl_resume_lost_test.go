@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/testexec"
@@ -144,7 +145,7 @@ func TestCtlResumeFreshSaysTheBlankStartInTextOutput(t *testing.T) {
 // resume.
 func TestCtlResumeFreshResumesAConversationThatIsNotLost(t *testing.T) {
 	s := seedLostCtlSession(t, "claude")
-	transcripts := filepath.Join(s.home, ".claude", "projects", strings.ReplaceAll(s.cwd, "/", "-"))
+	transcripts := filepath.Join(s.home, ".claude", "projects", agent.ClaudeProjectDir(s.cwd))
 	if err := os.MkdirAll(transcripts, 0o700); err != nil {
 		t.Fatal(err)
 	}

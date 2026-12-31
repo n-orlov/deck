@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
 )
@@ -26,7 +27,7 @@ func TestDeleteConfirmPurgeShowsExactPathForClaudeWithATranscript(t *testing.T) 
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	project := strings.ReplaceAll(cwd, string(filepath.Separator), "-")
+	project := agent.ClaudeProjectDir(cwd)
 	transcriptDir := filepath.Join(home, ".claude", "projects", project)
 	if err := os.MkdirAll(transcriptDir, 0o700); err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+	"github.com/n-orlov/deck/internal/agent"
 )
 
 func registerCtlReadSteps(sc *godog.ScenarioContext) {
@@ -64,7 +65,7 @@ func ctlClaudeTranscriptPath(h *ScenarioHarness, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	project := strings.ReplaceAll(cwd, string(os.PathSeparator), "-")
+	project := agent.ClaudeProjectDir(cwd)
 	return filepath.Join(h.agentHOMEDir, ".claude", "projects", project, conversation+".jsonl"), nil
 }
 

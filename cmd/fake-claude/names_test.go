@@ -8,12 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/n-orlov/deck/internal/agent"
 )
 
 // transcriptRecords reads every JSON line of the conversation's transcript.
 func transcriptRecords(t *testing.T, home, cwd string) []map[string]any {
 	t.Helper()
-	path := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(cwd, "/", "-"), firstUUID+".jsonl")
+	path := filepath.Join(home, ".claude", "projects", agent.ClaudeProjectDir(cwd), firstUUID+".jsonl")
 	file, err := os.Open(path)
 	if err != nil {
 		t.Fatalf("open transcript: %v", err)
@@ -90,7 +92,7 @@ func TestClaudeNameWaitsForTheFirstPromptBeforeCreatingTheTranscript(t *testing.
 	record := filepath.Join(t.TempDir(), "hook.json")
 	settings := `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"cat > ` + record + `"}]}]}}`
 	input := `{"command":"hook","event":"UserPromptSubmit","payload":{"prompt":"hi"}}` + "\n"
-	path := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(cwdOf(t), "/", "-"), firstUUID+".jsonl")
+	path := filepath.Join(home, ".claude", "projects", agent.ClaudeProjectDir(cwdOf(t)), firstUUID+".jsonl")
 	args := []string{"--session-id", firstUUID, "--name", "Held", "--settings", settings}
 	// Commands run before the process exits; check the file at EOF of stdin is
 	// too late, so stop the loop after the hook with a reader that checks first.
@@ -127,7 +129,7 @@ func TestClaudeNameWithoutAPromptLeavesNoTranscript(t *testing.T) {
 	if _, err := run([]string{"--session-id", firstUUID, "--name", "Held"}, &bytes.Buffer{}, testGetenv(home), getwd); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(cwdOf(t), "/", "-"), firstUUID+".jsonl")
+	path := filepath.Join(home, ".claude", "projects", agent.ClaudeProjectDir(cwdOf(t)), firstUUID+".jsonl")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("transcript stat err = %v, want not exist: a name alone must not create the transcript", err)
 	}
@@ -256,7 +258,7 @@ func TestClaudeNameSurvivesResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(got, "/", "-"), firstUUID+".jsonl")
+	path := filepath.Join(home, ".claude", "projects", agent.ClaudeProjectDir(got), firstUUID+".jsonl")
 	n := &names{sessionID: firstUUID, path: path, out: &bytes.Buffer{}}
 	n.load()
 	if err := n.generate("Generated after resume"); err != nil {

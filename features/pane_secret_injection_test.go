@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+	"github.com/n-orlov/deck/internal/agent"
 )
 
 // paneSecretPrefix starts every secret turn the injection steps below save.
@@ -63,7 +64,7 @@ func registerPaneSecretSteps(sc *godog.ScenarioContext) {
 		if minted != nil {
 			minted(value)
 		}
-		project := strings.ReplaceAll(h.workingDir, string(os.PathSeparator), "-")
+		project := agent.ClaudeProjectDir(h.workingDir)
 		path := filepath.Join(h.agentHOMEDir, ".claude", "projects", project, conversationID+".jsonl")
 		line, err := json.Marshal(map[string]string{"message": value})
 		if err != nil {

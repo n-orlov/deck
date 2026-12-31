@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/config"
 )
 
@@ -118,7 +119,7 @@ func claudeTranscriptPathForSession(h *ScenarioHarness, name string) (string, er
 	if conversationID == "" {
 		return "", fmt.Errorf("session %q has no conversation id", name)
 	}
-	project := strings.ReplaceAll(h.workingDir, string(os.PathSeparator), "-")
+	project := agent.ClaudeProjectDir(h.workingDir)
 	return filepath.Join(h.agentHOMEDir, ".claude", "projects", project, conversationID+".jsonl"), nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/testexec"
 )
 
@@ -349,7 +350,7 @@ func TestReplayReceiptAttestsTheSpecificResumeWithoutPaneText(t *testing.T) {
 	}
 	runFakeClaude(t, binary, workDir, home, deckHome, "", pane("create-alpha.out"), "--session-id", alphaID, alphaMarker)
 	runFakeClaude(t, binary, workDir, home, deckHome, "", pane("create-beta.out"), "--session-id", betaID, betaMarker)
-	project := strings.ReplaceAll(workDir, string(os.PathSeparator), "-")
+	project := agent.ClaudeProjectDir(workDir)
 	transcript := func(id string) string { return filepath.Join(home, ".claude", "projects", project, id+".jsonl") }
 	betaOwn, err := transcriptLastMessage(transcript(betaID), "beta")
 	if err != nil || betaOwn != betaMarker {

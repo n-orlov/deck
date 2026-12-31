@@ -74,7 +74,7 @@ const claudeConfigDirKey = "CLAUDE_CONFIG_DIR"
 // It answers true only when the absence of the transcript is positively
 // known: the home directory is known, CLAUDE_CONFIG_DIR is not set (the
 // transcript may then live anywhere), the conversation id is present, and the
-// filesystem confirms that nothing exists at the expected path (a not-exist
+// filesystem confirms that nothing exists at any expected path (a not-exist
 // result). Every other state answers false, so the caller resumes as it
 // always has: that includes any lookup error that is not a confirmed
 // not-exist (permission denied, an I/O error, ...), and an entry that exists
@@ -125,21 +125,13 @@ func (s transcriptState) exists() bool {
 	return s == transcriptPresent || s == transcriptUnreadable
 }
 
-// claudeTranscriptLookup computes the expected transcript path and classifies
-// what is there. Lstat is used first, so an entry that exists (a symlink, a
-// file whose target metadata cannot be read) is never mistaken for absent;
-// only an explicit not-exist result is absence.
+// claudeTranscriptLookup looks for the transcript where Claude keeps it under
+// $HOME/.claude (claudeTranscriptCandidates) and classifies what is there.
+// Lstat is used first, so an entry that exists (a symlink, a file whose target
+// metadata cannot be read) is never mistaken for absent; only an explicit
+// not-exist result is absence.
 func claudeTranscriptLookup(in TranscriptInput) (string, transcriptState) {
-	// The stored cwd may carry a trailing slash, a doubled separator or a
-	// "." / ".." element; Claude keys the project dir by the cleaned path, so
-	// clean before encoding (an empty cwd stays empty, not ".").
-	cwd := in.CWD
-	if cwd != "" {
-		cwd = filepath.Clean(cwd)
-	}
-	project := strings.ReplaceAll(cwd, string(filepath.Separator), "-")
-	path := filepath.Join(in.Home, ".claude", "projects", project, in.ConversationID+".jsonl")
-	return path, transcriptStateAt(path)
+	return claudeTranscriptAt(claudeTranscriptCandidates(filepath.Join(in.Home, ".claude"), in.CWD, in.ConversationID))
 }
 
 // transcriptStateAt classifies what is at a transcript's expected path (see
@@ -166,8 +158,9 @@ func transcriptStateAt(path string) transcriptState {
 // following exactly the convention recorded in
 // docs/reports/phase3-findings.md's provenance section (established against
 // a real, authenticated Claude Code 2.1.237's own hook payload):
-// $HOME/.claude/projects/<cwd, every path separator replaced with "-">/
-// <conversation id>.jsonl. It returns ok=false -- never an error -- when
+// $HOME/.claude/projects/<folder of the cwd, ClaudeProjectDir>/<conversation
+// id>.jsonl, else the same under the directory a linked cwd resolves to. It
+// returns ok=false -- never an error -- when
 // Home or ConversationID is empty, when ConversationID is not a single safe
 // path component (a separator, "." or ".."), or when the computed path does
 // not exist: a missing HOME and "no matching file" both degrade to "cannot
