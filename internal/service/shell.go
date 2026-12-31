@@ -105,6 +105,9 @@ type Service struct {
 	// adoption and per push so a live settings change applies to the next one.
 	// nil means on, the default. A session's own override beats it.
 	AdoptNames func() bool
+	// VariablePane, when set, takes the place of TMux for keeping the
+	// DECK_SESSION_* variables current.
+	VariablePane sessionVariableSetter
 	// ConfigEnv mirrors config.toml's [env] table (SPEC §6.3): the layer
 	// between captured_path and the session's own env in PATH resolution
 	// order. A nil map is the common, valid case of no configured overrides.

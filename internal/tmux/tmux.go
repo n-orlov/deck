@@ -437,6 +437,39 @@ func (c Client) SetEnvironment(ctx context.Context, slug, key, value string) err
 	return err
 }
 
+// SetSessionVariable is SetEnvironment for the session named exactly
+// deck_<slug>, never one whose name only starts with that: a row with no tmux
+// session of its own must not write into another row's. live is false, with no
+// error, when there is no such session. The error never carries the value.
+func (c Client) SetSessionVariable(ctx context.Context, slug, key, value string) (live bool, err error) {
+	name, err := sessionName(slug)
+	if err != nil {
+		return false, err
+	}
+	target := "=" + name
+	if _, err = c.run(ctx, setEnvironmentArgs(target, key, value)...); err == nil {
+		return true, nil
+	}
+	// The message of a failed set has every value masked, so it says nothing
+	// about the session: ask.
+	if _, absent := c.run(ctx, "has-session", "-t", target); absent != nil && IsTargetAbsent(absent) {
+		return false, nil
+	}
+	return true, err
+}
+
+// setEnvironmentArgs is the set-environment command that stores value as it is.
+// An argument that ends in ";" ends tmux's command there, so such a value is
+// given as a format (-F) that expands to it, "#" and the last ";" written by
+// their character codes.
+func setEnvironmentArgs(target, key, value string) []string {
+	if !strings.HasSuffix(value, ";") {
+		return []string{"set-environment", "-t", target, key, value}
+	}
+	format := strings.ReplaceAll(strings.TrimSuffix(value, ";"), "#", "#{a:35}") + "#{a:59}"
+	return []string{"set-environment", "-F", "-t", target, key, format}
+}
+
 // SendKeys types literal text into a deck-owned session's single pane,
 // exactly as a user typing at the keyboard would, followed by Enter to
 // submit it as a command line. `-l` sends the text literally (no key-name

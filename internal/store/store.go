@@ -73,6 +73,8 @@ type Store struct {
 	// quitting is set by CloseWithoutCheckpoint; every pooled connection
 	// (quitConn) reads it when it closes.
 	quitting atomic.Bool
+	// contextObserver is told of committed changes (ObserveContext).
+	contextObserver ContextObserver
 }
 
 func init() { sqlite.RegisterConnectionHook(persistWAL) }
@@ -1795,8 +1797,9 @@ func (s *Store) SetConversationID(ctx context.Context, sessionID, conversationID
 	if source == "" {
 		source = "user"
 	}
-	return s.mutateSessionWithEvent(ctx, sessionID, "conversation_id", "set_conversation_id", source, conversationID, at,
+	err := s.mutateSessionWithEvent(ctx, sessionID, "conversation_id", "set_conversation_id", source, conversationID, at,
 		setConversationSQL, setConversationArgs(conversationID)...)
+	return s.announce(ctx, err, ContextChange{Field: ContextConversationID, SessionID: sessionID})
 }
 
 // conversationChangedSQL is true when a row that had a conversation id is
@@ -1826,7 +1829,7 @@ func (s *Store) ForgetConversationID(ctx context.Context, sessionID, staleID, so
 	if sessionID == "" || staleID == "" {
 		return errors.New("session id and conversation id are required")
 	}
-	return s.mutateSessionWithEvent(ctx, sessionID, "conversation_id", "forget_conversation_id", source, staleID, at,
+	err := s.mutateSessionWithEvent(ctx, sessionID, "conversation_id", "forget_conversation_id", source, staleID, at,
 		`UPDATE sessions SET
 			sent_names = CASE WHEN conversation_id = ? THEN '[]' ELSE sent_names END,
 			name_baseline = CASE WHEN conversation_id = ? THEN '' ELSE name_baseline END,
@@ -1834,6 +1837,7 @@ func (s *Store) ForgetConversationID(ctx context.Context, sessionID, staleID, so
 			conversation_used = CASE WHEN conversation_id = ? THEN 0 ELSE conversation_used END,
 			conversation_id = CASE WHEN conversation_id = ? THEN NULL ELSE conversation_id END WHERE id = ?`,
 		staleID, staleID, staleID, staleID, staleID)
+	return s.announce(ctx, err, ContextChange{Field: ContextConversationID, SessionID: sessionID})
 }
 
 // SetPermissionProfile persists a new permission profile for an existing
@@ -1846,8 +1850,9 @@ func (s *Store) SetPermissionProfile(ctx context.Context, sessionID, profile, so
 	if source == "" {
 		source = "user"
 	}
-	return s.mutateSessionWithEvent(ctx, sessionID, "permission_profile", "set_permission_profile", source, profile, at,
+	err := s.mutateSessionWithEvent(ctx, sessionID, "permission_profile", "set_permission_profile", source, profile, at,
 		`UPDATE sessions SET permission_profile = ? WHERE id = ?`, profile)
+	return s.announce(ctx, err, ContextChange{Field: ContextProfile, SessionID: sessionID})
 }
 
 // validateSetEnvArgs refuses a SetSessionEnvValue call missing its row, key or
@@ -2102,8 +2107,9 @@ func (s *Store) SetSessionGroup(ctx context.Context, sessionID string, groupID i
 		groupIDArg = groupID
 		payload = strconv.FormatInt(groupID, 10)
 	}
-	return s.mutateSessionWithEvent(ctx, sessionID, "group_id", "set_group", source, payload, at,
+	err := s.mutateSessionWithEvent(ctx, sessionID, "group_id", "set_group", source, payload, at,
 		`UPDATE sessions SET group_id = ? WHERE id = ?`, groupIDArg)
+	return s.announce(ctx, err, ContextChange{Field: ContextGroup, SessionID: sessionID})
 }
 
 // SetSessionsPinned pins or unpins a batch of sidebar sessions (task 003,
@@ -2250,7 +2256,8 @@ func (s *Store) ConsumeFreshOnce(ctx context.Context, sessionID, source string, 
 // either would leave the store in a state CreateSession could never
 // legally reach in the first place.
 func (s *Store) RenameSession(ctx context.Context, sessionID, newName, source string, at int64) error {
-	_, err := s.renameSession(ctx, sessionID, newName, source, nameSourceFor(source), false, at)
+	renamed, err := s.renameSession(ctx, sessionID, newName, source, nameSourceFor(source), false, at)
+	s.announceName(ctx, renamed, sessionID)
 	return err
 }
 
@@ -2265,7 +2272,9 @@ func (s *Store) AdoptSessionName(ctx context.Context, sessionID, newName, source
 	if nameSource != "harness" && nameSource != "user" {
 		return false, fmt.Errorf("adopted name source %q must be harness or user", nameSource)
 	}
-	return s.renameSession(ctx, sessionID, newName, source, nameSource, true, at)
+	adopted, err = s.renameSession(ctx, sessionID, newName, source, nameSource, true, at)
+	s.announceName(ctx, adopted, sessionID)
+	return adopted, err
 }
 
 // FreezeSessionName records that a human chose the row's current name inside

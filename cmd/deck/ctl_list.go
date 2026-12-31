@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/n-orlov/deck/internal/agent"
+	"github.com/n-orlov/deck/internal/audit"
+	"github.com/n-orlov/deck/internal/service"
 	"io"
 	"os"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/tmux"
 )
 
 // Exit codes every ctl verb shares (SPEC §3.4).
@@ -133,7 +136,16 @@ func openCtlStore(inv ctlInvocation) (*store.Store, int) {
 	if err != nil {
 		return nil, ctlFail(inv, ctlExitFailure, "open state database: %v", err)
 	}
+	followRowChanges(db, settings)
 	return db, 0
+}
+
+// followRowChanges makes a ctl verb that writes through db alone keep the
+// DECK_SESSION_* variables of live sessions current (SPEC §6.1). A log that
+// cannot be opened only leaves a failure unrecorded.
+func followRowChanges(db *store.Store, settings config.Settings) {
+	logger, _ := audit.New(settings.Paths, settings.Clock)
+	service.Service{Store: db, TMux: tmux.ClientFor(settings.Socket, settings.TmuxMouse), Audit: logger}.FollowRowChanges()
 }
 
 // findCtlSession resolves <session> -- an exact name, or #<id> -- among the

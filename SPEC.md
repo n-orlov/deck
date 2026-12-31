@@ -758,9 +758,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   `{"id","name","from","to","group_created"}` where `from` and `to` are group names (`default` for no group,
   and for a group row that is gone) and `group_created` is true on each element when this call created the
   group. An invalid `<name>` (§11's validator), fewer than two operands and an unknown option are exit 2.
-  **`DECK_SESSION_GROUP` (§8.1) is a snapshot taken when the session was launched**, so a move does not
-  change it in a running pane; **`show --json`'s `group` is read live** from the store and reports the new
-  group straight after a move.
+  A move sets `DECK_SESSION_GROUP` in the live tmux session (§6.1), but **a process that already runs
+  keeps the value it started with**; **`show --json`'s `group` is read live** from the store and reports
+  the new group straight after a move.
 - **A generic agent skill is bundled in the binary, and `-ctl install-skill --print` writes it (R454).** The skill
   is `internal/skill/deck/SKILL.md`, embedded with `go:embed`, named `deck`. It is generic: no personal trackers,
   hosts, operator names or references to anyone's instruction files (a test fails on `wisent-owl`, `Village Hall`,
@@ -1362,21 +1362,32 @@ session it is running for:
 | variable | value |
 |---|---|
 | `DECK_SESSION_ID` | the row's uuid (§4) — the identity `_hook` already carries (§8.1) |
-| `DECK_SESSION_NAME` | the display `name` as of this launch |
+| `DECK_SESSION_NAME` | the display `name` (follows the row in the tmux session, below) |
 | `DECK_SESSION_SLUG` | `slug`, which is tmux's `deck_<slug>` identity (§3.2) |
 | `DECK_SESSION_CWD` | the directory the pane was launched in |
 | `DECK_SESSION_AGENT` | the adapter kind: `claude`, `pi`, `codex`, `copilot`, `qwen`, `agy` or `shell` |
-| `DECK_SESSION_GROUP` | the manual group's name (§11) as of this launch (a snapshot: a later `-ctl group move` or `g` move does not change a running pane's value, `-ctl show --json`'s `group` is live), empty for the implicit `default` group |
-| `DECK_SESSION_PROFILE` | the **resolved** permission profile in force (§5), never the requested one |
-| `DECK_SESSION_CONVERSATION_ID` | the agent's own conversation id where the adapter assigns one before launch (§8), empty otherwise |
+| `DECK_SESSION_GROUP` | the manual group's name (§11; follows the row in the tmux session, below), empty for the implicit `default` group |
+| `DECK_SESSION_PROFILE` | the **resolved** permission profile (§5), never the requested one (follows the row in the tmux session, below) |
+| `DECK_SESSION_CONVERSATION_ID` | the agent's own conversation id: at launch where the adapter assigns one before it (§8), empty otherwise; follows the row in the tmux session, below |
 | `DECK_SESSION_LAUNCH_KIND` | `create` on a first launch, `resume` on every relaunch — `r` and `R` are both `resume`, since first-launch-or-not is the distinction a hook can act on |
 
 Two rules make this usable from a shell hook. **Every variable is always exported**, empty
 rather than absent when the column behind it is unset, so a hook can branch on a value without
 first testing for existence — "unset" and "empty" being different states is a trap in shell.
-And it is a **launch-time snapshot, not a live view**: a rename (§9.2) or a profile switch (§5)
-reaches an already-running pane no more than an `env` edit does, which is precisely what §6.2
-is about.
+And a process gets them as a **snapshot, not a live view**: a process that already runs keeps the
+values it started with, after a rename (§9.2) or a profile switch (§5) as after an `env` edit,
+which is precisely what §6.2 is about.
+
+**The tmux session's environment follows the row.** When a row with a live tmux session changes
+its name (typed or adopted), conversation id, permission profile or group (moved, or its group
+renamed or deleted), deck sets the matching variable (`DECK_SESSION_NAME`,
+`DECK_SESSION_CONVERSATION_ID`, `DECK_SESSION_PROFILE`, `DECK_SESSION_GROUP`) in that session's
+environment, in the form the launch uses, so a pane started there afterwards has it. The process
+that makes the change does it, after its store write: the TUI, `-ctl` or the hook. It then reads
+the row again and sets the variable again when the value has changed meanwhile, so two writers
+leave the last stored value. It writes only to the session of exactly that name. A failure changes
+nothing else, and the audit log records it as `session_env.failed` with the variable's name and
+never its value. The other variables stay as the launch set them.
 
 `DECK_HOME`, `DECK_PROFILE` and `DECK_LAUNCH_GENERATION` are not session properties and are
 unchanged — the first two name the data root and the profile a hook writes to (§13.1, §3.4;

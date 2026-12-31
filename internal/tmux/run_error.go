@@ -34,10 +34,11 @@ func runError(socket string, args []string, cause error, output []byte) error {
 }
 
 // envArgValues lists the env values a command's arguments carry:
-// set-environment's one value, and every value new-session is given with -e.
+// set-environment's one value, the last argument, and every value new-session
+// is given with -e.
 func envArgValues(args []string) []string {
-	if args[0] == "set-environment" && len(args) == 5 {
-		return args[4:]
+	if args[0] == "set-environment" && len(args) >= 5 {
+		return args[len(args)-1:]
 	}
 	var values []string
 	for i := 1; i < len(args) && args[i] != "--"; i++ {

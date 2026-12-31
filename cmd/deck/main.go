@@ -742,6 +742,8 @@ func runHook(ctx context.Context, settings config.Settings, stdin io.Reader, std
 	// receiver can tell a hook from the current launch apart from a late hook
 	// from a launch deck has already replaced (issue #11, R74). Absent when
 	// this pane's launch took no lease, which Receive reads as "no token".
+	// The id or the name this hook writes reaches the pane's tmux session too.
+	service.Service{Store: db, TMux: tmux.HookClientFor(settings.Socket), Audit: logger}.FollowRowChanges()
 	adopt, follow := hookAdopter(db, logger, settings)
 	result, err := hookrecv.ReceiveFrom(ctx, timed, trimmed, hookrecv.Origin{
 		SessionID:        os.Getenv("DECK_SESSION_ID"),

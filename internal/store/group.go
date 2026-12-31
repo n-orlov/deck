@@ -128,6 +128,12 @@ func (s *Store) CreateGroup(ctx context.Context, name string) (Group, error) {
 // every session already pointing at this id resolves to the new name on its
 // very next read, with no member-row rewrite at all).
 func (s *Store) RenameGroup(ctx context.Context, id int64, newName string) error {
+	err := s.renameGroupRow(ctx, id, newName)
+	return s.announce(ctx, err, ContextChange{Field: ContextGroup, GroupID: id})
+}
+
+// renameGroupRow is RenameGroup's write.
+func (s *Store) renameGroupRow(ctx context.Context, id int64, newName string) error {
 	trimmed, err := validateGroupName(newName)
 	if err != nil {
 		return err
@@ -158,6 +164,12 @@ func (s *Store) RenameGroup(ctx context.Context, id int64, newName string) error
 // group_id now dangles reads back under `default` (SPEC §11) via the
 // existing LEFT JOIN in sessionsFromClause, never an error.
 func (s *Store) DeleteGroup(ctx context.Context, id int64) error {
+	err := s.deleteGroupRow(ctx, id)
+	return s.announce(ctx, err, ContextChange{Field: ContextGroup, GroupID: id})
+}
+
+// deleteGroupRow is DeleteGroup's write.
+func (s *Store) deleteGroupRow(ctx context.Context, id int64) error {
 	result, err := s.execWithin(ctx, `DELETE FROM groups WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete group: %w", err)

@@ -233,7 +233,7 @@ func openDetachedServiceContext(ctx context.Context, settings config.Settings, r
 // newSessionService wires the service both the TUI and `deck new` use.
 func newSessionService(db *store.Store, settings config.Settings, logger *audit.Logger, client tmux.Client, registry *agent.Registry, executable string) service.Service {
 	routeNameDegrades(logger)
-	return service.Service{
+	sessions := service.Service{
 		Store: db, TMux: client, Audit: logger,
 		Clock: settings.Clock, IDs: settings.IDs, Agents: registry,
 		ConfigEnv: settings.Env, DeckExecutable: executable, DeckHome: settings.Paths.Home,
@@ -244,6 +244,8 @@ func newSessionService(db *store.Store, settings config.Settings, logger *audit.
 		RecentCwdLimit:    settings.RecentCwdLimit,
 		AdoptNames:        func() bool { return settings.AdoptHarnessNames },
 	}
+	sessions.FollowRowChanges()
+	return sessions
 }
 
 // routeNameDegrades sends the one-time "a name source degraded" line of the

@@ -256,9 +256,11 @@ func (s *Store) CommitNameObservation(ctx context.Context, sessionID string, bef
 	if change := decideName(row, obs); !change.renames() && !change.writes(row) {
 		return NameOutcome{}, nil
 	}
-	return s.namingTx(ctx, "name observation", func(tx *sql.Tx) (NameOutcome, error) {
+	outcome, err := s.namingTx(ctx, "name observation", func(tx *sql.Tx) (NameOutcome, error) {
 		return commitObservationTx(ctx, tx, sessionID, before, obs, at)
 	})
+	s.announceName(ctx, outcome.Renamed, sessionID)
+	return outcome, err
 }
 
 // namingTx runs write in one transaction. An error takes back all of it and
@@ -289,9 +291,11 @@ func (s *Store) SetConversationIDNamed(ctx context.Context, sessionID, conversat
 	if sessionID == "" || conversationID == "" || at == 0 {
 		return NameOutcome{}, errors.New("session id, conversation id and timestamp are required")
 	}
-	return s.namingTx(ctx, "set conversation_id", func(tx *sql.Tx) (NameOutcome, error) {
+	outcome, err := s.namingTx(ctx, "set conversation_id", func(tx *sql.Tx) (NameOutcome, error) {
 		return setConversationNamedTx(ctx, tx, sessionID, conversationID, source, before, obs, at)
 	})
+	s.announceName(ctx, outcome.Renamed, sessionID)
+	return outcome, s.announce(ctx, err, ContextChange{Field: ContextConversationID, SessionID: sessionID})
 }
 
 func setConversationNamedTx(ctx context.Context, tx *sql.Tx, sessionID, conversationID, source string, before NameGuard, obs NameObservation, at int64) (NameOutcome, error) {
@@ -386,6 +390,12 @@ func adoptNameTx(ctx context.Context, tx *sql.Tx, sessionID, name, source, nameS
 // forgetBaseline, the agent's name could not be read first, so the baseline
 // becomes not read yet and the next observation cannot undo the rename.
 func (s *Store) RenameSessionByUser(ctx context.Context, sessionID, newName string, forgetBaseline bool, at int64) error {
+	err := s.renameByUser(ctx, sessionID, newName, forgetBaseline, at)
+	return s.announce(ctx, err, ContextChange{Field: ContextName, SessionID: sessionID})
+}
+
+// renameByUser is RenameSessionByUser's transaction.
+func (s *Store) renameByUser(ctx context.Context, sessionID, newName string, forgetBaseline bool, at int64) error {
 	slug, err := renameSlug(sessionID, newName, at)
 	if err != nil {
 		return err

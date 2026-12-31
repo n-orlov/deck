@@ -19,9 +19,11 @@ Inside a deck session the environment tells you who you are:
   for the default group), `DECK_SESSION_PROFILE` (the permission profile, not the deck profile) and
   `DECK_PROFILE` (the deck profile every `-ctl` call acts on).
 
-These were set when your session started and are not updated afterwards. Your session can be renamed or moved to
-another group while it runs, so use `DECK_SESSION_ID` and `DECK_PROFILE` only to find yourself. Read your current
-record, including the permission, with:
+Your process holds the values it was started with. When your session is renamed, moved to another group or given
+another permission profile or conversation, deck updates the tmux session's environment, which only a pane started
+afterwards sees. So use `DECK_SESSION_ID` and `DECK_PROFILE` only to find yourself. Read your current record, your
+present name and permission included, with `deck -ctl show "#$DECK_SESSION_ID"`; give the profile and `--json` to
+read every field:
 
 ```
 deck "$DECK_PROFILE" -ctl show "#$DECK_SESSION_ID" --json
