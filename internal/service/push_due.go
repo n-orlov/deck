@@ -233,6 +233,7 @@ func (a *pushAttempt) composerGate(screen string) (typed bool, reason string) {
 		}
 	default:
 		if a.holdsStaleCommand(lines) {
+			a.text = slices.Concat(agent.ClearComposer(a.adapter), a.text)
 			return false, ""
 		}
 	}
@@ -245,7 +246,7 @@ func (a *pushAttempt) composer(screen string) ([]string, bool) {
 }
 
 // holdsStaleCommand reports a composer that holds exactly the command of a name
-// deck sent before, which the plan's own line clearing may replace.
+// deck sent before, which may be cleared and replaced.
 func (a *pushAttempt) holdsStaleCommand(lines []string) bool {
 	return slices.ContainsFunc(a.session.SentNames, func(name string) bool {
 		_, _, command, ok := a.plan(name)

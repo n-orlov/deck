@@ -99,7 +99,7 @@ func TestCodexPushDueArrivesAfterTheAnswer(t *testing.T) {
 	r.exec(`UPDATE sessions SET status = 'idle'`)
 	r.tick()
 	r.wantDue("new name", 1)
-	want := []string{"send:\x15|/rename new name", "pause:700ms", "send:Enter"}
+	want := []string{"send:/rename new name", "pause:700ms", "send:Enter"}
 	if !reflect.DeepEqual(r.pane.log, want) || r.events(EventHarnessRenameRefused) != 1 {
 		t.Fatalf("keys = %v, refusals %d", r.pane.log, r.events(EventHarnessRenameRefused))
 	}
@@ -139,7 +139,7 @@ func TestCodexPushDueNameOfAStoppedRowIsConfirmedAfterTheNextLaunch(t *testing.T
 		t.Fatalf("after the resume: status %q, due %q after %d sends, keys %v", row.Status, row.PushDueName, row.PushSends, pane.log)
 	}
 	r.svc.adoptOnTick(context.Background(), r.get())
-	if row = r.get(); row.PushSends != 1 || !reflect.DeepEqual(pane.log, []string{"send:\x15|/rename typed while stopped", "pause:700ms", "send:Enter"}) {
+	if row = r.get(); row.PushSends != 1 || !reflect.DeepEqual(pane.log, []string{"send:/rename typed while stopped", "pause:700ms", "send:Enter"}) {
 		t.Fatalf("after the launch: %d sends, keys %v", row.PushSends, pane.log)
 	}
 	r.codexName("typed while stopped")
@@ -295,6 +295,36 @@ func TestCodexPushDueNeverTouchesADraft(t *testing.T) {
 				t.Fatalf("keys %v, composer %q", r.pane.log, r.pane.typed)
 			}
 		})
+	}
+}
+
+// A prompt that a person types between deck's look at the empty composer and
+// its first key is neither cleared nor sent.
+func TestCodexPushDueNeverClearsWhatIsTypedAfterTheGates(t *testing.T) {
+	r := newCodexDue(t, "idle")
+	r.pane.onSend = func() { r.pane.typed = "half a prompt " }
+	if result := r.rename("new name"); result.Sent {
+		t.Fatalf("sent: %+v", result)
+	}
+	if r.enters() != 0 || !strings.HasPrefix(r.pane.typed, "half a prompt") {
+		t.Fatalf("keys %v, composer %q", r.pane.log, r.pane.typed)
+	}
+}
+
+// A command deck typed for an earlier name is cleared and replaced, never
+// joined.
+func TestCodexPushDueReplacesItsOwnStaleCommand(t *testing.T) {
+	r := newCodexDue(t, "idle")
+	r.pane.onTyped = func() { r.pane.screen = codexFixture(t, "waiting") }
+	r.rename("old name")
+	r.pane.screen, r.pane.log = codexFixture(t, "idle"), nil
+	if r.pane.typed != "/rename old name" {
+		t.Fatalf("composer %q", r.pane.typed)
+	}
+	r.rename("new name")
+	want := []string{"send:\x15|/rename new name", "pause:700ms", "send:Enter"}
+	if !reflect.DeepEqual(r.pane.log, want) {
+		t.Fatalf("keys = %v, want %v", r.pane.log, want)
 	}
 }
 

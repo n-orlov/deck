@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,7 +122,7 @@ func (l *leftover) readPlans() bool {
 	if !ok {
 		return false
 	}
-	l.clearKey = keys[:len(keys)-1]
+	l.clearKey = slices.Concat(agent.ClearComposer(l.adapter), keys[:len(keys)-1])
 	l.verb = strings.Fields(command)[0]
 	for _, name := range l.session.SentNames {
 		if _, _, command, ok := l.plan(name); ok {

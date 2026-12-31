@@ -209,6 +209,23 @@ func PushGap(a Adapter) time.Duration {
 	return pacer.PushGap()
 }
 
+// ComposerClearer is the optional interface of an adapter whose rename plan
+// does not itself begin by clearing the input line. ClearComposer is the keys
+// that do; they are sent only over a command deck typed itself.
+type ComposerClearer interface {
+	ClearComposer() []string
+}
+
+// ClearComposer is the dispatcher for ComposerClearer: nil means that the plan
+// clears the line.
+func ClearComposer(a Adapter) []string {
+	clearer, ok := a.(ComposerClearer)
+	if !ok {
+		return nil
+	}
+	return clearer.ClearComposer()
+}
+
 // PromptGate is the optional interface of an adapter that can tell, from the
 // text of its pane, that the input prompt is empty and ready to take typed
 // text. A rename is sent into such an adapter only when it reports ready, so a

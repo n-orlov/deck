@@ -29,7 +29,9 @@ type codexPane struct {
 	width int
 	// onTyped runs once, right after text reaches the composer.
 	onTyped func()
-	mu      sync.Mutex
+	// onSend runs once, right before the first keys reach the pane.
+	onSend func()
+	mu     sync.Mutex
 }
 
 // codexEmptyComposer is Codex's composer line as a pane captured with its
@@ -62,6 +64,10 @@ func (p *codexPane) SendPlan(_ context.Context, _ string, plan []string) error {
 	if p.err != nil {
 		p.mu.Unlock()
 		return p.err
+	}
+	if before := p.onSend; before != nil {
+		p.onSend = nil
+		before()
 	}
 	p.typed = typeKeys(p.typed, plan)
 	hook := p.onTyped
@@ -132,7 +138,7 @@ func eventReasons(t *testing.T, db *store.Store, id, kind string) []string {
 }
 
 func codexWant(id string) []string {
-	return []string{"send:\x15|/rename fix login " + id, "pause:700ms", "send:Enter"}
+	return []string{"send:/rename fix login " + id, "pause:700ms", "send:Enter"}
 }
 
 // TestCodexRenameLaunchSendsAfterReady: a fresh user row is typed into only
@@ -309,7 +315,7 @@ func TestCodexRenameStartupNamingStillTakesStartingRow(t *testing.T) {
 	}
 	renamed, _ := db.GetSession(context.Background(), session.ID)
 	svc.applyLaunchName(context.Background(), renamed)
-	want := []string{"send:\x15|/rename renamed", "pause:700ms", "send:Enter"}
+	want := []string{"send:/rename renamed", "pause:700ms", "send:Enter"}
 	if !reflect.DeepEqual(pane.log, want) {
 		t.Fatalf("startup naming log = %v, want %v", pane.log, want)
 	}

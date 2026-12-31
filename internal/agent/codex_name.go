@@ -22,18 +22,22 @@ var codexModalMarkers = []string{
 	"Press enter to confirm or esc to cancel",
 }
 
-// PushName is Codex's rename keystroke plan (R257): clear the input line with
-// Ctrl-U, type `/rename <name>` as literal text, then a lone Enter. Service
-// sends the Enter after PushGap, so
-// Codex sees the command typed before it is submitted. A name with nothing
+// PushName is Codex's rename keystroke plan (R257): `/rename <name>` typed
+// as literal text, then a lone Enter. Service sends the Enter after PushGap, so
+// Codex sees the command typed before it is submitted. The plan clears nothing
+// (ClearComposer does): the composer it goes into is empty, and what a person
+// types in the instant after deck read it is not wiped. A name with nothing
 // left once cleaned is declined.
 func (Codex) PushName(in NamePushInput) (keys []string, ok bool) {
 	name, ok := SanitisePushName("codex", in.Name)
 	if !ok {
 		return nil, false
 	}
-	return []string{composerClearLine, "/rename " + name, "Enter"}, true
+	return []string{"/rename " + name, "Enter"}, true
 }
+
+// ClearComposer is Ctrl-U, which empties Codex's input line.
+func (Codex) ClearComposer() []string { return []string{composerClearLine} }
 
 // PushGap is the pause before the plan's final key (CodexRenameGap).
 func (Codex) PushGap() time.Duration { return CodexRenameGap }

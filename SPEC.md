@@ -2655,8 +2655,8 @@ is focused and the composer is empty.
   composer of that pane holds exactly the typed command, line wrapping aside; only then does it send
   `Enter`. A dialog, other text in the composer or the end of that time ends the attempt there,
   unconfirmed. When the composer already holds exactly deck's own command from an ended attempt, the
-  next attempt sends only `Enter`; a command deck typed for an earlier name of the row is replaced by
-  the plan. Any other text in the composer is a draft: it is never cleared and never sent. An edit in
+  next attempt sends only `Enter`; a command deck typed for an earlier name of the row is cleared
+  with `Ctrl-U` and replaced. Any other text in the composer is a draft: it is never cleared and never sent. An edit in
   the instant between the last read and `Enter` is not seen.
 - Only what the agent itself draws in its composer is not text, and it is known by where it stands: for
   Claude the frame (its two rules, or one border at each side of a box), the prompt glyph with the one
@@ -2674,8 +2674,8 @@ is focused and the composer is empty.
 - A message deck delivers never joins a command that an ended attempt left in the composer. Holding the
   pane lock, the delivery to a row with a push still due, or with a name given to the agent and not
   heard back, reads the composer first (the pane of any other row is not read). When it holds exactly a
-  command deck typed for this conversation, whatever became of that push, deck clears it with the plan's
-  own `Ctrl-U`, waits until the composer is empty and then types the message; a push that is still due
+  command deck typed for this conversation, whatever became of that push, deck clears it with
+  `Ctrl-U`, waits until the composer is empty and then types the message; a push that is still due
   is typed again later. When the composer is empty but such a command may not be drawn yet, one `Ctrl-U`
   goes before the message. When the composer holds a rename command with other text or only a part of
   one, or a dialog hides the composer after an ended attempt, deck clears nothing: it waits, within the
@@ -2985,15 +2985,17 @@ deck's hooks, a codex row degrades from live to sampled instead of breaking.
 
 **A typed name is applied by `/rename` (R257, R538).** Codex has no name flag, so it
 declares `NameCaps.LaunchName = sendkeys_after_ready` and `PushRename = sendkeys`; its argv
-never carries a name. The plan is `Ctrl-U`, which empties the input line, `/rename <name>` typed as
-literal text, a pause of about 0.7 s
+never carries a name. The plan is `/rename <name>` typed as literal text, a pause of about 0.7 s
 (`agent.CodexRenameGap`, carried by the adapter's `PushGap` and waited through
 `Service.Pause`, never an unmeasured sleep), then a lone `Enter`; without the gap Codex's
 composer reads text and Enter arriving together as a paste and keeps the Enter as a newline.
 The text is sent only when the prompt is ready (`agent.PromptGate`): Codex's own composer (the last
 `›` line, never an old turn) holds no typed text, on a fresh or an idle session, with no update,
 trust or approval modal over it. The placeholder is faint, so a draft that reads the same is a
-draft. A working turn, an error, a typed draft, shell mode and a modal are not ready, and nothing is
+draft. The plan does not begin with `Ctrl-U`, so what a person types in the instant after deck read the
+empty composer is not wiped: it is other text beside the command, and no `Enter` follows. `Ctrl-U`
+goes only over a command deck typed itself (§8 "Pushing a rename").
+A working turn, an error, a typed draft, shell mode and a modal are not ready, and nothing is
 sent. The push is kept until it lands, by the rules of §8 "Pushing a rename": the `Enter` follows
 only once the composer holds exactly the command, and a refused, unsent or unconfirmed name stays
 due.
