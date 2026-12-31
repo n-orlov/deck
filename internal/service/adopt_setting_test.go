@@ -98,3 +98,26 @@ func TestAdoptSettingTickHonoursTheSetting(t *testing.T) {
 		t.Fatalf("tick did not adopt with the per-session override on, name %q", got.Name)
 	}
 }
+
+// The session's adoption setting is refused for a service with no store, a
+// blank id and a session that does not exist, and changes nothing then.
+func TestSetHarnessNameAdoptRefusals(t *testing.T) {
+	rig := newPushRig(t, true)
+	row := rig.row(t, "row-a", "idle")
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		svc Service
+		id  string
+	}{
+		"no store":        {Service{}, row.ID},
+		"no session id":   {rig.svc, ""},
+		"unknown session": {rig.svc, "missing"},
+	} {
+		if got, err := tc.svc.SetHarnessNameAdopt(ctx, tc.id, boolPtr(false)); err == nil || got.ID != "" {
+			t.Errorf("%s: session %q, err %v, want a refusal", name, got.ID, err)
+		}
+	}
+	if got := mustGet(t, rig.db, row.ID); got.HarnessNameAdopt != nil {
+		t.Errorf("a refused call stored %v", *got.HarnessNameAdopt)
+	}
+}
