@@ -44,7 +44,7 @@ Feature: Copilot session names travel between deck and the harness
     When deck client "A" exits cleanly
 
   Scenario: a rename in deck is pushed into Copilot and does not loop back
-    Given a long-running fake "copilot" binary is on PATH for future deck clients
+    Given a long-running fake "copilot" binary rendering its screen is on PATH for future deck clients
     And deck client "A" is started
     When deck client "A" creates copilot session "push me" with permission profile "safe"
     And fake Copilot session "push me" is prompted with "first" and finishes its turn

@@ -27,6 +27,8 @@ type app struct {
 	ended    bool
 	// screen is the rendered TUI, nil unless FAKE_COPILOT_SCREEN=1.
 	screen *screen
+	// editing says that the screen's composer takes the keys (editedLines).
+	editing bool
 	// titleOut is where the terminal title goes: the raw stdout, never the
 	// screen's transcript.
 	titleOut io.Writer
@@ -106,6 +108,9 @@ func (a *app) rename(name string) error {
 		return err
 	}
 	a.setTitle(written)
+	if a.screen != nil {
+		a.screen.add(replyMarker + "Session renamed to: " + written)
+	}
 	return nil
 }
 

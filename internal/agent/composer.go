@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // ComposerReader is the optional interface of an adapter that can read what
@@ -35,6 +37,20 @@ func ReadComposer(reader ComposerReader, screen string, width int) ([]string, bo
 		return sized.ComposerOfWidth(screen, width)
 	}
 	return reader.Composer(screen)
+}
+
+// withoutCursorRow drops the empty row the cursor stands on after text that
+// fills its line, margin columns of a row taking no text. Under a shorter line,
+// or on a pane of unknown width, an empty row is a typed line break.
+func withoutCursorRow(lines []string, width, margin int) []string {
+	last := len(lines) - 1
+	if width <= 0 || last < 1 || lines[last] != "" || lines[last-1] == "" {
+		return lines
+	}
+	if ansi.StringWidth(lines[last-1])+margin < width {
+		return lines
+	}
+	return lines[:last]
 }
 
 // ComposerHolding says how what a composer holds compares with a command.

@@ -113,9 +113,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		return 2
 	}
 	if getenv(commandsEnvironment) == "1" {
-		if app.screen != nil {
-			disableStdinEcho(stdin)
-		}
+		app.editing = app.screen != nil && disableStdinEcho(stdin)
 		if err := app.serve(stdin, signals); err != nil {
 			sayf(stderr, "fake-copilot: %v\n", err)
 			return 2
@@ -226,9 +224,11 @@ func commandLines(stdin io.Reader) <-chan string {
 // "exit" command arrives or a termination signal does; each of the last three
 // is a clean shutdown (Copilot writes its events and fires sessionEnd on them).
 func (a *app) serve(stdin io.Reader, signals <-chan os.Signal) error {
-	lines := commandLines(stdin)
+	typing, lines := a.input(stdin)
 	for {
 		select {
+		case text := <-typing:
+			a.screen.typing(text)
 		case line, open := <-lines:
 			if !open {
 				a.shutdown()
@@ -253,6 +253,15 @@ func (a *app) serve(stdin io.Reader, signals <-chan os.Signal) error {
 			}
 		}
 	}
+}
+
+// input is what arrives on stdin: the entered lines and, when the composer
+// takes the keys itself, the line being typed.
+func (a *app) input(stdin io.Reader) (typing, lines <-chan string) {
+	if a.editing {
+		return editedLines(stdin)
+	}
+	return nil, commandLines(stdin)
 }
 
 func configuredExitCode(value string) (int, error) {
@@ -399,18 +408,21 @@ func appendSizeLine(path string, cols, rows int) {
 	sayf(file, "%dx%d\n", cols, rows)
 }
 
-// disableStdinEcho turns off ECHO/ECHONL on stdin's tty, when it is one, so a
-// terminal's replies to the startup queries are not echoed into the frame.
-func disableStdinEcho(stdin io.Reader) {
+// disableStdinEcho turns off ECHO/ECHONL and canonical line input on stdin's
+// tty, when it is one, so a terminal's replies to the startup queries are not
+// echoed into the frame and the composer draws what is typed. It reports
+// whether it did.
+func disableStdinEcho(stdin io.Reader) bool {
 	file, ok := stdin.(*os.File)
 	if !ok {
-		return
+		return false
 	}
 	fd := int(file.Fd())
 	term, err := unix.IoctlGetTermios(fd, unix.TCGETS)
 	if err != nil {
-		return
+		return false
 	}
-	term.Lflag &^= unix.ECHO | unix.ECHONL
-	_ = unix.IoctlSetTermios(fd, unix.TCSETS, term)
+	term.Lflag &^= unix.ECHO | unix.ECHONL | unix.ICANON
+	term.Cc[unix.VMIN], term.Cc[unix.VTIME] = 1, 0
+	return unix.IoctlSetTermios(fd, unix.TCSETS, term) == nil
 }

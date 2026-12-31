@@ -1,10 +1,6 @@
 package agent
 
-import (
-	"strings"
-
-	"github.com/charmbracelet/x/ansi"
-)
+import "strings"
 
 // codexFrameMargin is the columns of a Codex composer's row that take no text:
 // its glyph, the space after it and the one the cursor keeps free.
@@ -36,7 +32,7 @@ func (c Codex) ComposerOfWidth(screen string, width int) ([]string, bool) {
 	for _, line := range styled[first+1 : end] {
 		lines = append(lines, line.withoutIndent(2).typed())
 	}
-	return codexWithoutCursorRow(lines, width), true
+	return withoutCursorRow(lines, width, codexFrameMargin), true
 }
 
 // codexComposerSpan is the composer's first line and the line after its last
@@ -57,18 +53,4 @@ func codexComposerSpan(lines []string) (first, end int, ok bool) {
 		end = footer - 1
 	}
 	return first, end, true
-}
-
-// codexWithoutCursorRow drops the empty row the cursor stands on after text
-// that fills its line. Under a shorter line, or on a pane of unknown width, an
-// empty row is a typed line break.
-func codexWithoutCursorRow(lines []string, width int) []string {
-	last := len(lines) - 1
-	if width <= 0 || last < 1 || lines[last] != "" || lines[last-1] == "" {
-		return lines
-	}
-	if ansi.StringWidth(lines[last-1])+codexFrameMargin < width {
-		return lines
-	}
-	return lines[:last]
 }

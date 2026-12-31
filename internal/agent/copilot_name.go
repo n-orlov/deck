@@ -125,6 +125,6 @@ var copilotDialogReasons = map[string]bool{"folder trust": true, "permission pro
 // or a question dialog is on the screen, read with the same rules the pane
 // probe uses (copilotProbeRules), so a push is refused while one is up.
 func (Copilot) DialogFocused(screen string) bool {
-	status, reason := probe("copilot", screen)
+	status, reason := probe("copilot", unstyled(screen))
 	return status == "waiting" && copilotDialogReasons[reason]
 }

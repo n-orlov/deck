@@ -74,15 +74,17 @@ func titleSequence(title string) string { return esc + "]0;" + title + "\a" }
 // screen is the fixture's terminal: the transcript lines, what the composer
 // shows and the writer the frames go to.
 type screen struct {
-	out       io.Writer
-	size      func() (cols, rows int)
-	record    func(cols, rows int)
-	cwd       string
-	allowAll  bool
-	mode      screenMode
-	dialog    string
-	lines     []string
-	partial   string
+	out      io.Writer
+	size     func() (cols, rows int)
+	record   func(cols, rows int)
+	cwd      string
+	allowAll bool
+	mode     screenMode
+	dialog   string
+	lines    []string
+	partial  string
+	// typed is what stands in the composer, not yet entered.
+	typed     string
 	sessionID string
 	closed    bool
 }
@@ -197,7 +199,8 @@ func (s *screen) bottom(cols int) []string {
 		return box(cols, trustDialog(s.cwd))
 	}
 	rule := strings.Repeat("─", cols)
-	return []string{" " + s.cwd, rule, promptMark, rule, s.footer(cols)}
+	out := append([]string{" " + s.cwd, rule}, s.composer(cols)...)
+	return append(out, rule, s.footer(cols))
 }
 
 func (s *screen) footer(cols int) string {

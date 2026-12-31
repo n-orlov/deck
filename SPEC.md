@@ -2625,7 +2625,7 @@ readiness-gated startup naming of a fresh Codex row (§8.2), which types into a 
 The rename itself always stands; a refused or failed push never fails it, and `-ctl rename` exits 0.
 
 **A push is kept until it lands (R538).** For an adapter whose composer deck can read
-(`agent.ComposerReader`: Claude Code and Codex) and which can report a name back, a push that is
+(`agent.ComposerReader`: Claude Code, Codex and Copilot CLI) and which can report a name back, a push that is
 refused, cannot be sent or is not confirmed within 30 seconds stays **due** (`push_due_name`). A
 running deck's reconcile tick (never a hook's pass) tries it again when the row is `idle`, no dialog
 is focused and the composer is empty.
@@ -2643,7 +2643,8 @@ is focused and the composer is empty.
 - A name that is due when the row stops, or that is typed in deck while the row is stopped, stays due
   until a launch passes it in its argv or the agent confirms it. Codex takes no name in its argv, so
   the next launch types it once its prompt is ready (§8.2). The launch name deck types that way is
-  the first of its rename's 3 sends.
+  the first of its rename's 3 sends. A resume of a Copilot conversation passes no name either
+  (§8.4), so the tick types it once the resumed row is idle.
 - An attempt is claimed in `state.db` for one rename revision before any key is sent, so two decks
   send it once. A claim whose revision is no longer the row's sends nothing and writes nothing over
   its successor. The attempt also holds the row's pane lock, as every message deck delivers to a
@@ -2665,7 +2666,11 @@ is focused and the composer is empty.
   sent. For Codex it is the last `›` line's glyph with the one space after it, the two columns that
   indent a further line, the footer under the composer with the empty row over it, a faint hint such
   as the placeholder, and the empty row the cursor stands on after text that fills its line (told
-  from a typed line break by the pane's width). Earlier `›` lines are turns, not the composer. A blank
+  from a typed line break by the pane's width). Earlier `›` lines are turns, not the composer. For
+  Copilot it is the two rules drawn from the first column around its composer, the `❯` glyph that
+  starts the line under the upper one with the one space after it, the two columns that indent a
+  further line, and the empty row the cursor stands on after text that fills its line (told by the
+  pane's width); a composer in shell mode (`!`) is not one. A blank
   at the end of a line is seen only where the terminal shows it: tmux leaves the blanks
   after a line's last drawn cell out of its capture. A typed line break counts as text only where it
   leaves an empty line that display wrapping would not. One accepted limit: deck cannot tell any other
@@ -3248,15 +3253,24 @@ name and status alone. deck never writes the file.
 two send-keys calls: the text `/rename <name>`, then a lone `Enter`. The name is cleaned again
 for Copilot (`"` becomes `'`, control characters go, at most 100 runes) and a name with nothing
 left is declined. The push gate, dialog check, echo wait and failure events are those of §8
-"Pushing a rename". Copilot implements `agent.DialogDetector`: the folder-trust prompt, a
+"Pushing a rename", and the push is kept until it lands by those rules: the `Enter` follows only
+once the composer holds exactly the command, and a command deck typed itself is cleared with
+`Ctrl-U`, which empties Copilot's composer however far the command wraps (the plan itself clears
+nothing). Copilot implements `agent.DialogDetector`: the folder-trust prompt, a
 permission dialog and a question dialog on the visible screen, recognised by the same rules the
 pane probe uses, are a focused dialog, so a rename is refused while one is up even when the hook
-status still reads `running`. `fake-copilot` writes `name:` with `user_named: true` for an explicit `-n`,
+status still reads `running`. It also implements `agent.PromptGate`, which gates the first push as
+it does every retry: the prompt is ready when the composer is empty on a screen the pane probe
+gives a verdict for (below), so a draft, a dialog, shell mode and a screen deck does not know are
+not ready. The composer is fitted to real 1.0.93 captures with their styles in
+`internal/agent/testdata/composer/copilot/`. `fake-copilot` writes `name:` with `user_named: true` for an explicit `-n`,
 and gives a session without a name a generated `name:` (its first words) with `user_named: false`
 at the first prompt, never replacing a name and never retitling on a later prompt. A typed
 `/rename <name>` (or `/session rename <name>`) line, deck's push or a human's, writes the name with
 `user_named: true` at once, idle or mid-turn, and the fixture titles its terminal
-`<name> - GitHub Copilot` (OSC 0) whenever a name is set, at launch included.
+`<name> - GitHub Copilot` (OSC 0) whenever a name is set, at launch included. In screen mode the
+line being typed stands in its composer, where deck reads it, and a rename adds `Session renamed to:`
+to the transcript.
 
 **Capabilities.** Profiles `safe`, `edits` and `yolo` (no `plan`: it falls back to `safe`, §5);
 `AssignsConversationID`, `Resumable` and `HasTranscript` are true; the declared transcript
