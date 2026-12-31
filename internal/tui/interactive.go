@@ -325,6 +325,9 @@ func (m Model) armInteractiveClaim(ctx context.Context, client tmux.Client, clai
 		teardownInteractiveClaim(ctx, client, ownership, windowTarget, geometry, nil)
 		return nil, nil, refuse(entryRefusalOther, err.Error())
 	}
+	// What this mode forwards are the user's keys: a rename command deck left
+	// in the composer is not provably deck's own after them (SPEC §8, R538).
+	dispatcher.ForPerson()
 	// PRD II-5 (task 089): DECK_INTERACTIVE_TRANSPORT/interactive_transport
 	// selects between the two implementations of the same §11.9 contract
 	// (internal/config.interactiveTransportEnv already rejects any value

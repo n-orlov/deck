@@ -110,8 +110,9 @@ func (a *pushAttempt) runOnce(ctx context.Context) launchAttempt {
 // submitOnce types the command unless the composer holds it, and sends Enter.
 // It returns why the final key did not go out.
 func (a *pushAttempt) submitOnce(ctx context.Context, typed bool) string {
+	a.noteCommand(ctx, typed)
 	if !typed {
-		if err := a.s.Store.SetLeftCommand(ctx, a.session.ID, a.typedCommand()); err != nil {
+		if err := a.s.Store.SetLeftCommand(ctx, a.session.ID, a.left); err != nil {
 			return fmt.Sprintf("the keystrokes could not be recorded: %v", err)
 		}
 		reached, reason := a.typeText(ctx)

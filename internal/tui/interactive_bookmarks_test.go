@@ -339,3 +339,23 @@ func TestInteractiveBookmarkMessagesRenderInTheAttachedFooter(t *testing.T) {
 		})
 	}
 }
+
+// A key the interactive preview forwards is a person's input to the pane, so a
+// rename command deck left there stops being provably its own (SPEC §8, R538).
+func TestInteractiveKeyCountsAsAPersonsInput(t *testing.T) {
+	r := newBookmarkRig(t, false)
+	ctx := context.Background()
+	pane := r.m.interactivePaneID
+	before, err := r.m.tmuxClient.PaneLastInput(ctx, pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for time.Now().Unix() <= before {
+		time.Sleep(20 * time.Millisecond)
+	}
+	r.press(t, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	r.waitReceived(t, r.a.ID, "x")
+	if after, err := r.m.tmuxClient.PaneLastInput(ctx, pane); err != nil || after <= before {
+		t.Fatalf("last input %d, %v; it was %d before the key", after, err, before)
+	}
+}

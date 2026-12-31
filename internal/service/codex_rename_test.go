@@ -32,6 +32,7 @@ type codexPane struct {
 	// onSend runs once, right before the first keys reach the pane.
 	onSend func()
 	mu     sync.Mutex
+	inputClock
 }
 
 // codexEmptyComposer is Codex's composer line as a pane captured with its

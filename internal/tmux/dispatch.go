@@ -156,6 +156,11 @@ type Dispatcher struct {
 	identity Identity
 
 	verifications int
+
+	// person marks what this Dispatcher sends as a person's input (ForPerson);
+	// notedAt is the second last noted for it.
+	person  bool
+	notedAt int64
 }
 
 // NewDispatcher captures target's identity NOW (PRD II-28: "at entry")
@@ -253,8 +258,13 @@ func (d *Dispatcher) Send(ctx context.Context, args ...string) error {
 	full := make([]string, 0, len(args)+2)
 	full = append(full, args[0], "-t", d.target)
 	full = append(full, args[1:]...)
+	if err := d.noteInput(ctx); err != nil {
+		return fmt.Errorf("dispatch to %q: %w", d.target, err)
+	}
 	if _, err := d.client.run(ctx, full...); err != nil {
 		return fmt.Errorf("dispatch to %q: %w", d.target, err)
 	}
+	// The key is in: a note that fails now must not read as a lost key.
+	_ = d.noteInput(ctx)
 	return nil
 }

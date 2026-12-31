@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/n-orlov/deck/internal/agent"
@@ -114,6 +113,11 @@ type pushAttempt struct {
 	command      string
 	// prior is the row's unsubmitted command when the pane was read.
 	prior store.LeftCommand
+	// mayHold is that prior was typed into this pane and launch and its name not
+	// heard since, whoever has typed there after deck.
+	mayHold bool
+	// left is the record of the command this attempt types, or found typed.
+	left store.LeftCommand
 }
 
 // sendable reports a due name that has a send left and none waiting.
@@ -221,8 +225,8 @@ func (a *pushAttempt) pin(ctx context.Context) (string, error) {
 
 // composerGate lets an attempt into an empty composer, or one that holds the
 // command an ended attempt of deck's typed there and never submitted. Any other
-// text is a draft, also one that reads like a command deck sent before: it is
-// never touched.
+// text is a draft, also one that reads like a command deck sent before, or like
+// the one it left when a person has typed there since: it is never touched.
 func (a *pushAttempt) composerGate(ctx context.Context, screen string) (typed bool, reason string) {
 	notReady := "the " + a.session.Agent + " prompt is not ready for typed text"
 	lines, ok := a.composer(screen)
@@ -244,6 +248,10 @@ func (a *pushAttempt) composerGate(ctx context.Context, screen string) (typed bo
 		a.text = slices.Concat(agent.ClearComposer(a.adapter), a.text)
 		return false, ""
 	}
+	if agent.ComposerHolds(lines, a.command) == agent.ComposerCommand {
+		// It may be deck's own, but a person has typed there since: theirs to send.
+		return false, notReady + ": it holds this rename as unsent text; send it or clear it there"
+	}
 	return false, notReady + ": it holds unsent text"
 }
 
@@ -254,7 +262,10 @@ func (a *pushAttempt) composer(screen string) ([]string, bool) {
 
 // leftCommand is the command an ended attempt of deck's left unsubmitted in the
 // attempt's pane of this launch, "" for none. One whose name the agent reports
-// was submitted since. The sent names alone say nothing about the composer.
+// was submitted since, and one in a pane a person has typed into since may have
+// been cleared and typed again: the same text is then theirs. It is read after
+// the screen it is compared with. The sent names alone say nothing about the
+// composer.
 func (a *pushAttempt) leftCommand(ctx context.Context) string {
 	fresh, err := a.s.Store.GetSession(ctx, a.session.ID)
 	if err != nil {
@@ -262,15 +273,24 @@ func (a *pushAttempt) leftCommand(ctx context.Context) string {
 	}
 	a.prior = fresh.LeftCommand
 	left := a.prior
-	if left.Command == "" || left.Pane != paneID(a.port) || left.Generation != fresh.LaunchGeneration ||
-		a.s.observedName(ctx, fresh, NameHint{}, left.Name) {
+	a.mayHold = left.Command != "" && left.Pane == paneID(a.port) && left.Generation == fresh.LaunchGeneration &&
+		!a.s.observedName(ctx, fresh, NameHint{}, left.Name)
+	if !a.mayHold || !a.untouched(ctx, left) {
 		return ""
 	}
 	return left.Command
 }
 
+// untouched reports that no person has typed into the attempt's pane since deck
+// typed left there. What cannot be read is not proof.
+func (a *pushAttempt) untouched(ctx context.Context, left store.LeftCommand) bool {
+	last, now := lastInput(ctx, a.port)
+	return now != 0 && left.Untouched(last)
+}
+
 // forgetIfGone drops the record of a command that a composer, empty or with
-// other text, shows no trace of: whoever types it again is not deck.
+// other text, no longer holds as deck typed it: whoever types it again, or takes
+// the other text out again, is not deck.
 func (a *pushAttempt) forgetIfGone(ctx context.Context, lines []string) {
 	command := a.prior.Command
 	if command == "" || !gone(lines, command) {
@@ -280,23 +300,24 @@ func (a *pushAttempt) forgetIfGone(ctx context.Context, lines []string) {
 	_ = a.s.Store.SetLeftCommand(ctx, a.session.ID, a.prior)
 }
 
-// gone reports a composer that holds neither command, nor a part of it, nor
-// other text with its first word.
+// gone reports a composer that holds neither command nor its beginning.
 func gone(lines []string, command string) bool {
-	switch agent.ComposerHolds(lines, command) {
-	case agent.ComposerEmpty:
-		return true
-	case agent.ComposerOther:
-		return !strings.Contains(strings.Join(lines, ""), strings.Fields(command)[0])
-	}
-	return false
+	holding := agent.ComposerHolds(lines, command)
+	return holding == agent.ComposerEmpty || holding == agent.ComposerOther
 }
 
-// typedCommand is the record of the attempt's command as unsubmitted.
-func (a *pushAttempt) typedCommand() store.LeftCommand {
-	return store.LeftCommand{
+// noteCommand makes the record of the attempt's command as unsubmitted, right
+// before it is typed. One found typed keeps the record it was left with.
+func (a *pushAttempt) noteCommand(ctx context.Context, typed bool) {
+	if typed {
+		a.left = a.prior
+		return
+	}
+	last, now := lastInput(ctx, a.port)
+	a.left = store.LeftCommand{
 		Command: a.command, Name: sentForm(a.adapter, a.session.PushDueName),
 		Pane: paneID(a.port), Generation: a.session.LaunchGeneration,
+		TypedAt: now, LastInput: last,
 	}
 }
 
@@ -309,7 +330,7 @@ func (a *pushAttempt) sendSubmit(ctx context.Context) error {
 	}
 	err := a.port.SendPlan(ctx, a.session.Slug, a.submit)
 	if err != nil {
-		_ = a.s.Store.SetLeftCommand(context.WithoutCancel(ctx), a.session.ID, a.typedCommand())
+		_ = a.s.Store.SetLeftCommand(context.WithoutCancel(ctx), a.session.ID, a.left)
 	}
 	return err
 }
@@ -342,7 +363,7 @@ func (a *pushAttempt) send(typed bool) store.PushSend {
 		Conversation: a.session.ConversationID,
 		SentName:     sentForm(a.adapter, a.session.PushDueName),
 		Stands:       typed,
-		Left:         a.typedCommand(),
+		Left:         a.left,
 		Prior:        a.prior,
 	}
 	if a.launch != "" {
@@ -356,6 +377,7 @@ func (a *pushAttempt) send(typed bool) store.PushSend {
 // if the claim is still good then. A command typed by an ended attempt may have
 // its sent name still waiting, which then stands for this send too.
 func (a *pushAttempt) begin(ctx context.Context, typed bool) bool {
+	a.noteCommand(ctx, typed)
 	began, err := a.s.Store.BeginPushSend(ctx, a.send(typed))
 	return err == nil && began
 }
@@ -410,6 +432,8 @@ func (a *pushAttempt) awaitCommand(ctx context.Context) string {
 			return ""
 		}
 		if holding == agent.ComposerOther {
+			// A person types there: what stays is no longer deck's command alone.
+			_ = a.s.Store.SetLeftCommand(ctx, a.session.ID, store.LeftCommand{})
 			return "the input line changed before Enter"
 		}
 		if polls <= 0 || a.s.pause(ctx, paneWaitPoll) != nil {

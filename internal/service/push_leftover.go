@@ -77,8 +77,18 @@ func (s Service) clearLeftover(ctx context.Context, sessionID string) error {
 		if err := s.pause(ctx, paneWaitPoll); err != nil {
 			return err
 		}
-		screen, err = l.port.Screen(ctx, l.session.Slug)
+		screen, err = l.look(ctx)
 	}
+}
+
+// look reads the pane again, and whether the kept command is still deck's own: a
+// person may have typed there while deck waited.
+func (l *leftover) look(ctx context.Context) (string, error) {
+	screen, err := l.port.Screen(ctx, l.session.Slug)
+	if l.mayHold {
+		l.own = l.leftCommand(ctx)
+	}
+	return screen, err
 }
 
 // act does what one look asked for. done lets the message in.
@@ -145,7 +155,7 @@ func (l *leftover) judge(screen string) leftoverStep {
 	if !ok {
 		// A dialog or another screen hides the composer: only an unsubmitted
 		// command may be under it.
-		if l.own != "" || l.clearing {
+		if l.mayHold || l.clearing {
 			return leftoverWait
 		}
 		return leftoverNone

@@ -95,12 +95,23 @@ type namingRow struct {
 
 // LeftCommand is a rename command deck typed into a pane of one launch and has
 // sent no Enter after (SPEC §8, R538). The zero value is none. Name is the sent
-// name it gives the agent.
+// name it gives the agent. TypedAt is the Unix second just before deck typed it,
+// 0 when unknown, and LastInput the pane's last input by a person as read then
+// (Untouched).
 type LeftCommand struct {
 	Command    string `json:"command,omitempty"`
 	Name       string `json:"name,omitempty"`
 	Pane       string `json:"pane,omitempty"`
 	Generation string `json:"generation,omitempty"`
+	TypedAt    int64  `json:"typed_at,omitempty"`
+	LastInput  int64  `json:"last_input,omitempty"`
+}
+
+// Untouched reports that no person has typed into the command's pane since deck
+// typed it, lastInput being the pane's last input as read now. Both clocks count
+// whole seconds, so input in the very second deck typed counts as later.
+func (c LeftCommand) Untouched(lastInput int64) bool {
+	return lastInput == c.LastInput && lastInput < c.TypedAt
 }
 
 // sentState is what the sent_names column keeps for the current conversation:

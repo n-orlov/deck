@@ -70,6 +70,32 @@ func paneID(port PanePort) string {
 	return ""
 }
 
+// LastInput is the Unix second a person last may have typed into the pane, and
+// the present one, read after it.
+func (p pinnedPane) LastInput(ctx context.Context) (last, now int64, err error) {
+	last, err = p.s.TMux.PaneLastInput(ctx, p.id)
+	return last, time.Now().Unix(), err
+}
+
+// inputReader is a PanePort that knows when a person last typed into its pane.
+type inputReader interface {
+	LastInput(ctx context.Context) (last, now int64, err error)
+}
+
+// lastInput reads a port's last input. now is 0 for a port that cannot tell or
+// a failed read: a command typed or found then is never provably deck's own.
+func lastInput(ctx context.Context, port PanePort) (last, now int64) {
+	reader, ok := port.(inputReader)
+	if !ok {
+		return 0, 0
+	}
+	last, now, err := reader.LastInput(ctx)
+	if err != nil {
+		return 0, 0
+	}
+	return last, now
+}
+
 // paneWidth is the width of the pane a port reads, 0 when it does not say.
 func paneWidth(port PanePort) int {
 	if sized, ok := port.(interface{ Width() int }); ok {

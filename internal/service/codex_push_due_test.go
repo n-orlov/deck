@@ -492,3 +492,47 @@ func TestPushPinnedPaneHasAWidth(t *testing.T) {
 		t.Fatalf("width %d, %v", paneWidth(port), err)
 	}
 }
+
+// R538 lines 8 and 10 for Codex and Copilot: the command deck left gets only its
+// Enter while nobody has typed into the pane since, and the same text typed
+// there again gets no key.
+func TestCodexAndCopilotPushDueNeverSubmitARetypedLeftover(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rig    func(*testing.T, string) codexDue
+		dialog string
+	}{
+		"codex":   {newCodexDue, codexFixture(t, "waiting")},
+		"copilot": {newCopilotDue, copilotFixture(t, "probes", "permission")},
+	} {
+		leave := func(t *testing.T) codexDue {
+			r := tc.rig(t, "idle")
+			ready := r.pane.screen
+			r.pane.onTyped = func() { r.pane.screen = tc.dialog }
+			if result := r.rename("new name"); result.Sent {
+				t.Fatalf("sent: %+v", result)
+			}
+			r.pane.screen = ready
+			return r
+		}
+		t.Run(name+", left alone", func(t *testing.T) {
+			r := leave(t)
+			keys := len(r.pane.log)
+			r.tick()
+			if got := r.pane.log[keys:]; !reflect.DeepEqual(got, []string{"send:Enter"}) {
+				t.Fatalf("keys = %v, want only Enter", got)
+			}
+		})
+		t.Run(name+", typed again", func(t *testing.T) {
+			r := leave(t)
+			draft := r.pane.typed
+			r.pane.person()
+			keys := len(r.pane.log)
+			r.tick()
+			r.tick()
+			if got := r.pane.log[keys:]; len(got) != 0 || r.pane.typed != draft || draft == "" {
+				t.Fatalf("keys = %v, composer %q, want %q", got, r.pane.typed, draft)
+			}
+			r.wantDue("new name", 1)
+		})
+	}
+}

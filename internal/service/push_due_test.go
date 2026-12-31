@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
 
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/config"
@@ -36,6 +39,31 @@ type duePane struct {
 	wrapped bool
 	// id is the tmux pane the slug names.
 	id string
+	inputClock
+}
+
+// inputClock is a fake pane's clock in seconds, which moves on at every look,
+// and when a person last typed into the pane.
+type inputClock struct {
+	now, input int64
+	noClock    error
+}
+
+func (c *inputClock) LastInput(context.Context) (last, now int64, err error) {
+	c.now++
+	return c.input, c.now, c.noClock
+}
+
+// person is somebody at the pane typing now.
+func (c *inputClock) person() {
+	c.now++
+	c.input = c.now
+}
+
+// person is somebody at the pane changing what the composer holds to text.
+func (p *duePane) person(text string) {
+	p.inputClock.person()
+	p.typed = text
 }
 
 func (p *duePane) ID() string { return p.id }
@@ -499,21 +527,22 @@ func TestPushDueNeverSubmitsAMatchingDraftAfterItsOwnEnter(t *testing.T) {
 	r.expire()
 	r.tick()
 	r.wantKeys(typePlan, enterPlan)
-	r.wantUntouched(typedOne, ErrUnsentRename, typePlan, enterPlan)
+	r.wantUntouched(ErrUnsentRename, typePlan, enterPlan)
 }
 
 // wantUntouched is that neither a retry nor a message delivery changes the
-// draft or sends a key after those sent already. A delivery is refused while a
+// draft, which reads like deck's command, or sends a key after those sent
+// already. A delivery is refused while a
 // name deck sent is outstanding; with none the pane is not read for it.
-func (r dueRig) wantUntouched(draft string, refusal error, sent ...[]string) {
+func (r dueRig) wantUntouched(refusal error, sent ...[]string) {
 	r.t.Helper()
 	r.tick()
 	if err := r.letMessageIn(); !errors.Is(err, refusal) {
 		r.t.Fatalf("message: err = %v, want %v", err, refusal)
 	}
 	r.wantKeys(sent...)
-	if r.pane.typed != draft {
-		r.t.Fatalf("composer = %q, want %q", r.pane.typed, draft)
+	if r.pane.typed != typedOne {
+		r.t.Fatalf("composer = %q, want %q", r.pane.typed, typedOne)
 	}
 }
 
@@ -607,7 +636,7 @@ func TestPushDueNeverSubmitsARetypedLeftover(t *testing.T) {
 			if read[name] {
 				refusal = nil
 			}
-			r.wantUntouched(typedOne, refusal, sent...)
+			r.wantUntouched(refusal, sent...)
 		})
 	}
 	// Also when no pass has read the submitted name before the message does.
@@ -635,7 +664,7 @@ func TestPushDueNeverClearsADraftOfASubmittedName(t *testing.T) {
 	r.rename("newer")
 	r.status("idle")
 	r.pane.typed = typedOne
-	r.wantUntouched(typedOne, ErrUnsentRename, typePlan, enterPlan)
+	r.wantUntouched(ErrUnsentRename, typePlan, enterPlan)
 	r.wantDue("newer", 0)
 }
 
@@ -668,11 +697,91 @@ func TestPushDueKeepsALeftoverTheKeysDidNotReach(t *testing.T) {
 		r.tick()
 		r.wantKeys([]string{"\x15", "/rename newer"}, enterPlan)
 	})
-	t.Run("a draft in front of it that the user took out", func(t *testing.T) {
-		r := leftoverRig(t)
-		r.pane.typed += " and mine"
-		r.tick()
+}
+
+// R538 lines 8 and 10: deck proves its own leftover by the pane having had no
+// input from a person since it typed. The same text, cleared and typed again
+// between two looks of deck's, is that person's draft, and so is one they
+// edited and restored.
+func TestPushDueNeverSubmitsWhatAPersonMayHaveTyped(t *testing.T) {
+	for name, since := range map[string]func(dueRig){
+		"cleared and typed again": func(r dueRig) {
+			r.pane.person("")
+			r.pane.person(typedOne)
+		},
+		"cleared and pasted in the second deck typed": func(r dueRig) {
+			r.pane.input, r.pane.typed = r.get().LeftCommand.TypedAt, typedOne
+		},
+		"extended and cut back": func(r dueRig) {
+			r.pane.person(typedOne + " and mine")
+			r.pane.person(typedOne)
+		},
+		"extended, seen by a retry and cut back": func(r dueRig) {
+			r.pane.typed = typedOne + " and mine"
+			r.tick()
+			r.pane.typed = typedOne
+		},
+		"a clock that went back": func(r dueRig) {
+			r.pane.input, r.pane.typed = r.get().LeftCommand.LastInput-1, typedOne
+		},
+		"an input time that cannot be read": func(r dueRig) { r.pane.noClock = context.DeadlineExceeded },
+	} {
+		for due, change := range map[string]func(dueRig){
+			"the same name": func(dueRig) {},
+			"a newer name":  func(r dueRig) { r.status("waiting"); r.rename("newer"); r.status("idle") },
+		} {
+			t.Run(name+", due "+due, func(t *testing.T) {
+				r := leftoverRig(t)
+				change(r)
+				since(r)
+				r.tick()
+				r.wantUntouched(ErrUnsentRename, typePlan)
+				if reason := r.get().PushDueReason; !strings.Contains(reason, "unsent text") {
+					t.Fatalf("reason = %q", reason)
+				}
+				// Once the person has sent it or cleared it, the due name goes in.
+				r.pane.noClock = nil
+				r.pane.person("")
+				r.tick()
+				if n := len(r.pane.plans); n != 3 {
+					t.Fatalf("the due name was not typed after the draft went: %q", r.pane.plans)
+				}
+			})
+		}
+	}
+	t.Run("while the attempt still waited for its command", func(t *testing.T) {
+		r := newDueRig(t)
+		r.row("idle")
+		r.pane.onTyped = func() { r.pane.typed += " and mine" }
+		r.rename("new name")
 		r.pane.typed = typedOne
+		r.wantUntouched(ErrUnsentRename, typePlan)
+	})
+	t.Run("while a message waits for the pane to clear", func(t *testing.T) {
+		r := leftoverRig(t)
+		r.pane.override = permissionScreen
+		r.svc.Pause = func(context.Context, time.Duration) error {
+			r.pane.override = ""
+			r.pane.person(typedOne)
+			return nil
+		}
+		r.wantUntouched(ErrUnsentRename, typePlan)
+	})
+	t.Run("a message waits at a dialog that may hide the command", func(t *testing.T) {
+		r := leftoverRig(t)
+		r.pane.person(typedOne)
+		r.pane.override = permissionScreen
+		r.wantUntouched(ErrUnsentRename, typePlan)
+	})
+	// A person who typed before deck did has no part in what deck left.
+	t.Run("input from before deck typed changes nothing", func(t *testing.T) {
+		r := newDueRig(t)
+		r.row("idle")
+		r.pane.person("")
+		r.pane.now++
+		r.pane.onTyped = func() { r.pane.override = permissionScreen }
+		r.rename("new name")
+		r.pane.override = ""
 		r.tick()
 		r.wantKeys(typePlan, enterPlan)
 	})
@@ -951,6 +1060,7 @@ func TestPushDueMessageAfterAnEndedAttemptArrivesAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.svc.NamePane = &dialogPane{pinnedPane: pinned.(pinnedPane)}
+	nextSecond(t, pinned)
 	if result := r.rename("new name"); result.Sent {
 		t.Fatal("the attempt sent its Enter")
 	}
@@ -961,6 +1071,120 @@ func TestPushDueMessageAfterAnEndedAttemptArrivesAlone(t *testing.T) {
 	awaitLines(t, log, "\x1b[200~hello from send\x1b[201~")
 	r.tick()
 	awaitLines(t, log, "\x1b[200~hello from send\x1b[201~", typedOne)
+}
+
+// nextSecond waits until the pane's last input, its creation included, lies in
+// an earlier second: only then can deck tell that nobody typed after it.
+func nextSecond(t *testing.T, port PanePort) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		last, now, err := port.(inputReader).LastInput(context.Background())
+		if err == nil && last < now {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("last input %d, now %d: %v", last, now, err)
+		}
+	}
+}
+
+// R538 lines 8 and 10 on a real pane: a command deck left there gets its Enter
+// when nobody touched the pane, and no key once somebody at an attached terminal
+// cleared it and typed the same text again.
+func TestPushDueTellsItsLeftoverFromTheSameTextTypedAgain(t *testing.T) {
+	for _, retyped := range []bool{false, true} {
+		t.Run(map[bool]string{false: "left alone", true: "typed again"}[retyped], func(t *testing.T) {
+			r := newDueRig(t)
+			r.svc.Pause = nil
+			session := r.row("idle")
+			log := r.livePane(session)
+			pinned, err := (tmuxPanePort{r.svc}).Pin(context.Background(), session.Slug)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keyboard := attachKeyboard(t, r.svc.TMux.Socket, session.Slug)
+			nextSecond(t, pinned)
+			r.svc.NamePane = &dialogPane{pinnedPane: pinned.(pinnedPane)}
+			if result := r.rename("new name"); result.Sent {
+				t.Fatal("the attempt sent its Enter")
+			}
+			r.svc.NamePane = nil
+			if !retyped {
+				r.tick()
+				awaitLines(t, log, typedOne)
+				return
+			}
+			left := r.get().LeftCommand
+			// The keys arrive one by one, so the clearing is seen before the text is
+			// there again.
+			keyboard("\x15")
+			awaitComposer(t, pinned, "")
+			keyboard(typedOne)
+			awaitComposer(t, pinned, typedOne)
+			if last, _, err := pinned.(inputReader).LastInput(context.Background()); err != nil || left.Untouched(last) {
+				t.Fatalf("the typed keys do not count: last input %d, left %+v, %v", last, left, err)
+			}
+			r.tick()
+			r.tick()
+			if err := r.letMessageIn(); !errors.Is(err, ErrUnsentRename) {
+				t.Fatalf("message: %v, want ErrUnsentRename", err)
+			}
+			awaitComposer(t, pinned, typedOne)
+			r.wantDue("new name", 1)
+			if body, err := os.ReadFile(log); err == nil {
+				t.Fatalf("submitted %q", body)
+			}
+		})
+	}
+}
+
+// attachKeyboard attaches a tmux client to the session and returns what types
+// at its terminal.
+func attachKeyboard(t *testing.T, socket, slug string) func(string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, "tmux", "-L", socket, "attach-session", "-t", "=deck_"+slug)
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	terminal, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 80})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = terminal.Close() })
+	go func() { _, _ = io.Copy(io.Discard, terminal) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		out, err := exec.CommandContext(ctx, "tmux", "-L", socket, "list-clients", "-F", "#{client_session}").Output()
+		if err == nil && strings.TrimSpace(string(out)) == "deck_"+slug {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no client attached: %q %v", out, err)
+		}
+	}
+	return func(keys string) {
+		if _, err := terminal.WriteString(keys); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// awaitComposer waits until the pane's composer holds exactly text.
+func awaitComposer(t *testing.T, port PanePort, text string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		screen, err := port.Screen(context.Background(), "")
+		lines, ok := agent.ReadComposer(agent.Claude{}, screen, paneWidth(port))
+		want := agent.ComposerCommand
+		if text == "" {
+			want = agent.ComposerEmpty
+		}
+		if err == nil && ok && agent.ComposerHolds(lines, text) == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("composer = %q %v, want %q", lines, err, text)
+		}
+	}
 }
 
 // dialogPane shows a dialog from the first keys on.
