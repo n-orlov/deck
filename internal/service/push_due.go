@@ -258,10 +258,15 @@ func (a *pushAttempt) holdsStaleCommand(lines []string) bool {
 }
 
 // current reports that the row is still the one the attempt was claimed for:
-// the same rename, the same launch, still to be pushed and able to take keys.
+// the same rename, the same launch, the claim not taken over, still to be
+// pushed and able to take keys.
 func (a *pushAttempt) current(ctx context.Context) bool {
 	fresh, same := a.sameRow(ctx)
-	return same && fresh.PushDueName != "" && a.s.adoptionOn(fresh)
+	if !same || fresh.PushDueName == "" {
+		return false
+	}
+	held, err := a.s.Store.PushClaimHeld(ctx, a.claim)
+	return err == nil && held && a.s.adoptionOn(fresh)
 }
 
 // sameRow reads the row again and reports whether it still has the attempt's
@@ -272,19 +277,27 @@ func (a *pushAttempt) sameRow(ctx context.Context) (store.Session, bool) {
 		fresh.LaunchGeneration == a.session.LaunchGeneration && !rowIsTerminal(fresh)
 }
 
-// begin counts the send and records the name as sent, before any key goes out.
-// A command typed by an ended attempt may have its sent name still waiting,
-// which then stands for this send too.
-func (a *pushAttempt) begin(ctx context.Context, typed bool) bool {
-	if !typed || !slices.Contains(a.session.SentNames, agent.SanitiseHarnessName(a.session.PushDueName)) {
-		a.s.noteSentName(ctx, a.adapter, a.session.ID, a.session.PushDueName)
+// send is what the attempt records about its send before the first key, and
+// takes back when no key got to the pane.
+func (a *pushAttempt) send(typed bool) store.PushSend {
+	send := store.PushSend{
+		PushClaim:    a.claim,
+		Conversation: a.session.ConversationID,
+		SentName:     sentForm(a.adapter, a.session.PushDueName),
+		Stands:       typed,
 	}
 	if a.launch != "" {
-		_, _ = a.s.Store.ClaimSessionEvent(ctx, a.session.ID, EventHarnessNameSent, a.launch, a.s.Clock.Now().UnixMilli())
+		send.LaunchKind, send.LaunchName = EventHarnessNameSent, a.launch
 	}
-	claim := a.claim
-	claim.At = a.s.Clock.Now().UnixMilli()
-	began, err := a.s.Store.BeginPushSend(ctx, claim)
+	send.At = a.s.Clock.Now().UnixMilli()
+	return send
+}
+
+// begin counts the send and records the name as sent, before any key goes out,
+// if the claim is still good then. A command typed by an ended attempt may have
+// its sent name still waiting, which then stands for this send too.
+func (a *pushAttempt) begin(ctx context.Context, typed bool) bool {
+	began, err := a.s.Store.BeginPushSend(ctx, a.send(typed))
 	return err == nil && began
 }
 
@@ -295,8 +308,7 @@ func (a *pushAttempt) typeCommand(ctx context.Context) (PushResult, bool) {
 	if !reached {
 		// Nothing was sent: the send and the sent name are taken back.
 		keep := context.WithoutCancel(ctx)
-		_ = a.s.Store.CancelPushSend(keep, a.claim)
-		a.s.forgetSentName(keep, a.adapter, a.session.ID, a.session.PushDueName)
+		_ = a.s.Store.CancelPushSend(keep, a.send(false))
 		return a.hold(keep, reason), false
 	}
 	if reason != "" {
@@ -359,7 +371,7 @@ func (a *pushAttempt) holding(screen string) agent.ComposerHolding {
 
 func (a *pushAttempt) outcome(reason, kind string) store.PushOutcome {
 	return store.PushOutcome{
-		SessionID: a.session.ID, Revision: a.session.RenameRevision,
+		SessionID: a.session.ID, Revision: a.session.RenameRevision, Owner: a.claim.Owner,
 		Reason: reason, Kind: kind, At: a.s.Clock.Now().UnixMilli(),
 	}
 }

@@ -55,6 +55,12 @@ func (s *Store) RecordSessionEvent(ctx context.Context, sessionID, kind, reason 
 	return nil
 }
 
+// claimSessionEventSQL inserts an event unless the row's most recent one of its
+// kind carries its reason already.
+const claimSessionEventSQL = `INSERT INTO events (session_id, at, kind, reason, payload)
+	SELECT ?, ?, ?, ?, ''
+	WHERE (SELECT reason FROM events WHERE session_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1) IS NOT ?`
+
 // ClaimSessionEvent records an event of kind with reason unless the row's most
 // recent event of that kind already carries that reason, and reports whether
 // it recorded one. The check and the insert are one statement, so two
@@ -64,10 +70,7 @@ func (s *Store) ClaimSessionEvent(ctx context.Context, sessionID, kind, reason s
 	if sessionID == "" || kind == "" || at == 0 {
 		return false, errors.New("session id, event kind and timestamp are required")
 	}
-	res, err := s.execWithin(ctx, `INSERT INTO events (session_id, at, kind, reason, payload)
-		SELECT ?, ?, ?, ?, ''
-		WHERE (SELECT reason FROM events WHERE session_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1) IS NOT ?`,
-		sessionID, at, kind, reason, sessionID, kind, reason)
+	res, err := s.execWithin(ctx, claimSessionEventSQL, sessionID, at, kind, reason, sessionID, kind, reason)
 	if err != nil {
 		return false, fmt.Errorf("claim session event %q: %w", kind, err)
 	}

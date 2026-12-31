@@ -436,21 +436,30 @@ func replaceNamingStateTx(ctx context.Context, tx *sql.Tx, sessionID string, for
 // keeping the last 8 that are not seen yet.
 func (s *Store) AddSentName(ctx context.Context, sessionID, name string) error {
 	return s.editSentNames(ctx, sessionID, name, func(sent []string) []string {
-		sent = append(sent, name)
-		return sent[max(0, len(sent)-sentNamesKept):]
+		return appendSent(sent, name)
 	})
+}
+
+func appendSent(sent []string, name string) []string {
+	sent = append(sent, name)
+	return sent[max(0, len(sent)-sentNamesKept):]
 }
 
 // RemoveSentName takes back the newest entry of a name that was never sent.
 func (s *Store) RemoveSentName(ctx context.Context, sessionID, name string) error {
 	return s.editSentNames(ctx, sessionID, name, func(sent []string) []string {
-		for i := len(sent) - 1; i >= 0; i-- {
-			if sent[i] == name {
-				return slices.Delete(sent, i, i+1)
-			}
-		}
-		return sent
+		return removeSent(sent, name)
 	})
+}
+
+// removeSent is sent without its newest entry of name.
+func removeSent(sent []string, name string) []string {
+	for i := len(sent) - 1; i >= 0; i-- {
+		if sent[i] == name {
+			return slices.Delete(sent, i, i+1)
+		}
+	}
+	return sent
 }
 
 func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit func([]string) []string) error {
@@ -463,6 +472,16 @@ func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit 
 	}
 	defer done()
 	defer rollbackTx(tx)
+	if err := editSentNamesTx(ctx, tx, sessionID, edit); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit sent name: %w", err)
+	}
+	return nil
+}
+
+func editSentNamesTx(ctx context.Context, tx *sql.Tx, sessionID string, edit func([]string) []string) error {
 	var sent string
 	if err := tx.QueryRowContext(ctx, `SELECT sent_names FROM sessions WHERE id = ?`, sessionID).Scan(&sent); err != nil {
 		return fmt.Errorf("read sent names: %w", err)
@@ -470,9 +489,6 @@ func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit 
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET sent_names = ? WHERE id = ?`,
 		encodeSentState(editSent(decodeSentState(sent), edit)), sessionID); err != nil {
 		return fmt.Errorf("write sent names: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit sent name: %w", err)
 	}
 	return nil
 }

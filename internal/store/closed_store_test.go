@@ -112,10 +112,16 @@ func TestStoreOperationsSurfaceDatabaseFailure(t *testing.T) {
 		"LockPane":   func(s *Store) error { _, err := s.LockPane(ctx, id, "a", at, at+1); return err },
 		"UnlockPane": func(s *Store) error { return s.UnlockPane(ctx, id, "a") },
 		"BeginPushSend": func(s *Store) error {
-			_, err := s.BeginPushSend(ctx, PushClaim{SessionID: id, Owner: "a", Revision: 1, At: at})
+			_, err := s.BeginPushSend(ctx, PushSend{PushClaim: PushClaim{SessionID: id, Owner: "a", Revision: 1, At: at}})
 			return err
 		},
-		"CancelPushSend": func(s *Store) error { return s.CancelPushSend(ctx, PushClaim{SessionID: id, Owner: "a"}) },
+		"CancelPushSend": func(s *Store) error {
+			return s.CancelPushSend(ctx, PushSend{PushClaim: PushClaim{SessionID: id, Owner: "a"}})
+		},
+		"PushClaimHeld": func(s *Store) error {
+			_, err := s.PushClaimHeld(ctx, PushClaim{SessionID: id, Owner: "a"})
+			return err
+		},
 		"HoldPush": func(s *Store) error {
 			return s.HoldPush(ctx, PushOutcome{SessionID: id, Revision: 1, Reason: "r", Kind: "k", At: at})
 		},

@@ -205,17 +205,26 @@ func (s Service) sendRename(ctx context.Context, adapter agent.Adapter, session 
 	return PushResult{Sent: true, Note: "rename sent to " + session.Agent}
 }
 
+// sentForm is a sent name as an observation of it will read, "" for an adapter
+// that reports no name back.
+func sentForm(adapter agent.Adapter, sent string) string {
+	if !adapter.Capabilities().Name.ClaimsRead() {
+		return ""
+	}
+	return agent.SanitiseHarnessName(sent)
+}
+
 // noteSentName records a name given to the agent, in the form an observation
 // of it will have. An adapter that reports no name back never echoes one.
 func (s Service) noteSentName(ctx context.Context, adapter agent.Adapter, sessionID, sent string) {
-	if form := agent.SanitiseHarnessName(sent); form != "" && adapter.Capabilities().Name.ClaimsRead() {
+	if form := sentForm(adapter, sent); form != "" {
 		_ = s.Store.AddSentName(ctx, sessionID, form)
 	}
 }
 
 // forgetSentName takes back a name of which nothing was sent.
 func (s Service) forgetSentName(ctx context.Context, adapter agent.Adapter, sessionID, sent string) {
-	if form := agent.SanitiseHarnessName(sent); form != "" && adapter.Capabilities().Name.ClaimsRead() {
+	if form := sentForm(adapter, sent); form != "" {
 		_ = s.Store.RemoveSentName(ctx, sessionID, form)
 	}
 }
