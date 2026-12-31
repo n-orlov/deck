@@ -49,6 +49,8 @@ type AdoptHint struct {
 	// SessionTitle is the payload's session_title: a name the harness reports
 	// a human chose.
 	SessionTitle string
+	// NoName reports that the payload says the harness holds no name (Pi).
+	NoName bool
 	// Before holds the row's guard values, taken when the hook's row was
 	// looked up and before the hook was stored (SPEC §8).
 	Before store.NameGuard

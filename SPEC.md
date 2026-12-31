@@ -2421,7 +2421,7 @@ claim the capability:
 
 | method | asked only when | returns |
 |---|---|---|
-| `ReadName(in NameProbeInput) (name string, explicit bool, ok bool)` | `ObserveName` is non-empty | the agent's best current name for a bound conversation id; `explicit` says a human chose it |
+| `ReadName(in NameProbeInput) (name string, explicit bool, ok bool)` | `ObserveName` is non-empty | the agent's best current name for a bound conversation id; `explicit` says a human chose it (Codex cannot say, §8.2) |
 | `PushName(in NamePushInput) (keys []string, ok bool)` | `PushRename` is `sendkeys` | the keystroke plan, one send-keys call per element, that renames the running agent |
 
 An adapter that implements either method without claiming it is never called: the dispatcher
@@ -2443,7 +2443,8 @@ row's own `harness_name_adopt` override when set, otherwise the global `adopt_ha
 deck reads the agent's own name for a row and adopts it, so **the last rename wins**, wherever it
 was typed (R536). Adoption runs from these triggers and no others: the `Stop`,
 `UserPromptSubmit`, `agentStop` and `session_info_changed` hooks (after the hook's status write has
-landed), a `SessionStart` that changes the conversation id and carries a name, the existing
+landed), a `SessionStart` that changes the conversation id and carries a name, Pi's
+`SessionStart` (which says its name or that it has none, §8.3), the existing
 reconcile tick, and the read a rename in deck makes first. The tick is the pass that already runs;
 adoption adds no ticker, goroutine or poll of its own. A hook of a launch deck has replaced, and one
 that resolves to no row, triggers nothing. `session_info_changed` is a hook event that carries no
@@ -2454,9 +2455,12 @@ through `agent.ReadName` (or the title a hook carries) on an adapter whose caps 
 words name what is read and kept:
 
 - A **chosen name** is one the adapter reports as `explicit`, or the title a hook carries (for
-  Claude only when its transcript gives no title record, below).
+  Claude only when its transcript gives no title record, below). Codex does not say who named a
+  thread, so it reports every `threads.name` as `explicit`, with one exception: the first non-empty
+  name of a conversation that has no sent name is Codex's generated title (§8.2).
 - An **observation** is an answer the agent's own store or hook gave: a chosen name, or *none*. A
-  source that could not be read is no observation, and neither is a pane title.
+  source that could not be read is no observation, and neither is a pane title. For Pi it is what
+  its extension last reported for the current conversation (§8.3).
 - The **baseline** (`name_baseline`) is the last observation for the row's current conversation, or
   *not read yet*.
 - A **sent name** (`sent_names`) is a name deck passed at launch or pushed for the current
@@ -2506,9 +2510,10 @@ dropped. The rules that bound it:
 4. A rename in deck reads the agent's chosen name first, by the same rules, so a rename typed in
    the agent a moment earlier is the older one; the deck name is then stored and wins. When that
    read gives no observation (or adoption is off), the rename goes on and the baseline becomes *not
-   read yet*, so the next observation cannot undo it. An echo never changes the name deck shows.
-5. A generated title (Claude's `ai-title`, a pane title, Copilot without `user_named`) never renames
-   a `user` row.
+   read yet*, so the next observation cannot undo it. Pi has nothing to read: its last report is
+   that read, so a baseline that is read stays. An echo never changes the name deck shows.
+5. A generated title (Claude's `ai-title`, Codex's first title, a pane title, Copilot without
+   `user_named`) never renames a `user` row.
 
 For a `derived` or `harness` row a generated name is adopted as follows, unless a pushed name is
 still waiting for its echo:
@@ -2702,7 +2707,9 @@ gives (2) wins over the hook's title (1):
    of its first line, which identify the file, 511.5 KiB from the end, and the 64 bytes before those,
    which tell where the record before them ended; when it starts
    mid-file the cut first line is dropped, and a last line that is not a complete JSON object (a
-   write in progress) is skipped. It understands three record shapes, `custom-title`
+   write in progress) is skipped. One accepted limit: a title record that starts at exactly the
+   first byte of the read window may be taken for a cut one and skipped until a later record. It
+   understands three record shapes, `custom-title`
    (`customTitle`), `agent-name` (`agentName`) and `ai-title` (`aiTitle`). `custom-title` and
    `agent-name` are names a human chose (`explicit`), and the last of them in the tail wins over an
    `ai-title` anywhere in it (R537); an `ai-title` is generated and answers only when the tail holds
@@ -2951,14 +2958,18 @@ logged once per process to the audit log, and a row that has no readable name ke
 it already had. The `_5` in the file name is Codex's own schema version, so a release that bumps it
 leaves the file missing and lands in the same path.
 
-Codex does not say whether a human chose a name, so the explicit/generated distinction is a
-**best-effort heuristic**: the first name read for a `derived` row is Codex's generated title
-(`name_source = harness`); a later read that differs from the name deck adopted (ignoring a
-collision suffix `-2`, `-3`) was changed after the generated title, which Codex writes only once,
-so a human chose it inside Codex (`/rename`): a chosen name, under the rules of "Adopting a
-harness name". A name changed by deck's own push is held back by the pending-name echo of §8 "Pushing
-a rename" before it reaches this comparison. It can be wrong in the corners: a name a human typed before the
-first prompt is adopted as generated, and only a further change makes the row `user`.
+Codex does not say whether a human chose a name, so deck reports every non-empty `threads.name` as
+a chosen name and tells the generated title apart by what it already knows of the conversation: the
+first non-empty name of a conversation whose baseline holds no name and to which deck passed or
+pushed no name (no sent name) is Codex's generated title. It renames a `derived` or `harness` row
+(`name_source = harness`), never a `user` row, and becomes the baseline. Every later name that
+differs from the baseline and from every sent name was set by a human (`/rename`): a chosen name,
+under the rules of "Adopting a harness name", on a `user` row too. A read of the database that
+finds no name (`NULL`, or no row yet) is the observation *none*; a pane title is no observation. A
+name deck pushed is a sent name, so its echo renames nothing. It can be wrong in the corners: a
+name a human typed inside Codex before deck ever read one is taken for the generated title, and
+only a further change makes the row `user`.
+
 
 ---
 
@@ -3009,10 +3020,12 @@ subscribes `session_info_changed` (Pi's name-change event, fired by `/name` and
 as optional fields: `session_name` on `SessionStart` and `name` on `session_info_changed` are the
 name the harness reports a human chose, and hand the row to name adoption (§8) as a hint (Pi never
 titles a session itself, so every Pi name is explicit), so the row takes it with `name_source=user`
-under the rules of "Adopting a harness name". A `SessionStart` without
-`session_name` triggers no adoption, a cleared name carries no hint and leaves deck's name
-unchanged, and a payload without the fields behaves exactly as it did before they existed. The
-status write is untouched: `session_info_changed` writes the event only. `cmd/fake-pi` plays a
+under the rules of "Adopting a harness name". A `SessionStart` without `session_name`, and a
+cleared name, are the observation *none*: it can be the baseline, never replaces a name and leaves
+deck's name unchanged. A `session_info_changed` without the fields reports nothing. Deck has no
+store of Pi's names to read: the observation for a Pi row is what its extension last reported for
+the current conversation, and a rename in deck keeps a baseline that is read. The status write is
+untouched: `session_info_changed` writes the event only. `cmd/fake-pi` plays a
 name change with the pane command `{"command":"name","name":"x"}` (an empty name is a cleared
 one), firing the extension's `session_info_changed` payload.
 
@@ -3125,7 +3138,9 @@ it with a real YAML parser (`gopkg.in/yaml.v3`), so a name holding `:`, `'`, `#`
 back exactly as Copilot wrote it, and reads at most 64 KiB. A `workspace.yaml` that is a FIFO,
 socket, device or symlink is refused before it is read (`lstat`, then an `O_NONBLOCK|O_NOFOLLOW`
 open), so a FIFO with no writer is "no name" and never blocks the read (R270). A `user_named: false` file with a
-non-empty `name` is Copilot's own generated title: adopted as `name_source = harness`. A
+non-empty `name` is Copilot's own generated title: adopted as `name_source = harness` by a
+`derived` or `harness` row and never by a `user` row. A file with a boolean `user_named` is an
+observation: its `name` when `true`, else *none*; every other file is no observation. A
 `user_named: true` file whose name differs from deck's was chosen by a human (`-n`, `/rename`):
 adopted as a name a human chose, under the rules of "Adopting a harness name". No `name`, a blank one, an `id` that
 names another conversation, an unsafe conversation id, a missing or unparsable file are all "no

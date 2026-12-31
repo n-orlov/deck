@@ -7,21 +7,22 @@ import (
 
 // TestPiSessionNamePayloadHintsTheAdoption: Pi's optional name fields (SPEC
 // §8.3) become the adoption hint -- session_name on SessionStart, name on
-// session_info_changed -- a cleared name hints nothing but still reaches
-// Adopt, and a payload without the fields behaves exactly as before.
+// session_info_changed -- and a SessionStart without a name, like a cleared
+// name, hints that Pi holds none.
 func TestPiSessionNamePayloadHintsTheAdoption(t *testing.T) {
 	for _, tc := range []struct {
 		name, payload string
 		wantCalls     int
 		wantTitle     string
+		wantNoName    bool
 	}{
-		{"session_info_changed name", `{"hook_event_name":"session_info_changed","session_id":"c-1","name":"Chosen","cleared":false}`, 1, "Chosen"},
-		{"SessionStart session_name", `{"hook_event_name":"SessionStart","session_id":"c-1","source":"startup","session_name":"At start"}`, 1, "At start"},
-		{"cleared", `{"hook_event_name":"session_info_changed","session_id":"c-1","name":"","cleared":true}`, 1, ""},
-		{"cleared beats a stale name", `{"hook_event_name":"session_info_changed","session_id":"c-1","name":"old","cleared":true}`, 1, ""},
-		{"session_info_changed without fields", `{"hook_event_name":"session_info_changed","session_id":"c-1"}`, 1, ""},
-		{"SessionStart without fields", `{"hook_event_name":"SessionStart","session_id":"c-1","source":"startup"}`, 0, ""},
-		{"name on another event is ignored", `{"hook_event_name":"Stop","session_id":"c-1","name":"x","session_name":"y"}`, 1, ""},
+		{"session_info_changed name", `{"hook_event_name":"session_info_changed","session_id":"c-1","name":"Chosen","cleared":false}`, 1, "Chosen", false},
+		{"SessionStart session_name", `{"hook_event_name":"SessionStart","session_id":"c-1","source":"startup","session_name":"At start"}`, 1, "At start", false},
+		{"cleared", `{"hook_event_name":"session_info_changed","session_id":"c-1","name":"","cleared":true}`, 1, "", true},
+		{"cleared beats a stale name", `{"hook_event_name":"session_info_changed","session_id":"c-1","name":"old","cleared":true}`, 1, "", true},
+		{"session_info_changed without fields", `{"hook_event_name":"session_info_changed","session_id":"c-1"}`, 1, "", false},
+		{"SessionStart without fields", `{"hook_event_name":"SessionStart","session_id":"c-1","source":"startup"}`, 1, "", true},
+		{"name on another event is ignored", `{"hook_event_name":"Stop","session_id":"c-1","name":"x","session_name":"y"}`, 1, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := newHookStore(t)
@@ -34,8 +35,8 @@ func TestPiSessionNamePayloadHintsTheAdoption(t *testing.T) {
 			if len(hints) != tc.wantCalls {
 				t.Fatalf("Adopt calls = %d, want %d", len(hints), tc.wantCalls)
 			}
-			if tc.wantCalls == 1 && hints[0] != (AdoptHint{SessionTitle: tc.wantTitle}) {
-				t.Fatalf("hint = %#v, want title %q", hints[0], tc.wantTitle)
+			if tc.wantCalls == 1 && hints[0] != (AdoptHint{SessionTitle: tc.wantTitle, NoName: tc.wantNoName}) {
+				t.Fatalf("hint = %#v, want title %q, no name %v", hints[0], tc.wantTitle, tc.wantNoName)
 			}
 		})
 	}

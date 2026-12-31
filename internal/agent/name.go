@@ -84,10 +84,6 @@ type NameProbeInput struct {
 	// (Claude's transcript_path), or empty when no hook supplied one. An
 	// adapter treats it as untrusted.
 	TranscriptPath string
-	// AdoptedName is the name deck already adopted from this agent for the
-	// row (name_source=harness), or empty when none was. Codex gives no
-	// explicit/generated flag, so its ReadName compares against it.
-	AdoptedName string
 	// Answered, when not nil, is set by ReadName when the agent's own store
 	// was read, whether or not it holds a name a person chose. A source that
 	// could not be read, and a pane title, leave it unset.
@@ -121,6 +117,13 @@ type TitleRecord struct {
 // (SPEC §8).
 type TitleRecorder interface {
 	RecordsTitles()
+}
+
+// FirstTitler is the optional interface of an adapter whose agent does not say
+// whether it or a person set a name, and names a thread itself once. The first
+// name of a conversation deck did not name is then a generated one (SPEC §8.2).
+type FirstTitler interface {
+	FirstTitleIsGenerated()
 }
 
 // NamePushInput carries the name a PushName keystroke plan renames to.

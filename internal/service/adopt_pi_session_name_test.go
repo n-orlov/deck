@@ -31,7 +31,7 @@ func TestPiSessionNameIsAdoptedAsUser(t *testing.T) {
 				t.Fatal(err)
 			}
 			origin := hookrecv.Origin{SessionID: row.ID, Adopt: func(ctx context.Context, id string, h hookrecv.AdoptHint) {
-				_, _ = svc.AdoptNameWith(ctx, id, NameHint{TranscriptPath: h.TranscriptPath, SessionTitle: h.SessionTitle})
+				_, _ = svc.AdoptNameWith(ctx, id, NameHint{TranscriptPath: h.TranscriptPath, SessionTitle: h.SessionTitle, NoName: h.NoName, Before: &h.Before})
 			}}
 			payload := `{"session_id":"` + row.ConversationID + `",` + tc.payload + `}`
 			if _, err := hookrecv.ReceiveFrom(context.Background(), db, []byte(payload), origin, 100); err != nil {

@@ -64,6 +64,10 @@ type NameObservation struct {
 	// Generated is a name the agent made up, or "" when there is none. It
 	// only ever renames a derived or harness row.
 	Generated string
+	// FirstGenerated marks the Chosen name of an agent that does not say who
+	// set a name: the first one of a conversation deck did not name is one it
+	// made up.
+	FirstGenerated bool
 	// RowName is the row's present name in comparison form.
 	RowName string
 	// Name is what the row is called if the observation renames it: the
@@ -119,14 +123,26 @@ func decideName(row namingRow, obs NameObservation) namingChange {
 	// A record read before says nothing new: it uses up no sent name, renames
 	// nothing and leaves a baseline that is read.
 	reread := obs.Chosen != "" && row.hasRead(obs.Record)
-	if obs.Chosen != "" && !reread {
+	switch {
+	case firstTitle(row, obs):
+		made := obs
+		made.Generated = obs.Chosen
+		change.generated = generatedRename(row, made)
+	case obs.Chosen == "":
+		change.generated = generatedRename(row, obs)
+	case !reread:
 		change.person = observeChosen(&change.sentState, row, obs)
 	}
-	change.generated = obs.Chosen == "" && generatedRename(row, obs)
 	if becomesBaseline(row, obs, reread) {
 		change.baseline, change.baselineRead = obs.Chosen, true
 	}
 	return change
+}
+
+// firstTitle reports whether obs is the title the agent itself gave a
+// conversation: the first name of one deck passed or pushed no name to.
+func firstTitle(row namingRow, obs NameObservation) bool {
+	return obs.FirstGenerated && obs.Chosen != "" && row.guard.Baseline == "" && len(row.Sent) == 0
 }
 
 // observeChosen takes one new observation of a chosen name into state and

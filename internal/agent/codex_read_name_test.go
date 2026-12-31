@@ -53,8 +53,8 @@ func TestCodexReadNameFromThreadsTable(t *testing.T) {
 		`INSERT INTO threads VALUES ('`+codexTestID+`', 'Write flaky test haiku', '/r.jsonl')`,
 		`INSERT INTO threads VALUES ('other', 'Another thread', '/o.jsonl')`)
 	name, explicit, ok := NewCodex().ReadName(codexProbe(home, "never read"))
-	if name != "Write flaky test haiku" || explicit || !ok {
-		t.Fatalf("ReadName = (%q, %v, %v), want the generated threads.name", name, explicit, ok)
+	if name != "Write flaky test haiku" || !explicit || !ok {
+		t.Fatalf("ReadName = (%q, %v, %v), want the threads.name", name, explicit, ok)
 	}
 	if len(*logged) != 0 {
 		t.Fatalf("a healthy database logged %v", *logged)
@@ -168,21 +168,28 @@ func TestCodexReadNameDSNIsReadOnlyWithShortBusyTimeout(t *testing.T) {
 	}
 }
 
-func TestCodexReadNameExplicitHeuristic(t *testing.T) {
+// TestCodexReadNameReportsTheStoreAnswer: every threads.name is explicit, a
+// thread with no name is an answer too, and a pane title is neither.
+func TestCodexReadNameReportsTheStoreAnswer(t *testing.T) {
+	captureDegrades(t)
 	for _, tc := range []struct {
-		name, adopted string
-		explicit      bool
+		name, insert, want              string
+		explicit, ok, answered, degrade bool
 	}{
-		{"Generated", "", false},
-		{"Generated", "Generated", false},
-		{"Generated", "Generated-2", false},
-		{"my own", "Generated", true},
+		{name: "named", insert: `'my own'`, want: "my own", explicit: true, ok: true, answered: true},
+		{name: "unnamed", insert: `NULL`, answered: true},
+		{name: "no database", degrade: true, want: "from the pane", ok: true},
 	} {
-		home, _ := codexFixture(t, codexThreadsDDL, `INSERT INTO threads VALUES ('`+codexTestID+`', '`+tc.name+`', '/r')`)
-		in := codexProbe(home, "")
-		in.AdoptedName = tc.adopted
-		if _, explicit, ok := NewCodex().ReadName(in); !ok || explicit != tc.explicit {
-			t.Errorf("name %q adopted %q: explicit = %v, want %v", tc.name, tc.adopted, explicit, tc.explicit)
+		home := t.TempDir()
+		if !tc.degrade {
+			home, _ = codexFixture(t, codexThreadsDDL, `INSERT INTO threads VALUES ('`+codexTestID+`', `+tc.insert+`, '/r')`)
+		}
+		answered := false
+		in := codexProbe(home, "from the pane | api")
+		in.Answered = &answered
+		name, explicit, ok := NewCodex().ReadName(in)
+		if name != tc.want || explicit != tc.explicit || ok != tc.ok || answered != tc.answered {
+			t.Errorf("%s: ReadName = (%q, %v, %v), answered %v", tc.name, name, explicit, ok, answered)
 		}
 	}
 }

@@ -64,5 +64,20 @@ func (s Service) observeBeforeRename(ctx context.Context, sessionID string) bool
 		return false
 	}
 	_, observed, err := s.observeName(ctx, session, NameHint{})
-	return err == nil && observed
+	return err == nil && (observed || s.lastReportStands(session))
+}
+
+// lastReportStands reports whether the row's baseline is what its agent holds
+// now: an agent that only reports its name (Pi's extension) has nothing to read,
+// so the last report is its answer (SPEC §8.3).
+func (s Service) lastReportStands(session store.Session) bool {
+	if !session.NameBaselineRead || !adoptionEligible(session) || !s.adoptionOn(session) {
+		return false
+	}
+	adapter, ok := s.Agents.Lookup(session.Agent)
+	if !ok {
+		return false
+	}
+	_, reads := adapter.(agent.NameReader)
+	return !reads && adapter.Capabilities().Name.ClaimsRead()
 }

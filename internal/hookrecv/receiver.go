@@ -215,6 +215,9 @@ type payload struct {
 	// agy is set by decodeHook for an Antigravity payload; ConversationID then
 	// holds the payload's conversationId.
 	agy bool
+	// noName is set once the row's kind is known: the payload says the
+	// harness holds no name for the conversation.
+	noName bool
 }
 
 // supersededLaunch decides, for the whole hook class at once, whether a hook
@@ -320,6 +323,7 @@ func ReceiveFrom(ctx context.Context, db Store, raw []byte, origin Origin, at in
 	}
 
 	result.SessionID = session.ID
+	p.noName = p.reportsNoName(session.Agent)
 	mapping, allowedFrom = forKind(p, session.Agent, mapping, allowedFrom, &result)
 	reason = result.Reason
 	if copilotMismatch(p, session.ConversationID) {
@@ -396,18 +400,28 @@ func adoptAfterHook(ctx context.Context, origin Origin, p payload, before store.
 // adoptHint is what this hook adds to the adoption of its row. before holds
 // the row's guard values from its lookup, taken before the hook was stored.
 func (p payload) adoptHint(before store.NameGuard) AdoptHint {
-	return AdoptHint{TranscriptPath: p.TranscriptFile, SessionTitle: p.harnessTitle(), Before: before}
+	return AdoptHint{TranscriptPath: p.TranscriptFile, SessionTitle: p.harnessTitle(), NoName: p.noName, Before: before}
 }
 
-// carriesSessionName reports a SessionStart that names Pi's session: the one
-// hook outside AdoptionTrigger that triggers an adoption, and only with the name.
+// carriesSessionName reports a SessionStart that says what Pi's session is
+// called, or that it has no name: the one hook outside AdoptionTrigger that
+// triggers an adoption.
 func (p payload) carriesSessionName() bool {
-	return p.EventName == "SessionStart" && p.SessionName != ""
+	return p.EventName == "SessionStart" && (p.SessionName != "" || p.noName)
+}
+
+// reportsNoName reports a payload of a row of kind that says its harness holds
+// no name: Pi's SessionStart without session_name and its cleared name change.
+func (p payload) reportsNoName(kind string) bool {
+	if kind != "pi" || p.harnessTitle() != "" {
+		return false
+	}
+	return p.EventName == "SessionStart" || (p.EventName == "session_info_changed" && p.Cleared)
 }
 
 // harnessTitle is the name the payload reports a human chose: Claude's
 // session_title, or Pi's session_name (SessionStart) and name
-// (session_info_changed). A cleared Pi name reports none, so deck's name stays.
+// (session_info_changed). A cleared Pi name carries no title.
 func (p payload) harnessTitle() string {
 	switch {
 	case p.SessionTitle != "":
@@ -613,9 +627,9 @@ func followConversation(ctx context.Context, db Store, p payload, session store.
 }
 
 // followNamed hands a conversation change to follow when the hook carries a
-// name of the new conversation.
+// name of the new conversation, or says it has none.
 func followNamed(ctx context.Context, p payload, session store.Session, follow FollowFunc) (handled bool, err error) {
-	if follow == nil || p.harnessTitle() == "" {
+	if follow == nil || (p.harnessTitle() == "" && !p.noName) {
 		return false, nil
 	}
 	return follow(ctx, session.ID, p.ConversationID, p.adoptHint(session.NameGuard()))

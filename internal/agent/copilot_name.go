@@ -73,6 +73,9 @@ func (Copilot) ReadName(in NameProbeInput) (string, bool, bool) {
 	if !marked {
 		return "", false, false
 	}
+	if in.Answered != nil {
+		*in.Answered = true
+	}
 	name := strings.TrimSpace(ws.Name)
 	return name, explicit, name != ""
 }

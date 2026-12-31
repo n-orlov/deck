@@ -100,7 +100,7 @@ func hookEventHookSource(settings config.Settings) func() service.EventHookDispa
 
 // hookNameHint is a hook's name hint as the service takes it.
 func hookNameHint(hint hookrecv.AdoptHint) service.NameHint {
-	return service.NameHint{TranscriptPath: hint.TranscriptPath, SessionTitle: hint.SessionTitle, Before: &hint.Before}
+	return service.NameHint{TranscriptPath: hint.TranscriptPath, SessionTitle: hint.SessionTitle, NoName: hint.NoName, Before: &hint.Before}
 }
 
 // hookAdopter is the name adoption a trigger hook (Stop, UserPromptSubmit,

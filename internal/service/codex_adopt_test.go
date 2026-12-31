@@ -44,7 +44,8 @@ func setCodexThreadName(t *testing.T, home, id string, name any) {
 
 // TestCodexReadNameAdoptsGeneratedThenFreezesOnChange drives the heuristic of
 // SPEC §8.2 through the service: the first threads.name is Codex's generated
-// title (harness), a later different one was typed by a human (user, frozen).
+// title (harness), a later different one was typed by a human (user), and so is
+// every one after it.
 func TestCodexReadNameAdoptsGeneratedThenFreezesOnChange(t *testing.T) {
 	codexHome := t.TempDir()
 	svc, db, _, _ := newAgentTestService(t, map[string]string{"CODEX_HOME": codexHome}, "codex-adopt")
@@ -74,7 +75,7 @@ func TestCodexReadNameAdoptsGeneratedThenFreezesOnChange(t *testing.T) {
 	}
 
 	setCodexThreadName(t, codexHome, row.ConversationID, "something else")
-	if renamed, _ := svc.AdoptName(context.Background(), row.ID); renamed {
-		t.Fatal("a frozen user row followed Codex again")
+	if renamed, err := svc.AdoptName(context.Background(), row.ID); err != nil || !renamed {
+		t.Fatalf("a second rename in Codex: renamed=%v err=%v", renamed, err)
 	}
 }

@@ -45,7 +45,10 @@ func (s Service) AdoptName(ctx context.Context, sessionID string) (bool, error) 
 type NameHint struct {
 	TranscriptPath string
 	SessionTitle   string
-	Before         *store.NameGuard
+	// NoName reports that the harness's hook says it holds no name, which is
+	// the observation none.
+	NoName bool
+	Before *store.NameGuard
 }
 
 // guard is the guard values an observation of session is committed against.
@@ -134,11 +137,14 @@ func (s Service) announceAdopted(ctx context.Context, sessionID string, obs stor
 }
 
 // readObservation asks the hook's hint, else the adapter, for the agent's
-// name. A title the harness reports in its own hook is a name a human chose. A
+// name. A hook that says the agent holds no name is the answer none. A title the harness reports in its own hook is a name a human chose. A
 // pane title is never an observation; it can only be a generated name. For an
 // adapter that tells its records apart, the record it reads wins over the
 // hook's title, which says nothing about when it was written.
 func (s Service) readObservation(ctx context.Context, session store.Session, hint NameHint) store.NameObservation {
+	if hint.NoName {
+		return store.NameObservation{Observed: true}
+	}
 	title := harnessName(hint.SessionTitle)
 	adapter, ok := s.Agents.Lookup(session.Agent)
 	records := s.recordsTitles(session.Agent)
@@ -176,7 +182,8 @@ func (s Service) probeObservation(ctx context.Context, adapter agent.Adapter, se
 	name, explicit, ok := agent.ReadName(adapter, probe)
 	switch {
 	case ok && explicit:
-		return store.NameObservation{Observed: true, Chosen: harnessName(name), Record: store.NameRecord(record)}
+		_, first := adapter.(agent.FirstTitler)
+		return store.NameObservation{Observed: true, Chosen: harnessName(name), Record: store.NameRecord(record), FirstGenerated: first}
 	case ok:
 		return store.NameObservation{Observed: answered, Generated: harnessName(name)}
 	}
@@ -216,12 +223,12 @@ func (s Service) placeName(ctx context.Context, session store.Session, obs *stor
 }
 
 // FollowConversationNamed commits a hook's new conversation id together with
-// the name the hook carries, as the first observation of that conversation.
-// handled is false when there is no such name to commit, and the caller then
+// the name the hook carries, or that it says there is none, as the first
+// observation of that conversation. handled is false when the hook says neither, and the caller then
 // only follows the conversation. An error means neither was committed.
 func (s Service) FollowConversationNamed(ctx context.Context, sessionID, conversationID string, hint NameHint) (bool, error) {
 	title := harnessName(hint.SessionTitle)
-	if s.Store == nil || s.Clock == nil || title == "" {
+	if s.Store == nil || s.Clock == nil || (title == "" && !hint.NoName) {
 		return false, nil
 	}
 	session, err := s.Store.GetSession(ctx, sessionID)
@@ -255,7 +262,6 @@ func (s Service) nameProbe(ctx context.Context, adapter agent.Adapter, session s
 	home, _ := os.UserHomeDir()
 	return agent.NameProbeInput{
 		Home: home, CWD: session.CWD, ConversationID: session.ConversationID,
-		AdoptedName:    adoptedName(session),
 		Env:            s.probeEnv(ctx, adapter.Capabilities().TranscriptEnvKeys, session),
 		TranscriptPath: hint.TranscriptPath,
 		PaneTitle:      s.paneTitleReader(ctx, session),
@@ -347,13 +353,4 @@ func (s Service) offerRenamed(ctx context.Context, sessionID, source, name strin
 	s.offerHook(ctx, HookEvent{
 		SessionID: sessionID, StoredKind: "renamed", Reason: source, Message: name, At: s.Clock.Now(),
 	})
-}
-
-// adoptedName is the name deck took from the harness for session, or "" when
-// the row has not adopted one (a derived or user row).
-func adoptedName(session store.Session) string {
-	if session.NameSource == "harness" {
-		return session.Name
-	}
-	return ""
 }

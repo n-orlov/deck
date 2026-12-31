@@ -77,21 +77,24 @@ func logNameDegrade(msg string) {
 // columns are not what deck expects (logged once). A NULL name means Codex
 // has not named the thread yet, which is no name, not a reason to degrade.
 //
-// Codex does not say whether a name was chosen by a human. explicit is the
-// best-effort heuristic in SPEC §8.2: a name that differs from the one deck
-// already adopted from Codex (NameProbeInput.AdoptedName) was changed after
-// Codex generated its title, so a human did it.
+// Codex does not say whether a name was chosen by a human, so every
+// `threads.name` is reported as explicit and the naming rules tell a generated
+// first title apart (FirstTitleIsGenerated). A pane title is never explicit
+// and no answer of Codex's store.
 func (Codex) ReadName(in NameProbeInput) (string, bool, bool) {
 	name, found, degraded := codexThreadName(in)
 	if degraded {
 		name = codexPaneName(in)
-		found = name != ""
+		return name, false, name != ""
 	}
-	if !found {
-		return "", false, false
+	if in.Answered != nil {
+		*in.Answered = true
 	}
-	return name, codexNameChanged(name, in.AdoptedName), true
+	return name, found, found
 }
+
+// FirstTitleIsGenerated marks Codex as a FirstTitler.
+func (Codex) FirstTitleIsGenerated() {}
 
 // codexThreadName reads the name from the database; degraded reports that the
 // database could not answer at all.
@@ -204,17 +207,4 @@ func codexPaneName(in NameProbeInput) string {
 		return ""
 	}
 	return strings.TrimSpace(strings.TrimSuffix(title, suffix))
-}
-
-// codexSuffixed matches the "-2", "-3" ... deck appends to keep names apart.
-var codexSuffixed = regexp.MustCompile(`-\d+$`)
-
-// codexNameChanged is the explicit/generated heuristic: a name differing from
-// the adopted one (ignoring deck's own collision suffix) was set after Codex's
-// generated title. With nothing adopted yet, the name is the first one.
-func codexNameChanged(name, adopted string) bool {
-	if adopted == "" {
-		return false
-	}
-	return name != adopted && name != codexSuffixed.ReplaceAllString(adopted, "")
 }
