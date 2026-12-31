@@ -118,6 +118,25 @@ type pushAttempt struct {
 	mayHold bool
 	// left is the record of the command this attempt types, or found typed.
 	left store.LeftCommand
+	// writes is what the attempt's writes about its command check, but for the
+	// time of each write.
+	writes store.CommandGuard
+}
+
+// errOvertaken is a write the store refused: the attempt's claim or hold on the
+// pane is gone, or the session was renamed or launched again since.
+var errOvertaken = errors.New("another attempt or rename overtook this one")
+
+// keep writes the command the row keeps as unsubmitted, while the attempt still
+// may (SPEC §8).
+func (a *pushAttempt) keep(ctx context.Context, left store.LeftCommand) error {
+	guard := a.writes
+	guard.At = a.s.Clock.Now().UnixMilli()
+	kept, err := a.s.Store.SetLeftCommand(ctx, guard, left)
+	if err == nil && !kept {
+		return errOvertaken
+	}
+	return err
 }
 
 // sendable reports a due name that has a send left and none waiting.
@@ -146,6 +165,10 @@ func (s Service) attemptPush(ctx context.Context, sessionID string, attempt push
 	attempt.claim = store.PushClaim{
 		SessionID: session.ID, Owner: newHoldOwner(), Revision: session.RenameRevision,
 		At: now.UnixMilli(), Until: now.Add(paneHoldTTL).UnixMilli(),
+	}
+	attempt.writes = store.CommandGuard{
+		SessionID: session.ID, Owner: attempt.claim.Owner,
+		Claimed: true, Named: true, Revision: session.RenameRevision,
 	}
 	claimed, err := s.Store.ClaimPush(ctx, attempt.claim)
 	if err != nil || !claimed {
@@ -176,7 +199,9 @@ func (a *pushAttempt) run(ctx context.Context) PushResult {
 	if !a.current(ctx) {
 		return PushResult{}
 	}
-	if err := a.sendSubmit(ctx); err != nil {
+	if err := a.sendSubmit(ctx); errors.Is(err, errOvertaken) {
+		return PushResult{}
+	} else if err != nil {
 		return a.unconfirmed(ctx, fmt.Sprintf("Enter could not be sent: %v", err))
 	}
 	return PushResult{Sent: true, Note: "rename sent to " + a.session.Agent}
@@ -297,7 +322,7 @@ func (a *pushAttempt) forgetIfGone(ctx context.Context, lines []string) {
 		return
 	}
 	a.prior = store.LeftCommand{}
-	_ = a.s.Store.SetLeftCommand(ctx, a.session.ID, a.prior)
+	_ = a.keep(ctx, a.prior)
 }
 
 // gone reports a composer that holds neither command nor its beginning.
@@ -323,14 +348,15 @@ func (a *pushAttempt) noteCommand(ctx context.Context, typed bool) {
 
 // sendSubmit sends the final key. The command stops being a leftover before the
 // key goes out, so a deck that dies here never sends it a second one; it is one
-// again when the key does not go out.
+// again when the key does not go out. That first write is the last check before
+// the key: refused, no Enter is sent.
 func (a *pushAttempt) sendSubmit(ctx context.Context) error {
-	if err := a.s.Store.SetLeftCommand(ctx, a.session.ID, store.LeftCommand{}); err != nil {
+	if err := a.keep(ctx, store.LeftCommand{}); err != nil {
 		return err
 	}
 	err := a.port.SendPlan(ctx, a.session.Slug, a.submit)
 	if err != nil {
-		_ = a.s.Store.SetLeftCommand(context.WithoutCancel(ctx), a.session.ID, a.left)
+		_ = a.keep(context.WithoutCancel(ctx), a.left)
 	}
 	return err
 }
@@ -433,7 +459,7 @@ func (a *pushAttempt) awaitCommand(ctx context.Context) string {
 		}
 		if holding == agent.ComposerOther {
 			// A person types there: what stays is no longer deck's command alone.
-			_ = a.s.Store.SetLeftCommand(ctx, a.session.ID, store.LeftCommand{})
+			_ = a.keep(ctx, store.LeftCommand{})
 			return "the input line changed before Enter"
 		}
 		if polls <= 0 || a.s.pause(ctx, paneWaitPoll) != nil {
@@ -517,6 +543,11 @@ func newHoldOwner() string {
 // rename is typed into it, also from another process (SPEC §8, R538). The
 // returned func gives it back. A session the store does not hold has no lock.
 func (s Service) holdPane(ctx context.Context, sessionID string) (func(), error) {
+	return s.holdPaneAs(ctx, sessionID, newHoldOwner())
+}
+
+// holdPaneAs is holdPane for a caller that writes under its hold, as owner.
+func (s Service) holdPaneAs(ctx context.Context, sessionID, owner string) (func(), error) {
 	none := func() {}
 	if s.Store == nil || s.Clock == nil {
 		return none, nil
@@ -524,7 +555,6 @@ func (s Service) holdPane(ctx context.Context, sessionID string) (func(), error)
 	if _, err := s.Store.GetSession(ctx, sessionID); err != nil {
 		return none, nil
 	}
-	owner := newHoldOwner()
 	if err := s.awaitPane(ctx, sessionID, owner); err != nil {
 		return none, err
 	}

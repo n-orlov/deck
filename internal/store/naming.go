@@ -519,17 +519,25 @@ func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit 
 }
 
 // SetLeftCommand records the command deck is about to type, or has not
-// submitted after all; the zero value forgets it.
-func (s *Store) SetLeftCommand(ctx context.Context, sessionID string, left LeftCommand) error {
-	if sessionID == "" {
-		return errors.New("session id is required")
+// submitted after all; the zero value forgets it. It reports false, writing
+// nothing, when g no longer holds: what another attempt kept stays.
+func (s *Store) SetLeftCommand(ctx context.Context, g CommandGuard, left LeftCommand) (bool, error) {
+	if g.SessionID == "" {
+		return false, errors.New("session id is required")
 	}
-	return s.sendTx(ctx, "keep typed command", func(tx *sql.Tx) error {
-		return editSentStateTx(ctx, tx, sessionID, func(state sentState) sentState {
+	kept := false
+	err := s.sendTx(ctx, "keep typed command", func(tx *sql.Tx) error {
+		held, err := commandGuardHeldTx(ctx, tx, g)
+		if err != nil || !held {
+			return err
+		}
+		kept = true
+		return editSentStateTx(ctx, tx, g.SessionID, func(state sentState) sentState {
 			state.Left = left
 			return state
 		})
 	})
+	return kept && err == nil, err
 }
 
 func editSentNamesTx(ctx context.Context, tx *sql.Tx, sessionID string, edit func([]string) []string) error {

@@ -2669,14 +2669,21 @@ launch, a hook's pass) types in its own course.
   the first of its rename's 3 sends. A resume of a Copilot conversation passes no name either
   (§8.4), so the tick types it once the resumed row is idle.
 - An attempt is claimed in `state.db` for one rename revision before any key is sent, so two decks
-  send it once. A claim whose revision is no longer the row's, or that another attempt has taken
-  over, sends no further key and writes nothing over its successor. Just before its first key the
-  attempt counts the send, holds the name pending, records the sent name and marks a launch name as
-  typed, in one write and only while the claim, its revision and the conversation are the row's.
-  When that key does not reach the pane, the count and the pending name go back under the same claim
-  and revision. The sent name the attempt recorded goes back while the pane is still its own, also
-  after a newer rename, and only in the conversation it was recorded in. The attempt also holds the
-  row's pane lock, as every message deck delivers to a pane does (`-ctl send`, a typed initial
+  send it once. It sends its `Enter` only while it still holds that claim, the claim has not run
+  out, it still holds the pane and the row still has that revision, and it writes nothing over its
+  successor. Every write of the command deck keeps as unsubmitted, and the writes that begin and
+  cancel a send, check this in their own transaction. For the `Enter` that check is the last one
+  before the key: the write that stops the command being a leftover is the check, and when it is
+  refused no `Enter` goes out. What happens between it and tmux's call is not seen. A kept push, the
+  startup naming's included, needs all of the claim, the pane and the revision. A launch name with
+  no claim (adoption off) needs the pane, the revision and the launch it belongs to. The clearing
+  before a message needs the pane alone. Just before its first key the attempt counts the send,
+  holds the name pending, records the sent name and marks a launch name as typed, in one write and
+  only while it holds the claim, the pane and the revision and the conversation is the row's. When
+  that key does not reach the pane, the count, the pending name and the kept command go back under
+  the same claim, pane and revision. The sent name the attempt recorded goes back while the pane is
+  still its own, also after a newer rename, and only in the conversation it was recorded in. The
+  attempt also holds the row's pane lock, as every message deck delivers to a pane does (`-ctl send`, a typed initial
   message): a delivery waits for an attempt that is typing, and no attempt starts during a delivery,
   also between processes. A claim or lock left by a deck that died expires after 30 seconds.
 - One attempt goes to one pane id of one launch generation. The gates are read immediately before the

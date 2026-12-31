@@ -143,6 +143,52 @@ type PushSend struct {
 	LaunchName string
 }
 
+// CommandGuard is what a write about a rename command deck types checks in its
+// own transaction (SPEC §8): Owner's hold on the row's pane, not run out at At,
+// and what else its writer needs.
+type CommandGuard struct {
+	SessionID string
+	Owner     string
+	At        int64
+	// Claimed asks for Owner's claim too, not run out: a kept push.
+	Claimed bool
+	// Named asks that the row still has the name revision Revision.
+	Named    bool
+	Revision int64
+	// Launched asks that the row is still in the launch Generation: a launch
+	// name, which has no claim.
+	Launched   bool
+	Generation string
+}
+
+// guard is the guard of a kept push's send: its claim, its hold and the name
+// revision.
+func (send PushSend) guard() CommandGuard {
+	return CommandGuard{
+		SessionID: send.SessionID, Owner: send.Owner, At: send.At,
+		Claimed: true, Named: true, Revision: send.Revision,
+	}
+}
+
+const commandGuardSQL = `SELECT COALESCE(launch_lease_owner, '') FROM sessions
+	WHERE id = ?1 AND pane_lock_owner IS ?2 AND pane_lock_until > ?3
+	AND (NOT ?4 OR (push_claim_owner IS ?2 AND push_claim_until > ?3))
+	AND (NOT ?5 OR rename_revision = ?6)`
+
+// commandGuardHeldTx reports that g still holds.
+func commandGuardHeldTx(ctx context.Context, tx *sql.Tx, g CommandGuard) (bool, error) {
+	var lease string
+	err := tx.QueryRowContext(ctx, commandGuardSQL, g.SessionID, g.Owner, g.At, g.Claimed, g.Named, g.Revision).Scan(&lease)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, generation := splitOwnerGeneration(lease)
+	return !g.Launched || generation == g.Generation, nil
+}
+
 // sameConversationSQL holds while the row is in the conversation an attempt
 // read, given twice.
 const sameConversationSQL = `(? = '' OR COALESCE(conversation_id, '') = ?)`
@@ -160,8 +206,9 @@ func (s *Store) PushClaimHeld(ctx context.Context, c PushClaim) (bool, error) {
 
 // BeginPushSend counts a send of the claimed push, holds its name pending and
 // records it as sent, before the keys go out, all in one transaction. It
-// reports false, writing nothing, when the claim, its revision or the
-// conversation is no longer the row's.
+// reports false, writing nothing, when the claim has run out or was taken over,
+// the hold on the pane is gone, or the rename or the conversation is no longer
+// the row's.
 func (s *Store) BeginPushSend(ctx context.Context, send PushSend) (bool, error) {
 	began := false
 	err := s.sendTx(ctx, "begin rename send", func(tx *sql.Tx) (err error) {
@@ -172,10 +219,13 @@ func (s *Store) BeginPushSend(ctx context.Context, send PushSend) (bool, error) 
 }
 
 func beginPushSendTx(ctx context.Context, tx *sql.Tx, send PushSend) (bool, error) {
+	if held, err := commandGuardHeldTx(ctx, tx, send.guard()); err != nil || !held {
+		return false, err
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE sessions SET push_sends = push_sends + 1,
 		pending_harness_name = push_due_name, pending_harness_name_at = ?
-		WHERE id = ? AND rename_revision = ? AND push_claim_owner IS ? AND push_due_name IS NOT NULL
-		AND `+sameConversationSQL, send.At, send.SessionID, send.Revision, send.Owner, send.Conversation, send.Conversation)
+		WHERE id = ? AND push_due_name IS NOT NULL AND `+sameConversationSQL,
+		send.At, send.SessionID, send.Conversation, send.Conversation)
 	if err != nil {
 		return false, err
 	}
@@ -211,9 +261,10 @@ func markLaunchTypedTx(ctx context.Context, tx *sql.Tx, send PushSend) error {
 }
 
 // CancelPushSend takes back a send of which nothing reached the pane. The send
-// count and the pending name go back only while the claim and its revision are
-// the row's. The sent name this attempt recorded goes back while its pane is
-// still the attempt's, so that no other has recorded one since, and only in the
+// count, the pending name and the kept command go back only while the claim has
+// not run out and it, the hold on the pane and the revision are the row's. The
+// sent name this attempt recorded goes back while its pane is still the
+// attempt's, so that no other has recorded one since, and only in the
 // conversation it was recorded in: a change has cleared the list already.
 func (s *Store) CancelPushSend(ctx context.Context, send PushSend) error {
 	return s.sendTx(ctx, "cancel rename send", func(tx *sql.Tx) error {
@@ -222,10 +273,15 @@ func (s *Store) CancelPushSend(ctx context.Context, send PushSend) error {
 }
 
 func cancelPushSendTx(ctx context.Context, tx *sql.Tx, send PushSend) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET push_sends = MAX(push_sends - 1, 0),
-		pending_harness_name = NULL, pending_harness_name_at = NULL
-		WHERE id = ? AND rename_revision = ? AND push_claim_owner IS ?`, send.SessionID, send.Revision, send.Owner); err != nil {
+	held, err := commandGuardHeldTx(ctx, tx, send.guard())
+	if err != nil {
 		return err
+	}
+	if held {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET push_sends = MAX(push_sends - 1, 0),
+			pending_harness_name = NULL, pending_harness_name_at = NULL WHERE id = ?`, send.SessionID); err != nil {
+			return err
+		}
 	}
 	var own bool
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) > 0 FROM sessions WHERE id = ? AND pane_lock_owner IS ? AND `+
@@ -236,7 +292,10 @@ func cancelPushSendTx(ctx context.Context, tx *sql.Tx, send PushSend) error {
 		return nil
 	}
 	return editSentStateTx(ctx, tx, send.SessionID, func(state sentState) sentState {
-		state.Sent, state.Left = removeSent(state.Sent, send.SentName), send.Prior
+		state.Sent = removeSent(state.Sent, send.SentName)
+		if held {
+			state.Left = send.Prior
+		}
 		return state
 	})
 }

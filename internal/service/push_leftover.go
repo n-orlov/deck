@@ -19,11 +19,12 @@ var ErrUnsentRename = errors.New("the agent's input may still hold an unsent ren
 // holdPaneForMessage takes the pane for a message, with no rename command of
 // deck's left in the composer by an attempt that ended before its Enter.
 func (s Service) holdPaneForMessage(ctx context.Context, sessionID string) (func(), error) {
-	release, err := s.holdPane(ctx, sessionID)
+	owner := newHoldOwner()
+	release, err := s.holdPaneAs(ctx, sessionID, owner)
 	if err != nil {
 		return release, err
 	}
-	if err := s.clearLeftover(ctx, sessionID); err != nil {
+	if err := s.clearLeftover(ctx, sessionID, owner); err != nil {
 		release()
 		return func() {}, err
 	}
@@ -53,9 +54,9 @@ type leftover struct {
 
 // clearLeftover empties the composer of deck's own unsent rename command. A
 // draft is not touched, and one that holds a rename command refuses the
-// message once the time of one send is over.
-func (s Service) clearLeftover(ctx context.Context, sessionID string) error {
-	l, ok := s.newLeftover(ctx, sessionID)
+// message once the time of one send is over. owner holds the pane.
+func (s Service) clearLeftover(ctx context.Context, sessionID, owner string) error {
+	l, ok := s.newLeftover(ctx, sessionID, owner)
 	if !ok {
 		return nil
 	}
@@ -104,18 +105,22 @@ func (l *leftover) act(ctx context.Context, step leftoverStep) (done bool, err e
 }
 
 // finish forgets the kept command once the message may go in: it submits the
-// composer, so nothing of deck's stays there. err keeps the record.
+// composer, so nothing of deck's stays there. err keeps the record, and so does
+// a hold on the pane that is gone.
 func (l *leftover) finish(ctx context.Context, err error) error {
 	if err != nil {
 		return err
 	}
-	return l.s.Store.SetLeftCommand(ctx, l.session.ID, store.LeftCommand{})
+	if err := l.keep(ctx, store.LeftCommand{}); !errors.Is(err, errOvertaken) {
+		return err
+	}
+	return nil
 }
 
-// newLeftover reads the row afresh, the pane being held. ok is false for a row
-// whose agent takes no kept push, or that deck typed no rename for.
-func (s Service) newLeftover(ctx context.Context, sessionID string) (*leftover, bool) {
-	if s.Store == nil {
+// newLeftover reads the row afresh, the pane being held by owner. ok is false
+// for a row whose agent takes no kept push, or that deck typed no rename for.
+func (s Service) newLeftover(ctx context.Context, sessionID, owner string) (*leftover, bool) {
+	if s.Store == nil || s.Clock == nil {
 		return nil, false
 	}
 	session, err := s.Store.GetSession(ctx, sessionID)
@@ -126,7 +131,10 @@ func (s Service) newLeftover(ctx context.Context, sessionID string) (*leftover, 
 	if !ok || !keepsDue(adapter) {
 		return nil, false
 	}
-	l := &leftover{pushAttempt: pushAttempt{s: s, adapter: adapter, session: session}}
+	l := &leftover{pushAttempt: pushAttempt{
+		s: s, adapter: adapter, session: session,
+		writes: store.CommandGuard{SessionID: sessionID, Owner: owner},
+	}}
 	return l, l.readPlans()
 }
 

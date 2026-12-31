@@ -77,7 +77,10 @@ func (s Service) typeLaunchName(ctx context.Context, adapter agent.Adapter, sess
 	defer func() { _ = s.Store.UnlockPane(context.WithoutCancel(ctx), session.ID, owner) }()
 	// The name is due only for this one try, never on the row.
 	session.PushDueName = pushed
-	attempt := &pushAttempt{s: s, adapter: adapter, session: session, launch: name}
+	attempt := &pushAttempt{s: s, adapter: adapter, session: session, launch: name, writes: store.CommandGuard{
+		SessionID: session.ID, Owner: owner, Named: true, Revision: session.RenameRevision,
+		Launched: true, Generation: session.LaunchGeneration,
+	}}
 	return attempt.runOnce(ctx)
 }
 
@@ -112,13 +115,14 @@ func (a *pushAttempt) runOnce(ctx context.Context) launchAttempt {
 func (a *pushAttempt) submitOnce(ctx context.Context, typed bool) string {
 	a.noteCommand(ctx, typed)
 	if !typed {
-		if err := a.s.Store.SetLeftCommand(ctx, a.session.ID, a.left); err != nil {
+		if err := a.keep(ctx, a.left); err != nil {
+			a.s.forgetSentName(context.WithoutCancel(ctx), a.adapter, a.session.ID, a.session.PushDueName)
 			return fmt.Sprintf("the keystrokes could not be recorded: %v", err)
 		}
 		reached, reason := a.typeText(ctx)
 		if !reached {
 			a.s.forgetSentName(context.WithoutCancel(ctx), a.adapter, a.session.ID, a.session.PushDueName)
-			_ = a.s.Store.SetLeftCommand(context.WithoutCancel(ctx), a.session.ID, a.prior)
+			_ = a.keep(context.WithoutCancel(ctx), a.prior)
 		}
 		if reason != "" {
 			return reason
