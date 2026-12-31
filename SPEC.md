@@ -2498,7 +2498,9 @@ record read in every file it read one in, however many, all cleared with them wh
 id changes. A record at or before the one kept for its file, the title from before a send read again
 included, is no new observation, whatever its text: it uses up no sent name, renames nothing and
 leaves a baseline that is read (one that is *not read yet* takes it). A fresh record of the same
-text is a new observation and uses up one sent name.
+text is a new observation and uses up one sent name. One accepted limit of the read (§8.1): a title
+record that starts at exactly the first byte of the read window may be taken for a cut one and
+skipped until a later record.
 An `agent-name` record directly after a `custom-title` of the same title, only white space between
 them, belongs to that record: Claude writes the two for one rename. When an `agent-name` is the first
 record of a read starting mid-file, the line before it is not seen: it belongs to the last record

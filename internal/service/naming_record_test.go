@@ -494,3 +494,52 @@ func TestNamingTitleOfTheFirstConversationHookUsesUpNothing(t *testing.T) {
 	r.want("swift-otter", "user", "one", true)
 	r.wantSent()
 }
+
+// R536: a title from before a send that is only an agent-name is read once too,
+// and echoes that are only agent-names keep the latest deck name in both orders.
+func TestNamingRereadOfAnAgentNameOnlyTitleUsesUpNothing(t *testing.T) {
+	for order, echoes := range map[string][]string{"in order": {"x", "z"}, "reversed": {"z", "x"}} {
+		t.Run(order, func(t *testing.T) {
+			r := newNameRig(t)
+			r.row("swift-otter", "user")
+			r.write(userTurn, agentName("x"))
+			r.pass()
+			r.deckRename("x")
+			r.deckRename("z")
+			r.pass()
+			r.write(userTurn)
+			r.pass()
+			r.wantSent("x", "z")
+			for i, echo := range echoes {
+				r.write(agentName(echo))
+				r.pass()
+				r.pass()
+				r.want("z", "user", echo, true)
+				r.wantSent(echoes[i+1:]...)
+			}
+		})
+	}
+}
+
+// R536 and R537: the title from before a send stays an old one while turns and
+// generated titles move the read window over it, its place in the window
+// different on every pass.
+func TestNamingRereadWhileTheWindowMovesUsesUpNothing(t *testing.T) {
+	r := newNameRig(t)
+	r.row("swift-otter", "user")
+	turn := func(size int) string { return `{"type":"user","pad":"` + strings.Repeat("p", size) + `"}` }
+	r.write(turn(600 * 1024))
+	r.echo("x")
+	r.deckRename("x")
+	r.deckRename("z")
+	for i := range 4 {
+		r.write(turn(100*1024), aiTitle(fmt.Sprintf("generated %d", i)))
+		r.pass()
+		r.want("z", "user", "x", true)
+		r.wantSent("x", "z")
+	}
+	r.echo("z")
+	r.echo("x")
+	r.want("z", "user", "x", true)
+	r.wantSent()
+}
