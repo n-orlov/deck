@@ -140,7 +140,7 @@ func mayHoldRename(session store.Session) bool {
 
 // judge says what the composer on screen asks for.
 func (l *leftover) judge(screen string) leftoverStep {
-	lines, ok := l.adapter.(agent.ComposerReader).Composer(screen)
+	lines, ok := l.composer(screen)
 	if !ok {
 		// A dialog or another screen hides the composer: only a row with an
 		// ended attempt may have a command under it.

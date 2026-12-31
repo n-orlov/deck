@@ -45,6 +45,15 @@ func (s Service) tryLaunchName(ctx context.Context, session store.Session) launc
 	if !ok {
 		return launchAttempt{done: true}
 	}
+	if keepsDue(adapter) && s.adoptionOn(session) {
+		return s.keptLaunchName(ctx, adapter, session, name)
+	}
+	return s.typeLaunchName(ctx, adapter, session, name)
+}
+
+// typeLaunchName types a launch name once, keeping nothing: the startup naming
+// with adoption off, or of an adapter whose composer deck cannot read.
+func (s Service) typeLaunchName(ctx context.Context, adapter agent.Adapter, session store.Session, name string) launchAttempt {
 	if sent, found, err := s.Store.LastSessionEventReason(ctx, session.ID, EventHarnessNameSent); err != nil || (found && sent == name) {
 		return launchAttempt{done: true}
 	}
@@ -65,6 +74,26 @@ func (s Service) tryLaunchName(ctx context.Context, session store.Session) launc
 	}
 	result := s.sendRename(ctx, adapter, session, pushed)
 	return launchAttempt{done: true, sent: result.Sent, note: result.Note}
+}
+
+// keptLaunchName is the startup naming of a push that is kept until it lands:
+// typing the launch name is the first of its rename's sends (R538). Only that
+// first send goes into a starting row; a running deck's retry makes the others
+// once the row is idle.
+func (s Service) keptLaunchName(ctx context.Context, adapter agent.Adapter, session store.Session, name string) launchAttempt {
+	pushed, ok := agent.SanitisePushName(session.Agent, name)
+	if !ok || session.PushSends > 0 || session.PendingHarnessName != "" {
+		return launchAttempt{done: true}
+	}
+	if session.PushDueName == "" {
+		if err := s.Store.SetLaunchPushDue(ctx, session.ID, session.RenameRevision, pushed, EventHarnessNameSent, name); err != nil {
+			return launchAttempt{note: err.Error()}
+		}
+	}
+	result := s.attemptPush(ctx, session.ID, pushAttempt{adapter: adapter, launch: name})
+	fresh, err := s.Store.GetSession(ctx, session.ID)
+	done := err == nil && (fresh.PushSends > 0 || fresh.PushDueName == "")
+	return launchAttempt{done: done, sent: result.Sent, note: result.Note}
 }
 
 // ApplyLaunchNameWhenReady is the startup naming of a session no running deck

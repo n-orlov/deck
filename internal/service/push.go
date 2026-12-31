@@ -46,13 +46,25 @@ func (p tmuxPanePort) Pin(ctx context.Context, slug string) (PanePort, error) {
 	if !ok {
 		return nil, fmt.Errorf("session %q has no live pane", slug)
 	}
-	return pinnedPane{p.s, pane.ID}, nil
+	return pinnedPane{p.s, pane.ID, pane.Width}, nil
 }
 
 // pinnedPane is one tmux pane, whatever its session is called.
 type pinnedPane struct {
-	s  Service
-	id string
+	s     Service
+	id    string
+	width int
+}
+
+// Width is the pane's width in columns when it was pinned.
+func (p pinnedPane) Width() int { return p.width }
+
+// paneWidth is the width of the pane a port reads, 0 when it does not say.
+func paneWidth(port PanePort) int {
+	if sized, ok := port.(interface{ Width() int }); ok {
+		return sized.Width()
+	}
+	return 0
 }
 
 func (p pinnedPane) Screen(ctx context.Context, _ string) (string, error) {
@@ -289,6 +301,11 @@ func (s Service) pushRefusal(ctx context.Context, adapter agent.Adapter, session
 	if !gated && !agent.IsDialogDetector(adapter) {
 		return ""
 	}
+	return s.screenRefusal(ctx, adapter, session, gated)
+}
+
+// screenRefusal is pushRefusal's reading of the pane.
+func (s Service) screenRefusal(ctx context.Context, adapter agent.Adapter, session store.Session, gated bool) string {
 	screen, err := s.panePort().Screen(ctx, session.Slug)
 	if err != nil {
 		return "the pane could not be read to check for a focused dialog"

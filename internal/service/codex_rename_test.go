@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,24 +15,71 @@ import (
 	"github.com/n-orlov/deck/internal/store"
 )
 
-// codexPane is a recorder for the pane: the screen it shows and an ordered log
-// of every send and every pause, so the gap between the text and Enter is
-// asserted from the order and the injected pause, never from wall time.
+// codexPane is a recorder for the pane: the screen it shows, with what was
+// typed on its composer's line, and an ordered log of every send and every
+// pause, so the gap between the text and Enter is asserted from the order and
+// the injected pause, never from wall time.
 type codexPane struct {
 	t      *testing.T
 	screen string
 	log    []string
 	err    error
+	typed  string
+	// width is the pane's width, 0 when the pane does not say.
+	width int
+	// onTyped runs once, right after text reaches the composer.
+	onTyped func()
+	mu      sync.Mutex
 }
 
-func (p *codexPane) Screen(context.Context, string) (string, error) { return p.screen, nil }
+// codexEmptyComposer is Codex's composer line as a pane captured with its
+// styles shows it: the placeholder is faint.
+const codexEmptyComposer = "\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m"
+
+// codexStyled gives a plain capture's composer line its styles.
+func codexStyled(screen string) string {
+	at := strings.LastIndex(screen, "› Ask Codex to do anything")
+	if at < 0 {
+		return screen
+	}
+	return screen[:at] + codexEmptyComposer + screen[at+len("› Ask Codex to do anything"):]
+}
+
+func (p *codexPane) Screen(context.Context, string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.typed == "" {
+		return p.screen, nil
+	}
+	return strings.Replace(p.screen, codexEmptyComposer, "› "+p.typed, 1), nil
+}
+
+func (p *codexPane) Width() int { return p.width }
 
 func (p *codexPane) SendPlan(_ context.Context, _ string, plan []string) error {
+	p.mu.Lock()
 	p.log = append(p.log, "send:"+strings.Join(plan, "|"))
-	return p.err
+	if p.err != nil {
+		p.mu.Unlock()
+		return p.err
+	}
+	p.typed = typeKeys(p.typed, plan)
+	hook := p.onTyped
+	if p.typed == "" {
+		hook = nil
+	} else {
+		p.onTyped = nil
+	}
+	p.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return nil
 }
 
 func (p *codexPane) pause(_ context.Context, d time.Duration) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.log = append(p.log, "pause:"+d.String())
 	return nil
 }
@@ -42,7 +90,7 @@ func codexFixture(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(raw)
+	return codexStyled(string(raw))
 }
 
 func newCodexRig(t *testing.T, screen string) (Service, *store.Store, *codexPane) {
@@ -84,7 +132,7 @@ func eventReasons(t *testing.T, db *store.Store, id, kind string) []string {
 }
 
 func codexWant(id string) []string {
-	return []string{"send:/rename fix login " + id, "pause:700ms", "send:Enter"}
+	return []string{"send:\x15|/rename fix login " + id, "pause:700ms", "send:Enter"}
 }
 
 // TestCodexRenameLaunchSendsAfterReady: a fresh user row is typed into only
@@ -145,19 +193,24 @@ func TestCodexRenameNoSendWhileModalUp(t *testing.T) {
 	}
 }
 
-// TestCodexRenameFailureKeepsDecksName: a send that fails records
-// harness_rename_failed once, is not retried, and the row keeps its name.
+// TestCodexRenameFailureKeepsDecksName: a send of which nothing reached the
+// pane is not counted and records no failure: the name stays due, a later tick
+// tries again, and the row keeps its name.
 func TestCodexRenameFailureKeepsDecksName(t *testing.T) {
 	svc, db, pane := newCodexRig(t, codexFixture(t, "starting"))
 	pane.err = errors.New("tmux gone")
 	session := codexRow(t, db, "c3", "starting", "user")
 	svc.applyLaunchName(context.Background(), session)
+	session = mustGet(t, db, "c3")
+	if session.PushDueName != "fix login c3" || session.PushSends != 0 || session.PendingHarnessName != "" {
+		t.Fatalf("due = %q after %d sends, pending %q", session.PushDueName, session.PushSends, session.PendingHarnessName)
+	}
 	svc.applyLaunchName(context.Background(), session)
-	if got := eventReasons(t, db, "c3", EventHarnessRenameFailed); len(got) != 1 || !strings.Contains(got[0], "tmux gone") {
+	if got := eventReasons(t, db, "c3", EventHarnessRenameFailed); len(got) != 0 {
 		t.Errorf("failed events = %v", got)
 	}
-	if len(pane.log) != 1 {
-		t.Errorf("retried after a failure: %v", pane.log)
+	if len(pane.log) != 2 {
+		t.Errorf("not tried again after a failed send: %v", pane.log)
 	}
 	if got, _ := db.GetSession(context.Background(), "c3"); got.Name != "fix login c3" || got.NameSource != "user" {
 		t.Errorf("row = %q/%q", got.Name, got.NameSource)
@@ -256,7 +309,7 @@ func TestCodexRenameStartupNamingStillTakesStartingRow(t *testing.T) {
 	}
 	renamed, _ := db.GetSession(context.Background(), session.ID)
 	svc.applyLaunchName(context.Background(), renamed)
-	want := []string{"send:/rename renamed", "pause:700ms", "send:Enter"}
+	want := []string{"send:\x15|/rename renamed", "pause:700ms", "send:Enter"}
 	if !reflect.DeepEqual(pane.log, want) {
 		t.Fatalf("startup naming log = %v, want %v", pane.log, want)
 	}

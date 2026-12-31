@@ -75,12 +75,14 @@ func TestCodexApplyLaunchNameReportsAPromptThatNeverBecomesReady(t *testing.T) {
 	}
 }
 
-// A send that fails is reported to the caller and recorded once, and the row
-// keeps deck's name.
+// A send that fails is tried again until the wait ends, then reported to the
+// caller and recorded once; nothing is counted, and the row keeps deck's name,
+// still due.
 func TestCodexApplyLaunchNameReportsAFailedSend(t *testing.T) {
 	svc, db, pane := newCodexRig(t, codexFixture(t, "starting"))
 	pane.err = errors.New("tmux gone")
 	codexRow(t, db, "w3", "starting", "user")
+	svc.Pause = pollingPause(pane, 3, nil)
 	err := svc.ApplyLaunchNameWhenReady(context.Background(), "w3", time.Minute, testApplyPoll)
 	if err == nil || !strings.Contains(err.Error(), "tmux gone") {
 		t.Fatalf("err = %v", err)
@@ -88,8 +90,8 @@ func TestCodexApplyLaunchNameReportsAFailedSend(t *testing.T) {
 	if got := eventReasons(t, db, "w3", EventHarnessRenameFailed); len(got) != 1 {
 		t.Errorf("failed events = %v", got)
 	}
-	if got, _ := db.GetSession(context.Background(), "w3"); got.Name != "fix login w3" {
-		t.Errorf("name = %q", got.Name)
+	if got, _ := db.GetSession(context.Background(), "w3"); got.Name != "fix login w3" || got.PushDueName != got.Name || got.PushSends != 0 {
+		t.Errorf("name = %q, due %q after %d sends", got.Name, got.PushDueName, got.PushSends)
 	}
 }
 
@@ -117,8 +119,6 @@ func TestCodexApplyLaunchNameLeavesRowsItDoesNotOwn(t *testing.T) {
 func TestCodexApplyLaunchNameRacingTicksTypeOnce(t *testing.T) {
 	svc, db, pane := newCodexRig(t, codexFixture(t, "starting"))
 	session := codexRow(t, db, "w6", "starting", "user")
-	var mu sync.Mutex
-	svc.NamePane = lockedPane{pane, &mu}
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(2)
@@ -131,22 +131,11 @@ func TestCodexApplyLaunchNameRacingTicksTypeOnce(t *testing.T) {
 	wg.Wait()
 	sends := 0
 	for _, entry := range pane.log {
-		if strings.HasPrefix(entry, "send:/rename") {
+		if strings.Contains(entry, "/rename") {
 			sends++
 		}
 	}
 	if sends != 1 {
 		t.Fatalf("name typed %d times: %v", sends, pane.log)
 	}
-}
-
-type lockedPane struct {
-	*codexPane
-	mu *sync.Mutex
-}
-
-func (p lockedPane) SendPlan(ctx context.Context, slug string, plan []string) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.codexPane.SendPlan(ctx, slug, plan)
 }

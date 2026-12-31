@@ -15,14 +15,17 @@ func codexScreen(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(raw)
+	// The fixtures are plain captures; a pane captured with its styles shows
+	// the placeholder faint.
+	return strings.Replace(string(raw), "› Ask Codex to do anything", "\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m", 1)
 }
 
-// TestCodexRenamePlan: the plan is the typed command, then a lone Enter, and
+// TestCodexRenamePlan: the plan clears the line, types the command, then a
+// lone Enter, and
 // the declared gap between them is the ~0.7 s of R257.
 func TestCodexRenamePlan(t *testing.T) {
 	keys, ok := PushName(NewCodex(), NamePushInput{Name: "fix login"})
-	if !ok || !reflect.DeepEqual(keys, []string{"/rename fix login", "Enter"}) {
+	if !ok || !reflect.DeepEqual(keys, []string{"\x15", "/rename fix login", "Enter"}) {
 		t.Fatalf("plan = %v %v", keys, ok)
 	}
 	if gap := PushGap(NewCodex()); gap != 700*time.Millisecond {
@@ -31,8 +34,8 @@ func TestCodexRenamePlan(t *testing.T) {
 	if _, ok := PushName(NewCodex(), NamePushInput{Name: " \x1b[0m\n "}); ok {
 		t.Error("a name with nothing left was not declined")
 	}
-	if keys, _ := PushName(NewCodex(), NamePushInput{Name: "a\nb\x15c"}); keys[0] != "/rename a bc" {
-		t.Errorf("control characters survived: %q", keys[0])
+	if keys, _ := PushName(NewCodex(), NamePushInput{Name: "a\nb\x15c"}); keys[1] != "/rename a bc" {
+		t.Errorf("control characters survived: %q", keys[1])
 	}
 }
 

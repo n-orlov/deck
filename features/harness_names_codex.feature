@@ -110,3 +110,43 @@ Feature: Codex session names travel between deck and the harness
     Then the fake Codex thread of session "detached audit" is named "detached audit"
     And the fake Codex session index of session "detached audit" ends with the name "detached audit"
     And the state database session "detached audit" has name source "user"
+
+  Scenario: a name typed in deck while Codex is stopped reaches it after the next launch
+    Given a long-running fake "codex" binary is on PATH for future deck clients
+    And deck client "A" is started
+    When deck client "A" creates codex session "sleeper" with permission profile "safe"
+    Then the fake Codex pane of session "sleeper" is titled "sleeper"
+    When fake Codex session "sleeper" is prompted with "first"
+    And fake Codex session "sleeper" finishes its turn with "ready"
+    Then the fake Codex thread of session "sleeper" is named "sleeper"
+    When deck client "A" kills session "sleeper"
+    Then the state database session "sleeper" is "stopped" from "user" with killed_by_user=1
+    When deck client "A" renames session "sleeper" to "woken" from its detail dialog
+    Then the state database session "woken" has name source "user"
+    And the fake Codex thread of session "woken" is named "sleeper"
+    When deck client "A" selects session "woken"
+    And deck client "A" sends "r"
+    Then the state database session "woken" has an event of kind "harness_name_sent" with reason containing "woken"
+    And the fake Codex pane of session "woken" is titled "woken"
+    When fake Codex session "woken" is prompted with "carry on"
+    Then the fake Codex thread of session "woken" is named "woken"
+    And the state database session "woken" has no pending harness name
+    And session "woken" has no "harness_rename_failed" event
+    And session "woken" has no "harness_rename_refused" event
+    When deck client "A" exits cleanly
+
+  Scenario: a rename refused while Codex waits for an answer arrives after the answer
+    Given a long-running fake "codex" binary is on PATH for future deck clients
+    And deck client "A" is started
+    When deck client "A" creates codex session "held name" with permission profile "safe"
+    Then the fake Codex pane of session "held name" is titled "held name"
+    When fake Codex session "held name" is prompted with "first"
+    And fake Codex session "held name" requests approval to run tool "apply_patch"
+    Then the state database session "held name" has hook status "waiting", reason "apply_patch", message "", unseen, and notify_epoch 0
+    When deck client "A" renames session "held name" to "after answer" from its detail dialog
+    Then the state database session "after answer" has an event of kind "harness_rename_refused" with reason containing "waiting for an answer"
+    And the fake Codex thread of session "after answer" is named "held name"
+    When fake Codex session "after answer" finishes its turn with "done"
+    Then the fake Codex thread of session "after answer" is named "after answer"
+    And session "after answer" has no "harness_rename_failed" event
+    When deck client "A" exits cleanly

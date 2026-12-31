@@ -22,8 +22,9 @@ var codexModalMarkers = []string{
 	"Press enter to confirm or esc to cancel",
 }
 
-// PushName is Codex's rename keystroke plan (R257): `/rename <name>` typed
-// as literal text, then a lone Enter. Service sends the Enter after PushGap, so
+// PushName is Codex's rename keystroke plan (R257): clear the input line with
+// Ctrl-U, type `/rename <name>` as literal text, then a lone Enter. Service
+// sends the Enter after PushGap, so
 // Codex sees the command typed before it is submitted. A name with nothing
 // left once cleaned is declined.
 func (Codex) PushName(in NamePushInput) (keys []string, ok bool) {
@@ -31,7 +32,7 @@ func (Codex) PushName(in NamePushInput) (keys []string, ok bool) {
 	if !ok {
 		return nil, false
 	}
-	return []string{"/rename " + name, "Enter"}, true
+	return []string{composerClearLine, "/rename " + name, "Enter"}, true
 }
 
 // PushGap is the pause before the plan's final key (CodexRenameGap).
@@ -40,6 +41,12 @@ func (Codex) PushGap() time.Duration { return CodexRenameGap }
 // DialogFocused reports whether an update, trust or approval modal is on the
 // screen.
 func (Codex) DialogFocused(screen string) bool {
+	return codexDialogOn(plainLines(styledLines(screen)))
+}
+
+// codexDialogOn is DialogFocused for the lines of a screen without their styles.
+func codexDialogOn(lines []string) bool {
+	screen := strings.Join(lines, "\n")
 	for _, marker := range codexModalMarkers {
 		if strings.Contains(screen, marker) {
 			return true
@@ -48,14 +55,15 @@ func (Codex) DialogFocused(screen string) bool {
 	return false
 }
 
-// PromptReady reports whether the probe sees Codex's empty composer with no
-// modal over it: the idle or the first-launch screen, which both show the
-// "Ask Codex to do anything" placeholder. A working turn, an error, a typed
-// draft (the placeholder is gone) and any other screen are not ready.
+// PromptReady reports whether Codex's own composer is on the screen, empty,
+// with no modal over it, on an idle or first-launch screen. A working turn, an
+// error, a typed draft and any other screen are not ready, whatever an old turn
+// says.
 func (c Codex) PromptReady(screen string) bool {
-	if c.DialogFocused(screen) {
+	lines, ok := c.Composer(screen)
+	if !ok || ComposerHolds(lines, "") != ComposerEmpty {
 		return false
 	}
-	status, _ := c.Probe(screen)
+	status, _ := c.Probe(strings.Join(plainLines(styledLines(screen)), "\n"))
 	return status == "idle" || status == "starting"
 }

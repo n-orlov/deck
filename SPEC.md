@@ -2619,16 +2619,16 @@ selected, until the next list key.
 | a harness dialog is focused | refused: the dialog would swallow the keystrokes |
 | `stopped` | nothing is sent and nothing is logged; the name goes in at the next launch, or stays due |
 
-The table holds for every sendkeys adapter, Codex included. The one exception is not a push: the
-readiness-gated startup naming of a fresh Codex row (§8.2) types into a `starting` row once its prompt is ready.
+The table holds for every sendkeys adapter, Codex included. The one exception is the
+readiness-gated startup naming of a fresh Codex row (§8.2), which types into a `starting` row once its prompt is ready.
 
 The rename itself always stands; a refused or failed push never fails it, and `-ctl rename` exits 0.
 
 **A push is kept until it lands (R538).** For an adapter whose composer deck can read
-(`agent.ComposerReader`: Claude Code) and which can report a name back, a push that is refused,
-cannot be sent or is not confirmed within 30 seconds stays **due** (`push_due_name`). A running
-deck's reconcile tick (never a hook's pass) tries it again when the row is `idle`, no dialog is
-focused and the composer is empty.
+(`agent.ComposerReader`: Claude Code and Codex) and which can report a name back, a push that is
+refused, cannot be sent or is not confirmed within 30 seconds stays **due** (`push_due_name`). A
+running deck's reconcile tick (never a hook's pass) tries it again when the row is `idle`, no dialog
+is focused and the composer is empty.
 
 - One rename is sent at most 3 times in all. After the third unconfirmed send deck records one
   `harness_rename_failed` event and stops. Waiting for a good moment sends nothing and does not
@@ -2641,7 +2641,9 @@ focused and the composer is empty.
   (R536) drops it; adoption switched off, for the session or globally, drops it. Nothing is sent for
   a dropped name. The agent reporting the due name ends the push.
 - A name that is due when the row stops, or that is typed in deck while the row is stopped, stays due
-  until a launch passes it in its argv or the agent confirms it.
+  until a launch passes it in its argv or the agent confirms it. Codex takes no name in its argv, so
+  the next launch types it once its prompt is ready (§8.2). The launch name deck types that way is
+  the first of its rename's 3 sends.
 - An attempt is claimed in `state.db` for one rename revision before any key is sent, so two decks
   send it once. A claim whose revision is no longer the row's sends nothing and writes nothing over
   its successor. The attempt also holds the row's pane lock, as every message deck delivers to a
@@ -2660,7 +2662,11 @@ focused and the composer is empty.
   Claude the frame (its two rules, or one border at each side of a box), the prompt glyph with the one
   space after it, the indent of a further line, the cursor, and a hint in faint or bright black. The same
   characters typed (a `|` or `│` after the command, a second `>`, a space) are text, so no `Enter` is
-  sent. A blank at the end of a line is seen only where the terminal shows it: tmux leaves the blanks
+  sent. For Codex it is the last `›` line's glyph with the one space after it, the two columns that
+  indent a further line, the footer under the composer with the empty row over it, a faint hint such
+  as the placeholder, and the empty row the cursor stands on after text that fills its line (told
+  from a typed line break by the pane's width). Earlier `›` lines are turns, not the composer. A blank
+  at the end of a line is seen only where the terminal shows it: tmux leaves the blanks
   after a line's last drawn cell out of its capture. A typed line break counts as text only where it
   leaves an empty line that display wrapping would not. One accepted limit: deck cannot tell any other
   line break that a person types inside deck's own command, between deck's typing and its `Enter`, from
@@ -2977,29 +2983,34 @@ Every contract above is upstream, re-verified by `@real-agents` (§13.5) rather 
 indefinitely, and every one has the probe fallback (§7): if a codex release stops firing
 deck's hooks, a codex row degrades from live to sampled instead of breaking.
 
-**A typed name is applied by `/rename` (R257, best effort).** Codex has no name flag, so it
+**A typed name is applied by `/rename` (R257, R538).** Codex has no name flag, so it
 declares `NameCaps.LaunchName = sendkeys_after_ready` and `PushRename = sendkeys`; its argv
-never carries a name. The plan is `/rename <name>` typed as literal text, a pause of about 0.7 s
+never carries a name. The plan is `Ctrl-U`, which empties the input line, `/rename <name>` typed as
+literal text, a pause of about 0.7 s
 (`agent.CodexRenameGap`, carried by the adapter's `PushGap` and waited through
 `Service.Pause`, never an unmeasured sleep), then a lone `Enter`; without the gap Codex's
 composer reads text and Enter arriving together as a paste and keeps the Enter as a newline.
-The text is sent only when the probe reports the prompt ready (`agent.PromptGate`): the empty
-composer of a fresh or an idle session, with no update, trust or approval modal over it. A
-working turn, an error, a typed draft and a modal are not ready, and nothing is sent. The
-reconcile tick applies a `user` row's name to a row still `starting`, retrying on later ticks
-until the screen is ready, and records `harness_name_sent` (reason: the name) before the
-keystrokes go out, so a tick inside the gap never types the name twice, and so a name is
-typed once per value and never repeated by a relaunch. A later rename of a live row takes the
-same plan through the push gate of §8 "Pushing a rename", which is the same gate as for every
-other sendkeys adapter: only an `idle` or `running` row with no focused dialog is typed into,
-and on top of that Codex's prompt must be ready. A `starting`, `waiting` or `error` row is
-refused with a `harness_rename_refused` event and a footer note. Only the startup naming above
-accepts a `starting` row, because a never-prompted Codex stays `starting`; the two paths are
-separate, so an ordinary rename of a still-starting Codex row is not pushed and its name is
-typed by the startup naming instead. A send that fails records
-`harness_rename_failed`, is not retried, and leaves deck's name in place. The mechanism is
-best effort: it depends on Codex's composer timing and on screen text, and a Codex release
-that changes either leaves the name unapplied rather than broken.
+The text is sent only when the prompt is ready (`agent.PromptGate`): Codex's own composer (the last
+`›` line, never an old turn) holds no typed text, on a fresh or an idle session, with no update,
+trust or approval modal over it. The placeholder is faint, so a draft that reads the same is a
+draft. A working turn, an error, a typed draft, shell mode and a modal are not ready, and nothing is
+sent. The push is kept until it lands, by the rules of §8 "Pushing a rename": the `Enter` follows
+only once the composer holds exactly the command, and a refused, unsent or unconfirmed name stays
+due.
+
+The reconcile tick applies a `user` row's name to a row still `starting`, retrying on later ticks
+until the screen is ready, and records `harness_name_sent` (reason: the name) before the keystrokes
+go out, so a name is typed once per value and a relaunch with a confirmed name does not make it due
+again. That typed launch name is the first of its rename's 3 sends; only this first send goes into a
+`starting` row, and the others wait for `idle`. Waiting for a ready prompt records no event. A later
+rename of a live row takes the same plan through the push gate of §8 "Pushing a rename": only an
+`idle` or `running` row with no focused dialog is typed into, and on top of that Codex's prompt must
+be ready. A `starting`, `waiting` or `error` row is refused with a `harness_rename_refused` event
+and a footer note; only the startup naming accepts a `starting` row, because a never-prompted Codex
+stays `starting`, so the name of a rename made while it starts is typed by the startup naming. With
+adoption off for the row nothing is kept: the launch name is typed once, a send that fails records
+`harness_rename_failed`, and it is not retried. The mechanism depends on Codex's composer timing and
+on screen text, and a Codex release that changes either leaves the name due rather than broken.
 
 **No TUI is needed to apply it.** The same attempt (the readiness gate, the paced text and
 `Enter`, the `harness_name_sent` marker) is `Service.ApplyLaunchNameWhenReady`: it repeats the
@@ -3007,8 +3018,8 @@ tick's attempt every 250 ms for a `user` row until the name is typed, the row is
 or gone, or two minutes pass. A detached `deck new --agent codex --name N` starts it as the
 hidden verb `deck _apply_name <id>` in its own session with no terminal, so the name reaches Codex
 with no other deck running; the create modal's session is served by the running TUI's tick. A
-tick and the applier racing for one row type the name once, because the marker is claimed in a
-single statement (`store.ClaimSessionEvent`). A prompt that never becomes ready records
+tick and the applier racing for one row type the name once, because the attempt is claimed in
+`state.db` (with adoption off, the marker is, by `store.ClaimSessionEvent`). A prompt that never becomes ready records
 `harness_rename_failed` (reason `launch name not sent: <why>`), the applier exits 1 with the
 reason on stderr and in the audit log, and deck's name stays as given. An applier that cannot even be started (the re-exec fails) is the same failure at the
 launch boundary: `deck new` still succeeds with the row and its name, and records
@@ -6671,7 +6682,8 @@ in the help view.
   pane command sets the name, appends `{"id","thread_name","updated_at"}` to `session_index.jsonl` and sets the
   pane title `<name> | <cwd basename>` with `OSC 0` (a name typed before the first prompt is held, shown in the
   title and persisted with the thread); the `ai-title` pane command names a still-unnamed thread once and is
-  ignored afterwards; no hook payload carries a name; a `stop` repaints the screen without the finished turn's
+  ignored afterwards; on a terminal it draws Codex's empty composer (`›` and the faint placeholder) under what it
+  has printed, so typed text is echoed there, and draws none under an approval or pane-state screen; no hook payload carries a name; a `stop` repaints the screen without the finished turn's
   working indicator (`@harness-names`, `features/harness_names_codex.feature`),
   `fake-qwen` keeps Qwen Code's launch rules (a conversation is saved by its first prompt, in
   `<root>/projects/<slug>/chats/<id>.jsonl` under `$QWEN_RUNTIME_DIR`, else `$QWEN_HOME`, else `~/.qwen`;

@@ -48,20 +48,21 @@ func (s Service) pushKept(ctx context.Context, adapter agent.Adapter, session st
 	if reason != "" {
 		return heldResult(session, reason)
 	}
-	return s.attemptPush(ctx, adapter, session.ID, false)
+	return s.attemptPush(ctx, session.ID, pushAttempt{adapter: adapter})
 }
 
 // retryPush is a running deck's next try at a due name: only while the row is
 // idle and nothing waits for its echo.
 func (s Service) retryPush(ctx context.Context, session store.Session) {
-	if s.Agents == nil || session.PushDueName == "" {
+	// A starting row is the startup naming's: a retry records nothing about it.
+	if s.Agents == nil || session.PushDueName == "" || session.Status == "starting" {
 		return
 	}
 	adapter, ok := s.pushAdapter(session)
 	if !ok || !keepsDue(adapter) {
 		return
 	}
-	s.attemptPush(ctx, adapter, session.ID, true)
+	s.attemptPush(ctx, session.ID, pushAttempt{adapter: adapter, retry: true})
 }
 
 // dropPushSwitchedOffBy drops the due name when a session's own setting is
@@ -81,13 +82,14 @@ func (s Service) dropSwitchedOffPush(ctx context.Context, session store.Session)
 	}
 }
 
-// pushStatusAllows is why the row's status does not let an attempt type now,
-// or "". The rename's own try also takes a running row; a retry does not.
-func pushStatusAllows(status string, retry bool) string {
-	if retry && status != "idle" {
-		return fmt.Sprintf("status is %s, not idle", status)
+// statusAllows is why the row's status does not let the attempt type now, or
+// "". The rename's own try also takes a running row; a retry does not. Only the
+// startup naming takes a starting row.
+func (a *pushAttempt) statusAllows() string {
+	if a.retry && a.session.Status != "idle" {
+		return fmt.Sprintf("status is %s, not idle", a.session.Status)
 	}
-	return pushStatusRefusal(status, false)
+	return pushStatusRefusal(a.session.Status, a.launch != "")
 }
 
 // pushAttempt is one try at typing one rename revision into one pane of one
@@ -98,7 +100,11 @@ type pushAttempt struct {
 	session store.Session
 	claim   store.PushClaim
 	retry   bool
-	port    PanePort
+	// launch is the launch name of the startup naming, "" for any other try:
+	// it takes a starting row, waiting for it records no refusal, and the name
+	// is recorded as typed before its first key.
+	launch string
+	port   PanePort
 	// text and submit are the plan up to its final key, and that key.
 	text, submit []string
 	command      string
@@ -109,8 +115,9 @@ func sendable(session store.Session) bool {
 	return session.PushDueName != "" && session.PushSends < store.PushMaxSends && session.PendingHarnessName == ""
 }
 
-// attemptPush claims the row's due name and tries to send it.
-func (s Service) attemptPush(ctx context.Context, adapter agent.Adapter, sessionID string, retry bool) PushResult {
+// attemptPush claims the row's due name and tries to send it, the way attempt
+// says (its adapter, retry and launch).
+func (s Service) attemptPush(ctx context.Context, sessionID string, attempt pushAttempt) PushResult {
 	session, err := s.Store.GetSession(ctx, sessionID)
 	if err != nil || !sendable(session) {
 		return PushResult{}
@@ -119,8 +126,8 @@ func (s Service) attemptPush(ctx context.Context, adapter agent.Adapter, session
 		_ = s.Store.DropPush(ctx, session.ID)
 		return PushResult{}
 	}
-	attempt := pushAttempt{s: s, adapter: adapter, session: session, retry: retry}
-	if reason := pushStatusAllows(session.Status, retry); reason != "" {
+	attempt.s, attempt.session = s, session
+	if reason := attempt.statusAllows(); reason != "" {
 		return attempt.hold(ctx, reason)
 	}
 	ctx, cancel := context.WithTimeout(ctx, pushAttemptBound)
@@ -210,7 +217,7 @@ func (a *pushAttempt) pin(ctx context.Context) (string, error) {
 // command deck itself typed and never submitted. A draft is never touched.
 func (a *pushAttempt) composerGate(screen string) (typed bool, reason string) {
 	notReady := "the " + a.session.Agent + " prompt is not ready for typed text"
-	lines, ok := a.adapter.(agent.ComposerReader).Composer(screen)
+	lines, ok := a.composer(screen)
 	if !ok {
 		return false, notReady
 	}
@@ -230,6 +237,11 @@ func (a *pushAttempt) composerGate(screen string) (typed bool, reason string) {
 		}
 	}
 	return false, notReady + ": it holds unsent text"
+}
+
+// composer is what the composer of the attempt's pane holds on screen.
+func (a *pushAttempt) composer(screen string) ([]string, bool) {
+	return agent.ReadComposer(a.adapter.(agent.ComposerReader), screen, paneWidth(a.port))
 }
 
 // holdsStaleCommand reports a composer that holds exactly the command of a name
@@ -256,6 +268,9 @@ func (a *pushAttempt) current(ctx context.Context) bool {
 func (a *pushAttempt) begin(ctx context.Context, typed bool) bool {
 	if !typed || !slices.Contains(a.session.SentNames, agent.SanitiseHarnessName(a.session.PushDueName)) {
 		a.s.noteSentName(ctx, a.adapter, a.session.ID, a.session.PushDueName)
+	}
+	if a.launch != "" {
+		_, _ = a.s.Store.ClaimSessionEvent(ctx, a.session.ID, EventHarnessNameSent, a.launch, a.s.Clock.Now().UnixMilli())
 	}
 	claim := a.claim
 	claim.At = a.s.Clock.Now().UnixMilli()
@@ -290,7 +305,6 @@ func (a *pushAttempt) awaitCommand(ctx context.Context) string {
 	bound := a.s.TMux.SendBound()
 	ctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
-	reader := a.adapter.(agent.ComposerReader)
 	for polls := bound / paneWaitPoll; ; polls-- {
 		screen, err := a.port.Screen(ctx, a.session.Slug)
 		if err != nil {
@@ -299,7 +313,7 @@ func (a *pushAttempt) awaitCommand(ctx context.Context) string {
 		if agent.DialogFocused(a.adapter, screen) {
 			return "a harness dialog appeared before Enter"
 		}
-		holding := composerHolding(reader, screen, a.command)
+		holding := a.holding(screen)
 		if holding == agent.ComposerCommand {
 			return ""
 		}
@@ -312,14 +326,14 @@ func (a *pushAttempt) awaitCommand(ctx context.Context) string {
 	}
 }
 
-// composerHolding is what the composer on screen holds; one that is not drawn
-// yet holds nothing so far.
-func composerHolding(reader agent.ComposerReader, screen, command string) agent.ComposerHolding {
-	lines, ok := reader.Composer(screen)
+// holding is how the composer on screen compares with the typed command; one
+// that is not drawn yet holds nothing so far.
+func (a *pushAttempt) holding(screen string) agent.ComposerHolding {
+	lines, ok := a.composer(screen)
 	if !ok {
 		return agent.ComposerEmpty
 	}
-	return agent.ComposerHolds(lines, command)
+	return agent.ComposerHolds(lines, a.command)
 }
 
 func (a *pushAttempt) outcome(reason, kind string) store.PushOutcome {
@@ -329,8 +343,13 @@ func (a *pushAttempt) outcome(reason, kind string) store.PushOutcome {
 	}
 }
 
-// hold leaves the name due with nothing sent.
+// hold leaves the name due with nothing sent. The startup naming waits for its
+// prompt without a refusal event.
 func (a *pushAttempt) hold(ctx context.Context, reason string) PushResult {
+	if a.launch != "" {
+		_ = a.s.Store.SetPushDue(context.WithoutCancel(ctx), a.session.ID, a.session.RenameRevision, a.session.PushDueName, reason)
+		return PushResult{Note: reason}
+	}
 	_ = a.s.Store.HoldPush(context.WithoutCancel(ctx), a.outcome(reason, EventHarnessRenameRefused))
 	return heldResult(a.session, reason)
 }

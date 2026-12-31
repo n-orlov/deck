@@ -20,6 +20,23 @@ type ComposerReader interface {
 	Composer(screen string) (lines []string, ok bool)
 }
 
+// SizedComposerReader is the optional interface of a ComposerReader whose
+// composer has no frame to show how wide it is, so the pane's width has to tell
+// the cursor's row from a typed line break.
+type SizedComposerReader interface {
+	// ComposerOfWidth is Composer on a pane width columns wide, 0 if unknown.
+	ComposerOfWidth(screen string, width int) (lines []string, ok bool)
+}
+
+// ReadComposer asks reader what its composer holds on a pane width columns
+// wide, 0 if unknown.
+func ReadComposer(reader ComposerReader, screen string, width int) ([]string, bool) {
+	if sized, ok := reader.(SizedComposerReader); ok {
+		return sized.ComposerOfWidth(screen, width)
+	}
+	return reader.Composer(screen)
+}
+
 // ComposerHolding says how what a composer holds compares with a command.
 type ComposerHolding int
 
@@ -137,6 +154,14 @@ func (l styledLine) trimLeft() styledLine {
 func (l styledLine) trimRight() styledLine {
 	for len(l) > 0 && l[len(l)-1].r == ' ' {
 		l = l[:len(l)-1]
+	}
+	return l
+}
+
+// withoutIndent is the line without up to columns leading spaces.
+func (l styledLine) withoutIndent(columns int) styledLine {
+	for ; columns > 0 && len(l) > 0 && l[0].r == ' '; columns-- {
+		l = l[1:]
 	}
 	return l
 }

@@ -49,6 +49,22 @@ func (s *Store) SetPushDue(ctx context.Context, sessionID string, revision int64
 	return err
 }
 
+// SetLaunchPushDue keeps a launch name due for the rename of that revision, so
+// that typing it is one of that rename's sends. A row with a push already due,
+// or whose last event of kind says reason (the name was typed before), is left
+// alone.
+func (s *Store) SetLaunchPushDue(ctx context.Context, sessionID string, revision int64, name, kind, reason string) error {
+	if sessionID == "" || name == "" || kind == "" {
+		return errors.New("session id, due name and event kind are required")
+	}
+	_, err := s.changed(ctx, "keep launch name push",
+		`UPDATE sessions SET push_due_name = ?, push_due_reason = NULL
+		WHERE id = ? AND rename_revision = ? AND push_due_name IS NULL
+		AND (SELECT reason FROM events WHERE session_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1) IS NOT ?`,
+		name, sessionID, revision, sessionID, kind, reason)
+	return err
+}
+
 // ClaimPush takes the row's due push and its pane in one statement, before any
 // key is sent, so two decks send it once. It reports false when nothing is due
 // for that revision, a send waits for its echo, or another attempt or delivery

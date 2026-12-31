@@ -388,6 +388,8 @@ func runCommands(input io.Reader, stdout, stderr io.Writer, hooks map[string]str
 		return err
 	}
 	scanner := bufio.NewScanner(input)
+	composer := newComposer(input, stdout)
+	composer.draw("")
 	for scanner.Scan() {
 		done, err := runner.runLine(scanner.Text())
 		if err != nil {
@@ -396,6 +398,7 @@ func runCommands(input io.Reader, stdout, stderr io.Writer, hooks map[string]str
 		if done {
 			return nil
 		}
+		composer.draw(scanner.Text())
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("read command: %w", err)

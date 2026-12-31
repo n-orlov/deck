@@ -1,0 +1,24 @@
+     [2m/tmp/work[0m
+
+[38;5;255m[48;5;238m [39m
+[1;2m[38;5;255m› [0m[38;5;255m[48;5;238mhello[39m [38;5;255mfirst[39m
+[38;5;255m [39m
+[49m
+[2m• [0mI listed the directory.
+
+[2m  Worked for <1s • 8:59 AM
+[0m
+[38;5;255m[48;5;238m [39m
+[1;2m[38;5;255m› [0m[38;5;255m[48;5;238mAsk[39m [38;5;255mCodex[39m [38;5;255mto[39m [38;5;255mdo[39m [38;5;255manything[39m
+[38;5;255m [39m
+[49m
+[2m• [0mI listed the directory.
+
+[2m  Worked for <1s • 8:59 AM
+[0m
+
+[1m›[0m [38;5;6m/rename[39m a rather long name that wraps onto a second line
+  abcdefghijklmnopqrstuvwxyz0123456789
+
+  [38;5;223mfake-model default[39m · [38;5;151m/tmp/work[39m · [38;5;116mvia ctrl u[39m
+                                                      ⚠ [38;5;179m2 warnings[39m · [1mf2[0m to view
