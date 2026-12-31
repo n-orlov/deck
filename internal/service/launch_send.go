@@ -111,9 +111,13 @@ func (a *pushAttempt) runOnce(ctx context.Context) launchAttempt {
 // It returns why the final key did not go out.
 func (a *pushAttempt) submitOnce(ctx context.Context, typed bool) string {
 	if !typed {
+		if err := a.s.Store.SetLeftCommand(ctx, a.session.ID, a.typedCommand()); err != nil {
+			return fmt.Sprintf("the keystrokes could not be recorded: %v", err)
+		}
 		reached, reason := a.typeText(ctx)
 		if !reached {
 			a.s.forgetSentName(context.WithoutCancel(ctx), a.adapter, a.session.ID, a.session.PushDueName)
+			_ = a.s.Store.SetLeftCommand(context.WithoutCancel(ctx), a.session.ID, a.prior)
 		}
 		if reason != "" {
 			return reason
@@ -122,7 +126,7 @@ func (a *pushAttempt) submitOnce(ctx context.Context, typed bool) string {
 	if _, same := a.sameRow(ctx); !same {
 		return "the session changed before Enter"
 	}
-	if err := a.port.SendPlan(ctx, a.session.Slug, a.submit); err != nil {
+	if err := a.sendSubmit(ctx); err != nil {
 		return fmt.Sprintf("Enter could not be sent: %v", err)
 	}
 	return ""

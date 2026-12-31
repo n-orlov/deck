@@ -93,13 +93,25 @@ type namingRow struct {
 	sentState
 }
 
+// LeftCommand is a rename command deck typed into a pane of one launch and has
+// sent no Enter after (SPEC §8, R538). The zero value is none. Name is the sent
+// name it gives the agent.
+type LeftCommand struct {
+	Command    string `json:"command,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Pane       string `json:"pane,omitempty"`
+	Generation string `json:"generation,omitempty"`
+}
+
 // sentState is what the sent_names column keeps for the current conversation:
-// the sent names not used up yet and, for an agent that tells its records
-// apart, the last record read in each file. No file is forgotten while the
-// conversation lasts: its old record would then pass for a new one.
+// the sent names not used up yet, the command deck has not submitted and, for
+// an agent that tells its records apart, the last record read in each file. No
+// file is forgotten while the conversation lasts: its old record would then
+// pass for a new one.
 type sentState struct {
 	Sent []string     `json:"sent"`
 	Read []NameRecord `json:"read,omitempty"`
+	Left LeftCommand  `json:"left"`
 }
 
 // namingChange is what the rules make of one observation of one row.
@@ -114,7 +126,19 @@ func (c namingChange) renames() bool { return c.person || c.generated }
 
 func (c namingChange) writes(row namingRow) bool {
 	return c.baseline != row.guard.Baseline || c.baselineRead != row.guard.BaselineRead ||
-		!slices.Equal(c.Sent, row.Sent) || !slices.Equal(c.Read, row.Read)
+		!slices.Equal(c.Sent, row.Sent) || !slices.Equal(c.Read, row.Read) || c.Left != row.Left
+}
+
+// leftAfter is the command still unsubmitted after a change to row: none once
+// the agent has reported its name for the last time deck gave it, or a person
+// renamed inside the agent. Either way the composer was submitted since.
+func leftAfter(row namingRow, change namingChange) LeftCommand {
+	name := change.Left.Name
+	usedUp := slices.Contains(row.Sent, name) && !slices.Contains(change.Sent, name)
+	if change.person || usedUp {
+		return LeftCommand{}
+	}
+	return change.Left
 }
 
 // decideName applies R536's rules to one observation of one row.
@@ -136,6 +160,7 @@ func decideName(row namingRow, obs NameObservation) namingChange {
 	if becomesBaseline(row, obs, reread) {
 		change.baseline, change.baselineRead = obs.Chosen, true
 	}
+	change.Left = leftAfter(row, change)
 	return change
 }
 
@@ -481,26 +506,42 @@ func (s *Store) editSentNames(ctx context.Context, sessionID, name string, edit 
 	return nil
 }
 
+// SetLeftCommand records the command deck is about to type, or has not
+// submitted after all; the zero value forgets it.
+func (s *Store) SetLeftCommand(ctx context.Context, sessionID string, left LeftCommand) error {
+	if sessionID == "" {
+		return errors.New("session id is required")
+	}
+	return s.sendTx(ctx, "keep typed command", func(tx *sql.Tx) error {
+		return editSentStateTx(ctx, tx, sessionID, func(state sentState) sentState {
+			state.Left = left
+			return state
+		})
+	})
+}
+
 func editSentNamesTx(ctx context.Context, tx *sql.Tx, sessionID string, edit func([]string) []string) error {
+	return editSentStateTx(ctx, tx, sessionID, func(state sentState) sentState {
+		state.Sent = edit(state.Sent)
+		return state
+	})
+}
+
+func editSentStateTx(ctx context.Context, tx *sql.Tx, sessionID string, edit func(sentState) sentState) error {
 	var sent string
 	if err := tx.QueryRowContext(ctx, `SELECT sent_names FROM sessions WHERE id = ?`, sessionID).Scan(&sent); err != nil {
 		return fmt.Errorf("read sent names: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET sent_names = ? WHERE id = ?`,
-		encodeSentState(editSent(decodeSentState(sent), edit)), sessionID); err != nil {
+		encodeSentState(edit(decodeSentState(sent))), sessionID); err != nil {
 		return fmt.Errorf("write sent names: %w", err)
 	}
 	return nil
 }
 
-// editSent is state with edit applied to its sent names alone.
-func editSent(state sentState, edit func([]string) []string) sentState {
-	state.Sent = edit(state.Sent)
-	return state
-}
-
 // decodeSentState reads the sent_names column: a list of names, or an object
-// once a record has been read. Anything it cannot read is nothing.
+// once a record has been read or a command is unsubmitted. Anything it cannot
+// read is nothing.
 func decodeSentState(raw string) sentState {
 	var state sentState
 	if json.Unmarshal([]byte(raw), &state.Sent) == nil {
@@ -514,7 +555,7 @@ func decodeSentState(raw string) sentState {
 
 func encodeSentState(state sentState) string {
 	var value any = state
-	if len(state.Read) == 0 {
+	if len(state.Read) == 0 && state.Left == (LeftCommand{}) {
 		value = state.Sent
 		if len(state.Sent) == 0 {
 			return "[]"

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +34,11 @@ type duePane struct {
 	// wrapped makes one Ctrl-U clear only the last screen line of a command
 	// that is drawn on two.
 	wrapped bool
+	// id is the tmux pane the slug names.
+	id string
 }
+
+func (p *duePane) ID() string { return p.id }
 
 func (p *duePane) Screen(ctx context.Context, slug string) (string, error) {
 	if hook := p.onScreen; hook != nil {
@@ -71,17 +76,18 @@ type dueRig struct {
 	svc  Service
 	db   *store.Store
 	pane *duePane
+	home string
 }
 
 // newDueRig is the real Claude adapter over a fake pane and an empty home.
 func newDueRig(t *testing.T) dueRig {
 	t.Helper()
-	isolateAgentHome(t)
+	home := isolateAgentHome(t)
 	svc, db, _, _ := newAgentTestService(t, nil, "due")
 	pane := &duePane{}
 	svc.NamePane = pane
 	svc.Pause = func(context.Context, time.Duration) error { return nil }
-	return dueRig{t: t, svc: svc, db: db, pane: pane}
+	return dueRig{t: t, svc: svc, db: db, pane: pane, home: home}
 }
 
 func (r dueRig) row(status string) store.Session {
@@ -476,6 +482,202 @@ func TestPushDueNeverTouchesADraft(t *testing.T) {
 	}
 }
 
+// R538 lines 8 and 10: the composer is empty after deck's Enter, so the same
+// text there later is the user's draft, however long its echo is outstanding.
+// Neither a retry nor a message delivery sends it a key.
+func TestPushDueNeverSubmitsAMatchingDraftAfterItsOwnEnter(t *testing.T) {
+	r := newDueRig(t)
+	r.row("idle")
+	if result := r.rename("new name"); !result.Sent {
+		t.Fatalf("initial rename was not submitted: %+v", result)
+	}
+	r.wantKeys(typePlan, enterPlan)
+	if r.pane.typed != "" {
+		t.Fatalf("fixture: the submitted command did not leave the composer: %q", r.pane.typed)
+	}
+	r.pane.typed = typedOne
+	r.expire()
+	r.tick()
+	r.wantKeys(typePlan, enterPlan)
+	r.wantUntouched(typedOne, ErrUnsentRename, typePlan, enterPlan)
+}
+
+// wantUntouched is that neither a retry nor a message delivery changes the
+// draft or sends a key after those sent already. A delivery is refused while a
+// name deck sent is outstanding; with none the pane is not read for it.
+func (r dueRig) wantUntouched(draft string, refusal error, sent ...[]string) {
+	r.t.Helper()
+	r.tick()
+	if err := r.letMessageIn(); !errors.Is(err, refusal) {
+		r.t.Fatalf("message: err = %v, want %v", err, refusal)
+	}
+	r.wantKeys(sent...)
+	if r.pane.typed != draft {
+		r.t.Fatalf("composer = %q, want %q", r.pane.typed, draft)
+	}
+}
+
+// leftover is a row whose rename was typed and got no Enter: a dialog opened.
+func leftoverRig(t *testing.T) dueRig {
+	t.Helper()
+	r := newDueRig(t)
+	r.svc.TMux.Timeout = 200 * time.Millisecond
+	r.pane.id = "%1"
+	r.row("idle")
+	// A pass has read the conversation: it holds no name yet.
+	r.transcript(userTurn)
+	r.tick()
+	r.pane.onTyped = func() { r.pane.override = permissionScreen }
+	r.rename("new name")
+	r.pane.override = ""
+	r.wantKeys(typePlan)
+	return r
+}
+
+// transcript appends records to the row's Claude transcript.
+func (r dueRig) transcript(records ...string) {
+	r.t.Helper()
+	nameRig{t: r.t, svc: r.svc, db: r.db, home: r.home}.write(records...)
+}
+
+// submits is the user pressing Enter on the composer, and Claude recording the
+// rename it then held.
+func (r dueRig) submits(name string) {
+	r.t.Helper()
+	r.pane.typed = ""
+	r.transcript(custom(name), agentName(name))
+}
+
+// R538 lines 8 and 10: once deck's command has left the composer, the same text
+// typed there again is a draft, whatever is still outstanding.
+func TestPushDueNeverSubmitsARetypedLeftover(t *testing.T) {
+	// renamedAgain makes a later name due, the old command being a stale one.
+	renamedAgain := func(r dueRig) {
+		r.status("waiting")
+		r.rename("newer")
+		r.status("idle")
+	}
+	// read holds the cases that leave no sent name: the message's pane is not
+	// read then.
+	read := map[string]bool{"the user submitted it and a pass read that": true}
+	for name, since := range map[string]func(dueRig){
+		"the user submitted it and a pass read that": func(r dueRig) {
+			r.submits("new name")
+			r.svc.adoptOnTick(context.Background(), r.get())
+		},
+		"the user submitted it before a newer rename": func(r dueRig) {
+			renamedAgain(r)
+			r.submits("new name")
+			r.svc.adoptOnTick(context.Background(), r.get())
+		},
+		"the user renamed inside the agent": func(r dueRig) {
+			r.submits("theirs")
+			r.svc.adoptOnTick(context.Background(), r.get())
+		},
+		"a retry saw it replaced": func(r dueRig) {
+			r.pane.typed = "please fix the"
+			r.tick()
+		},
+		"a retry found the composer empty and its keys got nowhere": func(r dueRig) {
+			renamedAgain(r)
+			r.pane.typed, r.pane.err = "", context.DeadlineExceeded
+			r.tick()
+			r.pane.err = nil
+		},
+		"another pane has it": func(r dueRig) { r.pane.id = "%2" },
+		"the session was launched again": func(r dueRig) {
+			r.exec(`UPDATE sessions SET launch_lease_owner = 'other#999'`)
+			if r.get().LaunchGeneration == "" {
+				r.t.Fatal("fixture: no new generation")
+			}
+		},
+		"a message went in after clearing it": func(r dueRig) {
+			if err := r.letMessageIn(); err != nil {
+				r.t.Fatal(err)
+			}
+			r.exec(`UPDATE sessions SET push_due_name = NULL, push_sends = 0`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := leftoverRig(t)
+			since(r)
+			sent := slices.Clone(r.pane.plans)
+			r.pane.typed = typedOne
+			refusal := ErrUnsentRename
+			if read[name] {
+				refusal = nil
+			}
+			r.wantUntouched(typedOne, refusal, sent...)
+		})
+	}
+	// Also when no pass has read the submitted name before the message does.
+	t.Run("the user submitted it and no pass read that", func(t *testing.T) {
+		r := leftoverRig(t)
+		r.submits("new name")
+		r.pane.typed = typedOne
+		if err := r.letMessageIn(); !errors.Is(err, ErrUnsentRename) {
+			t.Fatalf("err = %v, want ErrUnsentRename", err)
+		}
+		r.wantKeys(typePlan)
+		if r.pane.typed != typedOne {
+			t.Fatalf("composer = %q", r.pane.typed)
+		}
+	})
+}
+
+// R538 line 8: an old name deck sent with its Enter is not cleared for a newer
+// rename either.
+func TestPushDueNeverClearsADraftOfASubmittedName(t *testing.T) {
+	r := newDueRig(t)
+	r.row("idle")
+	r.rename("new name")
+	r.status("waiting")
+	r.rename("newer")
+	r.status("idle")
+	r.pane.typed = typedOne
+	r.wantUntouched(typedOne, ErrUnsentRename, typePlan, enterPlan)
+	r.wantDue("newer", 0)
+}
+
+// R538 line 8c: what deck did leave keeps its Enter, or is cleared for a newer
+// name, when the key that would have taken it away never reached the pane.
+func TestPushDueKeepsALeftoverTheKeysDidNotReach(t *testing.T) {
+	t.Run("an Enter that could not be sent", func(t *testing.T) {
+		r := newDueRig(t)
+		r.row("idle")
+		// The first read after the typed command comes before its Enter.
+		r.pane.onTyped = func() { r.pane.onScreen = func() { r.pane.err = context.DeadlineExceeded } }
+		r.rename("new name")
+		r.wantKeys(typePlan, enterPlan)
+		// The Enter did not get there: the command is still in the composer.
+		r.pane.err, r.pane.typed = nil, typedOne
+		r.pane.plans = nil
+		r.tick()
+		r.wantKeys(enterPlan)
+	})
+	t.Run("a newer name that could not be typed", func(t *testing.T) {
+		r := leftoverRig(t)
+		r.status("waiting")
+		r.rename("newer")
+		r.status("idle")
+		r.pane.err = context.DeadlineExceeded
+		r.tick()
+		// No key got there: the old command is still in the composer.
+		r.pane.err, r.pane.typed = nil, typedOne
+		r.pane.plans = nil
+		r.tick()
+		r.wantKeys([]string{"\x15", "/rename newer"}, enterPlan)
+	})
+	t.Run("a draft in front of it that the user took out", func(t *testing.T) {
+		r := leftoverRig(t)
+		r.pane.typed += " and mine"
+		r.tick()
+		r.pane.typed = typedOne
+		r.tick()
+		r.wantKeys(typePlan, enterPlan)
+	})
+}
+
 // The agent reporting the name ends the due push.
 func TestPushDueEndsWhenTheAgentReportsTheName(t *testing.T) {
 	r := newDueRig(t)
@@ -744,7 +946,11 @@ func TestPushDueMessageAfterAnEndedAttemptArrivesAlone(t *testing.T) {
 	r.svc.Pause = nil
 	session := r.row("idle")
 	log := r.livePane(session)
-	r.svc.NamePane = &dialogPane{PanePort: tmuxPanePort{r.svc}}
+	pinned, err := (tmuxPanePort{r.svc}).Pin(context.Background(), session.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.svc.NamePane = &dialogPane{pinnedPane: pinned.(pinnedPane)}
 	if result := r.rename("new name"); result.Sent {
 		t.Fatal("the attempt sent its Enter")
 	}
@@ -759,7 +965,7 @@ func TestPushDueMessageAfterAnEndedAttemptArrivesAlone(t *testing.T) {
 
 // dialogPane shows a dialog from the first keys on.
 type dialogPane struct {
-	PanePort
+	pinnedPane
 	typed bool
 }
 
@@ -767,12 +973,12 @@ func (p *dialogPane) Screen(ctx context.Context, slug string) (string, error) {
 	if p.typed {
 		return permissionScreen, nil
 	}
-	return p.PanePort.Screen(ctx, slug)
+	return p.pinnedPane.Screen(ctx, slug)
 }
 
 func (p *dialogPane) SendPlan(ctx context.Context, slug string, plan []string) error {
 	p.typed = true
-	return p.PanePort.SendPlan(ctx, slug, plan)
+	return p.pinnedPane.SendPlan(ctx, slug, plan)
 }
 
 // openTestStore opens the store another test process made under home.

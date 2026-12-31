@@ -59,6 +59,17 @@ type pinnedPane struct {
 // Width is the pane's width in columns when it was pinned.
 func (p pinnedPane) Width() int { return p.width }
 
+// ID is the pane's tmux id.
+func (p pinnedPane) ID() string { return p.id }
+
+// paneID is the id of the pane a port is pinned to, "" when it does not say.
+func paneID(port PanePort) string {
+	if pinned, ok := port.(interface{ ID() string }); ok {
+		return pinned.ID()
+	}
+	return ""
+}
+
 // paneWidth is the width of the pane a port reads, 0 when it does not say.
 func paneWidth(port PanePort) int {
 	if sized, ok := port.(interface{ Width() int }); ok {

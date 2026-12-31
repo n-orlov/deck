@@ -385,6 +385,8 @@ type Session struct {
 	NameBaselineRead bool
 	SentNames        []string
 	RenameRevision   int64
+	// LeftCommand is a rename command deck typed and has not submitted.
+	LeftCommand LeftCommand
 	// PushDueName is the deck name a push still has to bring to the agent
 	// ("" when none), PushDueReason why it has not reached it and PushSends
 	// how often this rename has been sent (SPEC §8, R538).
@@ -926,7 +928,8 @@ func scanSession(row interface {
 	session.NameAdopted = nameAdopted != 0
 	session.NameBaselineRead = baselineRead != 0
 	session.ConversationUsed, session.ResumePinUsed = conversationUsed != 0, pinUsed != 0
-	session.SentNames = decodeSentState(sentNamesJSON).Sent
+	sent := decodeSentState(sentNamesJSON)
+	session.SentNames, session.LeftCommand = sent.Sent, sent.Left
 	session.EventHookEnabled, session.EventHookEvents = decodeEventHook(eventHookEnabled, eventHookEvents)
 	session.PendingHarnessName, session.PendingHarnessNameAt = pendingName.String, pendingAt.Int64
 	session.HarnessNameAdopt, _ = decodeEventHook(nameAdopt, sql.NullString{})

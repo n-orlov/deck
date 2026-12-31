@@ -43,13 +43,11 @@ const (
 // leftover looks for a rename command an ended attempt left in a composer.
 type leftover struct {
 	pushAttempt
-	// own are the commands deck typed and has not heard back; verb is the word
-	// every rename command of this agent begins with.
-	own      []string
+	// own is the command deck typed into this pane and did not submit, "" for
+	// none; verb is the word every rename command of this agent begins with.
+	own      string
 	verb     string
 	clearKey []string
-	// ended reports a push whose last attempt was not confirmed.
-	ended    bool
 	clearing bool
 }
 
@@ -62,6 +60,7 @@ func (s Service) clearLeftover(ctx context.Context, sessionID string) error {
 		return nil
 	}
 	screen, err := l.pin(ctx)
+	l.own = l.leftCommand(ctx)
 	bound := s.TMux.SendBound()
 	deadline := time.Now().Add(bound)
 	for polls := bound / paneWaitPoll; ; polls-- {
@@ -70,7 +69,7 @@ func (s Service) clearLeftover(ctx context.Context, sessionID string) error {
 		}
 		done, actErr := l.act(ctx, l.judge(screen))
 		if done || actErr != nil {
-			return actErr
+			return l.finish(ctx, actErr)
 		}
 		if polls <= 0 || time.Now().After(deadline) {
 			return ErrUnsentRename
@@ -94,6 +93,15 @@ func (l *leftover) act(ctx context.Context, step leftoverStep) (done bool, err e
 	return step == leftoverFlush, l.port.SendPlan(ctx, l.session.Slug, l.clearKey)
 }
 
+// finish forgets the kept command once the message may go in: it submits the
+// composer, so nothing of deck's stays there. err keeps the record.
+func (l *leftover) finish(ctx context.Context, err error) error {
+	if err != nil {
+		return err
+	}
+	return l.s.Store.SetLeftCommand(ctx, l.session.ID, store.LeftCommand{})
+}
+
 // newLeftover reads the row afresh, the pane being held. ok is false for a row
 // whose agent takes no kept push, or that deck typed no rename for.
 func (s Service) newLeftover(ctx context.Context, sessionID string) (*leftover, bool) {
@@ -108,10 +116,7 @@ func (s Service) newLeftover(ctx context.Context, sessionID string) (*leftover, 
 	if !ok || !keepsDue(adapter) {
 		return nil, false
 	}
-	l := &leftover{
-		pushAttempt: pushAttempt{s: s, adapter: adapter, session: session},
-		ended:       session.PushSends > 0 && session.PendingHarnessName == "",
-	}
+	l := &leftover{pushAttempt: pushAttempt{s: s, adapter: adapter, session: session}}
 	return l, l.readPlans()
 }
 
@@ -124,11 +129,6 @@ func (l *leftover) readPlans() bool {
 	}
 	l.clearKey = slices.Concat(agent.ClearComposer(l.adapter), keys[:len(keys)-1])
 	l.verb = strings.Fields(command)[0]
-	for _, name := range l.session.SentNames {
-		if _, _, command, ok := l.plan(name); ok {
-			l.own = append(l.own, command)
-		}
-	}
 	return true
 }
 
@@ -143,9 +143,9 @@ func mayHoldRename(session store.Session) bool {
 func (l *leftover) judge(screen string) leftoverStep {
 	lines, ok := l.composer(screen)
 	if !ok {
-		// A dialog or another screen hides the composer: only a row with an
-		// ended attempt may have a command under it.
-		if l.ended || l.clearing {
+		// A dialog or another screen hides the composer: only an unsubmitted
+		// command may be under it.
+		if l.own != "" || l.clearing {
 			return leftoverWait
 		}
 		return leftoverNone
@@ -170,24 +170,18 @@ func (l *leftover) judge(screen string) leftoverStep {
 // judgeEmpty is judge for an empty composer. An agent that is slow to draw may
 // still have a command of an ended attempt to read.
 func (l *leftover) judgeEmpty() leftoverStep {
-	if l.clearing || (len(l.own) == 0 && !l.ended) {
+	if l.clearing || l.own == "" {
 		return leftoverNone
 	}
 	return leftoverFlush
 }
 
-// holding compares the composer with every command deck typed: the whole of
-// one, else the beginning of one, else other text.
+// holding compares the composer with the command deck left: the whole of it,
+// its beginning, or other text. With none left, only an empty composer is not
+// other text.
 func (l *leftover) holding(lines []string) agent.ComposerHolding {
-	found := agent.ComposerHolds(lines, "")
-	for _, command := range l.own {
-		holds := agent.ComposerHolds(lines, command)
-		if holds == agent.ComposerCommand {
-			return holds
-		}
-		if holds == agent.ComposerPart {
-			found = holds
-		}
+	if l.own == "" {
+		return agent.ComposerHolds(lines, "")
 	}
-	return found
+	return agent.ComposerHolds(lines, l.own)
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/n-orlov/deck/internal/agent"
@@ -111,6 +112,8 @@ type pushAttempt struct {
 	// text and submit are the plan up to its final key, and that key.
 	text, submit []string
 	command      string
+	// prior is the row's unsubmitted command when the pane was read.
+	prior store.LeftCommand
 }
 
 // sendable reports a due name that has a send left and none waiting.
@@ -169,7 +172,7 @@ func (a *pushAttempt) run(ctx context.Context) PushResult {
 	if !a.current(ctx) {
 		return PushResult{}
 	}
-	if err := a.port.SendPlan(ctx, a.session.Slug, a.submit); err != nil {
+	if err := a.sendSubmit(ctx); err != nil {
 		return a.unconfirmed(ctx, fmt.Sprintf("Enter could not be sent: %v", err))
 	}
 	return PushResult{Sent: true, Note: "rename sent to " + a.session.Agent}
@@ -200,7 +203,7 @@ func (a *pushAttempt) gates(ctx context.Context) (typed bool, reason string) {
 	if agent.DialogFocused(a.adapter, screen) {
 		return false, "a harness dialog is focused and would swallow the keystrokes"
 	}
-	return a.composerGate(screen)
+	return a.composerGate(ctx, screen)
 }
 
 // pin holds on to the pane for the whole attempt and reads it.
@@ -216,29 +219,30 @@ func (a *pushAttempt) pin(ctx context.Context) (string, error) {
 	return a.port.Screen(ctx, a.session.Slug)
 }
 
-// composerGate lets an attempt into an empty composer, or one that holds a
-// command deck itself typed and never submitted. A draft is never touched.
-func (a *pushAttempt) composerGate(screen string) (typed bool, reason string) {
+// composerGate lets an attempt into an empty composer, or one that holds the
+// command an ended attempt of deck's typed there and never submitted. Any other
+// text is a draft, also one that reads like a command deck sent before: it is
+// never touched.
+func (a *pushAttempt) composerGate(ctx context.Context, screen string) (typed bool, reason string) {
 	notReady := "the " + a.session.Agent + " prompt is not ready for typed text"
 	lines, ok := a.composer(screen)
 	if !ok {
 		return false, notReady
 	}
-	switch agent.ComposerHolds(lines, a.command) {
-	case agent.ComposerEmpty:
+	left := a.leftCommand(ctx)
+	a.forgetIfGone(ctx, lines)
+	if agent.ComposerHolds(lines, a.command) == agent.ComposerEmpty {
 		if ready, gated := agent.PromptReady(a.adapter, screen); gated && !ready {
 			return false, notReady
 		}
 		return false, ""
-	case agent.ComposerCommand:
-		if slices.Contains(a.session.SentNames, agent.SanitiseHarnessName(a.session.PushDueName)) {
+	}
+	if left != "" && agent.ComposerHolds(lines, left) == agent.ComposerCommand {
+		if left == a.command {
 			return true, ""
 		}
-	default:
-		if a.holdsStaleCommand(lines) {
-			a.text = slices.Concat(agent.ClearComposer(a.adapter), a.text)
-			return false, ""
-		}
+		a.text = slices.Concat(agent.ClearComposer(a.adapter), a.text)
+		return false, ""
 	}
 	return false, notReady + ": it holds unsent text"
 }
@@ -248,13 +252,66 @@ func (a *pushAttempt) composer(screen string) ([]string, bool) {
 	return agent.ReadComposer(a.adapter.(agent.ComposerReader), screen, paneWidth(a.port))
 }
 
-// holdsStaleCommand reports a composer that holds exactly the command of a name
-// deck sent before, which may be cleared and replaced.
-func (a *pushAttempt) holdsStaleCommand(lines []string) bool {
-	return slices.ContainsFunc(a.session.SentNames, func(name string) bool {
-		_, _, command, ok := a.plan(name)
-		return ok && agent.ComposerHolds(lines, command) == agent.ComposerCommand
-	})
+// leftCommand is the command an ended attempt of deck's left unsubmitted in the
+// attempt's pane of this launch, "" for none. One whose name the agent reports
+// was submitted since. The sent names alone say nothing about the composer.
+func (a *pushAttempt) leftCommand(ctx context.Context) string {
+	fresh, err := a.s.Store.GetSession(ctx, a.session.ID)
+	if err != nil {
+		return ""
+	}
+	a.prior = fresh.LeftCommand
+	left := a.prior
+	if left.Command == "" || left.Pane != paneID(a.port) || left.Generation != fresh.LaunchGeneration ||
+		a.s.observedName(ctx, fresh, NameHint{}, left.Name) {
+		return ""
+	}
+	return left.Command
+}
+
+// forgetIfGone drops the record of a command that a composer, empty or with
+// other text, shows no trace of: whoever types it again is not deck.
+func (a *pushAttempt) forgetIfGone(ctx context.Context, lines []string) {
+	command := a.prior.Command
+	if command == "" || !gone(lines, command) {
+		return
+	}
+	a.prior = store.LeftCommand{}
+	_ = a.s.Store.SetLeftCommand(ctx, a.session.ID, a.prior)
+}
+
+// gone reports a composer that holds neither command, nor a part of it, nor
+// other text with its first word.
+func gone(lines []string, command string) bool {
+	switch agent.ComposerHolds(lines, command) {
+	case agent.ComposerEmpty:
+		return true
+	case agent.ComposerOther:
+		return !strings.Contains(strings.Join(lines, ""), strings.Fields(command)[0])
+	}
+	return false
+}
+
+// typedCommand is the record of the attempt's command as unsubmitted.
+func (a *pushAttempt) typedCommand() store.LeftCommand {
+	return store.LeftCommand{
+		Command: a.command, Name: sentForm(a.adapter, a.session.PushDueName),
+		Pane: paneID(a.port), Generation: a.session.LaunchGeneration,
+	}
+}
+
+// sendSubmit sends the final key. The command stops being a leftover before the
+// key goes out, so a deck that dies here never sends it a second one; it is one
+// again when the key does not go out.
+func (a *pushAttempt) sendSubmit(ctx context.Context) error {
+	if err := a.s.Store.SetLeftCommand(ctx, a.session.ID, store.LeftCommand{}); err != nil {
+		return err
+	}
+	err := a.port.SendPlan(ctx, a.session.Slug, a.submit)
+	if err != nil {
+		_ = a.s.Store.SetLeftCommand(context.WithoutCancel(ctx), a.session.ID, a.typedCommand())
+	}
+	return err
 }
 
 // current reports that the row is still the one the attempt was claimed for:
@@ -285,6 +342,8 @@ func (a *pushAttempt) send(typed bool) store.PushSend {
 		Conversation: a.session.ConversationID,
 		SentName:     sentForm(a.adapter, a.session.PushDueName),
 		Stands:       typed,
+		Left:         a.typedCommand(),
+		Prior:        a.prior,
 	}
 	if a.launch != "" {
 		send.LaunchKind, send.LaunchName = EventHarnessNameSent, a.launch

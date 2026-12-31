@@ -132,6 +132,11 @@ type PushSend struct {
 	// Stands lets a waiting sent entry of SentName stand for this send: an ended
 	// attempt typed the command and recorded it.
 	Stands bool
+	// Left is the command this send types, or finds typed, kept as unsubmitted
+	// until its Enter. Prior is what the row held before, put back when no key
+	// got to the pane.
+	Left  LeftCommand
+	Prior LeftCommand
 	// LaunchKind and LaunchName mark the startup naming as typed; both are ""
 	// for any other attempt.
 	LaunchKind string
@@ -183,16 +188,15 @@ func beginPushSendTx(ctx context.Context, tx *sql.Tx, send PushSend) (bool, erro
 	return true, markLaunchTypedTx(ctx, tx, send)
 }
 
-// recordSentTx adds the send's name to the sent names of its conversation.
+// recordSentTx adds the send's name to the sent names of its conversation and
+// keeps its command as unsubmitted.
 func recordSentTx(ctx context.Context, tx *sql.Tx, send PushSend) error {
-	if send.SentName == "" {
-		return nil
-	}
-	return editSentNamesTx(ctx, tx, send.SessionID, func(sent []string) []string {
-		if send.Stands && slices.Contains(sent, send.SentName) {
-			return sent
+	return editSentStateTx(ctx, tx, send.SessionID, func(state sentState) sentState {
+		state.Left = send.Left
+		if send.SentName != "" && (!send.Stands || !slices.Contains(state.Sent, send.SentName)) {
+			state.Sent = appendSent(state.Sent, send.SentName)
 		}
-		return appendSent(sent, send.SentName)
+		return state
 	})
 }
 
@@ -228,11 +232,12 @@ func cancelPushSendTx(ctx context.Context, tx *sql.Tx, send PushSend) error {
 		sameConversationSQL, send.SessionID, send.Owner, send.Conversation, send.Conversation).Scan(&own); err != nil {
 		return err
 	}
-	if !own || send.SentName == "" {
+	if !own {
 		return nil
 	}
-	return editSentNamesTx(ctx, tx, send.SessionID, func(sent []string) []string {
-		return removeSent(sent, send.SentName)
+	return editSentStateTx(ctx, tx, send.SessionID, func(state sentState) sentState {
+		state.Sent, state.Left = removeSent(state.Sent, send.SentName), send.Prior
+		return state
 	})
 }
 
