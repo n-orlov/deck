@@ -102,11 +102,17 @@ type NameProbeInput struct {
 }
 
 // TitleRecord identifies one title record of an agent's own store: the file it
-// is in, its byte offset there and a checksum of the record.
+// is in, its byte offset there and a checksum of its title.
 type TitleRecord struct {
 	File   string
 	Offset int64
 	Sum    uint32
+	// Next is where a second record of the same rename would start, or 0 for
+	// a record that has none.
+	Next int64
+	// Cut marks a record that may be such a second one: the read started at
+	// it, so the record before it was not seen.
+	Cut bool
 }
 
 // TitleRecorder is the optional interface of an adapter whose chosen names are

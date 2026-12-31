@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -238,5 +239,49 @@ func TestClaudeReadNameLeavesAnUnreadTranscriptUnanswered(t *testing.T) {
 	probe.TranscriptPath, probe.PaneTitle, probe.Answered = "", func() string { return "✳ pane" }, &answered
 	if name, _, ok := NewClaude().ReadName(probe); name != "pane" || !ok || answered {
 		t.Fatalf("ReadName = %q, %v, answered=%v", name, ok, answered)
+	}
+}
+
+// ReadName says which record a chosen name came from: a rename is known by its
+// custom-title and where its agent-name would follow, and an agent-name that
+// opens a read starting mid-file is marked cut.
+func TestClaudeReadNameTellsItsRecord(t *testing.T) {
+	const turn = `{"type":"user"}` + "\n"
+	const customTitle = `{"type":"custom-title","customTitle":"One"}` + "\n"
+	const agentName = `{"type":"agent-name","agentName":"One"}` + "\n"
+	sum := crc32.ChecksumIEEE([]byte("One"))
+	at, next := int64(len(turn)), int64(len(turn+customTitle))
+	// padded makes tail all that a read sees of the transcript.
+	padded := func(tail string) string {
+		pad := claudeTailBytes - claudeHeadBytes - 1 - len(tail) - len(`{"pad":""}`+"\n")
+		return tail + `{"pad":"` + strings.Repeat("p", pad) + `"}` + "\n"
+	}
+	for name, tc := range map[string]struct {
+		body string
+		want TitleRecord
+	}{
+		"the custom-title alone":            {turn + customTitle, TitleRecord{Offset: at, Sum: sum, Next: next}},
+		"the pair":                          {turn + customTitle + agentName, TitleRecord{Offset: at, Sum: sum, Next: next}},
+		"an agent-name alone":               {turn + agentName, TitleRecord{Offset: at, Sum: sum}},
+		"an agent-name that opens the file": {agentName, TitleRecord{Sum: sum}},
+		"the pair, cut in two":              {turn + customTitle + padded(agentName), TitleRecord{Offset: next, Sum: sum, Cut: true}},
+		"an agent-name alone, at the cut":   {turn + padded(agentName), TitleRecord{Offset: at, Sum: sum, Cut: true}},
+		"a custom-title at the cut":         {turn + padded(customTitle), TitleRecord{Offset: at, Sum: sum, Next: next}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got TitleRecord
+			in := rootedTranscript(t, []byte(tc.body))
+			in.Record = &got
+			if title, explicit, ok := NewClaude().ReadName(in); title != "One" || !explicit || !ok {
+				t.Fatalf("ReadName = (%q, %v, %v)", title, explicit, ok)
+			}
+			if got.File == "" {
+				t.Fatal("the record names no file")
+			}
+			got.File = ""
+			if got != tc.want {
+				t.Fatalf("record = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

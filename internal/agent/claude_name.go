@@ -178,13 +178,24 @@ type claudeTitleTail struct {
 	lines [][]byte
 }
 
-// record identifies the line at index at.
+// record identifies the title record at index at. An agent-name that is the
+// first line of a tail starting mid-file is marked Cut: whether the line before
+// it is the custom-title of its rename cannot be seen here.
 func (t claudeTitleTail) record(at int) TitleRecord {
 	offset := t.start
 	for _, line := range t.lines[:at] {
 		offset += int64(len(line)) + 1
 	}
-	return TitleRecord{File: t.file, Offset: offset, Sum: crc32.ChecksumIEEE(t.lines[at])}
+	var rec claudeTitleRecord
+	_ = json.Unmarshal(t.lines[at], &rec)
+	title, _, _ := rec.title()
+	record := TitleRecord{File: t.file, Offset: offset, Sum: crc32.ChecksumIEEE([]byte(title))}
+	if rec.Type == "custom-title" {
+		record.Next = offset + int64(len(t.lines[at])) + 1
+	} else {
+		record.Cut = at == 0 && t.start > 0
+	}
+	return record
 }
 
 // claudeReadTitles reads the end of path, together with what identifies the
@@ -203,19 +214,7 @@ func claudeReadTitles(path string) (claudeTitleTail, bool) {
 	if !ok {
 		return claudeTitleTail{}, false
 	}
-	tail := claudeTitleTail{file: file, start: start, lines: bytes.Split(data, []byte{'\n'})}
-	tail.dropCutRename()
-	return tail, true
-}
-
-// dropCutRename drops a leading agent-name of a tail that starts mid-file: the
-// custom-title of its rename may be the line before, so its place is unknown.
-func (t *claudeTitleTail) dropCutRename() {
-	var first claudeTitleRecord
-	if t.start > 0 && json.Unmarshal(t.lines[0], &first) == nil && first.Type == "agent-name" {
-		t.start += int64(len(t.lines[0])) + 1
-		t.lines = t.lines[1:]
-	}
+	return claudeTitleTail{file: file, start: start, lines: bytes.Split(data, []byte{'\n'})}, true
 }
 
 // claudeFileID identifies an open transcript by its inode and a checksum of its

@@ -197,3 +197,41 @@ func TestCommitNameObservationReadsARecordOnce(t *testing.T) {
 		}
 	}
 }
+
+// The second record of a rename read without its first belongs to that first
+// one only when it starts right after it, has its title and was cut from it.
+func TestCommitNameObservationKnowsTheSecondRecordOfARename(t *testing.T) {
+	ctx := context.Background()
+	first := NameRecord{File: "a", Offset: 20, Sum: 1, Next: 50}
+	for name, tc := range map[string]struct {
+		record NameRecord
+		left   int
+	}{
+		"its second record":            {NameRecord{File: "a", Offset: 50, Sum: 1, Cut: true}, 1},
+		"another one right after":      {NameRecord{File: "a", Offset: 50, Sum: 1, Next: 80}, 0},
+		"a cut one of another title":   {NameRecord{File: "a", Offset: 50, Sum: 2, Cut: true}, 0},
+		"a cut one further on":         {NameRecord{File: "a", Offset: 60, Sum: 1, Cut: true}, 0},
+		"a cut one in another file":    {NameRecord{File: "b", Offset: 50, Sum: 1, Cut: true}, 0},
+		"the first record once more":   {first, 1},
+		"a cut one before the first's": {NameRecord{File: "a", Offset: 10, Sum: 1, Cut: true}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, _ := namingStore(t, "conv-1")
+			for range 2 {
+				if err := st.AddSentName(ctx, "s1", "x"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, record := range []NameRecord{first, tc.record, tc.record} {
+				obs := chosen("x")
+				obs.Record = record
+				if _, err := st.CommitNameObservation(ctx, "s1", namingRead(t, st).NameGuard(), obs, 5); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := namingRead(t, st).SentNames; len(got) != tc.left {
+				t.Fatalf("sent names = %q, want %d left", got, tc.left)
+			}
+		})
+	}
+}

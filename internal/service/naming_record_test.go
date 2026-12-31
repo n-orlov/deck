@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -262,4 +264,115 @@ func TestNamingAgentNameAtTheCutOfTheWindowIsNoNewRecord(t *testing.T) {
 	r.write(strings.Replace(empty, `""`, `"`+strings.Repeat("p", start+window-size-len(empty)-1)+`"`, 1))
 	r.pass()
 	r.wantSent("x")
+}
+
+// cutBefore pads the transcript, whose last record is record, so that record is
+// the first whole line of what a read of Claude's title sees.
+func (r nameRig) cutBefore(record string) {
+	r.t.Helper()
+	const window = 512*1024 - 512
+	empty := `{"type":"user","pad":""}`
+	// The window starts one byte earlier, at the newline that ends the line before.
+	pad := window - 1 - len(record+"\n") - len(empty+"\n")
+	r.write(strings.Replace(empty, `""`, `"`+strings.Repeat("p", pad)+`"`, 1))
+}
+
+// R536: an agent-name of its own that opens the read window is a fresh record
+// also when its text is the baseline's: it uses up one send, once.
+func TestNamingFreshAgentNameAtTheCutOfTheWindowUsesUpOneSend(t *testing.T) {
+	for name, before := range map[string][]string{
+		"after a turn":                     {userTurn},
+		"after the rename's own pair":      {},
+		"after a custom-title never read":  {custom("another")},
+		"after an unread one of its title": {userTurn, custom("x")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newNameRig(t)
+			r.row("swift-otter", "user")
+			r.write(userTurn)
+			r.echo("x")
+			for _, name := range []string{"x", "y", "x"} {
+				r.deckRename(name)
+			}
+			r.write(append(before, agentName("x"))...)
+			r.cutBefore(agentName("x"))
+			r.pass()
+			r.want("x", "user", "x", true)
+			r.wantSent("y", "x")
+			r.pass()
+			r.wantSent("y", "x")
+			// Out of the window and gone from the read, it still is an old one.
+			r.write(agentName("x"))
+			r.pass()
+			r.wantSent("y")
+		})
+	}
+}
+
+// R536: a person's rename that is only an agent-name shows, at the cut of the
+// window too, also right after a custom-title of another title.
+func TestNamingAgentNameOfAPersonAtTheCutOfTheWindowRenames(t *testing.T) {
+	r := newNameRig(t)
+	r.row("swift-otter", "user")
+	r.write(userTurn, custom("x"))
+	r.pass()
+	r.write(agentName("typed in claude"))
+	r.cutBefore(agentName("typed in claude"))
+	r.pass()
+	r.want("typed in claude", "user", "typed in claude", true)
+}
+
+// R536: a pass can read the custom-title of a rename and the next one only its
+// agent-name, the first line of a window that has moved on.
+func TestNamingSecondHalfOfAReadRenameAtTheCutUsesUpNothing(t *testing.T) {
+	r := onTitle(t, "start")
+	for _, name := range []string{"x", "y", "x"} {
+		r.deckRename(name)
+	}
+	r.write(userTurn, custom("x"))
+	r.pass()
+	r.wantSent("y", "x")
+	r.write(agentName("x"))
+	r.cutBefore(agentName("x"))
+	r.pass()
+	r.wantSent("y", "x")
+}
+
+// R536: the title from before a send stays an old one however many other
+// transcripts the hooks named since, and so does each of theirs.
+func TestNamingRereadAfterManyOtherTranscriptsUsesUpNothing(t *testing.T) {
+	ctx := context.Background()
+	r := onTitle(t, "x")
+	dir := filepath.Join(r.home, ".claude", "projects", "elsewhere")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for i := range 40 {
+		path := filepath.Join(dir, fmt.Sprintf("other-%d.jsonl", i))
+		if err := os.WriteFile(path, []byte(userTurn+"\n"+custom(fmt.Sprintf("other %d", i))+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	read := func() {
+		t.Helper()
+		for _, path := range paths {
+			if _, err := r.svc.AdoptNameWith(ctx, "row-a", NameHint{TranscriptPath: path}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	read()
+	r.want("other 39", "user", "other 39", true)
+	for _, name := range []string{"x", "other 0", "z"} {
+		r.deckRename(name)
+	}
+	r.pass()
+	read()
+	r.pass()
+	r.wantSent("x", "other 0", "z")
+	r.echo("x")
+	r.want("z", "user", "x", true)
+	r.wantSent("other 0", "z")
 }

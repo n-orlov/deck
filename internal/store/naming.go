@@ -32,11 +32,16 @@ func (s Session) NameGuard() NameGuard {
 }
 
 // NameRecord identifies the record of the agent's own store that a chosen name
-// was read from: the file and the record's place in it.
+// was read from: the file, the record's place in it and a checksum of its title.
 type NameRecord struct {
 	File   string `json:"file"`
 	Offset int64  `json:"offset"`
 	Sum    uint32 `json:"sum"`
+	// Next is where a second record of the same rename would start, or 0.
+	Next int64 `json:"next,omitempty"`
+	// Cut marks a record that may be such a second one: the record before it
+	// was out of the read. It says something about the read, so it is not kept.
+	Cut bool `json:"-"`
 }
 
 // NameObservation is one answer read from an agent. Every name in it is in the
@@ -84,14 +89,12 @@ type namingRow struct {
 
 // sentState is what the sent_names column keeps for the current conversation:
 // the sent names not used up yet and, for an agent that tells its records
-// apart, the last record read in each of the latest files.
+// apart, the last record read in each file. No file is forgotten while the
+// conversation lasts: its old record would then pass for a new one.
 type sentState struct {
 	Sent []string     `json:"sent"`
 	Read []NameRecord `json:"read,omitempty"`
 }
-
-// recordFilesKept is how many files' last record one conversation keeps.
-const recordFilesKept = 4
 
 // namingChange is what the rules make of one observation of one row.
 type namingChange struct {
@@ -148,12 +151,15 @@ func becomesBaseline(row namingRow, obs NameObservation, reread bool) bool {
 
 // hasRead reports whether record is not after the last one read in its file.
 func (s sentState) hasRead(record NameRecord) bool {
-	for _, last := range s.Read {
-		if last.File == record.File {
-			return record.Offset < last.Offset || (record.Offset == last.Offset && record.Sum == last.Sum)
-		}
-	}
-	return false
+	at := slices.IndexFunc(s.Read, func(last NameRecord) bool { return last.File == record.File })
+	return at >= 0 && (record.Offset < s.Read[at].Offset || record.sameRename(s.Read[at]))
+}
+
+// sameRename reports whether record is last, or the second record of its
+// rename seen without the first.
+func (record NameRecord) sameRename(last NameRecord) bool {
+	return record.Sum == last.Sum &&
+		(record.Offset == last.Offset || (record.Cut && record.Offset == last.Next))
 }
 
 // readRecord is read with record as the last one of its file.
@@ -162,8 +168,7 @@ func readRecord(read []NameRecord, record NameRecord) []NameRecord {
 		return read
 	}
 	out := slices.DeleteFunc(slices.Clone(read), func(r NameRecord) bool { return r.File == record.File })
-	out = append(out, record)
-	return out[max(0, len(out)-recordFilesKept):]
+	return append(out, record)
 }
 
 // personRename reports whether a chosen name that is neither the baseline nor a

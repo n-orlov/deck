@@ -1103,7 +1103,7 @@ CREATE TABLE sessions (
   hook_executable    TEXT,                      -- absolute path of the deck binary the agent's hook command was last launched with (§11.4); NULL = none recorded
   name_baseline      TEXT NOT NULL DEFAULT '', -- the last chosen name observed for the current conversation (schema v22); '' with name_baseline_read = 1 = none
   name_baseline_read INTEGER NOT NULL DEFAULT 0 CHECK (name_baseline_read IN (0,1)), -- 0 = the baseline is not read yet
-  sent_names         TEXT NOT NULL DEFAULT '[]', -- JSON: the last 8 names deck passed at launch or pushed for the current conversation and has not yet observed, a list, or {"sent": list, "read": [{file, offset, sum}]} once a title record has been read (§8)
+  sent_names         TEXT NOT NULL DEFAULT '[]', -- JSON: the last 8 names deck passed at launch or pushed for the current conversation and has not yet observed, a list, or {"sent": list, "read": [{file, offset, sum, next}]} once a title record has been read (§8)
   rename_revision    INTEGER NOT NULL DEFAULT 0, -- counts the row's renames, typed or adopted
   push_due_name      TEXT,                      -- the name a push still has to bring to the agent; NULL = no push due
   push_due_reason    TEXT,                      -- why that name has not reached the agent; NULL = none
@@ -2469,14 +2469,15 @@ words name what is read and kept:
 
 **Claude's title records are read once.** Its transcript is append-only, so deck knows a
 `custom-title` or `agent-name` record by the file (inode and first line) and the record's
-byte offset in it. With the sent names it keeps the last record read in each of the latest four
-files, all cleared with them when the conversation id changes. A record at or before the one kept
+byte offset in it. With the sent names it keeps the last record read in every file it read one in,
+however many, all cleared with them when the conversation id changes. A record at or before the one kept
 for its file, the title from before a send read again included, is no new observation, whatever its
 text: it uses up no sent name, renames nothing and leaves a baseline that is read (one that is *not
 read yet* takes it). A fresh record of the same text is a new observation and uses up one sent name.
 An `agent-name` record directly after a `custom-title` of the same title belongs to that record:
-Claude writes the two for one rename. An `agent-name` that is the first whole line of a read
-starting mid-file is skipped, as the line before it may be its `custom-title`.
+Claude writes the two for one rename. When an `agent-name` is the first whole line of a read
+starting mid-file, the line before it is not seen: it belongs to the last record read when that is a
+`custom-title` of the same title ending right before it, and is a record of its own otherwise.
 
 A hook's `session_title` says nothing about when it was written. For Claude, the transcript's chosen
 title record wins over it whenever one can be read. With none to read, the hook's title is the
