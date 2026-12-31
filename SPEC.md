@@ -2659,9 +2659,12 @@ focused and the composer is empty.
 - Only what the agent itself draws in its composer is not text, and it is known by where it stands: for
   Claude the frame (its two rules, or one border at each side of a box), the prompt glyph with the one
   space after it, the indent of a further line, the cursor, and a hint in faint or bright black. The same
-  characters typed (a `|` or `│` after the command, a second `>`, a space, a line break) are text, so no
-  `Enter` is sent. A blank at the end of a line is seen only where the terminal shows it: tmux leaves the
-  blanks after a line's last drawn cell out of its capture.
+  characters typed (a `|` or `│` after the command, a second `>`, a space) are text, so no `Enter` is
+  sent. A blank at the end of a line is seen only where the terminal shows it: tmux leaves the blanks
+  after a line's last drawn cell out of its capture. A typed line break counts as text only where it
+  leaves an empty line that display wrapping would not. One accepted limit: deck cannot tell any other
+  line break that a person types inside deck's own command, between deck's typing and its `Enter`, from
+  display wrapping, and may send `Enter`.
 - A message deck delivers never joins a command that an ended attempt left in the composer. Holding the
   pane lock, the delivery to a row with a push still due, or with a name given to the agent and not
   heard back, reads the composer first (the pane of any other row is not read). When it holds exactly a
