@@ -2,14 +2,18 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/n-orlov/deck/internal/config"
+	"github.com/n-orlov/deck/internal/racebuild"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // liveCtlRow seeds one row of agentKind named name with a live tmux session on a
@@ -88,9 +92,103 @@ func TestHookSetsDeckSessionConversationID(t *testing.T) {
 	if err := os.Unsetenv("DECK_PROFILE"); err != nil {
 		t.Fatal(err)
 	}
+	// Race instrumentation slows the whole hook several times over; the budget
+	// costs nothing when tmux answers.
+	if racebuild.Enabled {
+		t.Setenv("DECK_RECONCILE_MS", "2000")
+	}
 	requireQuietHook(t, `{"hook_event_name":"SessionStart","session_id":"conversation-new","source":"clear"}`)
 	const want = "DECK_SESSION_CONVERSATION_ID=conversation-new"
 	if got := variable("DECK_SESSION_CONVERSATION_ID"); got != want {
 		t.Fatalf("after the hook: %q, want %q", got, want)
+	}
+}
+
+// stallSetEnvironment puts a tmux first in PATH that hangs on set-environment
+// and is the real one for every other command. It returns a file that exists
+// once the hung command was reached.
+func stallSetEnvironment(t *testing.T) (reached string) {
+	t.Helper()
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	reached = filepath.Join(bin, "reached")
+	script := fmt.Sprintf("#!/bin/sh\ncase \" $* \" in *\" set-environment \"*) : >%q; exec sleep 30;; esac\nexec %q \"$@\"\n", reached, tmuxPath)
+	if err := testexec.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return reached
+}
+
+// R539, SPEC §10.4: a tmux that hangs on the variable holds the hook neither
+// before its event-hook script starts nor past event_hook_timeout plus the
+// reconcile budget. The new conversation stands, the event hook has its result,
+// the liveness pass still finds the session that is gone, and the failure is
+// logged without the value.
+func TestAStalledSessionVariableKeepsTheHookInsideItsBound(t *testing.T) {
+	const payload = `{"hook_event_name":"SessionStart","session_id":"conversation-new","source":"clear"}`
+	for _, tc := range []struct {
+		name, script string
+	}{
+		{"no event hook", ""},
+		{"a hung event hook", "sleep 30\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newEventHookFixture(t, "claude", "running")
+			t.Setenv("DECK_SESSION_ID", "row-1")
+			t.Setenv("DECK_LAUNCH_GENERATION", "")
+			f.seedExtraRows(t, 1) // row-2 has no tmux session: the pass's own work
+			f.settings.EventHookTimeout = time.Second
+			if racebuild.Enabled {
+				f.settings.Reconcile = 2 * time.Second
+			}
+			bound := f.settings.Reconcile
+			if tc.script != "" {
+				f.script(t, tc.script)
+				bound += f.settings.EventHookTimeout
+			}
+			reached := stallSetEnvironment(t)
+
+			start := time.Now()
+			code, stderr := f.run(payload)
+			elapsed := time.Since(start)
+			if code != 0 || stderr != "" {
+				t.Fatalf("hook exit = %d, stderr %q", code, stderr)
+			}
+			if _, err := os.Stat(reached); err != nil {
+				t.Fatalf("the hook never set the variable: %v", err)
+			}
+			// The second is for the process's own work around the two bounds; the
+			// hung command alone would take tmux's own 5 s.
+			if limit := bound + time.Second; elapsed > limit {
+				t.Fatalf("_hook took %s with a stalled set-environment, want <= %s", elapsed, limit)
+			}
+			db, err := store.Open(f.paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			row, err := db.GetSession(context.Background(), "row-1")
+			if err != nil || row.ConversationID != "conversation-new" {
+				t.Fatalf("conversation = %q, %v; want the new one", row.ConversationID, err)
+			}
+			if gone, err := db.GetSession(context.Background(), "row-2"); err != nil || gone.Status != "stopped" {
+				t.Fatalf("the liveness pass left row-2 %q, %v; want stopped", gone.Status, err)
+			}
+			if tc.script != "" {
+				f.requireTimedOutResult(t, "started")
+			}
+			raw, err := os.ReadFile(filepath.Join(f.settings.Paths.LogDir, "deck.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			log := string(raw)
+			if !strings.Contains(log, "session_env.failed DECK_SESSION_CONVERSATION_ID") || strings.Contains(log, "conversation-new") {
+				t.Fatalf("want the failure logged by variable name alone:\n%s", log)
+			}
+		})
 	}
 }

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"sync"
+	"time"
 
 	"github.com/n-orlov/deck/internal/store"
 )
@@ -9,6 +11,10 @@ import (
 // sessionEnvRounds bounds how often one change is written again because the
 // row's value moved while it was being set.
 const sessionEnvRounds = 4
+
+// sessionEnvBound is the longest one change is followed, every member of a
+// group included: a tmux that hangs holds the writer once, not once per row.
+const sessionEnvBound = 5 * time.Second
 
 // contextVariables is the variable each changeable row value is exported as.
 var contextVariables = map[store.ContextField]string{
@@ -29,7 +35,51 @@ func (s Service) FollowRowChanges() {
 	s.Store.ObserveContext(s.followRowChange)
 }
 
+// HeldRowChanges are changes a process has committed and not followed yet.
+type HeldRowChanges struct {
+	service Service
+	mu      sync.Mutex
+	changes []store.ContextChange
+}
+
+// HoldRowChanges is FollowRowChanges for a process that must not wait for tmux
+// at the moment it writes (`deck _hook`, SPEC §10.4): the changes written
+// through s.Store are kept until Follow.
+func (s Service) HoldRowChanges() *HeldRowChanges {
+	held := &HeldRowChanges{service: s}
+	s.Store.ObserveContext(held.add)
+	return held
+}
+
+func (h *HeldRowChanges) add(_ context.Context, change store.ContextChange) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.changes = append(h.changes, change)
+}
+
+// Follow sets the variables of the changes held so far, in the background and
+// for at most budget. wait returns once that is over; with nothing held it
+// returns at once.
+func (h *HeldRowChanges) Follow(ctx context.Context, budget time.Duration) (wait func()) {
+	h.mu.Lock()
+	changes := h.changes
+	h.changes = nil
+	h.mu.Unlock()
+	bounded, cancel := context.WithTimeout(ctx, budget)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		for _, change := range changes {
+			h.service.followRowChange(bounded, change)
+		}
+	}()
+	return func() { <-done }
+}
+
 func (s Service) followRowChange(ctx context.Context, change store.ContextChange) {
+	ctx, cancel := context.WithTimeout(ctx, sessionEnvBound)
+	defer cancel()
 	key := contextVariables[change.Field]
 	if change.SessionID != "" {
 		s.setSessionVariable(ctx, change.SessionID, key)

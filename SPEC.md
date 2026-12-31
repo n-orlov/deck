@@ -1387,7 +1387,11 @@ that makes the change does it, after its store write: the TUI, `-ctl` or the hoo
 the row again and sets the variable again when the value has changed meanwhile, so two writers
 leave the last stored value. It writes only to the session of exactly that name. A failure changes
 nothing else, and the audit log records it as `session_env.failed` with the variable's name and
-never its value. The other variables stay as the launch set them.
+never its value. One change is followed for at most 5 s, however many members its group has.
+The hook does it only after its event is stored and the event-hook script has started, beside its
+liveness pass and for at most that pass's budget (`DECK_RECONCILE_MS`), so it never holds the agent
+longer (§10.4); a set that runs out of it is such a failure. The other variables stay as the launch
+set them.
 
 `DECK_HOME`, `DECK_PROFILE` and `DECK_LAUNCH_GENERATION` are not session properties and are
 unchanged — the first two name the data root and the profile a hook writes to (§13.1, §3.4;
@@ -4167,7 +4171,8 @@ budget neither cuts the script short nor is spent by it: the script is bounded b
 offers run concurrently, each claimed, spawned and recorded on its own event, so the whole
 batch holds the caller for one `event_hook_timeout` however many sessions died, never one per
 session. `deck _hook`'s own event is claimed (durably, before anything spawns) first and its
-script then runs *while* the liveness pass and that death batch run, not before them: the
+script then runs *while* the liveness pass and that death batch run, not before them, and the
+`DECK_SESSION_*` variables the hook has to set (§6.1) are set beside that pass, within its budget: the
 agent-facing call is held for at most one `event_hook_timeout` plus the reconcile budget
 (about 3.5 s at the default 3 s), never a full incoming timeout followed by a second full
 death-batch timeout, so it stays inside the 5 s hook limit the Copilot plugin installs

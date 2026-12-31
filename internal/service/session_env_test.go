@@ -263,6 +263,56 @@ func TestAFailedSetLeavesTheRenameAndLogsNoValue(t *testing.T) {
 	}
 }
 
+// R539: a process that holds its changes sets nothing when it writes, and the
+// stored value once it follows them.
+func TestHeldChangesAreSetWhenFollowed(t *testing.T) {
+	svc := newArchiveTestService(t)
+	held := svc.HoldRowChanges()
+	ctx := context.Background()
+	row := startShell(t, svc, "before")
+	if _, err := svc.Rename(ctx, row.ID, "after"); err != nil {
+		t.Fatal(err)
+	}
+	wantSessionVariable(t, svc, row.Slug, "DECK_SESSION_NAME", "before")
+	held.Follow(ctx, 10*time.Second)()
+	wantSessionVariable(t, svc, row.Slug, "DECK_SESSION_NAME", "after")
+}
+
+// hungSetter is a tmux that answers no set before its context ends.
+type hungSetter struct{ deadlines []time.Time }
+
+func (h *hungSetter) SetSessionVariable(ctx context.Context, _, _, _ string) (bool, error) {
+	deadline, _ := ctx.Deadline()
+	h.deadlines = append(h.deadlines, deadline)
+	return true, context.DeadlineExceeded
+}
+
+// R539: every member of a changed group is followed under one bound, so a tmux
+// that hangs holds the writer once and not once per member.
+func TestAGroupChangeIsFollowedUnderOneBound(t *testing.T) {
+	svc := newArchiveTestService(t)
+	ctx := context.Background()
+	first, second := startShell(t, svc, "first"), startShell(t, svc, "second")
+	group, err := svc.Store.CreateGroup(ctx, "crew")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first.ID, second.ID} {
+		if _, err := svc.SetSessionGroup(ctx, id, group.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hung := &hungSetter{}
+	svc.VariablePane = hung
+	svc.FollowRowChanges()
+	if err := svc.Store.RenameGroup(ctx, group.ID, "team"); err != nil {
+		t.Fatal(err)
+	}
+	if len(hung.deadlines) != 2 || hung.deadlines[0].IsZero() || !hung.deadlines[0].Equal(hung.deadlines[1]) {
+		t.Fatalf("deadlines = %v, want one shared by both members", hung.deadlines)
+	}
+}
+
 func readAuditLog(t *testing.T, svc Service) string {
 	t.Helper()
 	log, err := os.ReadFile(svc.Audit.Path())

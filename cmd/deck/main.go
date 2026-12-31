@@ -738,12 +738,13 @@ func runHook(ctx context.Context, settings config.Settings, stdin io.Reader, std
 		return fmt.Errorf("open audit log: %w", err)
 	}
 	timed := timedHookStore{Store: db, Audit: logger}
+	// The id or the name this hook writes reaches the pane's tmux session too,
+	// but only once the event is stored and its script started.
+	changes := service.Service{Store: db, TMux: tmux.HookClientFor(settings.Socket), Audit: logger}.HoldRowChanges()
 	// The pane's own launch generation travels with the row identity so the
 	// receiver can tell a hook from the current launch apart from a late hook
 	// from a launch deck has already replaced (issue #11, R74). Absent when
 	// this pane's launch took no lease, which Receive reads as "no token".
-	// The id or the name this hook writes reaches the pane's tmux session too.
-	service.Service{Store: db, TMux: tmux.HookClientFor(settings.Socket), Audit: logger}.FollowRowChanges()
 	adopt, follow := hookAdopter(db, logger, settings)
 	result, err := hookrecv.ReceiveFrom(ctx, timed, trimmed, hookrecv.Origin{
 		SessionID:        os.Getenv("DECK_SESSION_ID"),
@@ -754,6 +755,8 @@ func runHook(ctx context.Context, settings config.Settings, stdin io.Reader, std
 		Follow:           follow,
 	}, settings.Clock.Now().UnixMilli())
 	if err != nil {
+		// A change committed before the failure stands, so it is followed too.
+		changes.Follow(ctx, settings.Reconcile)()
 		return err
 	}
 	// SessionEnd shares the agent's tight shutdown budget and is deliberately
@@ -769,6 +772,9 @@ func runHook(ctx context.Context, settings config.Settings, stdin io.Reader, std
 	if result.Kind == "session_end" {
 		return nil
 	}
+	// Beside the pass and within the same budget, so a tmux that hangs on it
+	// neither adds to the bound above nor takes the pass's time.
+	defer changes.Follow(ctx, settings.Reconcile)()
 	return runLivenessPass(ctx, db, logger, settings, stderr)
 }
 
