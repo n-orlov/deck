@@ -119,7 +119,7 @@ func (s Service) DeliverTypedMessage(ctx context.Context, session store.Session,
 	if err := checkInitialMessage(caps, message); err != nil {
 		return err
 	}
-	release, err := s.holdPane(ctx, session.ID)
+	release, err := s.holdPaneForMessage(ctx, session.ID)
 	if err != nil {
 		return err
 	}
@@ -166,8 +166,9 @@ func (s Service) TypeMessage(ctx context.Context, session store.Session, message
 	if err := CheckTypedMessage(caps, message); err != nil {
 		return err
 	}
-	// A rename being typed into this pane is finished first (SPEC §8).
-	release, err := s.holdPane(ctx, session.ID)
+	// A rename being typed into this pane is finished first, and a command one
+	// left unsent is cleared (SPEC §8).
+	release, err := s.holdPaneForMessage(ctx, session.ID)
 	if err != nil {
 		return err
 	}

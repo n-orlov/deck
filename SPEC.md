@@ -681,7 +681,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   is. A message read from stdin loses one trailing newline. Exactly one Enter follows, as its own
   `send-keys` call, and it is the only submit. A message waits while a rename is being typed into
   the same pane, also from another process, and no rename starts while the message is typed (§8
-  "Pushing a rename"). A multi-line message (one holding a CR or LF) for an agent that reads no bracketed paste is exit 4
+  "Pushing a rename"). A rename command that an ended attempt left unsent in the input is cleared first,
+  so the message is never glued onto it; where deck cannot do that safely the message is exit 4 with
+  `unsent rename command` in the cause and nothing of it typed. A multi-line message (one holding a CR or LF) for an agent that reads no bracketed paste is exit 4
   with `bracketed paste` in the cause, checked before anything is waited for or typed. So is a message
   holding a control character other than tab, LF or CR (any other C0 control, DEL, or a C1 control), with
   `control character` in the cause: an ESC could close the bracketed paste early and turn the rest of
@@ -2639,6 +2641,16 @@ focused and the composer is empty.
   next attempt sends only `Enter`; a command deck typed for an earlier name of the row is replaced by
   the plan. Any other text in the composer is a draft: it is never cleared and never sent. An edit in
   the instant between the last read and `Enter` is not seen.
+- A message deck delivers never joins a command that an ended attempt left in the composer. Holding the
+  pane lock, the delivery to a row with a push still due, or with a name given to the agent and not
+  heard back, reads the composer first (the pane of any other row is not read). When it holds exactly a
+  command deck typed for this conversation, whatever became of that push, deck clears it with the plan's
+  own `Ctrl-U`, waits until the composer is empty and then types the message; a push that is still due
+  is typed again later. When the composer is empty but such a command may not be drawn yet, one `Ctrl-U`
+  goes before the message. When the composer holds a rename command with other text or only a part of
+  one, or a dialog hides the composer after an ended attempt, deck clears nothing: it waits, within the
+  time one tmux send has, for that to pass, and else refuses the message. Any other draft in the
+  composer is left as it is.
 
 After a send, an adapter that claims an observation source has the pushed name held in
 `pending_harness_name`, stamped with the send time. While a name is pending, the hook and tick

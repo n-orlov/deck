@@ -143,6 +143,7 @@ func TestTypeMessageExitCode(t *testing.T) {
 	}{
 		{"multi-line without bracketed paste", service.ErrMultilineUntyped, 4},
 		{"control character", service.ErrControlCharacter, 4},
+		{"unsent rename in the input", service.ErrUnsentRename, 4},
 		{"wrapped multi-line", fmt.Errorf("typing: %w", service.ErrMultilineUntyped), 4},
 		{"wrapped control character", fmt.Errorf("typing: %w", service.ErrControlCharacter), 4},
 		{"pane gone", errors.New("can't find pane: deck-x"), 1},

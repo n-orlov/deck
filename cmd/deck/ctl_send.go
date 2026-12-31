@@ -45,7 +45,8 @@ The session's state decides:
 --timeout <duration> (Go duration syntax, positive, default none) ends the
 wait --wait or --resume starts with exit 5, and nothing is sent. A session
 that stopped or errored during the wait is exit 7. A multi-line message for an
-agent that cannot take a bracketed paste is exit 4.
+agent that cannot take a bracketed paste is exit 4. So is a message to an agent
+whose input holds an unsent rename command together with other text.
 On success stdout holds "<name>: sent"; with --json one object with the keys
 session, id, status (the row's status when the message was sent) and bytes.
 Nothing is written to stdout when nothing was sent.`,
@@ -345,10 +346,11 @@ func (s ctlSender) deliver(row store.Session, waited bool) int {
 }
 
 // typeMessageExitCode maps a TypeMessage failure to its exit code: a message
-// the agent cannot take typed (multi-line without bracketed paste, or holding
-// a control character) is refused with exit 4, anything else is exit 1.
+// the agent cannot take typed (multi-line without bracketed paste, holding a
+// control character, or bound for an input with an unsent rename in it) is
+// refused with exit 4, anything else is exit 1.
 func typeMessageExitCode(err error) int {
-	if errors.Is(err, service.ErrMultilineUntyped) || errors.Is(err, service.ErrControlCharacter) {
+	if errors.Is(err, service.ErrMultilineUntyped) || errors.Is(err, service.ErrControlCharacter) || errors.Is(err, service.ErrUnsentRename) {
 		return ctlExitRefused
 	}
 	return ctlExitFailure

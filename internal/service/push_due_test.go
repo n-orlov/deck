@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,9 @@ type duePane struct {
 	override string
 	onScreen func()
 	onTyped  func()
+	// wrapped makes one Ctrl-U clear only the last screen line of a command
+	// that is drawn on two.
+	wrapped bool
 }
 
 func (p *duePane) Screen(ctx context.Context, slug string) (string, error) {
@@ -45,6 +49,10 @@ func (p *duePane) Screen(ctx context.Context, slug string) (string, error) {
 func (p *duePane) SendPlan(_ context.Context, _ string, plan []string) error {
 	// Kept one plan per send here: the tests read which keys each one was.
 	p.plans = append(p.plans, plan)
+	if p.wrapped && reflect.DeepEqual(plan, clearPlan) {
+		p.wrapped, p.typed = false, "/rename new"
+		return nil
+	}
 	p.typed = typeKeys(p.typed, plan)
 	if hook := p.onTyped; hook != nil && p.typed != "" {
 		p.onTyped = nil
@@ -600,6 +608,161 @@ func TestPushDueAndASendFromAnotherProcessDoNotMix(t *testing.T) {
 	}
 	// The loop does not read a bracketed paste, so its markers are on the line.
 	awaitLines(t, log, typedOne, "\x1b[200~hello from send\x1b[201~")
+}
+
+// letMessageIn does what a delivery does before it types: the pane is then the
+// message's, and the composer as the message would find it.
+func (r dueRig) letMessageIn() error {
+	r.t.Helper()
+	release, err := r.svc.holdPaneForMessage(context.Background(), "row-a")
+	release()
+	return err
+}
+
+var clearPlan = []string{"\x15"}
+
+// R538 line 7c: a message never joins the command an ended attempt left in the
+// composer, whatever became of its push since, and touches no draft.
+func TestMessageNeverJoinsALeftoverRename(t *testing.T) {
+	leave := func(t *testing.T, change func(*duePane)) dueRig {
+		r := newDueRig(t)
+		r.svc.TMux.Timeout = 200 * time.Millisecond
+		r.row("idle")
+		r.pane.onTyped = func() { change(r.pane) }
+		if result := r.rename("new name"); result.Sent {
+			t.Fatal("the attempt sent its Enter")
+		}
+		r.wantKeys(typePlan)
+		return r
+	}
+	dialog := func(p *duePane) { p.override = permissionScreen }
+
+	for name, since := range map[string]func(dueRig){
+		"still due":          func(dueRig) {},
+		"given up":           func(r dueRig) { r.exec(`UPDATE sessions SET push_sends = 3`) },
+		"dropped":            func(r dueRig) { r.exec(`UPDATE sessions SET push_due_name = NULL, push_sends = 0`) },
+		"replaced by newer":  func(r dueRig) { r.status("waiting"); r.rename("newer"); r.status("idle") },
+		"its deck had died":  func(r dueRig) { r.exec(`UPDATE sessions SET pending_harness_name = 'new name'`) },
+		"cleared in 2 steps": func(r dueRig) { r.pane.wrapped = true },
+	} {
+		t.Run("cleared when "+name, func(t *testing.T) {
+			r := leave(t, dialog)
+			r.pane.override = ""
+			since(r)
+			if err := r.letMessageIn(); err != nil {
+				t.Fatal(err)
+			}
+			if r.pane.typed != "" || !reflect.DeepEqual(r.pane.plans[1], clearPlan) {
+				t.Fatalf("composer = %q after keys %q", r.pane.typed, r.pane.plans)
+			}
+		})
+	}
+	t.Run("a push still due arrives after the message", func(t *testing.T) {
+		r := leave(t, dialog)
+		r.pane.override = ""
+		if err := r.letMessageIn(); err != nil {
+			t.Fatal(err)
+		}
+		r.tick()
+		r.wantKeys(typePlan, clearPlan, typePlan, enterPlan)
+	})
+	t.Run("a command not drawn yet is cleared unseen", func(t *testing.T) {
+		r := leave(t, func(p *duePane) { p.override = composerScreen("") })
+		if err := r.letMessageIn(); err != nil {
+			t.Fatal(err)
+		}
+		if r.pane.typed != "" {
+			t.Fatalf("composer = %q", r.pane.typed)
+		}
+	})
+	for name, change := range map[string]func(*duePane){
+		"a dialog hides it":        dialog,
+		"the user typed after it":  func(p *duePane) { p.typed += " and mine" },
+		"the user edited it":       func(p *duePane) { p.typed = "/rename new" },
+		"the user typed before it": func(p *duePane) { p.typed = "and " + p.typed },
+	} {
+		t.Run("refused when "+name, func(t *testing.T) {
+			r := leave(t, dialog)
+			r.pane.override = ""
+			change(r.pane)
+			held := r.pane.typed
+			if err := r.letMessageIn(); !errors.Is(err, ErrUnsentRename) {
+				t.Fatalf("err = %v, want ErrUnsentRename", err)
+			}
+			r.wantKeys(typePlan)
+			if r.pane.typed != held {
+				t.Fatalf("composer = %q, want %q", r.pane.typed, held)
+			}
+			if locked, err := r.db.LockPane(context.Background(), "row-a", "next", 1, 2); err != nil || !locked {
+				t.Fatalf("the refused message kept the pane: %v %v", locked, err)
+			}
+		})
+	}
+	t.Run("refused when the command is not among the sent names", func(t *testing.T) {
+		r := leave(t, dialog)
+		r.pane.override = ""
+		r.exec(`UPDATE sessions SET sent_names = '', push_sends = 0`)
+		if err := r.letMessageIn(); !errors.Is(err, ErrUnsentRename) {
+			t.Fatalf("err = %v, want ErrUnsentRename", err)
+		}
+		r.wantKeys(typePlan)
+	})
+	t.Run("a row deck typed nothing into gets no key", func(t *testing.T) {
+		for _, draft := range []string{"", "please fix the"} {
+			r := newDueRig(t)
+			r.row("idle")
+			r.pane.typed = draft
+			if err := r.letMessageIn(); err != nil {
+				t.Fatal(err)
+			}
+			r.wantKeys()
+		}
+	})
+	t.Run("a pane that cannot be read takes no message", func(t *testing.T) {
+		r := leave(t, dialog)
+		r.svc.NamePane = nil
+		if err := r.letMessageIn(); err == nil {
+			t.Fatal("no error for a session with no pane")
+		}
+	})
+}
+
+// R538 line 7c on a real pane: an attempt that ended at a dialog left its
+// command in the composer, and a message sent after it arrives on its own.
+func TestPushDueMessageAfterAnEndedAttemptArrivesAlone(t *testing.T) {
+	r := newDueRig(t)
+	r.svc.Pause = nil
+	session := r.row("idle")
+	log := r.livePane(session)
+	r.svc.NamePane = &dialogPane{PanePort: tmuxPanePort{r.svc}}
+	if result := r.rename("new name"); result.Sent {
+		t.Fatal("the attempt sent its Enter")
+	}
+	r.svc.NamePane = nil
+	if err := r.svc.TypeMessage(context.Background(), session, "hello from send"); err != nil {
+		t.Fatal(err)
+	}
+	awaitLines(t, log, "\x1b[200~hello from send\x1b[201~")
+	r.tick()
+	awaitLines(t, log, "\x1b[200~hello from send\x1b[201~", typedOne)
+}
+
+// dialogPane shows a dialog from the first keys on.
+type dialogPane struct {
+	PanePort
+	typed bool
+}
+
+func (p *dialogPane) Screen(ctx context.Context, slug string) (string, error) {
+	if p.typed {
+		return permissionScreen, nil
+	}
+	return p.PanePort.Screen(ctx, slug)
+}
+
+func (p *dialogPane) SendPlan(ctx context.Context, slug string, plan []string) error {
+	p.typed = true
+	return p.PanePort.SendPlan(ctx, slug, plan)
 }
 
 // openTestStore opens the store another test process made under home.
