@@ -880,7 +880,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   `killed` and `renamed` events, the `deleted` audit transition, the launch line). A verb that is refused or
   fails before acting (exit 1-4 with nothing changed) writes no record; `send --resume` writes `ctl.send` only,
   and `new --wait` or `--print` writes its `ctl.new` when the session is created. The read-only verbs `list`,
-  `show`, `wait`, `read` and `prompt` write no `events` row and no audit line. If the action happened but its record
+  `show`, `wait`, `read` and `prompt` write no `events` row and no audit line, and `list`, `show` and `group list`
+  do not create the log directory either. If the action happened but its record
   could not be written, the verb exits 1 and says so on stderr. There is no schema change.
 - **Each changing `group` subcommand writes its `ctl.group.<sub>` event(s) and one audit line; `group list` writes
   none.** Once the change has happened, `group new` (only when it created the group), `group rename` (only when the

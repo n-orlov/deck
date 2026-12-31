@@ -329,3 +329,50 @@ func TestCtlGroupWritesOneLineNamingTheGroupAndNoSession(t *testing.T) {
 		t.Errorf("line = %v", line)
 	}
 }
+
+func TestDeferredLoggerCreatesTheLogOnItsFirstRecord(t *testing.T) {
+	t.Parallel()
+	clock, err := config.NewClock("2030-01-02T03:04:05Z", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "state", "log")
+	logger := NewDeferred(config.Paths{LogDir: dir}, clock)
+	if _, err := os.Stat(filepath.Join(root, "state")); !os.IsNotExist(err) {
+		t.Fatalf("a logger without a record created its directory (stat: %v)", err)
+	}
+	for _, event := range []string{"first", "second"} {
+		if err := logger.Event(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "deck.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := splitLines(string(data)); len(lines) != 2 {
+		t.Fatalf("log holds %d lines, want 2:\n%s", len(lines), data)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("log directory %v, %v; want mode 0700", info, err)
+	}
+	if NewDeferred(config.Paths{LogDir: dir}, nil) != nil {
+		t.Error("a logger without a clock")
+	}
+}
+
+func TestDeferredLoggerReportsADirectoryItCannotCreate(t *testing.T) {
+	t.Parallel()
+	clock, err := config.NewClock("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewDeferred(config.Paths{LogDir: filepath.Join(file, "log")}, clock).Event("lost"); err == nil {
+		t.Fatal("no error for a directory below a file")
+	}
+}

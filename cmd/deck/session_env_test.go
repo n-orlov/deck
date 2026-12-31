@@ -79,6 +79,67 @@ func TestCtlVerbsKeepTheSessionVariablesCurrent(t *testing.T) {
 	}
 }
 
+// ctlLogDir is the log directory of the profile the environment names, removed.
+func ctlLogDir(t *testing.T) string {
+	t.Helper()
+	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(settings.Paths.LogDir); err != nil {
+		t.Fatal(err)
+	}
+	return settings.Paths.LogDir
+}
+
+// R539: following row changes does not make a verb that only reads create the
+// audit log.
+func TestCtlReadingVerbsCreateNoLogDirectory(t *testing.T) {
+	env := seedCtlSessions(t, []string{"alpha"}, nil)
+	dir := ctlLogDir(t)
+	for _, args := range [][]string{{"list"}, {"show", "alpha"}, {"group", "list"}} {
+		if code, _, stderr := runWithEnv(t, env, append([]string{"-ctl"}, args...)...); code != 0 {
+			t.Fatalf("-ctl %v: exit %d, %s", args, code, stderr)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("-ctl %v left the log directory %s behind (stat: %v)", args, dir, err)
+		}
+	}
+}
+
+// R539: a -ctl verb whose variable could not be set still says so in the audit
+// log, which that failure is the first to create, and the change stands.
+func TestCtlVerbLogsASessionVariableItCouldNotSet(t *testing.T) {
+	env, variable := liveCtlRow(t, "crewman", "shell")
+	if code, _, stderr := runWithEnv(t, env, "-ctl", "group", "move", "crewman", "crew"); code != 0 {
+		t.Fatalf("-ctl group move: exit %d, %s", code, stderr)
+	}
+	dir := ctlLogDir(t)
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\ncase \" $* \" in *\" set-environment \"*) echo refused >&2; exit 1;; esac\nexec %q \"$@\"\n", tmuxPath)
+	if err := testexec.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if code, _, stderr := runWithEnv(t, env, "-ctl", "group", "rename", "crew", "team"); code != 0 {
+		t.Fatalf("-ctl group rename: exit %d, %s", code, stderr)
+	}
+	if got := variable("DECK_SESSION_GROUP"); got != "DECK_SESSION_GROUP=crew" {
+		t.Fatalf("the refused variable reads %q", got)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "deck.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, _, _ := strings.Cut(string(raw), "\n"); !strings.Contains(first, "session_env.failed DECK_SESSION_GROUP") || strings.Contains(first, "team") {
+		t.Fatalf("want the failure logged first, by variable name alone:\n%s", raw)
+	}
+}
+
 // R539: the hook that moves the row onto a new conversation sets it in the live
 // session.
 func TestHookSetsDeckSessionConversationID(t *testing.T) {

@@ -141,10 +141,12 @@ func openCtlStore(inv ctlInvocation) (*store.Store, int) {
 }
 
 // followRowChanges makes a ctl verb that writes through db alone keep the
-// DECK_SESSION_* variables of live sessions current (SPEC §6.1). A log that
-// cannot be opened only leaves a failure unrecorded.
+// DECK_SESSION_* variables of live sessions current (SPEC §6.1). The audit log
+// is created only by a failure to record: most verbs have none, and creating it
+// here would do so for a verb that only reads. A log that cannot be written only
+// leaves the failure unrecorded.
 func followRowChanges(db *store.Store, settings config.Settings) {
-	logger, _ := audit.New(settings.Paths, settings.Clock)
+	logger := audit.NewDeferred(settings.Paths, settings.Clock)
 	service.Service{Store: db, TMux: tmux.ClientFor(settings.Socket, settings.TmuxMouse), Audit: logger}.FollowRowChanges()
 }
 

@@ -22,6 +22,7 @@ const fileName = "deck.jsonl"
 // that reached its size limit is rotated before the next append (R516).
 type Logger struct {
 	path         string
+	makeDir      bool // create path's directory before each append
 	clock        *config.Clock
 	monotonicNow func() time.Time
 	mu           sync.Mutex
@@ -151,6 +152,16 @@ func New(paths config.Paths, clock *config.Clock) (*Logger, error) {
 	return &Logger{path: filepath.Join(paths.LogDir, fileName), clock: clock, monotonicNow: time.Now}, nil
 }
 
+// NewDeferred is New for a caller that seldom has anything to record: nothing
+// is created until the first append, so a process that only reads leaves no log
+// directory. A nil clock gives a nil logger.
+func NewDeferred(paths config.Paths, clock *config.Clock) *Logger {
+	if clock == nil {
+		return nil
+	}
+	return &Logger{path: filepath.Join(paths.LogDir, fileName), makeDir: true, clock: clock, monotonicNow: time.Now}
+}
+
 // Path returns the JSONL file path for external observers and diagnostics.
 func (l *Logger) Path() string { return l.path }
 
@@ -224,6 +235,17 @@ func positiveMilliseconds(elapsed time.Duration) int64 {
 	return milliseconds
 }
 
+// ensureDir creates the directory a deferred logger has not created yet.
+func (l *Logger) ensureDir() error {
+	if !l.makeDir {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
+		return fmt.Errorf("create audit log directory: %w", err)
+	}
+	return nil
+}
+
 func (l *Logger) write(value any) error {
 	// Marshal first: a failed marshal must not create a partial JSONL line.
 	line, err := json.Marshal(value)
@@ -232,6 +254,9 @@ func (l *Logger) write(value any) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := l.ensureDir(); err != nil {
+		return err
+	}
 	l.rotateIfFull()
 	file, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
