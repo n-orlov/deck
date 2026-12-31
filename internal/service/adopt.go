@@ -141,7 +141,7 @@ func (s Service) announceAdopted(ctx context.Context, sessionID string, obs stor
 func (s Service) readObservation(ctx context.Context, session store.Session, hint NameHint) store.NameObservation {
 	title := harnessName(hint.SessionTitle)
 	adapter, ok := s.Agents.Lookup(session.Agent)
-	_, records := adapter.(agent.TitleRecorder)
+	records := s.recordsTitles(session.Agent)
 	if title != "" && !records {
 		return store.NameObservation{Observed: true, Chosen: title}
 	}
@@ -154,6 +154,17 @@ func (s Service) readObservation(ctx context.Context, session store.Session, hin
 	}
 	obs.Unrecorded = records && obs.Record.File == ""
 	return obs
+}
+
+// recordsTitles reports whether an agent kind's chosen names are records deck
+// tells apart. A title from its hook is none of them, so it uses up no sent name.
+func (s Service) recordsTitles(kind string) bool {
+	if s.Agents == nil {
+		return false
+	}
+	adapter, _ := s.Agents.Lookup(kind)
+	_, records := adapter.(agent.TitleRecorder)
+	return records
 }
 
 // probeObservation is what the adapter's own read says.
@@ -222,7 +233,7 @@ func (s Service) FollowConversationNamed(ctx context.Context, sessionID, convers
 }
 
 func (s Service) commitConversationNamed(ctx context.Context, session store.Session, conversationID, title string, hint NameHint) error {
-	obs := store.NameObservation{Observed: true, Chosen: title}
+	obs := store.NameObservation{Observed: true, Chosen: title, Unrecorded: s.recordsTitles(session.Agent)}
 	holders, err := s.placeName(ctx, session, &obs)
 	if err != nil {
 		return err

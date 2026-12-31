@@ -199,21 +199,22 @@ func TestCommitNameObservationReadsARecordOnce(t *testing.T) {
 }
 
 // The second record of a rename read without its first belongs to that first
-// one only when it starts right after it, has its title and was cut from it.
+// one only when that one ended right before it, it has its title and was cut from it.
 func TestCommitNameObservationKnowsTheSecondRecordOfARename(t *testing.T) {
 	ctx := context.Background()
-	first := NameRecord{File: "a", Offset: 20, Sum: 1, Next: 50}
+	first := NameRecord{File: "a", Offset: 20, Sum: 1, End: 49}
 	for name, tc := range map[string]struct {
 		record NameRecord
 		left   int
 	}{
-		"its second record":            {NameRecord{File: "a", Offset: 50, Sum: 1, Cut: true}, 1},
-		"another one right after":      {NameRecord{File: "a", Offset: 50, Sum: 1, Next: 80}, 0},
-		"a cut one of another title":   {NameRecord{File: "a", Offset: 50, Sum: 2, Cut: true}, 0},
-		"a cut one further on":         {NameRecord{File: "a", Offset: 60, Sum: 1, Cut: true}, 0},
-		"a cut one in another file":    {NameRecord{File: "b", Offset: 50, Sum: 1, Cut: true}, 0},
-		"the first record once more":   {first, 1},
-		"a cut one before the first's": {NameRecord{File: "a", Offset: 10, Sum: 1, Cut: true}, 1},
+		"its second record":              {NameRecord{File: "a", Offset: 50, Sum: 1, After: 49}, 1},
+		"another one right after":        {NameRecord{File: "a", Offset: 50, Sum: 1, End: 79}, 0},
+		"a cut one of another title":     {NameRecord{File: "a", Offset: 50, Sum: 2, After: 49}, 0},
+		"a cut one further on":           {NameRecord{File: "a", Offset: 60, Sum: 1, After: 59}, 0},
+		"a cut one in another file":      {NameRecord{File: "b", Offset: 50, Sum: 1, After: 49}, 0},
+		"the first record once more":     {first, 1},
+		"a cut one before the first's":   {NameRecord{File: "a", Offset: 10, Sum: 1, After: 9}, 1},
+		"its second, more space between": {NameRecord{File: "a", Offset: 53, Sum: 1, After: 49}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st, _ := namingStore(t, "conv-1")

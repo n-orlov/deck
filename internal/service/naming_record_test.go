@@ -376,3 +376,121 @@ func TestNamingRereadAfterManyOtherTranscriptsUsesUpNothing(t *testing.T) {
 	r.want("z", "user", "x", true)
 	r.wantSent("other 0", "z")
 }
+
+// append adds raw text to the row's present transcript, no line end after it.
+func (r nameRig) append(text string) {
+	r.t.Helper()
+	r.write()
+	row := r.get()
+	path := filepath.Join(r.home, ".claude", "projects", strings.ReplaceAll(row.CWD, "/", "-"), row.ConversationID+".jsonl")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.WriteString(text); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// R536: a title record read before its line was ended is the same record
+// after, whatever ends the line, however much of the ending each pass sees and
+// wherever in the file the record is. The deck name stays when the echoes come.
+func TestNamingRecordReadBeforeItsLineEndIsTheSameRecord(t *testing.T) {
+	for at, before := range map[string]string{
+		"the first line": "", "a later line": userTurn + "\n", "after a CRLF line": userTurn + "\r\n",
+	} {
+		for name, ending := range map[string][]string{
+			"LF": {"\n"}, "CRLF": {"\r\n"}, "CR, then LF": {"\r", "\n"}, "blanks, then CRLF": {" ", "\t ", "\r\n"},
+			"LF, then a blank line": {"\n", "\r\n"},
+		} {
+			for order, echoes := range map[string][]string{
+				"in order": {"orchid", "last deck name"}, "reversed": {"last deck name", "orchid"},
+			} {
+				t.Run(at+"/"+name+"/"+order, func(t *testing.T) {
+					r := newNameRig(t)
+					r.row("swift-otter", "user")
+					r.append(before + custom("orchid"))
+					r.pass()
+					r.deckRename("orchid")
+					r.deckRename("last deck name")
+					for _, part := range ending {
+						r.append(part)
+						r.pass()
+						r.wantSent("orchid", "last deck name")
+					}
+					for i, echo := range echoes {
+						r.append(custom(echo) + "\r\n" + agentName(echo) + "\r\n")
+						r.pass()
+						r.pass()
+						r.want("last deck name", "user", echo, true)
+						r.wantSent(echoes[i+1:]...)
+					}
+					// A rename in Claude away and back after that still shows.
+					for _, name := range []string{"elsewhere", "last deck name", "orchid"} {
+						r.append(custom(name))
+						r.pass()
+						r.want(name, "user", name, true)
+						r.append("\r\n")
+					}
+				})
+			}
+		}
+	}
+}
+
+// R536: the agent-name of a rename whose custom-title was read with its line
+// open belongs to it, in the read window and at its cut.
+func TestNamingAgentNameAfterATitleReadBeforeItsLineEnd(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ending string
+		cut    bool
+	}{
+		"LF": {"\n", false}, "CRLF": {"\r\n", false}, "a blank line": {"\n\r\n", false},
+		"LF at the cut": {"\n", true}, "CRLF at the cut": {"\r\n", true}, "a blank line at the cut": {"\n\r\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := onTitle(t, "start")
+			for _, name := range []string{"x", "y", "x"} {
+				r.deckRename(name)
+			}
+			r.append(userTurn + "\n" + custom("x"))
+			r.pass()
+			r.wantSent("y", "x")
+			r.append(tc.ending + agentName("x") + "\n")
+			if tc.cut {
+				r.cutBefore(agentName("x"))
+			}
+			r.pass()
+			r.wantSent("y", "x")
+			r.echo("x")
+			r.wantSent("y")
+		})
+	}
+}
+
+// R536: the title of the hook that brings a launch's first conversation id is
+// no title record. It uses up no sent name, so the echo that comes later, even
+// after a newer one, renames nothing.
+func TestNamingTitleOfTheFirstConversationHookUsesUpNothing(t *testing.T) {
+	ctx := context.Background()
+	r := newNameRig(t)
+	r.row("swift-otter", "user")
+	if _, err := r.db.DB().Exec(`UPDATE sessions SET conversation_id = NULL WHERE id = 'row-a'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"one", "two"} {
+		if err := r.db.AddSentName(ctx, "row-a", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if named, err := r.svc.FollowConversationNamed(ctx, "row-a", "conv-1", NameHint{SessionTitle: "one"}); err != nil || !named {
+		t.Fatalf("FollowConversationNamed = %v, %v", named, err)
+	}
+	r.want("swift-otter", "user", "one", true)
+	r.wantSent("one", "two")
+	r.echo("two")
+	r.echo("one")
+	r.want("swift-otter", "user", "one", true)
+	r.wantSent()
+}

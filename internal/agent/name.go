@@ -107,12 +107,13 @@ type TitleRecord struct {
 	File   string
 	Offset int64
 	Sum    uint32
-	// Next is where a second record of the same rename would start, or 0 for
-	// a record that has none.
-	Next int64
-	// Cut marks a record that may be such a second one: the read started at
-	// it, so the record before it was not seen.
-	Cut bool
+	// End is where a record that a second one of the same rename can follow
+	// ends, the white space after it left out, or 0 for any other record.
+	End int64
+	// After is where the record before this one ended, for one that may be
+	// such a second one: the read started at it, so the record before it was
+	// not seen. It is 0 otherwise.
+	After int64
 }
 
 // TitleRecorder is the optional interface of an adapter whose chosen names are

@@ -243,30 +243,37 @@ func TestClaudeReadNameLeavesAnUnreadTranscriptUnanswered(t *testing.T) {
 }
 
 // ReadName says which record a chosen name came from: a rename is known by its
-// custom-title and where its agent-name would follow, and an agent-name that
-// opens a read starting mid-file is marked cut.
+// custom-title and where that ended, and an agent-name that opens a read
+// starting mid-file says where the record before it ended.
 func TestClaudeReadNameTellsItsRecord(t *testing.T) {
 	const turn = `{"type":"user"}` + "\n"
 	const customTitle = `{"type":"custom-title","customTitle":"One"}` + "\n"
 	const agentName = `{"type":"agent-name","agentName":"One"}` + "\n"
 	sum := crc32.ChecksumIEEE([]byte("One"))
 	at, next := int64(len(turn)), int64(len(turn+customTitle))
+	end := next - 1
+	crlf := func(body string) string { return strings.ReplaceAll(body, "\n", "\r\n") }
 	// padded makes tail all that a read sees of the transcript.
 	padded := func(tail string) string {
-		pad := claudeTailBytes - claudeHeadBytes - 1 - len(tail) - len(`{"pad":""}`+"\n")
+		pad := claudeTitleBytes - 1 - len(tail) - len(`{"pad":""}`+"\n")
 		return tail + `{"pad":"` + strings.Repeat("p", pad) + `"}` + "\n"
 	}
 	for name, tc := range map[string]struct {
 		body string
 		want TitleRecord
 	}{
-		"the custom-title alone":            {turn + customTitle, TitleRecord{Offset: at, Sum: sum, Next: next}},
-		"the pair":                          {turn + customTitle + agentName, TitleRecord{Offset: at, Sum: sum, Next: next}},
+		"the custom-title alone":            {turn + customTitle, TitleRecord{Offset: at, Sum: sum, End: end}},
+		"the pair":                          {turn + customTitle + agentName, TitleRecord{Offset: at, Sum: sum, End: end}},
 		"an agent-name alone":               {turn + agentName, TitleRecord{Offset: at, Sum: sum}},
 		"an agent-name that opens the file": {agentName, TitleRecord{Sum: sum}},
-		"the pair, cut in two":              {turn + customTitle + padded(agentName), TitleRecord{Offset: next, Sum: sum, Cut: true}},
-		"an agent-name alone, at the cut":   {turn + padded(agentName), TitleRecord{Offset: at, Sum: sum, Cut: true}},
-		"a custom-title at the cut":         {turn + padded(customTitle), TitleRecord{Offset: at, Sum: sum, Next: next}},
+		"the pair, cut in two":              {turn + customTitle + padded(agentName), TitleRecord{Offset: next, Sum: sum, After: end}},
+		"the custom-title, its line open":   {strings.TrimSpace(turn + customTitle), TitleRecord{Offset: at, Sum: sum, End: end}},
+		"the pair, a blank line between":    {turn + customTitle + "\r\n" + agentName, TitleRecord{Offset: at, Sum: sum, End: end}},
+		"the pair in CRLF":                  {crlf(turn + customTitle + agentName), TitleRecord{Offset: at + 1, Sum: sum, End: end + 1}},
+		"the CRLF pair, cut in two":         {crlf(turn+customTitle) + padded(agentName), TitleRecord{Offset: next + 2, Sum: sum, After: end + 1}},
+		"cut in two at a blank line":        {turn + customTitle + padded("\n"+agentName), TitleRecord{Offset: next + 1, Sum: sum, After: end}},
+		"an agent-name alone, at the cut":   {turn + padded(agentName), TitleRecord{Offset: at, Sum: sum, After: at - 1}},
+		"a custom-title at the cut":         {turn + padded(customTitle), TitleRecord{Offset: at, Sum: sum, End: end}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got TitleRecord

@@ -2469,20 +2469,24 @@ words name what is read and kept:
 
 **Claude's title records are read once.** Its transcript is append-only, so deck knows a
 `custom-title` or `agent-name` record by the file (inode and first line) and the record's
-byte offset in it. With the sent names it keeps the last record read in every file it read one in,
-however many, all cleared with them when the conversation id changes. A record at or before the one kept
-for its file, the title from before a send read again included, is no new observation, whatever its
-text: it uses up no sent name, renames nothing and leaves a baseline that is read (one that is *not
-read yet* takes it). A fresh record of the same text is a new observation and uses up one sent name.
-An `agent-name` record directly after a `custom-title` of the same title belongs to that record:
-Claude writes the two for one rename. When an `agent-name` is the first whole line of a read
-starting mid-file, the line before it is not seen: it belongs to the last record read when that is a
-`custom-title` of the same title ending right before it, and is a record of its own otherwise.
+byte offset in it. The white space that ends a line is part of neither: a record read before its
+line was ended is the same one once an LF or a CRLF follows. With the sent names it keeps the last
+record read in every file it read one in, however many, all cleared with them when the conversation
+id changes. A record at or before the one kept for its file, the title from before a send read again
+included, is no new observation, whatever its text: it uses up no sent name, renames nothing and
+leaves a baseline that is read (one that is *not read yet* takes it). A fresh record of the same
+text is a new observation and uses up one sent name.
+An `agent-name` record directly after a `custom-title` of the same title, only white space between
+them, belongs to that record: Claude writes the two for one rename. When an `agent-name` is the first
+record of a read starting mid-file, the line before it is not seen: it belongs to the last record
+read when that is a `custom-title` of the same title and nothing but white space (looked for in the
+64 bytes before the read) is between the two, and is a record of its own otherwise.
 
 A hook's `session_title` says nothing about when it was written. For Claude, the transcript's chosen
 title record wins over it whenever one can be read. With none to read, the hook's title is the
 chosen name, but it uses up no sent name: one that is sent is deck's echo and renames nothing, and
-a record of it uses the name up later.
+a record of it uses the name up later. The same goes for the title of a hook that brings a
+conversation id.
 
 Names are compared in the form `SanitiseHarnessName` gives them (below), a sent name from the text
 really sent. A placeholder (`Claude Code`, `GitHub Copilot`, `π`) is no name.
@@ -2694,8 +2698,9 @@ gives (2) wins over the hook's title (1):
    conversation's own derived file is read instead (R271, R279). The reader
    refuses a FIFO, socket, device or symlink before reading: it checks the path with `lstat`, opens
    it `O_NONBLOCK|O_NOFOLLOW` and checks the opened file again, so a FIFO with no writer cannot
-   hang the read (R270). It opens the file read-only and reads at most 512 KiB of it: up to 512 bytes
-   of its first line, which identify the file, and the rest from the end; when it starts
+   hang the read (R270). It opens the file read-only and reads at most 512 KiB of it: up to 448 bytes
+   of its first line, which identify the file, 511.5 KiB from the end, and the 64 bytes before those,
+   which tell where the record before them ended; when it starts
    mid-file the cut first line is dropped, and a last line that is not a complete JSON object (a
    write in progress) is skipped. It understands three record shapes, `custom-title`
    (`customTitle`), `agent-name` (`agentName`) and `ai-title` (`aiTitle`). `custom-title` and

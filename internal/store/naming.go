@@ -37,11 +37,13 @@ type NameRecord struct {
 	File   string `json:"file"`
 	Offset int64  `json:"offset"`
 	Sum    uint32 `json:"sum"`
-	// Next is where a second record of the same rename would start, or 0.
-	Next int64 `json:"next,omitempty"`
-	// Cut marks a record that may be such a second one: the record before it
-	// was out of the read. It says something about the read, so it is not kept.
-	Cut bool `json:"-"`
+	// End is where a record that a second one of the same rename can follow
+	// ends, or 0. The white space after it does not count: it can still grow.
+	End int64 `json:"end,omitempty"`
+	// After is where the record before this one ended, for one that may be such
+	// a second one because that record was out of the read, or 0. It says
+	// something about the read, so it is not kept.
+	After int64 `json:"-"`
 }
 
 // NameObservation is one answer read from an agent. Every name in it is in the
@@ -159,7 +161,7 @@ func (s sentState) hasRead(record NameRecord) bool {
 // rename seen without the first.
 func (record NameRecord) sameRename(last NameRecord) bool {
 	return record.Sum == last.Sum &&
-		(record.Offset == last.Offset || (record.Cut && record.Offset == last.Next))
+		(record.Offset == last.Offset || (record.After != 0 && record.After == last.End))
 }
 
 // readRecord is read with record as the last one of its file.
