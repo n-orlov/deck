@@ -234,18 +234,8 @@ func (a *app) serve(stdin io.Reader, signals <-chan os.Signal) error {
 				a.shutdown()
 				return nil
 			}
-			if a.screen != nil {
-				// A terminal answers the startup queries on stdin.
-				if line = stripTerminalReplies(line); line == "" {
-					continue
-				}
-			}
-			quit, err := a.dispatch(line)
-			if err != nil {
+			if quit, err := a.entered(line); quit || err != nil {
 				return err
-			}
-			if quit {
-				return nil
 			}
 		case sig := <-signals:
 			if a.onSignal(sig) {
@@ -253,6 +243,17 @@ func (a *app) serve(stdin io.Reader, signals <-chan os.Signal) error {
 			}
 		}
 	}
+}
+
+// entered runs one line entered at the pane; quit reports an "exit" command.
+func (a *app) entered(line string) (quit bool, err error) {
+	if a.screen != nil {
+		// A terminal answers the startup queries on stdin.
+		if line = stripTerminalReplies(line); line == "" {
+			return false, nil
+		}
+	}
+	return a.dispatch(line)
 }
 
 // input is what arrives on stdin: the entered lines and, when the composer
