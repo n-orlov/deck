@@ -187,13 +187,14 @@ func createDetachedSession(settings config.Settings, registry *agent.Registry, i
 	return session, err
 }
 
-// recordLaunchApplierFailure reports an applier that could not be started the
-// way every other launch-name failure is reported: a harness_rename_failed
-// event on the row (the created row and its deck name stay as they are), and
-// the audit line. The store is reopened because the applier's spawn happens
-// after the creating handle closed; no applier is running, so nothing contends.
+// recordLaunchApplierFailure reports an applier that could not be started: the
+// launch name stays due on the row with the reason (with adoption off, a
+// harness_rename_failed event instead), and the audit log has the line. The
+// created row and its deck name stay as they are. The store is reopened because
+// the applier's spawn happens after the creating handle closed; no applier is
+// running, so nothing contends.
 func recordLaunchApplierFailure(settings config.Settings, registry *agent.Registry, id string, err error) {
-	reason := "launch name not sent: the applier was not started: " + err.Error()
+	reason := "the applier was not started: " + err.Error()
 	db, sessions, openErr := openDetachedService(settings, registry)
 	if openErr == nil {
 		defer func() { _ = db.Close() }()

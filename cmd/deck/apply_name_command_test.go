@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,8 +76,8 @@ func TestDeckNewStartsTheNameApplierOnlyWhereTheNameIsTyped(t *testing.T) {
 }
 
 // A refused spawn never fails the creation: the session exists under the name
-// given, and the failure is on the row as harness_rename_failed (R257) as well
-// as in the audit log.
+// given, and the name stays due with the reason (R538): nothing was sent, so no
+// harness_rename_failed is recorded.
 func TestDeckNewSurvivesAnApplierThatCannotStart(t *testing.T) {
 	env := deckNewEnv(t, "codex")
 	saved := startNameApplier
@@ -86,12 +87,12 @@ func TestDeckNewSurvivesAnApplierThatCannotStart(t *testing.T) {
 	if code != 0 || strings.TrimSpace(stdout) != "survives" {
 		t.Fatalf("exit %d stdout %q stderr %q", code, stdout, stderr)
 	}
-	assertLaunchRenameFailed(t, env, "survives", "no fork")
+	assertLaunchNameDue(t, env, "survives", "no fork")
 }
 
 // The same rule at the real spawn boundary and for a second name: an
 // executable that cannot be started is reported on that row too, each row its
-// own event, and a derived-name row (nothing to type) gets none.
+// own due name, and a derived-name row (nothing to type) gets none.
 func TestDeckNewReportsEachUnstartableApplierOnItsOwnRow(t *testing.T) {
 	env := deckNewEnv(t, "codex")
 	savedExe := applierExecutable
@@ -102,7 +103,7 @@ func TestDeckNewReportsEachUnstartableApplierOnItsOwnRow(t *testing.T) {
 		if code, _, stderr := runWithEnv(t, env, "new", "--agent", "codex", "--name", name, "--cwd", cwd); code != 0 {
 			t.Fatalf("%s: exit %d %q", name, code, stderr)
 		}
-		assertLaunchRenameFailed(t, env, name, "absent")
+		assertLaunchNameDue(t, env, name, "absent")
 	}
 	if code, _, stderr := runWithEnv(t, env, "new", "--agent", "codex", "--cwd", cwd); code != 0 {
 		t.Fatalf("derived: exit %d %q", code, stderr)
@@ -113,14 +114,34 @@ func TestDeckNewReportsEachUnstartableApplierOnItsOwnRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failed := 0
+	due := 0
 	for _, row := range sessions {
-		if _, found, _ := db.LastSessionEventReason(context.Background(), row.ID, "harness_rename_failed"); found {
-			failed++
+		if row.PushDueName != "" {
+			due++
 		}
 	}
-	if failed != 2 {
-		t.Errorf("rows with harness_rename_failed = %d, want exactly the 2 typed-name rows", failed)
+	if due != 2 {
+		t.Errorf("rows with a due name = %d, want exactly the 2 typed-name rows", due)
+	}
+}
+
+// With adoption off nothing is kept, so an applier that cannot start is a
+// harness_rename_failed event on the row (R257).
+func TestDeckNewRecordsAnUnstartableApplierWithAdoptionOff(t *testing.T) {
+	env := deckNewEnv(t, "codex")
+	configured := filepath.Join(deckEnvValue(t, env, "DECK_HOME"), "config.toml")
+	if err := os.WriteFile(configured, []byte("adopt_harness_names = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := startNameApplier
+	startNameApplier = func(string) error { return errors.New("no fork") }
+	defer func() { startNameApplier = saved }()
+	if code, _, stderr := runWithEnv(t, env, "new", "--agent", "codex", "--name", "one shot", "--cwd", t.TempDir()); code != 0 {
+		t.Fatalf("exit %d %q", code, stderr)
+	}
+	row, reason, failed := launchNameRow(t, env, "one shot")
+	if row.PushDueName != "" || !failed || reason != "launch name not sent: the applier was not started: no fork" {
+		t.Errorf("due %q, failed %v, reason %q", row.PushDueName, failed, reason)
 	}
 }
 
@@ -142,9 +163,9 @@ func openEnvStore(t *testing.T, env []string) (*store.Store, service.Service) {
 	return db, sessions
 }
 
-// assertLaunchRenameFailed requires the row named name to still exist under
-// that name with a harness_rename_failed event whose reason carries the cause.
-func assertLaunchRenameFailed(t *testing.T, env []string, name, cause string) {
+// launchNameRow is the row named name, which must have survived, with the
+// reason of its last harness_rename_failed event, if it has one.
+func launchNameRow(t *testing.T, env []string, name string) (row store.Session, reason string, failed bool) {
 	t.Helper()
 	db, _ := openEnvStore(t, env)
 	defer func() { _ = db.Close() }()
@@ -152,20 +173,29 @@ func assertLaunchRenameFailed(t *testing.T, env []string, name, cause string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range sessions {
-		if row.Name != name {
-			continue
-		}
-		reason, found, err := db.LastSessionEventReason(context.Background(), row.ID, "harness_rename_failed")
-		if err != nil || !found {
-			t.Fatalf("%q: no harness_rename_failed event (found=%v err=%v)", name, found, err)
-		}
-		if !strings.HasPrefix(reason, "launch name not sent:") || !strings.Contains(reason, cause) {
-			t.Errorf("%q: reason %q, want launch name not sent: ... %s", name, reason, cause)
-		}
-		return
+	at := slices.IndexFunc(sessions, func(s store.Session) bool { return s.Name == name })
+	if at < 0 {
+		t.Fatalf("no row named %q survived", name)
 	}
-	t.Fatalf("no row named %q survived", name)
+	reason, failed, err = db.LastSessionEventReason(context.Background(), sessions[at].ID, "harness_rename_failed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sessions[at], reason, failed
+}
+
+// assertLaunchNameDue requires the row named name to still exist under that
+// name, with the name due, no send counted, a reason that carries the cause and
+// no harness_rename_failed event.
+func assertLaunchNameDue(t *testing.T, env []string, name, cause string) {
+	t.Helper()
+	row, reason, failed := launchNameRow(t, env, name)
+	if failed {
+		t.Errorf("%q: harness_rename_failed %q for a name that was never sent", name, reason)
+	}
+	if row.PushDueName != name || row.PushSends != 0 || !strings.HasPrefix(row.PushDueReason, "the applier was not started: ") || !strings.Contains(row.PushDueReason, cause) {
+		t.Errorf("%q: due %q after %d sends, reason %q, want the cause %q", name, row.PushDueName, row.PushSends, row.PushDueReason, cause)
+	}
 }
 
 func TestSpawnNameApplierStartsTheExecutableWithTheVerb(t *testing.T) {

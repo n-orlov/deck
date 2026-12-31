@@ -86,7 +86,7 @@ func (s Service) keptLaunchName(ctx context.Context, adapter agent.Adapter, sess
 		return launchAttempt{done: true}
 	}
 	if session.PushDueName == "" {
-		if err := s.Store.SetLaunchPushDue(ctx, session.ID, session.RenameRevision, pushed, EventHarnessNameSent, name); err != nil {
+		if err := s.keepLaunchName(ctx, session, pushed, name, ""); err != nil {
 			return launchAttempt{note: err.Error()}
 		}
 	}
@@ -96,12 +96,20 @@ func (s Service) keptLaunchName(ctx context.Context, adapter agent.Adapter, sess
 	return launchAttempt{done: done, sent: result.Sent, note: result.Note}
 }
 
+// keepLaunchName makes a launch name due, unless a push is due already or the
+// name was typed before. pushed is name as its harness takes it.
+func (s Service) keepLaunchName(ctx context.Context, session store.Session, pushed, name, reason string) error {
+	return s.Store.SetLaunchPushDue(ctx, store.LaunchPush{
+		SessionID: session.ID, Revision: session.RenameRevision, Name: pushed,
+		Kind: EventHarnessNameSent, Typed: name, Reason: reason,
+	})
+}
+
 // ApplyLaunchNameWhenReady is the startup naming of a session no running deck
 // is ticking (a detached `deck new`): it makes the same readiness-gated
 // attempt applyLaunchName makes on a tick, every poll, until the name is typed,
 // the row is past starting or gone, or wait runs out. A name that could not be
-// typed leaves deck's name and records harness_rename_failed once; the error
-// returned says why.
+// typed is reported by RecordLaunchNameFailure; the error returned says why.
 func (s Service) ApplyLaunchNameWhenReady(ctx context.Context, sessionID string, wait, poll time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
@@ -122,15 +130,28 @@ func (s Service) ApplyLaunchNameWhenReady(ctx context.Context, sessionID string,
 			break
 		}
 	}
-	_ = s.Store.RecordSessionEvent(context.WithoutCancel(ctx), sessionID, EventHarnessRenameFailed, "launch name not sent: "+note, s.Clock.Now().UnixMilli())
+	_ = s.RecordLaunchNameFailure(context.WithoutCancel(ctx), sessionID, note)
 	return fmt.Errorf("launch name not sent: %s", note)
 }
 
-// RecordLaunchNameFailure puts a launch name that could not be handed to its
-// harness on the row as harness_rename_failed (SPEC §8.2). It touches nothing
-// else: the row and deck's name are kept.
+// RecordLaunchNameFailure puts a launch name of which nothing could be sent to
+// its harness on the row (SPEC §8.2). A name that is kept stays due with the
+// reason and records no event: only its third unconfirmed send fails (R538).
+// Any other is a harness_rename_failed event. A row with no name to type has
+// nothing to report. Deck's name is left alone.
 func (s Service) RecordLaunchNameFailure(ctx context.Context, sessionID, reason string) error {
-	return s.Store.RecordSessionEvent(ctx, sessionID, EventHarnessRenameFailed, reason, s.Clock.Now().UnixMilli())
+	session, err := s.Store.GetSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	adapter, name, ok := s.typedLaunchName(session)
+	if !ok {
+		return nil
+	}
+	if pushed, ok := agent.SanitisePushName(session.Agent, name); ok && keepsDue(adapter) && s.adoptionOn(session) {
+		return s.keepLaunchName(ctx, session, pushed, name, reason)
+	}
+	return s.Store.RecordSessionEvent(ctx, sessionID, EventHarnessRenameFailed, "launch name not sent: "+reason, s.Clock.Now().UnixMilli())
 }
 
 func launchAttemptError(a launchAttempt) error {
@@ -149,11 +170,17 @@ func (s Service) NeedsLaunchNameApply(session store.Session) bool {
 }
 
 // launchSendTarget is the adapter and name a launch-time keystroke rename
-// applies to, or ok=false for any row it does not.
+// applies to now, or ok=false for any row it does not.
 func (s Service) launchSendTarget(session store.Session) (agent.Adapter, string, bool) {
 	if !s.launchSendEligible(session) {
 		return nil, "", false
 	}
+	return s.typedLaunchName(session)
+}
+
+// typedLaunchName is the adapter and name of a row whose harness takes its
+// launch name only through the keyboard, whatever the row's status.
+func (s Service) typedLaunchName(session store.Session) (agent.Adapter, string, bool) {
 	name := launchName(session)
 	adapter, ok := s.Agents.Lookup(session.Agent)
 	if name == "" || !ok {

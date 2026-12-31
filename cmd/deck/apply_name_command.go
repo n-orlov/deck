@@ -54,8 +54,8 @@ func spawnNameApplier(sessionID string) error {
 
 // runApplyNameCommand is the hidden `_apply_name` verb: exit 0 once the name is
 // typed (or nothing is left to type), 1 with the reason on stderr otherwise.
-// A failure is also on the row as harness_rename_failed; deck's own name is
-// never touched.
+// The reason is also on the row (service.RecordLaunchNameFailure); deck's own
+// name is never touched.
 func runApplyNameCommand(args []string, stdin io.Reader, stderr io.Writer) int {
 	_, code, proceed := resolveStartupProfile([]string{args[0]}, false, stdin, stderr)
 	if !proceed {

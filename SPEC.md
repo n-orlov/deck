@@ -3019,12 +3019,15 @@ or gone, or two minutes pass. A detached `deck new --agent codex --name N` start
 hidden verb `deck _apply_name <id>` in its own session with no terminal, so the name reaches Codex
 with no other deck running; the create modal's session is served by the running TUI's tick. A
 tick and the applier racing for one row type the name once, because the attempt is claimed in
-`state.db` (with adoption off, the marker is, by `store.ClaimSessionEvent`). A prompt that never becomes ready records
-`harness_rename_failed` (reason `launch name not sent: <why>`), the applier exits 1 with the
-reason on stderr and in the audit log, and deck's name stays as given. An applier that cannot even be started (the re-exec fails) is the same failure at the
-launch boundary: `deck new` still succeeds with the row and its name, and records
-`harness_rename_failed` (reason `launch name not sent: the applier was not started: <why>`) as well
-as the audit line.
+`state.db` (with adoption off, the marker is, by `store.ClaimSessionEvent`).
+When the two minutes pass with nothing typed (a prompt that never became ready, keystrokes that
+could not be sent), nothing was sent, so nothing has failed: the name stays due with the reason,
+no `harness_rename_failed` is recorded, and a running deck types it later by the rules above. The
+applier exits 1 with the reason on stderr and in the audit log, and deck's name stays as given. An
+applier that cannot even be started (the re-exec fails) is the same at the launch boundary:
+`deck new` still succeeds with the row and its name, the name stays due (`the applier was not
+started: <why>`), and the audit log has the line. Only with adoption off, where nothing is kept, are
+these two recorded as `harness_rename_failed` (reason `launch name not sent: <why>`).
 
 **Reading Codex's name (R258, best effort).** Codex generates a title about a second after the
 first prompt and stores it in `<CODEX_HOME or ~/.codex>/state_5.sqlite`, table `threads`, column

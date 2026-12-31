@@ -54,44 +54,100 @@ func TestCodexApplyLaunchNameWaitsThroughModalThenSendsPaced(t *testing.T) {
 	}
 }
 
-// A prompt that never becomes ready is a reported failure: one
-// harness_rename_failed naming the refusal, nothing typed, deck's name kept.
-func TestCodexApplyLaunchNameReportsAPromptThatNeverBecomesReady(t *testing.T) {
-	svc, db, pane := newCodexRig(t, "✨ Update available! 0.154.0 -> 0.156.1\n 1. Update now\n 3. Skip until next version\n")
-	codexRow(t, db, "w2", "starting", "user")
-	svc.Pause = pollingPause(pane, 3, nil)
-	err := svc.ApplyLaunchNameWhenReady(context.Background(), "w2", time.Minute, testApplyPoll)
+// R538 line 1: waiting for a prompt that never becomes ready sends nothing and
+// is no failure. The caller hears the refusal, the name stays due with it and
+// no send counted, and once the prompt is ready a running deck sends it. Only
+// the third unconfirmed send records harness_rename_failed, once.
+func TestCodexApplyLaunchNameKeepsANameWhosePromptNeverBecomesReady(t *testing.T) {
+	r := newCodexDue(t, "starting")
+	r.pane.screen = "✨ Update available! 0.154.0 -> 0.156.1\n 1. Update now\n 3. Skip until next version\n"
+	svc := r.svc
+	svc.Pause = pollingPause(r.pane, 3, nil)
+	err := svc.ApplyLaunchNameWhenReady(context.Background(), "row-a", time.Minute, testApplyPoll)
 	if err == nil || !strings.Contains(err.Error(), "dialog") {
 		t.Fatalf("err = %v, want the dialog refusal", err)
 	}
-	if len(pane.log) != 0 {
-		t.Errorf("typed into a modal: %v", pane.log)
+	r.wantDue("fix login row-a", 0)
+	if len(r.pane.log) != 0 || r.events(EventHarnessRenameFailed) != 0 || r.events(EventHarnessRenameRefused) != 0 {
+		t.Fatalf("keys %v, failed %d, refused %d", r.pane.log, r.events(EventHarnessRenameFailed), r.events(EventHarnessRenameRefused))
 	}
-	if got := eventReasons(t, db, "w2", EventHarnessRenameFailed); len(got) != 1 || !strings.Contains(got[0], "launch name not sent") {
-		t.Errorf("failed events = %v", got)
+	if got := r.get(); !strings.Contains(got.PushDueReason, "dialog") || got.Name != "fix login row-a" || got.NameSource != "user" {
+		t.Errorf("reason %q, row = %q/%q", got.PushDueReason, got.Name, got.NameSource)
 	}
-	if got, _ := db.GetSession(context.Background(), "w2"); got.Name != "fix login w2" || got.NameSource != "user" {
-		t.Errorf("row = %q/%q", got.Name, got.NameSource)
+
+	r.pane.screen = codexFixture(t, "starting")
+	r.tick()
+	r.exec(`UPDATE sessions SET status = 'idle'`)
+	for send := 1; send <= 3; send++ {
+		r.wantDue("fix login row-a", send)
+		if n := r.events(EventHarnessRenameFailed); n != 0 {
+			t.Fatalf("failed events before send %d ended = %d", send, n)
+		}
+		r.expire()
+		r.tick()
+	}
+	if r.enters() != 3 || r.events(EventHarnessRenameFailed) != 1 {
+		t.Fatalf("keys = %v, failed events %d", r.pane.log, r.events(EventHarnessRenameFailed))
 	}
 }
 
-// A send that fails is tried again until the wait ends, then reported to the
-// caller and recorded once; nothing is counted, and the row keeps deck's name,
-// still due.
-func TestCodexApplyLaunchNameReportsAFailedSend(t *testing.T) {
-	svc, db, pane := newCodexRig(t, codexFixture(t, "starting"))
-	pane.err = errors.New("tmux gone")
-	codexRow(t, db, "w3", "starting", "user")
-	svc.Pause = pollingPause(pane, 3, nil)
-	err := svc.ApplyLaunchNameWhenReady(context.Background(), "w3", time.Minute, testApplyPoll)
+// Keystrokes that cannot be sent are tried again until the wait ends, then
+// reported to the caller; nothing reached the pane, so no send is counted, no
+// failure is recorded, and the row keeps deck's name, still due.
+func TestCodexApplyLaunchNameKeepsANameThatCouldNotBeSent(t *testing.T) {
+	r := newCodexDue(t, "starting")
+	r.pane.screen, r.pane.err = codexFixture(t, "starting"), errors.New("tmux gone")
+	svc := r.svc
+	svc.Pause = pollingPause(r.pane, 3, nil)
+	err := svc.ApplyLaunchNameWhenReady(context.Background(), "row-a", time.Minute, testApplyPoll)
 	if err == nil || !strings.Contains(err.Error(), "tmux gone") {
 		t.Fatalf("err = %v", err)
 	}
-	if got := eventReasons(t, db, "w3", EventHarnessRenameFailed); len(got) != 1 {
+	r.wantDue("fix login row-a", 0)
+	if n := r.events(EventHarnessRenameFailed); n != 0 || r.get().Name != "fix login row-a" {
+		t.Errorf("failed events = %d, name %q", n, r.get().Name)
+	}
+}
+
+// With adoption off nothing is kept, so a launch name whose prompt never
+// becomes ready is a failure: one event that names the refusal.
+func TestCodexApplyLaunchNameReportsAnUnreadyPromptWithAdoptionOff(t *testing.T) {
+	r := newCodexDue(t, "starting")
+	r.pane.screen = codexFixture(t, "waiting")
+	svc := r.svc
+	svc.AdoptNames = func() bool { return false }
+	svc.Pause = pollingPause(r.pane, 3, nil)
+	if err := svc.ApplyLaunchNameWhenReady(context.Background(), "row-a", time.Minute, testApplyPoll); err == nil {
+		t.Fatal("an unready prompt must be an error")
+	}
+	r.wantDue("", 0)
+	if got := eventReasons(t, r.db, "row-a", EventHarnessRenameFailed); len(got) != 1 || !strings.HasPrefix(got[0], "launch name not sent: ") {
 		t.Errorf("failed events = %v", got)
 	}
-	if got, _ := db.GetSession(context.Background(), "w3"); got.Name != "fix login w3" || got.PushDueName != got.Name || got.PushSends != 0 {
-		t.Errorf("name = %q, due %q after %d sends", got.Name, got.PushDueName, got.PushSends)
+}
+
+// An applier that never ran leaves the name due with why, over neither a push
+// that is due already nor a row that has no name to type.
+func TestCodexLaunchNameFailureKeepsTheName(t *testing.T) {
+	r := newCodexDue(t, "starting")
+	codexRow(t, r.db, "derived", "starting", "derived")
+	for _, reason := range []string{"no fork", "a later one"} {
+		if err := r.svc.RecordLaunchNameFailure(context.Background(), "row-a", reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.wantDue("fix login row-a", 0)
+	if got := r.get().PushDueReason; got != "no fork" || r.events(EventHarnessRenameFailed) != 0 {
+		t.Errorf("reason %q, failed events %d", got, r.events(EventHarnessRenameFailed))
+	}
+	if err := r.svc.RecordLaunchNameFailure(context.Background(), "derived", "no fork"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustGet(t, r.db, "derived"); got.PushDueName != "" || len(eventReasons(t, r.db, "derived", EventHarnessRenameFailed)) != 0 {
+		t.Errorf("derived row: due %q", got.PushDueName)
+	}
+	if err := r.svc.RecordLaunchNameFailure(context.Background(), "missing", "no fork"); err == nil {
+		t.Error("a missing row must be an error")
 	}
 }
 

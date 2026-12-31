@@ -49,19 +49,30 @@ func (s *Store) SetPushDue(ctx context.Context, sessionID string, revision int64
 	return err
 }
 
-// SetLaunchPushDue keeps a launch name due for the rename of that revision, so
-// that typing it is one of that rename's sends. A row with a push already due,
-// or whose last event of kind says reason (the name was typed before), is left
-// alone.
-func (s *Store) SetLaunchPushDue(ctx context.Context, sessionID string, revision int64, name, kind, reason string) error {
-	if sessionID == "" || name == "" || kind == "" {
+// LaunchPush is a launch name to keep due for the rename of that revision.
+// Kind is the event that marks a launch name as typed and Typed the reason it
+// then has. Reason is why the name has not reached the agent, "" when unknown.
+type LaunchPush struct {
+	SessionID string
+	Revision  int64
+	Name      string
+	Kind      string
+	Typed     string
+	Reason    string
+}
+
+// SetLaunchPushDue keeps a launch name due, so that typing it is one of its
+// rename's sends. A row with a push already due, or whose last event of Kind
+// says Typed (the name was typed before), is left alone.
+func (s *Store) SetLaunchPushDue(ctx context.Context, l LaunchPush) error {
+	if l.SessionID == "" || l.Name == "" || l.Kind == "" {
 		return errors.New("session id, due name and event kind are required")
 	}
 	_, err := s.changed(ctx, "keep launch name push",
-		`UPDATE sessions SET push_due_name = ?, push_due_reason = NULL
+		`UPDATE sessions SET push_due_name = ?, push_due_reason = NULLIF(?, '')
 		WHERE id = ? AND rename_revision = ? AND push_due_name IS NULL
 		AND (SELECT reason FROM events WHERE session_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1) IS NOT ?`,
-		name, sessionID, revision, sessionID, kind, reason)
+		l.Name, l.Reason, l.SessionID, l.Revision, l.SessionID, l.Kind, l.Typed)
 	return err
 }
 

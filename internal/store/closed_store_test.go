@@ -102,6 +102,9 @@ func TestStoreOperationsSurfaceDatabaseFailure(t *testing.T) {
 		"ListGroups":            func(s *Store) error { _, err := s.ListGroups(ctx); return err },
 		"ReleaseLaunchLease":    func(s *Store) error { _, err := s.ReleaseLaunchLease(ctx, id, "1@b"); return err },
 		"SetPushDue":            func(s *Store) error { return s.SetPushDue(ctx, id, 1, "n", "") },
+		"SetLaunchPushDue": func(s *Store) error {
+			return s.SetLaunchPushDue(ctx, LaunchPush{SessionID: id, Revision: 1, Name: "n", Kind: "k"})
+		},
 		"ClaimPush": func(s *Store) error {
 			_, err := s.ClaimPush(ctx, PushClaim{SessionID: id, Owner: "a", Revision: 1, At: at, Until: at + 1})
 			return err
