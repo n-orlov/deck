@@ -285,11 +285,11 @@ profile's socket is `deck-<name>` (§3.4); everything below applies to it unchan
   environment and the attach fails.
 - One window, one pane per session (R6/non-goals). No drawers, no extra windows.
 - Env is applied by launching the pane's command as `env K=V … <argv>` — portable across
-  tmux versions — and mirrored with `set-environment -t` so any future pane agrees.
+  tmux versions — and mirrored with `set-environment -t =deck_<slug>` so any future pane agrees.
 
 ### 3.3 Attach
 
-**`a` attaches the client directly**: `tmux -L deck attach -t deck_<slug>`. On detach the
+**`a` attaches the client directly**: `tmux -L deck attach -t =deck_<slug>`. On detach the
 client returns to the TUI, which resumes its render loop. `Enter` enters §11.9's interactive
 preview instead — the cheaper, reversible half of the same intent — and `a` is the
 escalation. Both resize the shared window under `window-size latest`; that is not new, and
@@ -547,7 +547,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   to print: a wait that ended 6 or 7 prints none, and a reply that cannot be read (an agent session with no transcript reader, no transcript, or no assistant message in it, or a
   shell with no live pane) is exit 1 with the
   reason on stderr after the name. **`--attach`** attaches this terminal to the session's tmux pane
-  (the attach the TUI's `a` key makes, directly: `tmux -L <socket> attach -t deck_<slug>`) after the
+  (the attach the TUI's `a` key makes, directly: `tmux -L <socket> attach -t =deck_<slug>`) after the
   message is delivered, and after `--wait`'s wait when both are given, so a wait that ended 6 or 7
   does not attach; detaching returns exit 0, and an attach tmux refuses is exit 1. It needs a terminal
   on both stdin and stdout, so a pipe on either is exit 2 with nothing created (and a message from
