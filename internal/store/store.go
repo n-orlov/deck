@@ -383,6 +383,12 @@ type Session struct {
 	NameBaselineRead bool
 	SentNames        []string
 	RenameRevision   int64
+	// PushDueName is the deck name a push still has to bring to the agent
+	// ("" when none), PushDueReason why it has not reached it and PushSends
+	// how often this rename has been sent (SPEC §8, R538).
+	PushDueName   string
+	PushDueReason string
+	PushSends     int
 	// ConversationUsed and ResumePinUsed report a message seen in the current
 	// and in the locked conversation (R542).
 	ConversationUsed bool
@@ -912,7 +918,7 @@ func scanSession(row interface {
 		&groupID, &groupName, &session.LastProbeAt, &session.LastOutputAt, &session.LastSeenAt, &session.ProbeMissStreak, &session.LastEventAt, &envDirty, &session.DeletedAt, &session.ArchivedAt, &launchDirty,
 		&leaseOwner, &session.PinnedAt, &session.HookExecutable, &eventHookEnabled, &eventHookEvents, &session.NameSource, &pendingName, &pendingAt, &nameAdopt, &nameAdopted, &session.HookAt, &session.StatusSeq,
 		&session.NameBaseline, &baselineRead, &sentNamesJSON, &session.RenameRevision,
-		&conversationUsed, &pinUsed); err != nil {
+		&conversationUsed, &pinUsed, &session.PushDueName, &session.PushDueReason, &session.PushSends); err != nil {
 		return Session{}, err
 	}
 	session.NameAdopted = nameAdopted != 0
@@ -967,7 +973,8 @@ const sessionColumns = `sessions.id, sessions.name, slug, cwd, agent, captured_p
 		sessions.group_id, groups.name, last_probe_at, last_output_at, last_seen_at, probe_miss_streak, COALESCE((SELECT MAX(events.at) FROM events WHERE events.session_id = sessions.id), 0), env_dirty, deleted_at, archived_at, launch_dirty,
 		COALESCE(launch_lease_owner, ''), pinned_at, COALESCE(hook_executable, ''),
 		event_hook_enabled, event_hook_events, name_source, pending_harness_name, pending_harness_name_at, harness_name_adopt, name_adopted, hook_at, status_seq,
-		name_baseline, name_baseline_read, sent_names, rename_revision, conversation_used, resume_pin_used`
+		name_baseline, name_baseline_read, sent_names, rename_revision, conversation_used, resume_pin_used,
+		COALESCE(push_due_name, ''), COALESCE(push_due_reason, ''), push_sends`
 
 // sessionsFromClause is every sessionColumns-backed query's shared FROM:
 // a LEFT JOIN against groups so GroupName resolves (or reads back empty

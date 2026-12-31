@@ -72,12 +72,18 @@ func (s Service) reconcile(ctx context.Context, staleAfter time.Duration) error 
 // absent session is recorded as gone, a dead non-zero pane is collected, and a
 // live pane is repaired, promoted or probed.
 func (s Service) reconcileRow(ctx context.Context, session store.Session, liveByName map[string]tmux.Session, staleAfter time.Duration) error {
+	s.dropSwitchedOffPush(ctx, session)
 	livePane, err := s.reconcileRowVerdict(ctx, session, liveByName, staleAfter)
 	if err != nil || !livePane {
 		return err
 	}
 	// The existing tick is also an adoption trigger (SPEC §8); never a new poll.
 	s.adoptOnTick(ctx, session)
+	// Only a running deck's tick (the probing one) types a due name again; a
+	// hook's pass never does.
+	if staleAfter > 0 {
+		s.retryPush(ctx, session)
+	}
 	return nil
 }
 

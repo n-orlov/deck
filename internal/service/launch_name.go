@@ -33,11 +33,24 @@ func launchName(session store.Session) string {
 // Launch, not its Resume: an adapter that names only new conversations passes none then. A
 // name that is typed after launch is recorded by the push that types it.
 func (s Service) noteLaunchName(ctx context.Context, adapter agent.Adapter, session store.Session, newConversation func() bool) {
-	mode := adapter.Capabilities().Name.LaunchName
-	if mode != agent.NameLaunchFlag && (mode != agent.NameLaunchFlagNewSessionOnly || !newConversation()) {
-		return
-	}
-	if name, ok := agent.SanitisePushName(session.Agent, launchName(session)); ok {
+	if name, ok := argvName(adapter, session, newConversation); ok {
 		s.noteSentName(ctx, adapter, session.ID, name)
 	}
+}
+
+// endPushPassed ends the due push of a name the launched argv carried (SPEC
+// §8, R538). It is called once the pane is up.
+func (s Service) endPushPassed(ctx context.Context, adapter agent.Adapter, session store.Session, newConversation bool) {
+	if name, ok := argvName(adapter, session, func() bool { return newConversation }); ok {
+		_ = s.Store.EndPush(ctx, session.ID, name)
+	}
+}
+
+// argvName is the name a launch of session passes in its argv, if it does.
+func argvName(adapter agent.Adapter, session store.Session, newConversation func() bool) (string, bool) {
+	mode := adapter.Capabilities().Name.LaunchName
+	if mode != agent.NameLaunchFlag && (mode != agent.NameLaunchFlagNewSessionOnly || !newConversation()) {
+		return "", false
+	}
+	return agent.SanitisePushName(session.Agent, launchName(session))
 }

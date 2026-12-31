@@ -101,6 +101,26 @@ func TestStoreOperationsSurfaceDatabaseFailure(t *testing.T) {
 		"DeleteGroup":           func(s *Store) error { return s.DeleteGroup(ctx, 1) },
 		"ListGroups":            func(s *Store) error { _, err := s.ListGroups(ctx); return err },
 		"ReleaseLaunchLease":    func(s *Store) error { _, err := s.ReleaseLaunchLease(ctx, id, "1@b"); return err },
+		"SetPushDue":            func(s *Store) error { return s.SetPushDue(ctx, id, 1, "n", "") },
+		"ClaimPush": func(s *Store) error {
+			_, err := s.ClaimPush(ctx, PushClaim{SessionID: id, Owner: "a", Revision: 1, At: at, Until: at + 1})
+			return err
+		},
+		"LockPane":   func(s *Store) error { _, err := s.LockPane(ctx, id, "a", at, at+1); return err },
+		"UnlockPane": func(s *Store) error { return s.UnlockPane(ctx, id, "a") },
+		"BeginPushSend": func(s *Store) error {
+			_, err := s.BeginPushSend(ctx, PushClaim{SessionID: id, Owner: "a", Revision: 1, At: at})
+			return err
+		},
+		"CancelPushSend": func(s *Store) error { return s.CancelPushSend(ctx, PushClaim{SessionID: id, Owner: "a"}) },
+		"HoldPush": func(s *Store) error {
+			return s.HoldPush(ctx, PushOutcome{SessionID: id, Revision: 1, Reason: "r", Kind: "k", At: at})
+		},
+		"EndUnconfirmedPush": func(s *Store) error {
+			return s.EndUnconfirmedPush(ctx, PushOutcome{SessionID: id, Revision: 1, Reason: "r", Kind: "k", At: at})
+		},
+		"EndPush":  func(s *Store) error { return s.EndPush(ctx, id, "n") },
+		"DropPush": func(s *Store) error { return s.DropPush(ctx, id) },
 		"AcquireLaunchLease": func(s *Store) error {
 			_, err := s.AcquireLaunchLease(ctx, id, "1@b", time.Minute, at)
 			return err

@@ -64,6 +64,9 @@ func (s Service) SetHarnessNameAdopt(ctx context.Context, sessionID string, adop
 	if err := s.Store.SetHarnessNameAdopt(ctx, sessionID, adopt, "user", s.Clock.Now().UnixMilli()); err != nil {
 		return store.Session{}, err
 	}
+	if err := s.dropPushSwitchedOffBy(ctx, sessionID, adopt); err != nil {
+		return store.Session{}, err
+	}
 	return s.Store.GetSession(ctx, sessionID)
 }
 

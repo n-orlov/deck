@@ -23,6 +23,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
@@ -647,6 +648,8 @@ func runCommandsNamed(input io.Reader, stdout, stderr io.Writer, rawSettings, fi
 	}
 	scanner := bufio.NewScanner(input)
 	var paste pasteDecoder
+	composer := newComposer(input, stdout)
+	composer.draw("")
 	for scanner.Scan() {
 		decoded := paste.line(scanner.Text())
 		if decoded.pending {
@@ -659,11 +662,46 @@ func runCommandsNamed(input io.Reader, stdout, stderr io.Writer, rawSettings, fi
 		if done {
 			return nil
 		}
+		composer.draw(decoded.text)
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("read command: %w", err)
 	}
 	return nil
+}
+
+// composerPrompt is the fake's empty composer: what is typed next is echoed
+// after it, so deck reads a typed command on the composer's line (R538).
+const composerPrompt = "> "
+
+// composer draws the fake's composer under what it has printed. A fixture
+// command puts up a screen of its own, which holds its composer or none: from
+// then on nothing is drawn under it until something is typed again.
+type composer struct {
+	out        io.Writer
+	screenIsUp bool
+}
+
+// newComposer draws on stdout when input is a terminal, which echoes what is
+// typed after the prompt, and nowhere otherwise.
+func newComposer(input io.Reader, stdout io.Writer) *composer {
+	if file, ok := input.(*os.File); ok && term.IsTerminal(file.Fd()) {
+		return &composer{out: stdout}
+	}
+	return &composer{out: io.Discard}
+}
+
+// draw follows the input line that was just handled.
+func (c *composer) draw(line string) {
+	var request fixtureCommand
+	if json.Unmarshal([]byte(line), &request) != nil {
+		c.screenIsUp = false
+	} else if request.Command == "fixture" {
+		c.screenIsUp = true
+	}
+	if !c.screenIsUp {
+		say(c.out, composerPrompt)
+	}
 }
 
 // runInputLine acts on one decoded input line: an extra submit, a rename, a

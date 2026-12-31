@@ -119,6 +119,11 @@ func (s Service) DeliverTypedMessage(ctx context.Context, session store.Session,
 	if err := checkInitialMessage(caps, message); err != nil {
 		return err
 	}
+	release, err := s.holdPane(ctx, session.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return s.TMux.SendKeys(ctx, session.Slug, message)
 }
 
@@ -161,6 +166,12 @@ func (s Service) TypeMessage(ctx context.Context, session store.Session, message
 	if err := CheckTypedMessage(caps, message); err != nil {
 		return err
 	}
+	// A rename being typed into this pane is finished first (SPEC §8).
+	release, err := s.holdPane(ctx, session.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if caps.BracketedPaste {
 		return s.TMux.SendPasted(ctx, session.Slug, message)
 	}

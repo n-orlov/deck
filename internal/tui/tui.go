@@ -8291,6 +8291,7 @@ func (m Model) detailBody() string {
 	fmt.Fprintf(&b, "%s detail\n\n", session.Name)
 	m.writeDetailIdentity(&b, session)
 	m.writeDetailStatus(&b, session)
+	m.writeDetailPush(&b, session)
 	m.writeDetailPermission(&b, session)
 	m.writeDetailEventHook(&b, session)
 	m.writeDetailTexts(&b, session)
@@ -8361,6 +8362,25 @@ func (m Model) writeDetailStatus(b *strings.Builder, session store.Session) {
 	if session.LastProbeAt > session.StatusAt && session.ProbeMissStreak > 0 {
 		fmt.Fprintf(b, "%s\n", m.detailField("Probe:              ", fmt.Sprintf("sampled, no rule matched (%s)", m.relativeAge(session.LastProbeAt))))
 	}
+}
+
+// writeDetailPush writes, while a rename push is due, that the name has not
+// reached the agent and why, or that deck gave up (SPEC §8, R538).
+func (m Model) writeDetailPush(b *strings.Builder, session store.Session) {
+	if session.PushDueName == "" {
+		return
+	}
+	why, next := agent.DisplayText(session.PushDueReason), "deck will try again"
+	switch {
+	case session.PendingHarnessName != "":
+		why, next = "it is sent and not confirmed yet", "deck waits for the confirmation"
+	case session.PushSends >= store.PushMaxSends:
+		next = fmt.Sprintf("deck gave up after %d sends", session.PushSends)
+	case why == "":
+		why = "it is not sent yet"
+	}
+	text := fmt.Sprintf("%s does not have the name %q yet: %s; %s", session.Agent, agent.DisplayText(session.PushDueName), why, next)
+	fmt.Fprintf(b, "%s\n", m.detailField("Name not delivered: ", text))
 }
 
 // writeDetailPermission writes detailBody's permission-profile, conversation-id and declined-hook fields.

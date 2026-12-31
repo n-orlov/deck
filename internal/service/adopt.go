@@ -89,11 +89,11 @@ func (s Service) adoptOnTick(ctx context.Context, session store.Session) {
 }
 
 // adoptRow observes the agent's name for the row, then settles a push that is
-// still waiting for its echo.
+// still waiting for its echo or is due.
 func (s Service) adoptRow(ctx context.Context, session store.Session, hint NameHint) (bool, error) {
 	renamed, _, err := s.observeName(ctx, session, hint)
-	if session.PendingHarnessName != "" {
-		if fresh, readErr := s.Store.GetSession(ctx, session.ID); readErr == nil && fresh.PendingHarnessName != "" {
+	if pushUnsettled(session) {
+		if fresh, readErr := s.Store.GetSession(ctx, session.ID); readErr == nil && pushUnsettled(fresh) {
 			s.settlePushWith(ctx, fresh, hint)
 		}
 	}

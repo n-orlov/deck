@@ -209,6 +209,7 @@ func (s Service) launchLeased(ctx context.Context, adapter agent.Adapter, caps a
 	if err := s.startBoundResumePane(ctx, &session, adapter, launchInput, paneCommand, launchEnv); err != nil {
 		return s.resumeFailed(ctx, session, err)
 	}
+	s.endPushPassed(ctx, adapter, session, plan.decision.blank)
 	if plan.decision.lost {
 		if err := s.completeBlankStart(ctx, session.ID, conversationID); err != nil {
 			return s.resumeFailed(ctx, session, err)

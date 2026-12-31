@@ -679,7 +679,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   bracketed paste, `send-keys -l` of the text between the paste markers (`ESC[200~`, `ESC[201~`),
   so a newline in it stays part of the one prompt; an agent without it (shell) gets the text as it
   is. A message read from stdin loses one trailing newline. Exactly one Enter follows, as its own
-  `send-keys` call, and it is the only submit. A multi-line message (one holding a CR or LF) for an agent that reads no bracketed paste is exit 4
+  `send-keys` call, and it is the only submit. A message waits while a rename is being typed into
+  the same pane, also from another process, and no rename starts while the message is typed (§8
+  "Pushing a rename"). A multi-line message (one holding a CR or LF) for an agent that reads no bracketed paste is exit 4
   with `bracketed paste` in the cause, checked before anything is waited for or typed. So is a message
   holding a control character other than tab, LF or CR (any other C0 control, DEL, or a C1 control), with
   `control character` in the cause: an ESC could close the bracketed paste early and turn the rest of
@@ -2598,22 +2600,56 @@ selected, until the next list key.
 | `starting` | refused: the harness is still starting |
 | `error` | refused: the harness is in an error state |
 | a harness dialog is focused | refused: the dialog would swallow the keystrokes |
-| `stopped` | nothing is sent and nothing is logged; the name goes in at the next launch |
+| `stopped` | nothing is sent and nothing is logged; the name goes in at the next launch, or stays due |
 
 The table holds for every sendkeys adapter, Codex included. The one exception is not a push: the
 readiness-gated startup naming of a fresh Codex row (§8.2) types into a `starting` row once its prompt is ready.
 
-The rename itself always stands; a refused or failed push never fails it.
+The rename itself always stands; a refused or failed push never fails it, and `-ctl rename` exits 0.
+
+**A push is kept until it lands (R538).** For an adapter whose composer deck can read
+(`agent.ComposerReader`: Claude Code) and which can report a name back, a push that is refused,
+cannot be sent or is not confirmed within 30 seconds stays **due** (`push_due_name`). A running
+deck's reconcile tick (never a hook's pass) tries it again when the row is `idle`, no dialog is
+focused and the composer is empty.
+
+- One rename is sent at most 3 times in all. After the third unconfirmed send deck records one
+  `harness_rename_failed` event and stops. Waiting for a good moment sends nothing and does not
+  count, nor does a send of which nothing reached the pane.
+- One rename records at most one `harness_rename_refused` event, however often it waits.
+- While a push is due the detail view says that the name has not reached the agent and why
+  (`Name not delivered`), and after the last send that deck gave up. The note of a push that was not
+  sent, in the footer and in `-ctl rename`, says that deck will try again.
+- A newer deck rename replaces the due name, with its own count; a rename typed inside the agent
+  (R536) drops it; adoption switched off, for the session or globally, drops it. Nothing is sent for
+  a dropped name. The agent reporting the due name ends the push.
+- A name that is due when the row stops, or that is typed in deck while the row is stopped, stays due
+  until a launch passes it in its argv or the agent confirms it.
+- An attempt is claimed in `state.db` for one rename revision before any key is sent, so two decks
+  send it once. A claim whose revision is no longer the row's sends nothing and writes nothing over
+  its successor. The attempt also holds the row's pane lock, as every message deck delivers to a
+  pane does (`-ctl send`, a typed initial message): a delivery waits for an attempt that is typing,
+  and no attempt starts during a delivery, also between processes. A claim or lock left by a deck
+  that died expires after 30 seconds.
+- One attempt goes to one pane id of one launch generation. The gates are read immediately before the
+  first key. The command is typed, and deck then waits, within the time one tmux send has, until the
+  composer of that pane holds exactly the typed command, line wrapping aside; only then does it send
+  `Enter`. A dialog, other text in the composer or the end of that time ends the attempt there,
+  unconfirmed. When the composer already holds exactly deck's own command from an ended attempt, the
+  next attempt sends only `Enter`; a command deck typed for an earlier name of the row is replaced by
+  the plan. Any other text in the composer is a draft: it is never cleared and never sent. An edit in
+  the instant between the last read and `Enter` is not seen.
 
 After a send, an adapter that claims an observation source has the pushed name held in
 `pending_harness_name`, stamped with the send time. While a name is pending, the hook and tick
 observe path adopts no generated name for that row; a rename typed inside the agent is still adopted
 and drops the push. When the observed harness name equals the pending
 name, the push is confirmed: the field clears, and the echo is not adopted, so `name_source` and
-`name` are unchanged by it. When a pending name stays unconfirmed for 30 seconds, the push failed:
-deck records exactly one `harness_rename_failed` event, clears the field, and never sends the
-keystrokes again. A plan that cannot be sent is the same failure at once: one `harness_rename_failed`
-event, one attempt. A row that stops while a name is pending drops it silently.
+`name` are unchanged by it. A pending name that stays unconfirmed for 30 seconds is a failed send. A
+push that is kept stays due, as above. For every other adapter deck records exactly one
+`harness_rename_failed` event, clears the field, and never sends the keystrokes again; there a plan
+that cannot be sent is the same failure at once: one `harness_rename_failed` event, one attempt. A
+row that stops while a name is pending holds it no longer.
 
 Confirmation does not wait for a conversation id. A row with none yet (Codex mints its id at the
 first prompt, so a startup name is pending before any exists) is still observed: the adapter's
@@ -2745,13 +2781,16 @@ is focused, whatever status the row stores (a stored `running` or `idle` can be 
 permission prompt is up). A dialog is focused when the screen shows a permission or trust prompt
 (`Do you want to proceed?`, `Do you trust the files in this folder`, `Esc to cancel`), a numbered option
 under the selection cursor, or a pane the probe classifies as waiting (which is how the `Trust this …?` folder
-dialog below is focused while it is up, and not when a transcript only quotes it above a composer or footer). The composer is ready when the
-last line that starts with the prompt glyph (`❯` or `>`, after any box border) holds nothing, or only
-Claude's `Try "..."` placeholder: earlier such lines are echoed turns, a draft after the glyph is
-unsent text, and a screen with no such line (startup) has no composer. Because the plan opens with
-`Ctrl-U`, this keeps a user's half-typed prompt from being discarded. A refused push sends no key,
-records one `harness_rename_refused` event naming why, and shows the footer note, as for any other
-refusal.
+dialog below is focused while it is up, and not when a transcript only quotes it above a composer or footer). The composer is the input area between Claude's two rules (or, on a screen without them, the last line
+that starts with the prompt glyph `❯` or `>`, after any box border, with what is under it): earlier
+glyph lines are echoed turns, a `!` composer is shell mode, and a screen with no composer (startup) is
+not ready. The composer is read with its styles (`capture-pane -e`): what Claude draws faint or in
+bright black, its `Try "..."` placeholder and its suggestions, is a hint and not typed text, the cursor
+cell on a hint's first character included. It is ready when it holds no typed text, so a draft that
+reads like the placeholder is not an empty composer. Because the plan opens with `Ctrl-U`, this keeps
+a user's half-typed prompt from being discarded. A refused push sends no key, records the
+`harness_rename_refused` event naming why, and shows the footer note, as for any other refusal; the
+name stays due ("Pushing a rename").
 
 **Folder-trust dialog (R514).** In a directory it does not trust, Claude asks before its session starts, so no
 hook has fired: a title (`Trust this folder?`, `Trust this repository?`, `Trust this repository and your home

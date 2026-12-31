@@ -1,0 +1,417 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/n-orlov/deck/internal/agent"
+	"github.com/n-orlov/deck/internal/store"
+)
+
+const (
+	// paneHoldTTL is how long a claim or pane lock outlives a dead owner.
+	paneHoldTTL = 30 * time.Second
+	// pushAttemptBound ends an attempt well inside its own hold.
+	pushAttemptBound = 20 * time.Second
+	// paneWaitPoll is the pause between two looks at a composer or a lock.
+	paneWaitPoll = 50 * time.Millisecond
+)
+
+// keepsDue reports whether a push into this adapter is kept until it lands
+// (SPEC §8, R538): deck can read what its composer holds, and can hear the
+// name back.
+func keepsDue(adapter agent.Adapter) bool {
+	_, reads := adapter.(agent.ComposerReader)
+	return reads && adapter.Capabilities().Name.ClaimsRead()
+}
+
+// pushUnsettled reports a row with a push still to hear about.
+func pushUnsettled(session store.Session) bool {
+	return session.PendingHarnessName != "" || session.PushDueName != ""
+}
+
+// pushKept makes the row's new name due and tries to send it at once.
+func (s Service) pushKept(ctx context.Context, adapter agent.Adapter, session store.Session, pushed string) PushResult {
+	reason := ""
+	if session.Status == "stopped" {
+		reason = "the session is stopped"
+	}
+	if err := s.Store.SetPushDue(ctx, session.ID, session.RenameRevision, pushed, reason); err != nil {
+		return PushResult{Note: fmt.Sprintf("rename not pushed to %s: %v", session.Agent, err)}
+	}
+	if reason != "" {
+		return heldResult(session, reason)
+	}
+	return s.attemptPush(ctx, adapter, session.ID, false)
+}
+
+// retryPush is a running deck's next try at a due name: only while the row is
+// idle and nothing waits for its echo.
+func (s Service) retryPush(ctx context.Context, session store.Session) {
+	if s.Agents == nil || session.PushDueName == "" {
+		return
+	}
+	adapter, ok := s.pushAdapter(session)
+	if !ok || !keepsDue(adapter) {
+		return
+	}
+	s.attemptPush(ctx, adapter, session.ID, true)
+}
+
+// dropPushSwitchedOffBy drops the due name when a session's own setting is
+// turned off: nothing is sent for it.
+func (s Service) dropPushSwitchedOffBy(ctx context.Context, sessionID string, adopt *bool) error {
+	if adopt == nil || *adopt {
+		return nil
+	}
+	return s.Store.DropPush(ctx, sessionID)
+}
+
+// dropSwitchedOffPush drops the due name of a row whose adoption setting is
+// off, running or not.
+func (s Service) dropSwitchedOffPush(ctx context.Context, session store.Session) {
+	if session.PushDueName != "" && s.Store != nil && !s.adoptionOn(session) {
+		_ = s.Store.DropPush(ctx, session.ID)
+	}
+}
+
+// pushStatusAllows is why the row's status does not let an attempt type now,
+// or "". The rename's own try also takes a running row; a retry does not.
+func pushStatusAllows(status string, retry bool) string {
+	if retry && status != "idle" {
+		return fmt.Sprintf("status is %s, not idle", status)
+	}
+	return pushStatusRefusal(status, false)
+}
+
+// pushAttempt is one try at typing one rename revision into one pane of one
+// launch generation.
+type pushAttempt struct {
+	s       Service
+	adapter agent.Adapter
+	session store.Session
+	claim   store.PushClaim
+	retry   bool
+	port    PanePort
+	// text and submit are the plan up to its final key, and that key.
+	text, submit []string
+	command      string
+}
+
+// sendable reports a due name that has a send left and none waiting.
+func sendable(session store.Session) bool {
+	return session.PushDueName != "" && session.PushSends < store.PushMaxSends && session.PendingHarnessName == ""
+}
+
+// attemptPush claims the row's due name and tries to send it.
+func (s Service) attemptPush(ctx context.Context, adapter agent.Adapter, sessionID string, retry bool) PushResult {
+	session, err := s.Store.GetSession(ctx, sessionID)
+	if err != nil || !sendable(session) {
+		return PushResult{}
+	}
+	if !s.adoptionOn(session) {
+		_ = s.Store.DropPush(ctx, session.ID)
+		return PushResult{}
+	}
+	attempt := pushAttempt{s: s, adapter: adapter, session: session, retry: retry}
+	if reason := pushStatusAllows(session.Status, retry); reason != "" {
+		return attempt.hold(ctx, reason)
+	}
+	ctx, cancel := context.WithTimeout(ctx, pushAttemptBound)
+	defer cancel()
+	now := s.Clock.Now()
+	attempt.claim = store.PushClaim{
+		SessionID: session.ID, Owner: newHoldOwner(), Revision: session.RenameRevision,
+		At: now.UnixMilli(), Until: now.Add(paneHoldTTL).UnixMilli(),
+	}
+	claimed, err := s.Store.ClaimPush(ctx, attempt.claim)
+	if err != nil || !claimed {
+		return heldResult(session, "another push or message is being typed into the pane")
+	}
+	defer func() {
+		_ = s.Store.UnlockPane(context.WithoutCancel(ctx), session.ID, attempt.claim.Owner)
+	}()
+	return attempt.run(ctx)
+}
+
+// run reads the gates, types the command unless the composer holds it from an
+// ended attempt, and sends the final key.
+func (a *pushAttempt) run(ctx context.Context) PushResult {
+	typed, reason := a.gates(ctx)
+	if reason != "" {
+		return a.hold(ctx, reason)
+	}
+	// The gates and the row are read immediately before the first key.
+	if !a.current(ctx) || !a.begin(ctx, typed) {
+		return PushResult{}
+	}
+	if !typed {
+		if result, ok := a.typeCommand(ctx); !ok {
+			return result
+		}
+	}
+	if !a.current(ctx) {
+		return PushResult{}
+	}
+	if err := a.port.SendPlan(ctx, a.session.Slug, a.submit); err != nil {
+		return a.unconfirmed(ctx, fmt.Sprintf("Enter could not be sent: %v", err))
+	}
+	return PushResult{Sent: true, Note: "rename sent to " + a.session.Agent}
+}
+
+// plan builds the keystroke plan for name, split before its final key.
+func (a *pushAttempt) plan(name string) (text, submit []string, command string, ok bool) {
+	keys, ok := agent.PushName(a.adapter, agent.NamePushInput{Name: name})
+	if !ok || len(keys) < 2 {
+		return nil, nil, "", false
+	}
+	last := len(keys) - 1
+	return keys[:last], keys[last:], keys[last-1], true
+}
+
+// gates reads the pane. typed reports that the composer already holds exactly
+// this command from an ended attempt, so only the final key is missing. reason
+// says why nothing may be sent.
+func (a *pushAttempt) gates(ctx context.Context) (typed bool, reason string) {
+	var ok bool
+	if a.text, a.submit, a.command, ok = a.plan(a.session.PushDueName); !ok {
+		return false, "the " + a.session.Agent + " adapter declined to build a rename"
+	}
+	screen, err := a.pin(ctx)
+	if err != nil {
+		return false, "the pane could not be read to check for a focused dialog"
+	}
+	if agent.DialogFocused(a.adapter, screen) {
+		return false, "a harness dialog is focused and would swallow the keystrokes"
+	}
+	return a.composerGate(screen)
+}
+
+// pin holds on to the pane for the whole attempt and reads it.
+func (a *pushAttempt) pin(ctx context.Context) (string, error) {
+	a.port = a.s.panePort()
+	if pinner, ok := a.port.(panePinner); ok {
+		port, err := pinner.Pin(ctx, a.session.Slug)
+		if err != nil {
+			return "", err
+		}
+		a.port = port
+	}
+	return a.port.Screen(ctx, a.session.Slug)
+}
+
+// composerGate lets an attempt into an empty composer, or one that holds a
+// command deck itself typed and never submitted. A draft is never touched.
+func (a *pushAttempt) composerGate(screen string) (typed bool, reason string) {
+	notReady := "the " + a.session.Agent + " prompt is not ready for typed text"
+	lines, ok := a.adapter.(agent.ComposerReader).Composer(screen)
+	if !ok {
+		return false, notReady
+	}
+	switch agent.ComposerHolds(lines, a.command) {
+	case agent.ComposerEmpty:
+		if ready, gated := agent.PromptReady(a.adapter, screen); gated && !ready {
+			return false, notReady
+		}
+		return false, ""
+	case agent.ComposerCommand:
+		if slices.Contains(a.session.SentNames, agent.SanitiseHarnessName(a.session.PushDueName)) {
+			return true, ""
+		}
+	default:
+		if a.holdsStaleCommand(lines) {
+			return false, ""
+		}
+	}
+	return false, notReady + ": it holds unsent text"
+}
+
+// holdsStaleCommand reports a composer that holds exactly the command of a name
+// deck sent before, which the plan's own line clearing may replace.
+func (a *pushAttempt) holdsStaleCommand(lines []string) bool {
+	return slices.ContainsFunc(a.session.SentNames, func(name string) bool {
+		_, _, command, ok := a.plan(name)
+		return ok && agent.ComposerHolds(lines, command) == agent.ComposerCommand
+	})
+}
+
+// current reports that the row is still the one the attempt was claimed for:
+// the same rename, the same launch, still to be pushed and able to take keys.
+func (a *pushAttempt) current(ctx context.Context) bool {
+	fresh, err := a.s.Store.GetSession(ctx, a.session.ID)
+	return err == nil && fresh.RenameRevision == a.session.RenameRevision &&
+		fresh.LaunchGeneration == a.session.LaunchGeneration && fresh.PushDueName != "" &&
+		a.s.adoptionOn(fresh) && !rowIsTerminal(fresh)
+}
+
+// begin counts the send and records the name as sent, before any key goes out.
+// A command typed by an ended attempt may have its sent name still waiting,
+// which then stands for this send too.
+func (a *pushAttempt) begin(ctx context.Context, typed bool) bool {
+	if !typed || !slices.Contains(a.session.SentNames, agent.SanitiseHarnessName(a.session.PushDueName)) {
+		a.s.noteSentName(ctx, a.adapter, a.session.ID, a.session.PushDueName)
+	}
+	claim := a.claim
+	claim.At = a.s.Clock.Now().UnixMilli()
+	began, err := a.s.Store.BeginPushSend(ctx, claim)
+	return err == nil && began
+}
+
+// typeCommand types the command and waits until the composer holds exactly it.
+// ok is false when the attempt ends there.
+func (a *pushAttempt) typeCommand(ctx context.Context) (PushResult, bool) {
+	if err := a.port.SendPlan(ctx, a.session.Slug, a.text); err != nil {
+		// Nothing was sent: the send and the sent name are taken back.
+		keep := context.WithoutCancel(ctx)
+		_ = a.s.Store.CancelPushSend(keep, a.claim)
+		a.s.forgetSentName(keep, a.adapter, a.session.ID, a.session.PushDueName)
+		return a.hold(keep, fmt.Sprintf("the keystrokes could not be sent: %v", err)), false
+	}
+	if gap := agent.PushGap(a.adapter); gap > 0 {
+		if err := a.s.pause(ctx, gap); err != nil {
+			return a.unconfirmed(ctx, "the attempt ran out of time before Enter"), false
+		}
+	}
+	if reason := a.awaitCommand(ctx); reason != "" {
+		return a.unconfirmed(ctx, reason), false
+	}
+	return PushResult{}, true
+}
+
+// awaitCommand waits, within the time one send has, until the composer holds
+// exactly the typed command. It returns why it never did.
+func (a *pushAttempt) awaitCommand(ctx context.Context) string {
+	bound := a.s.TMux.SendBound()
+	ctx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	reader := a.adapter.(agent.ComposerReader)
+	for polls := bound / paneWaitPoll; ; polls-- {
+		screen, err := a.port.Screen(ctx, a.session.Slug)
+		if err != nil {
+			return "the pane could not be read before Enter"
+		}
+		if agent.DialogFocused(a.adapter, screen) {
+			return "a harness dialog appeared before Enter"
+		}
+		holding := composerHolding(reader, screen, a.command)
+		if holding == agent.ComposerCommand {
+			return ""
+		}
+		if holding == agent.ComposerOther {
+			return "the input line changed before Enter"
+		}
+		if polls <= 0 || a.s.pause(ctx, paneWaitPoll) != nil {
+			return "the prompt did not show the typed command in time"
+		}
+	}
+}
+
+// composerHolding is what the composer on screen holds; one that is not drawn
+// yet holds nothing so far.
+func composerHolding(reader agent.ComposerReader, screen, command string) agent.ComposerHolding {
+	lines, ok := reader.Composer(screen)
+	if !ok {
+		return agent.ComposerEmpty
+	}
+	return agent.ComposerHolds(lines, command)
+}
+
+func (a *pushAttempt) outcome(reason, kind string) store.PushOutcome {
+	return store.PushOutcome{
+		SessionID: a.session.ID, Revision: a.session.RenameRevision,
+		Reason: reason, Kind: kind, At: a.s.Clock.Now().UnixMilli(),
+	}
+}
+
+// hold leaves the name due with nothing sent.
+func (a *pushAttempt) hold(ctx context.Context, reason string) PushResult {
+	_ = a.s.Store.HoldPush(context.WithoutCancel(ctx), a.outcome(reason, EventHarnessRenameRefused))
+	return heldResult(a.session, reason)
+}
+
+// unconfirmed ends a send that got no final key.
+func (a *pushAttempt) unconfirmed(ctx context.Context, reason string) PushResult {
+	ctx = context.WithoutCancel(ctx)
+	_ = a.s.Store.EndUnconfirmedPush(ctx, a.outcome(reason, EventHarnessRenameFailed))
+	if fresh, err := a.s.Store.GetSession(ctx, a.session.ID); err == nil && fresh.PushSends >= store.PushMaxSends {
+		return PushResult{Note: fmt.Sprintf("rename of %s in %s failed: %s; deck gave up", a.session.Name, a.session.Agent, reason)}
+	}
+	return PushResult{Note: fmt.Sprintf("rename not confirmed by %s: %s; deck will try again", a.session.Agent, reason)}
+}
+
+func heldResult(session store.Session, reason string) PushResult {
+	return PushResult{Note: fmt.Sprintf("rename not pushed to %s: %s; deck will try again", session.Agent, reason)}
+}
+
+// settleDuePush ends a due push the agent has reported, else ends a send that
+// waited too long for it or whose row stopped.
+func (s Service) settleDuePush(ctx context.Context, session store.Session, hint NameHint) {
+	if s.observedName(ctx, session, hint, session.PushDueName) {
+		_ = s.Store.EndPush(ctx, session.ID, session.PushDueName)
+		return
+	}
+	if session.PendingHarnessName == "" {
+		return
+	}
+	now := s.Clock.Now().UnixMilli()
+	reason := fmt.Sprintf("%s did not report the name %q within %s", session.Agent, session.PushDueName, pushConfirmTimeout)
+	if rowIsTerminal(session) {
+		reason = fmt.Sprintf("the session stopped before %s reported the name %q", session.Agent, session.PushDueName)
+	} else if now-session.PendingHarnessNameAt < pushConfirmTimeout.Milliseconds() {
+		return
+	}
+	_ = s.Store.EndUnconfirmedPush(ctx, store.PushOutcome{
+		SessionID: session.ID, Revision: session.RenameRevision, Reason: reason, Kind: EventHarnessRenameFailed, At: now,
+	})
+}
+
+// newHoldOwner names one claim or lock, so that only its taker gives it back.
+func newHoldOwner() string {
+	token := make([]byte, 8)
+	_, _ = rand.Read(token)
+	return fmt.Sprintf("%d-%s", os.Getpid(), hex.EncodeToString(token))
+}
+
+// holdPane takes the session's pane for a message delivery, waiting while a
+// rename is typed into it, also from another process (SPEC §8, R538). The
+// returned func gives it back. A session the store does not hold has no lock.
+func (s Service) holdPane(ctx context.Context, sessionID string) (func(), error) {
+	none := func() {}
+	if s.Store == nil || s.Clock == nil {
+		return none, nil
+	}
+	if _, err := s.Store.GetSession(ctx, sessionID); err != nil {
+		return none, nil
+	}
+	owner := newHoldOwner()
+	if err := s.awaitPane(ctx, sessionID, owner); err != nil {
+		return none, err
+	}
+	return func() { _ = s.Store.UnlockPane(context.WithoutCancel(ctx), sessionID, owner) }, nil
+}
+
+// awaitPane takes the pane lock for owner once it is free. Every hold expires
+// within its TTL, so a longer wait means a stopped clock or a pane that is
+// taken again and again.
+func (s Service) awaitPane(ctx context.Context, sessionID, owner string) error {
+	deadline := time.Now().Add(paneHoldTTL + pushAttemptBound)
+	for {
+		now := s.Clock.Now()
+		locked, err := s.Store.LockPane(ctx, sessionID, owner, now.UnixMilli(), now.Add(paneHoldTTL).UnixMilli())
+		if err != nil || locked {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return errors.New("the pane stayed busy with another delivery")
+		}
+		if err := s.pause(ctx, paneWaitPoll); err != nil {
+			return err
+		}
+	}
+}

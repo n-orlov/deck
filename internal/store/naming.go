@@ -361,8 +361,7 @@ func applyObservationTx(ctx context.Context, tx *sql.Tx, sessionID string, row n
 // that collision suffixing resolves back to the present one renames nothing
 // and still makes the row the user's.
 func adoptChosenTx(ctx context.Context, tx *sql.Tx, sessionID string, row namingRow, obs NameObservation, at int64) (bool, error) {
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET pending_harness_name = NULL, pending_harness_name_at = NULL,
-		push_due_name = NULL, push_due_reason = NULL, push_sends = 0, push_refused_recorded = 0, push_failed_recorded = 0,
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET `+noPushSQL+`,
 		push_claim_owner = NULL, push_claim_revision = 0, push_claim_until = 0 WHERE id = ?`, sessionID); err != nil {
 		return false, fmt.Errorf("drop rename push: %w", err)
 	}
@@ -400,13 +399,25 @@ func (s *Store) RenameSessionByUser(ctx context.Context, sessionID, newName stri
 	if err := writeRenameTx(ctx, tx, sessionID, newName, slug, "user", "user", false, at); err != nil {
 		return err
 	}
-	if forgetBaseline {
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET name_baseline = '', name_baseline_read = 0 WHERE id = ?`, sessionID); err != nil {
-			return fmt.Errorf("forget name baseline: %w", err)
-		}
+	if err := replaceNamingStateTx(ctx, tx, sessionID, forgetBaseline); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit rename session: %w", err)
+	}
+	return nil
+}
+
+// replaceNamingStateTx is what a deck rename replaces: the due name of the one
+// before it (R538), whose push starts with no send and no event while a claim
+// on the old revision stays its owner's, and with forgetBaseline the baseline.
+func replaceNamingStateTx(ctx context.Context, tx *sql.Tx, sessionID string, forgetBaseline bool) error {
+	query := `UPDATE sessions SET ` + noPushSQL
+	if forgetBaseline {
+		query += `, name_baseline = '', name_baseline_read = 0`
+	}
+	if _, err := tx.ExecContext(ctx, query+` WHERE id = ?`, sessionID); err != nil {
+		return fmt.Errorf("replace naming state: %w", err)
 	}
 	return nil
 }

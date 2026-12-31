@@ -7,6 +7,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/tmux"
 )
 
 // Event kinds a rename push writes (SPEC §8 "Pushing a rename").
@@ -29,7 +30,39 @@ type PanePort interface {
 	SendPlan(ctx context.Context, slug string, plan []string) error
 }
 
+// panePinner is a PanePort that can hold on to the pane a slug names now, so
+// that one attempt reads and types one pane only.
+type panePinner interface {
+	Pin(ctx context.Context, slug string) (PanePort, error)
+}
+
 type tmuxPanePort struct{ s Service }
+
+func (p tmuxPanePort) Pin(ctx context.Context, slug string) (PanePort, error) {
+	pane, ok, err := p.s.TMux.PreviewPane(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("session %q has no live pane", slug)
+	}
+	return pinnedPane{p.s, pane.ID}, nil
+}
+
+// pinnedPane is one tmux pane, whatever its session is called.
+type pinnedPane struct {
+	s  Service
+	id string
+}
+
+func (p pinnedPane) Screen(ctx context.Context, _ string) (string, error) {
+	screen, err := p.s.TMux.CapturePane(ctx, p.id, tmux.CaptureOptions{StartLine: "0", EndLine: "-", IncludeEscapeSequences: true})
+	return string(screen), err
+}
+
+func (p pinnedPane) SendPlan(ctx context.Context, _ string, plan []string) error {
+	return p.s.TMux.SendKeyPlanToPane(ctx, p.id, plan)
+}
 
 func (p tmuxPanePort) Screen(ctx context.Context, slug string) (string, error) {
 	capture, err := p.s.TMux.CapturePreview(ctx, slug)
@@ -111,17 +144,26 @@ var pushStatusRefusals = map[string]string{
 	"error":    "the harness is in an error state",
 }
 
-// pushRename decides and performs the push for a just-renamed row. A shell, an
-// adapter whose caps do not claim PushRename=sendkeys and a stopped row send
-// nothing and say nothing: a stopped row takes the name at its next launch.
+// pushRename decides and performs the push for a just-renamed row. A shell and
+// an adapter whose caps do not claim PushRename=sendkeys send nothing and say
+// nothing. A push that is kept until it lands (keepsDue) is due from here on,
+// a stopped row included; any other stopped row takes the name at its next
+// launch.
 func (s Service) pushRename(ctx context.Context, session store.Session) PushResult {
 	adapter, ok := s.pushAdapter(session)
-	if !ok || session.Status == "stopped" || !s.adoptionOn(session) {
+	if !ok || !s.adoptionOn(session) {
+		return PushResult{}
+	}
+	kept := keepsDue(adapter)
+	if session.Status == "stopped" && !kept {
 		return PushResult{}
 	}
 	pushed, ok := agent.SanitisePushName(session.Agent, session.Name)
 	if !ok {
 		return s.refusePush(ctx, session, "the name is empty once cleaned for "+session.Agent)
+	}
+	if kept {
+		return s.pushKept(ctx, adapter, session, pushed)
 	}
 	if result, done := s.pushThroughControl(ctx, adapter, session, pushed); done {
 		return result
@@ -291,22 +333,26 @@ func (s Service) markPending(ctx context.Context, adapter agent.Adapter, session
 	_ = s.Store.SetPendingHarnessName(ctx, session.ID, pushed, s.Clock.Now().UnixMilli())
 }
 
-// settlePush resolves a row's pending pushed name on a tick or hook. The
-// observed echo of the pushed name confirms the push: the field clears and
-// nothing is adopted. A pending name older than the timeout is a failed
-// confirmation: one harness_rename_failed event, the field clears, and the
-// keystrokes are never sent again. A row that has stopped just drops it.
+// settlePush resolves a row's pushed name on a tick or hook. The observed echo
+// of the name confirms the push and nothing is adopted. A pending name older
+// than the timeout is a send that was not confirmed: a push that is kept stays
+// due (SPEC §8, R538), any other ends with one harness_rename_failed event and
+// is never sent again. A row that has stopped holds nothing pending.
 func (s Service) settlePush(ctx context.Context, session store.Session) {
 	s.settlePushWith(ctx, session, NameHint{})
 }
 
 // settlePushWith is settlePush for a hook that carried a hint.
 func (s Service) settlePushWith(ctx context.Context, session store.Session, hint NameHint) {
+	if session.PushDueName != "" {
+		s.settleDuePush(ctx, session, hint)
+		return
+	}
 	if rowIsTerminal(session) {
 		_ = s.Store.ClearPendingHarnessName(ctx, session.ID)
 		return
 	}
-	if s.observedPending(ctx, session, hint) {
+	if s.observedName(ctx, session, hint, session.PendingHarnessName) {
 		_ = s.Store.ClearPendingHarnessName(ctx, session.ID)
 		return
 	}
@@ -319,11 +365,10 @@ func (s Service) settlePushWith(ctx context.Context, session store.Session, hint
 	_ = s.Store.RecordSessionEvent(ctx, session.ID, EventHarnessRenameFailed, reason, s.Clock.Now().UnixMilli())
 }
 
-// observedPending reports whether the harness's own current name is the one
-// deck pushed.
-func (s Service) observedPending(ctx context.Context, session store.Session, hint NameHint) bool {
-	pending := agent.SanitiseHarnessName(session.PendingHarnessName)
-	if agent.SanitiseHarnessName(hint.SessionTitle) == pending {
+// observedName reports whether the harness's own current name is want.
+func (s Service) observedName(ctx context.Context, session store.Session, hint NameHint, want string) bool {
+	want = agent.SanitiseHarnessName(want)
+	if agent.SanitiseHarnessName(hint.SessionTitle) == want {
 		return true
 	}
 	adapter, ok := s.Agents.Lookup(session.Agent)
@@ -334,5 +379,5 @@ func (s Service) observedPending(ctx context.Context, session store.Session, hin
 	// still read: the adapter itself refuses every source that needs a bound
 	// id, so only the id-free pane title can answer.
 	name, _, ok := agent.ReadName(adapter, s.nameProbe(ctx, adapter, session, hint))
-	return ok && agent.SanitiseHarnessName(name) == pending
+	return ok && agent.SanitiseHarnessName(name) == want
 }

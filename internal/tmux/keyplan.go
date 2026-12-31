@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // SendKeyPlan runs an adapter's keystroke plan against slug's live pane, one
@@ -28,17 +29,29 @@ func (c Client) SendKeyPlan(ctx context.Context, slug string, plan []string) err
 	if !ok {
 		return fmt.Errorf("send key plan to session %q: no live pane", slug)
 	}
-	dispatcher, err := NewDispatcher(ctx, c, pane.ID)
-	if err != nil {
+	if err := c.SendKeyPlanToPane(ctx, pane.ID, plan); err != nil {
 		return fmt.Errorf("send key plan to session %q: %w", slug, err)
+	}
+	return nil
+}
+
+// SendKeyPlanToPane is SendKeyPlan against a pane id the caller resolved, so
+// that several plans of one attempt reach that pane or none.
+func (c Client) SendKeyPlanToPane(ctx context.Context, paneID string, plan []string) error {
+	dispatcher, err := NewDispatcher(ctx, c, paneID)
+	if err != nil {
+		return err
 	}
 	for _, element := range plan {
 		if err := sendPlanElement(ctx, dispatcher, element); err != nil {
-			return fmt.Errorf("send key plan to session %q: %w", slug, err)
+			return err
 		}
 	}
 	return nil
 }
+
+// SendBound is the time one send has: the bound of one tmux command.
+func (c Client) SendBound() time.Duration { return c.timeout() }
 
 func sendPlanElement(ctx context.Context, dispatcher *Dispatcher, element string) error {
 	if namedKeyAllowlist[element] {

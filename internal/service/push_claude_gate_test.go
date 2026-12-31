@@ -7,18 +7,18 @@ import (
 	"testing"
 )
 
-// screenRecorder is a fake pane that shows a fixed screen and records every
-// key plan sent to it.
+// screenRecorder is a fake pane that shows a fixed screen until something is
+// typed, then the composer holding it, and records every key plan sent to it.
 type screenRecorder struct {
 	screen string
-	plans  [][]string
+	sendRecorder
 }
 
-func (r *screenRecorder) Screen(context.Context, string) (string, error) { return r.screen, nil }
-
-func (r *screenRecorder) SendPlan(_ context.Context, _ string, plan []string) error {
-	r.plans = append(r.plans, plan)
-	return nil
+func (r *screenRecorder) Screen(ctx context.Context, slug string) (string, error) {
+	if r.typed != "" {
+		return r.sendRecorder.Screen(ctx, slug)
+	}
+	return r.screen, nil
 }
 
 const claudeRule = "────────────────────────────────────────────────────────────\n"

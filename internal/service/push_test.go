@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -42,17 +41,48 @@ func (a pushFakeAdapter) ReadName(agent.NameProbeInput) (string, bool, bool) {
 
 func (a pushFakeAdapter) DialogFocused(string) bool { return *a.dialog }
 
-// sendRecorder is the fake tmux send recorder: every keystroke plan sent.
+// sendRecorder is the fake tmux send recorder: every keystroke plan sent, with
+// the Enter a push sends on its own, once the composer showed the command, kept
+// in the plan it ends. Its screen is Claude's composer holding what was typed.
 type sendRecorder struct {
+	typed string
 	plans [][]string
 	err   error
 }
 
-func (r *sendRecorder) Screen(context.Context, string) (string, error) { return claudeReadyScreen, nil }
+func (r *sendRecorder) Screen(context.Context, string) (string, error) {
+	return composerScreen(r.typed), nil
+}
 
 func (r *sendRecorder) SendPlan(_ context.Context, _ string, plan []string) error {
-	r.plans = append(r.plans, plan)
+	last := len(r.plans) - 1
+	if len(plan) == 1 && plan[0] == "Enter" && last >= 0 && r.typed != "" {
+		r.plans[last] = append(append([]string{}, r.plans[last]...), "Enter")
+	} else {
+		r.plans = append(r.plans, plan)
+	}
+	if r.err == nil {
+		r.typed = typeKeys(r.typed, plan)
+	}
 	return r.err
+}
+
+// composerScreen is Claude idle with typed in its composer.
+func composerScreen(typed string) string {
+	return "● done\n\n" + claudeRule + "❯ " + typed + "\n" + claudeRule + "  ? for shortcuts\n"
+}
+
+// typeKeys is the composer after keys: Ctrl-U empties it, Enter submits it.
+func typeKeys(typed string, keys []string) string {
+	for _, key := range keys {
+		switch key {
+		case "\x15", "Enter":
+			typed = ""
+		default:
+			typed += key
+		}
+	}
+	return typed
 }
 
 type pushRig struct {
@@ -241,54 +271,6 @@ func mustGet(t *testing.T, db *store.Store, id string) store.Session {
 		t.Fatal(err)
 	}
 	return session
-}
-
-// TestPushFailureEmitsOneEventAndNeverRetries: a confirmation that never
-// arrives yields exactly one harness_rename_failed event across repeated
-// ticks, and the fake send recorder sees the one original send only.
-func TestPushFailureEmitsOneEventAndNeverRetries(t *testing.T) {
-	ctx := context.Background()
-	rig := newPushRig(t, true)
-	row := rig.row(t, "row-a", "running")
-	if _, _, err := rig.svc.RenameAndPush(ctx, row.ID, "lost name"); err != nil {
-		t.Fatal(err)
-	}
-	old := rig.svc.Clock.Now().UnixMilli() - pushConfirmTimeout.Milliseconds() - 1
-	if err := rig.db.SetPendingHarnessName(ctx, row.ID, "lost name", old); err != nil {
-		t.Fatal(err)
-	}
-	for range 3 {
-		rig.svc.adoptOnTick(ctx, mustGet(t, rig.db, row.ID))
-		if _, err := rig.svc.AdoptName(ctx, row.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n := rig.eventCount(t, row.ID, EventHarnessRenameFailed); n != 1 {
-		t.Fatalf("harness_rename_failed events = %d, want exactly 1", n)
-	}
-	if len(rig.rec.plans) != 1 {
-		t.Fatalf("send recorder saw %d plans, want the single original send: %v", len(rig.rec.plans), rig.rec.plans)
-	}
-}
-
-// TestPushSendErrorEmitsOneFailureAndNoRetry: a send that errors is one failed
-// event and one attempt, with nothing left pending.
-func TestPushSendErrorEmitsOneFailureAndNoRetry(t *testing.T) {
-	ctx := context.Background()
-	rig := newPushRig(t, true)
-	rig.rec.err = errors.New("pane vanished")
-	row := rig.row(t, "row-a", "idle")
-	_, result, err := rig.svc.RenameAndPush(ctx, row.ID, "new name")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rig.svc.adoptOnTick(ctx, mustGet(t, rig.db, row.ID))
-	if n := rig.eventCount(t, row.ID, EventHarnessRenameFailed); n != 1 || len(rig.rec.plans) != 1 {
-		t.Fatalf("failed events = %d, sends = %d; want 1 and 1", n, len(rig.rec.plans))
-	}
-	if !strings.Contains(result.Note, "pane vanished") || mustGet(t, rig.db, row.ID).PendingHarnessName != "" {
-		t.Fatalf("note %q, pending %q", result.Note, mustGet(t, rig.db, row.ID).PendingHarnessName)
-	}
 }
 
 // TestPushHoldsNothingWhenTheAdapterCannotObserve: with no observation source
