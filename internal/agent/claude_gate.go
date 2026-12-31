@@ -3,6 +3,9 @@ package agent
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // claudeDialogMarkers are texts Claude draws when one of its own dialogs (a
@@ -27,18 +30,18 @@ var claudeOptionCursor = regexp.MustCompile(`^[│|\s]*[❯>]\s*\d+\.\s`)
 // DialogFocused reports whether a Claude permission, trust or picker dialog is
 // on the screen, so a rename is never typed into it (R267).
 func (c Claude) DialogFocused(screen string) bool {
-	plain, _ := splitStyled(screen)
-	return c.dialogOn(strings.Join(plain, "\n"))
+	return c.dialogOn(plainLines(styledLines(screen)))
 }
 
-// dialogOn is DialogFocused for a screen without its SGR sequences.
-func (c Claude) dialogOn(screen string) bool {
+// dialogOn is DialogFocused for the lines of a screen without their styles.
+func (c Claude) dialogOn(lines []string) bool {
+	screen := strings.Join(lines, "\n")
 	for _, marker := range claudeDialogMarkers {
 		if strings.Contains(screen, marker) {
 			return true
 		}
 	}
-	for _, line := range strings.Split(screen, "\n") {
+	for _, line := range lines {
 		if claudeOptionCursor.MatchString(line) {
 			return true
 		}
@@ -58,74 +61,126 @@ func (c Claude) PromptReady(screen string) bool {
 
 // Composer is what Claude's composer holds. Claude draws its `Try "..."`
 // placeholder and its suggestions faint, so they are not typed text, while a
-// draft that reads the same is.
+// draft that reads the same is. Only what Claude itself draws there is taken
+// off, by where it stands: the frame, the prompt glyph and the space after it,
+// and the indent of a further line. The same characters typed are text.
 func (c Claude) Composer(screen string) ([]string, bool) {
-	plain, typed := splitStyled(screen)
-	if c.dialogOn(strings.Join(plain, "\n")) {
+	styled := styledLines(screen)
+	plain := plainLines(styled)
+	if c.dialogOn(plain) {
 		return nil, false
 	}
-	first, end, ok := claudeComposerSpan(plain)
+	span, ok := claudeComposerSpan(plain)
 	if !ok {
 		return nil, false
 	}
-	lines := []string{claudeAfterGlyph(typed[first])}
-	for _, line := range typed[first+1 : end] {
-		lines = append(lines, strings.TrimSpace(strings.Trim(line, " \t\r│|")))
+	var lines []string
+	for i := span.first; i < span.end; i++ {
+		line := styled[i]
+		if span.boxed {
+			if line, ok = line.unboxed(); !ok {
+				return nil, false
+			}
+		}
+		if i == span.first {
+			line = line.afterGlyph()
+		} else {
+			line = line.trimLeft()
+		}
+		lines = append(lines, line.typed())
 	}
-	return lines, true
+	return claudeWithoutCursorRow(lines, span.width), true
 }
 
-// claudeComposerSpan finds the composer's prompt line and the line after its
-// last one: between its two rules when it is drawn with them, else the last
-// line that starts with the prompt glyph (after any box border) and what is
-// under it down to a border. Earlier glyph lines are echoed turns. A composer
-// in shell mode (`!`) is not a prompt.
-func claudeComposerSpan(lines []string) (first, end int, ok bool) {
-	if first, end, found := claudeRuledComposer(lines); found {
-		return first, end, !strings.HasPrefix(lines[first], "!")
+// claudeSpan is where a composer stands on the screen.
+type claudeSpan struct {
+	// first is the prompt line, end the line after the composer's last one.
+	first, end int
+	// boxed says that each line stands between two side borders.
+	boxed bool
+	// width is that of the frame, 0 for a composer drawn without one.
+	width int
+}
+
+// claudeComposerSpan finds the composer: between its two rules, or in its box,
+// or, drawn with neither, from the last line that starts with the prompt glyph.
+// Earlier glyph lines are echoed turns. A composer in shell mode (`!`) is not a
+// prompt.
+func claudeComposerSpan(lines []string) (claudeSpan, bool) {
+	if span, found := claudeRuledComposer(lines); found {
+		return span, !strings.HasPrefix(lines[span.first], "!")
+	}
+	if span, found := claudeBoxedComposer(lines); found {
+		return span, !strings.HasPrefix(claudeInBox(lines[span.first]), "!")
 	}
 	for i := len(lines) - 1; i >= 0; i-- {
-		if hasAnyPrefix(strings.Trim(lines[i], " \t\r│|"), "❯", ">") {
-			return i, claudeComposerEnd(lines, i), true
+		if hasAnyPrefix(lines[i], "❯", ">") {
+			return claudeSpan{first: i, end: claudeUnframedEnd(lines, i)}, true
 		}
 	}
-	return 0, 0, false
+	return claudeSpan{}, false
 }
 
 // claudeRuledComposer is the composer that the last rule on the screen closes.
-func claudeRuledComposer(lines []string) (first, end int, ok bool) {
-	end = len(lines) - 1
+func claudeRuledComposer(lines []string) (claudeSpan, bool) {
+	end := len(lines) - 1
 	for end >= 0 && !isSeparatorLine(strings.TrimSpace(lines[end])) {
 		end--
 	}
 	for i := end - 1; i > 0; i-- {
 		if !isClaudeDraftLine(lines[i]) {
-			return i, end, hasAnyPrefix(lines[i], "❯", ">", "!") && strings.HasPrefix(lines[i-1], "─")
+			return claudeSpan{first: i, end: end, width: utf8.RuneCountInString(lines[end])},
+				hasAnyPrefix(lines[i], "❯", ">", "!") && strings.HasPrefix(lines[i-1], "─")
 		}
 	}
-	return 0, 0, false
+	return claudeSpan{}, false
 }
 
-// claudeComposerEnd is the line after an unruled composer: the first border
-// under its prompt line, or the end of the screen.
-func claudeComposerEnd(lines []string, prompt int) int {
+// claudeBoxedComposer is the composer in the last box on the screen. A box
+// that does not open with the prompt glyph is Claude's banner.
+func claudeBoxedComposer(lines []string) (claudeSpan, bool) {
+	end := len(lines) - 1
+	for end >= 0 && !hasAnyPrefix(lines[end], "╰", "└") {
+		end--
+	}
+	first := end
+	for first > 0 && strings.HasPrefix(lines[first-1], "│") {
+		first--
+	}
+	if first < 1 || first == end || !hasAnyPrefix(lines[first-1], "╭", "┌") {
+		return claudeSpan{}, false
+	}
+	return claudeSpan{first: first, end: end, boxed: true, width: utf8.RuneCountInString(lines[end])},
+		hasAnyPrefix(claudeInBox(lines[first]), "❯", ">", "!")
+}
+
+// claudeInBox is a box's line from its first character on.
+func claudeInBox(line string) string {
+	return strings.TrimLeft(strings.TrimPrefix(line, "│"), " ")
+}
+
+// claudeUnframedEnd is the line after a composer drawn without a frame: the
+// first border in column 0 under its prompt line, or the last text on the
+// screen. A rule that is indented is a line of the draft.
+func claudeUnframedEnd(lines []string, prompt int) int {
 	for i := prompt + 1; i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
-		if isSeparatorLine(line) || hasAnyPrefix(line, "╰", "└", "╭") {
+		if hasAnyPrefix(lines[i], "╰", "└", "╭", "┌") || isSeparatorLine(strings.TrimRight(lines[i], " ")) {
 			return i
 		}
 	}
-	return len(lines)
+	return max(prompt+1, trimTrailingBlank(lines, len(lines)))
 }
 
-// claudeAfterGlyph is the typed text of the prompt line after its glyph.
-func claudeAfterGlyph(line string) string {
-	line = strings.Trim(line, " \t\r│|")
-	for _, glyph := range []string{"❯", ">"} {
-		if rest, ok := strings.CutPrefix(line, glyph); ok {
-			line = rest
-			break
-		}
+// claudeFrameMargin is the most columns the frame, the glyph and the cursor
+// take from a composer's line.
+const claudeFrameMargin = 8
+
+// claudeWithoutCursorRow drops the empty row the cursor stands on after text
+// that fills its line. Under a shorter line an empty row is a typed line break.
+func claudeWithoutCursorRow(lines []string, width int) []string {
+	last := len(lines) - 1
+	if last > 0 && lines[last] == "" && lines[last-1] != "" && ansi.StringWidth(lines[last-1])+claudeFrameMargin >= width {
+		return lines[:last]
 	}
-	return strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "│|"))
+	return lines
 }

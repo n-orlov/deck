@@ -13,9 +13,10 @@ import (
 // (SPEC §8 "Pushing a rename").
 type ComposerReader interface {
 	// Composer returns the typed text of the composer on screen (the pane's
-	// text with its SGR sequences), one trimmed entry per screen line. A hint
-	// the harness draws there is not typed text. ok is false when no composer
-	// is on the screen or a dialog has the keyboard.
+	// text with its SGR sequences), one entry per screen line, "" for an empty
+	// one. What the harness draws there (a frame, a prompt glyph, a hint) is not
+	// typed text, and whatever else stands there is. ok is false when no
+	// composer is on the screen or a dialog has the keyboard.
 	Composer(screen string) (lines []string, ok bool)
 }
 
@@ -34,11 +35,13 @@ const (
 )
 
 // ComposerHolds compares the lines of a composer with command. A line may
-// break at a space, which is then on neither line, or inside a word.
+// break at a space, which may then be on neither line, or inside a word. An
+// empty line beside text is a line break somebody typed, so other text.
 func ComposerHolds(lines []string, command string) ComposerHolding {
-	rest, typed := command, false
+	rest, typed, blank := command, false, false
 	for _, line := range lines {
 		if line == "" {
+			blank = true
 			continue
 		}
 		if typed {
@@ -52,6 +55,8 @@ func ComposerHolds(lines []string, command string) ComposerHolding {
 	switch {
 	case !typed:
 		return ComposerEmpty
+	case blank:
+		return ComposerOther
 	case strings.TrimSpace(rest) == "":
 		return ComposerCommand
 	}
@@ -68,29 +73,88 @@ type cell struct {
 // pen is the SGR state the composer reading follows.
 type pen struct{ faint, grey, inverse bool }
 
-// splitStyled reads a captured screen into its plain lines and, for each, the
-// text that was typed: without what is drawn faint or bright black, and
-// without the cursor cell that opens such a hint.
-func splitStyled(screen string) (plain, typed []string) {
+// styledLine is one screen line, a cell for each character.
+type styledLine []cell
+
+// styledLines reads a captured screen into its lines.
+func styledLines(screen string) []styledLine {
 	var p pen
+	var out []styledLine
 	for _, line := range strings.Split(screen, "\n") {
-		cells := p.cells(line)
-		var all, own strings.Builder
-		for i, c := range cells {
-			all.WriteRune(c.r)
-			if !isHint(cells, i) {
-				own.WriteRune(c.r)
-			}
-		}
-		plain = append(plain, all.String())
-		typed = append(typed, own.String())
+		out = append(out, p.cells(line))
 	}
-	return plain, typed
+	return out
+}
+
+// plainLines are the lines without their styles.
+func plainLines(styled []styledLine) []string {
+	var out []string
+	for _, line := range styled {
+		out = append(out, line.text(func(int) bool { return true }))
+	}
+	return out
+}
+
+func (l styledLine) text(keep func(i int) bool) string {
+	var out strings.Builder
+	for i, c := range l {
+		if keep(i) {
+			out.WriteRune(c.r)
+		}
+	}
+	return out.String()
+}
+
+// typed is the text that was typed: without what is drawn faint or bright
+// black, without the cursor cell that opens such a hint, and without the
+// cursor standing after the text. A line of spaces is an empty one.
+func (l styledLine) typed() string {
+	if last := len(l) - 1; last >= 0 && l[last].inverse && l[last].r == ' ' {
+		l = l[:last]
+	}
+	text := l.text(func(i int) bool { return !isHint(l, i) })
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	return text
+}
+
+// afterGlyph is a prompt line without its glyph and the one space after it.
+func (l styledLine) afterGlyph() styledLine {
+	if len(l) > 1 && l[1].r == ' ' {
+		return l[2:]
+	}
+	return l[min(1, len(l)):]
+}
+
+func (l styledLine) trimLeft() styledLine {
+	for len(l) > 0 && l[0].r == ' ' {
+		l = l[1:]
+	}
+	return l
+}
+
+func (l styledLine) trimRight() styledLine {
+	for len(l) > 0 && l[len(l)-1].r == ' ' {
+		l = l[:len(l)-1]
+	}
+	return l
+}
+
+// unboxed is a box's line without its two side borders and the padding inside
+// them. ok is false for a line that does not have both.
+func (l styledLine) unboxed() (styledLine, bool) {
+	l = l.trimRight()
+	last := len(l) - 1
+	if last < 1 || l[0].r != '│' || l[last].r != '│' {
+		return nil, false
+	}
+	return l[1:last].trimLeft().trimRight(), true
 }
 
 // isHint reports a cell of a hint: a faint one, or the cursor standing on the
 // hint's first character.
-func isHint(cells []cell, i int) bool {
+func isHint(cells styledLine, i int) bool {
 	if cells[i].faint {
 		return true
 	}
@@ -99,8 +163,8 @@ func isHint(cells []cell, i int) bool {
 
 // cells reads one line as `capture-pane -e` writes it, carrying the pen over
 // to the next one. Other escape and control sequences are skipped.
-func (p *pen) cells(line string) []cell {
-	var out []cell
+func (p *pen) cells(line string) styledLine {
+	var out styledLine
 	for i := 0; i < len(line); {
 		if line[i] == 0x1b {
 			end := min(skipEscape(line, i), len(line))

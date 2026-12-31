@@ -395,9 +395,17 @@ func TestPushDueSendsNoEnterIntoAChangedPane(t *testing.T) {
 		change func(*duePane)
 		reason string
 	}{
-		"a dialog":      {func(p *duePane) { p.override = permissionScreen }, "dialog appeared before Enter"},
-		"another line":  {func(p *duePane) { p.typed += " and mine" }, "input line changed before Enter"},
-		"never written": {func(p *duePane) { p.override = composerScreen("") }, "did not show the typed command in time"},
+		"a dialog":     {func(p *duePane) { p.override = permissionScreen }, "dialog appeared before Enter"},
+		"another line": {func(p *duePane) { p.typed += " and mine" }, "input line changed before Enter"},
+		// Characters that look like what Claude draws around its input.
+		"a typed pipe":        {func(p *duePane) { p.typed += "|" }, "input line changed before Enter"},
+		"a typed border":      {func(p *duePane) { p.typed += " │" }, "input line changed before Enter"},
+		"a border before it":  {func(p *duePane) { p.typed = "│ " + p.typed }, "input line changed before Enter"},
+		"a glyph before it":   {func(p *duePane) { p.typed = "> " + p.typed }, "input line changed before Enter"},
+		"a typed space":       {func(p *duePane) { p.typed += " " }, "input line changed before Enter"},
+		"a typed line break":  {func(p *duePane) { p.typed += "\n" }, "input line changed before Enter"},
+		"a typed second line": {func(p *duePane) { p.typed += "\n  |" }, "input line changed before Enter"},
+		"never written":       {func(p *duePane) { p.override = composerScreen("") }, "did not show the typed command in time"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newDueRig(t)
@@ -441,6 +449,8 @@ func TestPushDueNeverTouchesADraft(t *testing.T) {
 		"a draft that begins like the placeholder": `Try "harder`,
 		"a half-typed prompt":                      "please fix the",
 		"the command, typed by the user":           typedOne,
+		"a single pipe":                            "|",
+		"a box border":                             "│",
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newDueRig(t)

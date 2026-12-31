@@ -2641,6 +2641,12 @@ focused and the composer is empty.
   next attempt sends only `Enter`; a command deck typed for an earlier name of the row is replaced by
   the plan. Any other text in the composer is a draft: it is never cleared and never sent. An edit in
   the instant between the last read and `Enter` is not seen.
+- Only what the agent itself draws in its composer is not text, and it is known by where it stands: for
+  Claude the frame (its two rules, or one border at each side of a box), the prompt glyph with the one
+  space after it, the indent of a further line, the cursor, and a hint in faint or bright black. The same
+  characters typed (a `|` or `│` after the command, a second `>`, a space, a line break) are text, so no
+  `Enter` is sent. A blank at the end of a line is seen only where the terminal shows it: tmux leaves the
+  blanks after a line's last drawn cell out of its capture.
 - A message deck delivers never joins a command that an ended attempt left in the composer. Holding the
   pane lock, the delivery to a row with a push still due, or with a name given to the agent and not
   heard back, reads the composer first (the pane of any other row is not read). When it holds exactly a
