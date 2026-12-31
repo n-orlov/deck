@@ -243,8 +243,10 @@ func fakeCodexRequestsApprovalForTool(ctx context.Context, name, toolName string
 		return err
 	}
 	defer db.Close()
-	var before int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE session_id = ?`, sessionID).Scan(&before); err != nil {
+	// Only the request's own event counts: a probe or reconcile pass writes
+	// events for the same session, and one of those may land before the hook.
+	var began int64
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&began); err != nil {
 		return err
 	}
 	request, err := json.Marshal(map[string]any{"command": "permission", "tool_name": toolName})
@@ -260,10 +262,10 @@ func fakeCodexRequestsApprovalForTool(ctx context.Context, name, toolName string
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		var count int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE session_id = ?`, sessionID).Scan(&count); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE session_id = ? AND kind = 'permission_request' AND seq > ?`, sessionID, began).Scan(&count); err != nil {
 			return err
 		}
-		if count > before {
+		if count > 0 {
 			return nil
 		}
 		if time.Now().After(deadline) {
