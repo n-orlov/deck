@@ -2122,6 +2122,12 @@ Rules:
   capture from. It also stops a shell session where the user typed `exit` from being
   reported as a red `error`.
 
+  **A dead pane may report no process id.** tmux 3.8 prints an empty `#{pane_pid}` for a retained
+  dead pane, where older versions print the old number. The empty field is accepted when `pane_dead`
+  is set, and only then: the pane is listed with its exit status, its row is collected as below, and
+  the other sessions are watched as before. On a live pane an empty field is an error. Nothing treats
+  the missing number as a process, and a dispatch to such a pane is refused as one to a dead pane.
+
   **A dead pane is collected on sight, never retained.** The same pass that observes it
   captures the tail, writes `error` with `pane_exit_status` and `crash_tail`, and *then* kills
   the session. So the stored tail is the only crash artifact, and `tmux -L deck ls` agrees

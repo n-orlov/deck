@@ -1067,7 +1067,8 @@ func parsePaneFacts(name, line string) (Pane, error) {
 	if (len(fields) != 7 && len(fields) != 8) || !paneIDPattern.MatchString(fields[0]) {
 		return Pane{}, fmt.Errorf("parse pane facts for session %q: %q", name, line)
 	}
-	pid, err := strconv.Atoi(fields[1])
+	dead := fields[2] == "1"
+	pid, err := parsePanePID(fields[1], dead)
 	if err != nil {
 		return Pane{}, fmt.Errorf("parse pane PID for session %q: %w", name, err)
 	}
@@ -1083,12 +1084,22 @@ func parsePaneFacts(name, line string) (Pane, error) {
 	if err != nil {
 		return Pane{}, err
 	}
-	pane := Pane{ID: fields[0], PID: pid, Dead: fields[2] == "1", Width: width, Height: height, WindowActivity: activity}
+	pane := Pane{ID: fields[0], PID: pid, Dead: dead, Width: width, Height: height, WindowActivity: activity}
 	pane.DeadStatus, err = parseDeadStatus(name, fields[3], fields[4])
 	if err != nil {
 		return Pane{}, err
 	}
 	return pane, nil
+}
+
+// parsePanePID reads #{pane_pid}. tmux 3.8 prints it empty for a dead pane,
+// older versions the old number; empty is accepted for a dead pane only and
+// reads 0, which names no process.
+func parsePanePID(field string, dead bool) (int, error) {
+	if field == "" && dead {
+		return 0, nil
+	}
+	return strconv.Atoi(field)
 }
 
 // parseWindowActivity reads the optional eighth pane fact; a fixture

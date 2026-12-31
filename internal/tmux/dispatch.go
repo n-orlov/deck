@@ -39,7 +39,9 @@ type Identity struct {
 	// respawn-pane replaces this process while leaving PaneID and
 	// SessionName unchanged, so PanePID is the only one of the five that
 	// actually moves when the program behind the pane is swapped out
-	// from under a dispatcher.
+	// from under a dispatcher. It is 0, which names no process, only for a
+	// dead pane whose tmux prints none (parsePanePID); such an identity is
+	// never captured or sent to.
 	PanePID int
 	// SessionName is #{session_name}. PRD II-30 forbids ever dispatching
 	// BY this value (a renamed/reused session name can point at an
@@ -93,7 +95,8 @@ func (c Client) resolveIdentity(ctx context.Context, target string) (Identity, b
 	if err != nil {
 		return Identity{}, false, fmt.Errorf("resolve dispatch identity for %q: parse server pid %q: %w", target, fields[1], err)
 	}
-	panePID, err := strconv.Atoi(strings.TrimSpace(fields[3]))
+	dead := strings.TrimSpace(fields[5]) == "1"
+	panePID, err := parsePanePID(strings.TrimSpace(fields[3]), dead)
 	if err != nil {
 		return Identity{}, false, fmt.Errorf("resolve dispatch identity for %q: parse pane_pid %q: %w", target, fields[3], err)
 	}
@@ -104,7 +107,6 @@ func (c Client) resolveIdentity(ctx context.Context, target string) (Identity, b
 		PanePID:     panePID,
 		SessionName: fields[4],
 	}
-	dead := strings.TrimSpace(fields[5]) == "1"
 	return identity, dead, nil
 }
 
@@ -120,7 +122,7 @@ func (c Client) CaptureIdentity(ctx context.Context, target string) (Identity, e
 		return Identity{}, err
 	}
 	if dead {
-		return Identity{}, fmt.Errorf("capture dispatch identity for %q: pane is already dead", target)
+		return Identity{}, fmt.Errorf("capture dispatch identity for %q: pane is already dead: %w", target, ErrPaneDead)
 	}
 	return identity, nil
 }
@@ -133,8 +135,8 @@ func (c Client) CaptureIdentity(ctx context.Context, target string) (Identity, e
 // reason PanePID belongs in the tuple at all.
 var ErrIdentityDrifted = errors.New("dispatch target identity drifted since entry")
 
-// ErrPaneDead is the error Send/Verify wrap when target's #{pane_dead}
-// reads nonzero at verify time. A dead target is refused, never sent to
+// ErrPaneDead is the error Send, Verify and CaptureIdentity wrap when
+// target's #{pane_dead} reads nonzero. A dead target is refused, never sent to
 // (PRD II-28).
 var ErrPaneDead = errors.New("dispatch target pane is dead")
 
