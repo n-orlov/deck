@@ -45,35 +45,83 @@ func (s Service) tryLaunchName(ctx context.Context, session store.Session) launc
 	if !ok {
 		return launchAttempt{done: true}
 	}
-	if keepsDue(adapter) && s.adoptionOn(session) {
+	if s.adoptionOn(session) {
 		return s.keptLaunchName(ctx, adapter, session, name)
 	}
 	return s.typeLaunchName(ctx, adapter, session, name)
 }
 
 // typeLaunchName types a launch name once, keeping nothing: the startup naming
-// with adoption off, or of an adapter whose composer deck cannot read.
+// with adoption off. It reads the pane as a kept push does (SPEC §8, R538): the
+// gates before its first key, and exactly its command in the composer of the
+// same pane before Enter.
 func (s Service) typeLaunchName(ctx context.Context, adapter agent.Adapter, session store.Session, name string) launchAttempt {
 	if sent, found, err := s.Store.LastSessionEventReason(ctx, session.ID, EventHarnessNameSent); err != nil || (found && sent == name) {
 		return launchAttempt{done: true}
-	}
-	if refusal := s.pushRefusal(ctx, adapter, session, true); refusal != "" {
-		return launchAttempt{note: refusal}
 	}
 	pushed, ok := agent.SanitisePushName(session.Agent, name)
 	if !ok {
 		return launchAttempt{done: true}
 	}
-	// The attempt is recorded before the keystrokes go out: sendRename holds
-	// the adapter's gap between the text and its Enter, and a tick that
-	// fires inside that gap must find the marker or it types the name again
-	// into the same input line.
-	claimed, err := s.Store.ClaimSessionEvent(ctx, session.ID, EventHarnessNameSent, name, s.Clock.Now().UnixMilli())
+	ctx, cancel := context.WithTimeout(ctx, pushAttemptBound)
+	defer cancel()
+	owner, now := newHoldOwner(), s.Clock.Now()
+	locked, err := s.Store.LockPane(ctx, session.ID, owner, now.UnixMilli(), now.Add(paneHoldTTL).UnixMilli())
+	if err != nil || !locked {
+		return launchAttempt{note: "another push or message is being typed into the pane"}
+	}
+	defer func() { _ = s.Store.UnlockPane(context.WithoutCancel(ctx), session.ID, owner) }()
+	// The name is due only for this one try, never on the row.
+	session.PushDueName = pushed
+	attempt := &pushAttempt{s: s, adapter: adapter, session: session, launch: name}
+	return attempt.runOnce(ctx)
+}
+
+// runOnce is run for a launch name that is not kept: a try that ends after its
+// first key is a harness_rename_failed event, and is not made again.
+func (a *pushAttempt) runOnce(ctx context.Context) launchAttempt {
+	typed, reason := a.gates(ctx)
+	if reason != "" {
+		return launchAttempt{note: reason}
+	}
+	if _, same := a.sameRow(ctx); !same {
+		return launchAttempt{note: "the session changed before the name was typed"}
+	}
+	// The attempt is recorded before the keystrokes go out: a tick that fires
+	// between the text and its Enter must find the marker.
+	claimed, err := a.s.Store.ClaimSessionEvent(ctx, a.session.ID, EventHarnessNameSent, a.launch, a.s.Clock.Now().UnixMilli())
 	if err != nil || !claimed {
 		return launchAttempt{done: err == nil}
 	}
-	result := s.sendRename(ctx, adapter, session, pushed)
-	return launchAttempt{done: true, sent: result.Sent, note: result.Note}
+	// A pushed name is a sent one before any key goes out, so a fast echo is
+	// never taken for a rename typed in the agent.
+	a.s.noteSentName(ctx, a.adapter, a.session.ID, a.session.PushDueName)
+	if reason := a.submitOnce(ctx, typed); reason != "" {
+		return launchAttempt{done: true, note: a.s.failPush(context.WithoutCancel(ctx), a.session, reason).Note}
+	}
+	a.s.markPending(ctx, a.adapter, a.session, a.session.PushDueName)
+	return launchAttempt{done: true, sent: true, note: "rename sent to " + a.session.Agent}
+}
+
+// submitOnce types the command unless the composer holds it, and sends Enter.
+// It returns why the final key did not go out.
+func (a *pushAttempt) submitOnce(ctx context.Context, typed bool) string {
+	if !typed {
+		reached, reason := a.typeText(ctx)
+		if !reached {
+			a.s.forgetSentName(context.WithoutCancel(ctx), a.adapter, a.session.ID, a.session.PushDueName)
+		}
+		if reason != "" {
+			return reason
+		}
+	}
+	if _, same := a.sameRow(ctx); !same {
+		return "the session changed before Enter"
+	}
+	if err := a.port.SendPlan(ctx, a.session.Slug, a.submit); err != nil {
+		return fmt.Sprintf("Enter could not be sent: %v", err)
+	}
+	return ""
 }
 
 // keptLaunchName is the startup naming of a push that is kept until it lands:
@@ -144,11 +192,11 @@ func (s Service) RecordLaunchNameFailure(ctx context.Context, sessionID, reason 
 	if err != nil {
 		return err
 	}
-	adapter, name, ok := s.typedLaunchName(session)
+	_, name, ok := s.typedLaunchName(session)
 	if !ok {
 		return nil
 	}
-	if pushed, ok := agent.SanitisePushName(session.Agent, name); ok && keepsDue(adapter) && s.adoptionOn(session) {
+	if pushed, ok := agent.SanitisePushName(session.Agent, name); ok && s.adoptionOn(session) {
 		return s.keepLaunchName(ctx, session, pushed, name, reason)
 	}
 	return s.Store.RecordSessionEvent(ctx, sessionID, EventHarnessRenameFailed, "launch name not sent: "+reason, s.Clock.Now().UnixMilli())
@@ -187,7 +235,8 @@ func (s Service) typedLaunchName(session store.Session) (agent.Adapter, string, 
 		return nil, "", false
 	}
 	caps := adapter.Capabilities().Name
-	if caps.LaunchName != agent.NameLaunchSendKeysAfterReady || !caps.ClaimsPush() {
+	// A composer deck cannot read could not be checked before Enter.
+	if caps.LaunchName != agent.NameLaunchSendKeysAfterReady || !caps.ClaimsPush() || !keepsDue(adapter) {
 		return nil, "", false
 	}
 	return adapter, name, true

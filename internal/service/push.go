@@ -180,7 +180,7 @@ func (s Service) pushRename(ctx context.Context, session store.Session) PushResu
 	if result, done := s.pushThroughControl(ctx, adapter, session, pushed); done {
 		return result
 	}
-	if reason := s.pushRefusal(ctx, adapter, session, false); reason != "" {
+	if reason := s.pushRefusal(ctx, adapter, session); reason != "" {
 		return s.refusePush(ctx, session, reason)
 	}
 	return s.sendRename(ctx, adapter, session, pushed)
@@ -197,34 +197,12 @@ func (s Service) sendRename(ctx context.Context, adapter agent.Adapter, session 
 	// A pushed name is a sent one before any key goes out, so a fast echo is
 	// never taken for a rename typed in the agent.
 	s.noteSentName(ctx, adapter, session.ID, pushed)
-	if typed, err := s.sendPaced(ctx, adapter, session.Slug, keys); err != nil {
-		if !typed {
-			s.forgetSentName(ctx, adapter, session.ID, pushed)
-		}
+	if err := s.panePort().SendPlan(ctx, session.Slug, keys); err != nil {
+		s.forgetSentName(ctx, adapter, session.ID, pushed)
 		return s.failPush(ctx, session, fmt.Sprintf("the keystrokes could not be sent: %v", err))
 	}
 	s.markPending(ctx, adapter, session, pushed)
 	return PushResult{Sent: true, Note: "rename sent to " + session.Agent}
-}
-
-// sendPaced sends the plan, holding the adapter's PushGap before its final key
-// when it declares one. The wait goes through Service.Pause, never a sleep
-// on the wall clock the caller cannot see. typed reports that part of the plan
-// reached the pane, whatever failed after it.
-func (s Service) sendPaced(ctx context.Context, adapter agent.Adapter, slug string, keys []string) (typed bool, err error) {
-	gap := agent.PushGap(adapter)
-	if gap <= 0 || len(keys) < 2 {
-		err = s.panePort().SendPlan(ctx, slug, keys)
-		return err == nil, err
-	}
-	last := len(keys) - 1
-	if err := s.panePort().SendPlan(ctx, slug, keys[:last]); err != nil {
-		return false, err
-	}
-	if err := s.pause(ctx, gap); err != nil {
-		return true, err
-	}
-	return true, s.panePort().SendPlan(ctx, slug, keys[last:])
 }
 
 // noteSentName records a name given to the agent, in the form an observation
@@ -289,13 +267,11 @@ func (s Service) pushAdapter(session store.Session) (agent.Adapter, bool) {
 
 // pushRefusal is the reason a push must not be sent now, or "" when it may be:
 // status idle or running, no harness dialog focused and, for a prompt-gated
-// adapter, the prompt ready. Only the readiness-gated startup naming of a
-// fresh row (startup=true, SPEC §8.2) also takes status starting, which is how
-// a fresh Codex looks until its first prompt; an ordinary rename push never
-// does, for any adapter.
-func (s Service) pushRefusal(ctx context.Context, adapter agent.Adapter, session store.Session, startup bool) string {
+// adapter, the prompt ready. It never takes status starting: only the startup
+// naming of a fresh row does (pushAttempt, SPEC §8.2).
+func (s Service) pushRefusal(ctx context.Context, adapter agent.Adapter, session store.Session) string {
 	gated := agent.IsPromptGate(adapter)
-	if reason := pushStatusRefusal(session.Status, startup && gated); reason != "" {
+	if reason := pushStatusRefusal(session.Status, false); reason != "" {
 		return reason
 	}
 	if !gated && !agent.IsDialogDetector(adapter) {

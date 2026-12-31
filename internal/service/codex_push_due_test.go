@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -210,13 +211,36 @@ func TestCodexPushDueNotKeptWithAdoptionOff(t *testing.T) {
 	}
 }
 
+// codexPaneChanges are what may appear in the pane between deck's typing and
+// its Enter (R538 line 8).
+func codexPaneChanges(t *testing.T) map[string]func(*codexPane) {
+	dialog := codexFixture(t, "waiting")
+	return map[string]func(*codexPane){
+		"dialog":             func(p *codexPane) { p.screen = dialog },
+		"changed input line": func(p *codexPane) { p.typed += " and mine" },
+	}
+}
+
+// waited is how long an attempt looked at the composer after the adapter's gap.
+func (r codexDue) waited() time.Duration {
+	r.t.Helper()
+	var waited time.Duration
+	for _, entry := range r.pane.log {
+		if d, ok := strings.CutPrefix(entry, "pause:"); ok && d != agent.CodexRenameGap.String() {
+			wait, err := time.ParseDuration(d)
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			waited += wait
+		}
+	}
+	return waited
+}
+
 // R538 line 8 for Codex: a dialog or a changed input line that appears before
 // Enter ends the attempt with no Enter, within the time one send has.
 func TestCodexPushDueSendsNoEnterIntoAChangedPane(t *testing.T) {
-	for name, change := range map[string]func(*codexPane){
-		"dialog":             func(p *codexPane) { p.screen = codexFixture(t, "waiting") },
-		"changed input line": func(p *codexPane) { p.typed += " and mine" },
-	} {
+	for name, change := range codexPaneChanges(t) {
 		t.Run(name, func(t *testing.T) {
 			r := newCodexDue(t, "idle")
 			r.pane.onTyped = func() { change(r.pane) }
@@ -224,18 +248,131 @@ func TestCodexPushDueSendsNoEnterIntoAChangedPane(t *testing.T) {
 				t.Fatalf("sent: %+v", result)
 			}
 			r.wantDue("new name", 1)
-			var waited time.Duration
-			for _, entry := range r.pane.log {
-				if d, ok := strings.CutPrefix(entry, "pause:"); ok && d != agent.CodexRenameGap.String() {
-					wait, err := time.ParseDuration(d)
-					if err != nil {
-						t.Fatal(err)
-					}
-					waited += wait
-				}
+			if r.enters() != 0 || r.waited() > r.svc.TMux.SendBound() || r.get().PendingHarnessName != "" {
+				t.Fatalf("keys = %v, waited %s", r.pane.log, r.waited())
 			}
-			if r.enters() != 0 || waited > r.svc.TMux.SendBound() || r.get().PendingHarnessName != "" {
-				t.Fatalf("keys = %v, waited %s", r.pane.log, waited)
+		})
+	}
+}
+
+// R538 line 8 for the launch name of a row with adoption off, which is typed
+// once and not kept: a dialog or a changed input line that appears before Enter
+// gets no Enter, the caller hears it, and one harness_rename_failed is
+// recorded. A later message does not join the command that is left.
+func TestCodexLaunchNameNotKeptSendsNoEnterIntoAChangedPane(t *testing.T) {
+	for name, change := range codexPaneChanges(t) {
+		t.Run(name, func(t *testing.T) {
+			r := newCodexDue(t, "starting")
+			r.svc.AdoptNames = func() bool { return false }
+			r.pane.onTyped = func() { change(r.pane) }
+			if err := r.svc.ApplyLaunchNameWhenReady(context.Background(), "row-a", time.Minute, testApplyPoll); err == nil || !strings.Contains(err.Error(), "before Enter") {
+				t.Fatalf("err = %v", err)
+			}
+			r.pane.screen = codexFixture(t, "idle")
+			r.tick()
+			r.wantDue("", 0)
+			if r.enters() != 0 || r.waited() > r.svc.TMux.SendBound() || r.get().PendingHarnessName != "" {
+				t.Fatalf("keys = %v, waited %s", r.pane.log, r.waited())
+			}
+			if r.events(EventHarnessRenameFailed) != 1 || r.events(EventHarnessNameSent) != 1 {
+				t.Fatalf("failed events %d, markers %d", r.events(EventHarnessRenameFailed), r.events(EventHarnessNameSent))
+			}
+		})
+	}
+	t.Run("message after it", func(t *testing.T) {
+		r := newCodexDue(t, "starting")
+		r.svc.AdoptNames = func() bool { return false }
+		r.pane.onTyped = func() { r.pane.screen = codexFixture(t, "waiting") }
+		r.tick()
+		r.pane.screen = codexFixture(t, "idle")
+		release, err := r.svc.holdPaneForMessage(context.Background(), "row-a")
+		release()
+		if err != nil || r.pane.typed != "" {
+			t.Fatalf("err %v, composer %q, keys %v", err, r.pane.typed, r.pane.log)
+		}
+	})
+}
+
+// A launch name that is not kept goes to the launch and the name it was read
+// for: no Enter follows a relaunch, and a rename made meanwhile replaces it.
+func TestCodexLaunchNameNotKeptEndsWhenTheRowChanges(t *testing.T) {
+	newRow := func(t *testing.T) codexDue {
+		r := newCodexDue(t, "starting")
+		r.svc.AdoptNames = func() bool { return false }
+		return r
+	}
+	t.Run("relaunched", func(t *testing.T) {
+		r := newRow(t)
+		r.pane.onTyped = func() { r.exec(`UPDATE sessions SET launch_lease_owner = '4242@boot#gen-2'`) }
+		r.tick()
+		if r.enters() != 0 || r.events(EventHarnessRenameFailed) != 1 {
+			t.Fatalf("keys = %v, failed events %d", r.pane.log, r.events(EventHarnessRenameFailed))
+		}
+	})
+	t.Run("renamed", func(t *testing.T) {
+		r := newRow(t)
+		r.pane.onTyped = func() { r.rename("new name") }
+		r.tick()
+		if r.enters() != 0 {
+			t.Fatalf("keys = %v", r.pane.log)
+		}
+		r.tick()
+		if want := []string{"send:\x15|/rename new name", "pause:700ms", "send:Enter"}; !reflect.DeepEqual(r.pane.log[len(r.pane.log)-3:], want) {
+			t.Fatalf("keys = %v, want %v at the end", r.pane.log, want)
+		}
+	})
+	t.Run("relaunched before the first key", func(t *testing.T) {
+		r := newRow(t)
+		stale := r.get()
+		r.exec(`UPDATE sessions SET launch_lease_owner = '4242@boot#gen-2'`)
+		if got := r.svc.tryLaunchName(context.Background(), stale); got.done || got.note == "" || len(r.pane.log) != 0 {
+			t.Fatalf("attempt = %+v, keys %v", got, r.pane.log)
+		}
+	})
+}
+
+// A launch name that is not kept waits for a draft and for a message being
+// delivered to its pane, with nothing typed or recorded.
+func TestCodexLaunchNameNotKeptWaitsForThePane(t *testing.T) {
+	r := newCodexDue(t, "starting")
+	r.svc.AdoptNames = func() bool { return false }
+	r.pane.typed = "half a prompt"
+	r.tick()
+	if len(r.pane.log) != 0 || r.pane.typed != "half a prompt" {
+		t.Fatalf("keys %v, composer %q", r.pane.log, r.pane.typed)
+	}
+	r.pane.typed = ""
+	release, err := r.svc.holdPane(context.Background(), "row-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.tick()
+	if len(r.pane.log) != 0 || r.events(EventHarnessNameSent) != 0 {
+		t.Fatalf("typed during a delivery: %v", r.pane.log)
+	}
+	release()
+	r.tick()
+	if r.enters() != 1 || r.events(EventHarnessRenameFailed) != 0 {
+		t.Fatalf("keys = %v", r.pane.log)
+	}
+}
+
+// Keys that cannot be sent end a launch name that is not kept, with one event.
+func TestCodexLaunchNameNotKeptFailsOnce(t *testing.T) {
+	for name, fail := range map[string]func(codexDue){
+		"nothing sent": func(r codexDue) { r.pane.err = errors.New("tmux gone") },
+		"no Enter":     func(r codexDue) { r.pane.onTyped = func() { r.pane.err = errors.New("tmux gone") } },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newCodexDue(t, "starting")
+			r.svc.AdoptNames = func() bool { return false }
+			fail(r)
+			r.tick()
+			sent := len(r.pane.log)
+			r.tick()
+			got := eventReasons(t, r.db, "row-a", EventHarnessRenameFailed)
+			if len(got) != 1 || !strings.Contains(got[0], "tmux gone") || len(r.pane.log) != sent || r.get().PendingHarnessName != "" {
+				t.Fatalf("failed events %v, keys %v", got, r.pane.log)
 			}
 		})
 	}

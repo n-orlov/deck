@@ -257,10 +257,16 @@ func (a *pushAttempt) holdsStaleCommand(lines []string) bool {
 // current reports that the row is still the one the attempt was claimed for:
 // the same rename, the same launch, still to be pushed and able to take keys.
 func (a *pushAttempt) current(ctx context.Context) bool {
+	fresh, same := a.sameRow(ctx)
+	return same && fresh.PushDueName != "" && a.s.adoptionOn(fresh)
+}
+
+// sameRow reads the row again and reports whether it still has the attempt's
+// rename and launch, and a live agent.
+func (a *pushAttempt) sameRow(ctx context.Context) (store.Session, bool) {
 	fresh, err := a.s.Store.GetSession(ctx, a.session.ID)
-	return err == nil && fresh.RenameRevision == a.session.RenameRevision &&
-		fresh.LaunchGeneration == a.session.LaunchGeneration && fresh.PushDueName != "" &&
-		a.s.adoptionOn(fresh) && !rowIsTerminal(fresh)
+	return fresh, err == nil && fresh.RenameRevision == a.session.RenameRevision &&
+		fresh.LaunchGeneration == a.session.LaunchGeneration && !rowIsTerminal(fresh)
 }
 
 // begin counts the send and records the name as sent, before any key goes out.
@@ -282,22 +288,33 @@ func (a *pushAttempt) begin(ctx context.Context, typed bool) bool {
 // typeCommand types the command and waits until the composer holds exactly it.
 // ok is false when the attempt ends there.
 func (a *pushAttempt) typeCommand(ctx context.Context) (PushResult, bool) {
-	if err := a.port.SendPlan(ctx, a.session.Slug, a.text); err != nil {
+	reached, reason := a.typeText(ctx)
+	if !reached {
 		// Nothing was sent: the send and the sent name are taken back.
 		keep := context.WithoutCancel(ctx)
 		_ = a.s.Store.CancelPushSend(keep, a.claim)
 		a.s.forgetSentName(keep, a.adapter, a.session.ID, a.session.PushDueName)
-		return a.hold(keep, fmt.Sprintf("the keystrokes could not be sent: %v", err)), false
+		return a.hold(keep, reason), false
 	}
-	if gap := agent.PushGap(a.adapter); gap > 0 {
-		if err := a.s.pause(ctx, gap); err != nil {
-			return a.unconfirmed(ctx, "the attempt ran out of time before Enter"), false
-		}
-	}
-	if reason := a.awaitCommand(ctx); reason != "" {
+	if reason != "" {
 		return a.unconfirmed(ctx, reason), false
 	}
 	return PushResult{}, true
+}
+
+// typeText types the command, holds the adapter's gap and waits until the
+// composer holds exactly the command. reached is false when no key got to the
+// pane; reason says why Enter may not follow, "" when it may.
+func (a *pushAttempt) typeText(ctx context.Context) (reached bool, reason string) {
+	if err := a.port.SendPlan(ctx, a.session.Slug, a.text); err != nil {
+		return false, fmt.Sprintf("the keystrokes could not be sent: %v", err)
+	}
+	if gap := agent.PushGap(a.adapter); gap > 0 {
+		if err := a.s.pause(ctx, gap); err != nil {
+			return true, "the attempt ran out of time before Enter"
+		}
+	}
+	return true, a.awaitCommand(ctx)
 }
 
 // awaitCommand waits, within the time one send has, until the composer holds

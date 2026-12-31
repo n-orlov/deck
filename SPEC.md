@@ -3010,9 +3010,12 @@ rename of a live row takes the same plan through the push gate of §8 "Pushing a
 be ready. A `starting`, `waiting` or `error` row is refused with a `harness_rename_refused` event
 and a footer note; only the startup naming accepts a `starting` row, because a never-prompted Codex
 stays `starting`, so the name of a rename made while it starts is typed by the startup naming. With
-adoption off for the row nothing is kept: the launch name is typed once, a send that fails records
-`harness_rename_failed`, and it is not retried. The mechanism depends on Codex's composer timing and
-on screen text, and a Codex release that changes either leaves the name due rather than broken.
+adoption off for the row nothing is kept: the launch name is typed once. That one try holds the pane
+lock, reads the same gates and waits in the same way until the composer of the same pane holds exactly
+the command, so a dialog or other text that appears before `Enter` gets no `Enter` either. A try that
+ends after its gates without its `Enter` records one `harness_rename_failed` and is not made again. The
+mechanism depends on Codex's composer timing and on screen text, and a Codex release that changes
+either leaves the name due rather than broken.
 
 **No TUI is needed to apply it.** The same attempt (the readiness gate, the paced text and
 `Enter`, the `harness_name_sent` marker) is `Service.ApplyLaunchNameWhenReady`: it repeats the
