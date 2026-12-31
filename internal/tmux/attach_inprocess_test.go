@@ -10,7 +10,7 @@ import (
 // its own coverage never reaches this process; these cases run it in-process
 // against a fake tmux binary.
 func TestAttachReturnsNilWhenTmuxDetaches(t *testing.T) {
-	client := fakeTmuxClient(t, `test "$1 $2 $3 $4" = "-L fake-socket attach-session -t" && test "$5" = deck_a || exit 9`)
+	client := fakeTmuxClient(t, `test "$1 $2 $3 $4" = "-L fake-socket attach-session -t" && test "$5" = =deck_a || exit 9`)
 	if err := client.Attach(context.Background(), "a"); err != nil {
 		t.Fatalf("Attach with a tmux that detaches cleanly = %v, want nil", err)
 	}

@@ -413,6 +413,11 @@ func newSessionArgs(name string, env []string, launch Launch) []string {
 	return args
 }
 
+// exactSessionTarget is the target-session argument that names the session name
+// and no other: without the "=" tmux takes a name that no session has as the
+// prefix of one that does, so deck_work would reach deck_work-2.
+func exactSessionTarget(name string) string { return "=" + name }
+
 // SetEnvironment mirrors exactly one key/value into a deck-owned tmux
 // session's own environment table via `set-environment -t`. This updates
 // what tmux itself remembers for the session (visible via
@@ -433,7 +438,7 @@ func (c Client) SetEnvironment(ctx context.Context, slug, key, value string) err
 	if key == "" || strings.ContainsAny(key, "=\x00") || strings.Contains(value, "\x00") {
 		return fmt.Errorf("invalid environment variable %q", key)
 	}
-	_, err = c.run(ctx, "set-environment", "-t", name, key, value)
+	_, err = c.run(ctx, "set-environment", "-t", exactSessionTarget(name), key, value)
 	return err
 }
 
@@ -446,7 +451,7 @@ func (c Client) SetSessionVariable(ctx context.Context, slug, key, value string)
 	if err != nil {
 		return false, err
 	}
-	target := "=" + name
+	target := exactSessionTarget(name)
 	if _, err = c.run(ctx, setEnvironmentArgs(target, key, value)...); err == nil {
 		return true, nil
 	}
@@ -886,7 +891,7 @@ func (c Client) Exists(ctx context.Context, slug string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if _, err := c.run(ctx, "has-session", "-t", name); err != nil {
+	if _, err := c.run(ctx, "has-session", "-t", exactSessionTarget(name)); err != nil {
 		if IsTargetAbsent(err) {
 			return false, nil
 		}
@@ -917,7 +922,7 @@ func (c Client) HasLivePane(ctx context.Context, slug string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	output, err := c.run(ctx, "list-panes", "-t", name, "-F", "#{pane_dead}")
+	output, err := c.run(ctx, "list-panes", "-t", exactSessionTarget(name)+":", "-F", "#{pane_dead}")
 	if err != nil {
 		if IsTargetAbsent(err) {
 			return false, nil
@@ -945,7 +950,7 @@ func (c Client) Kill(ctx context.Context, slug string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := c.run(ctx, "kill-session", "-t", name); err != nil {
+	if _, err := c.run(ctx, "kill-session", "-t", exactSessionTarget(name)); err != nil {
 		if IsTargetAbsent(err) {
 			return nil
 		}
@@ -970,7 +975,7 @@ func (c Client) AttachCommand(ctx context.Context, slug string) (*exec.Cmd, erro
 	}
 	// An interactive attachment is intentionally governed by the caller's
 	// context, not Client.Timeout (which only bounds noninteractive commands).
-	cmd := c.command(ctx, "attach-session", "-t", name)
+	cmd := c.command(ctx, "attach-session", "-t", exactSessionTarget(name))
 	cmd.Env = withoutTMUX(os.Environ())
 	return cmd.Cmd, nil
 }

@@ -277,6 +277,12 @@ profile's socket is `deck-<name>` (§3.4); everything below applies to it unchan
   stores `user`, and so does a later rename; and
   under §13.1's frozen clock it is deterministic, so a second session created in the same
   scenario exercises the collision suffix instead of flaking on it.
+- **deck names a session exactly.** tmux takes a session name that no session has as a prefix of
+  one that does, so where deck names a session by `deck_<slug>` — mirroring a variable, asking whether
+  it exists or has a live pane, killing it and attaching to it — the target is `=deck_<slug>`. For a
+  row with no session of its own, `deck_work-2` is never taken for `deck_work`: the row has no
+  session and no live pane, the kill leaves the other one running, nothing is written into its
+  environment and the attach fails.
 - One window, one pane per session (R6/non-goals). No drawers, no extra windows.
 - Env is applied by launching the pane's command as `env K=V … <argv>` — portable across
   tmux versions — and mirrored with `set-environment -t` so any future pane agrees.
