@@ -2669,7 +2669,7 @@ launch, a hook's pass) types in its own course.
   `Enter`. A dialog, other text in the composer or the end of that time ends the attempt there,
   unconfirmed. Deck keeps the command it typed, with the pane id and launch generation, as
   unsubmitted until its `Enter` goes out. When the composer of that pane and generation holds exactly
-  that command and no person has typed into the pane since, the next attempt sends only `Enter`, or,
+  that command and no person can have typed into the pane since, the next attempt sends only `Enter`, or,
   when it was typed for an earlier name of the row, clears it with `Ctrl-U` and replaces it. The record
   is forgotten once the composer is seen without the command or with other text beside it, the agent
   reports its name, or a rename typed inside the agent is adopted. Any other text in the composer is a
@@ -2677,14 +2677,19 @@ launch, a hook's pass) types in its own course.
   name not heard back proves nothing about the composer. An edit in the instant between the last read
   and `Enter` is not seen.
 - A person may have cleared the command deck left and typed the same text again, which no look at the
-  composer can tell. So deck compares the pane's last input with the second in which it typed: the last
-  key of a tmux client in any session that shows the pane (`session_activity`, which attaching and
-  creating the session set too), or the last key or mouse report the interactive preview forwarded there
-  (§11.9; the pane option `@deck_input_at`, set before the key goes out). When there was input in that
-  second or later, or the time cannot be read, the command is a draft like any other, also after
-  the person only answered a dialog: deck leaves it alone, the push stays due, and `Name not delivered`
-  says that the prompt holds the rename, to be sent or cleared there. Keys deck types itself do not
-  count.
+  composer can tell. So deck sends `Enter` or `Ctrl-U` to it only while tmux proves that nobody can have
+  typed into the pane since the second before deck did. What counts as such input is the last key of a
+  tmux client in any session of deck's server (`session_activity`, which attaching sets too), and the last
+  key or mouse report the interactive preview forwarded to the pane (§11.9; the pane option
+  `@deck_input_at`, or `@deck_shared_input_at` for a window with `synchronize-panes`, set before the key
+  goes out). It is every session, not only those that show the pane now: a window can be linked, moved or
+  swapped into another session and leave it again without a trace. For the same reason a session that
+  ended since then (told by `next_session_id`) voids the proof, because its keys are not known any more. A
+  session no client was ever attached to has no input. When there was such input, or it cannot be read
+  (a tmux before 3.3 does not number its next session), the command is a draft like any other, also after
+  the person only answered a dialog or typed in another session: deck leaves it alone, the push stays due,
+  and `Name not delivered` says that the prompt holds the rename, to be sent or cleared there. Keys deck
+  types itself do not count.
 - Only what the agent itself draws in its composer is not text, and it is known by where it stands: for
   Claude the frame (its two rules, or one border at each side of a box), the prompt glyph with the one
   space after it, the indent of a further line, the cursor, and a hint in faint or bright black. The same

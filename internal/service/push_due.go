@@ -262,8 +262,8 @@ func (a *pushAttempt) composer(screen string) ([]string, bool) {
 
 // leftCommand is the command an ended attempt of deck's left unsubmitted in the
 // attempt's pane of this launch, "" for none. One whose name the agent reports
-// was submitted since, and one in a pane a person has typed into since may have
-// been cleared and typed again: the same text is then theirs. It is read after
+// was submitted since, and one in a pane a person may have typed into since may
+// have been cleared and typed again: the same text is then theirs. It is read after
 // the screen it is compared with. The sent names alone say nothing about the
 // composer.
 func (a *pushAttempt) leftCommand(ctx context.Context) string {
@@ -281,11 +281,11 @@ func (a *pushAttempt) leftCommand(ctx context.Context) string {
 	return left.Command
 }
 
-// untouched reports that no person has typed into the attempt's pane since deck
-// typed left there. What cannot be read is not proof.
+// untouched reports that no person can have typed into the attempt's pane since
+// deck typed left there. What cannot be read is not proof.
 func (a *pushAttempt) untouched(ctx context.Context, left store.LeftCommand) bool {
-	last, now := lastInput(ctx, a.port)
-	return now != 0 && left.Untouched(last)
+	input, now := lastInput(ctx, a.port)
+	return now != 0 && left.Untouched(input.Last, input.Record)
 }
 
 // forgetIfGone drops the record of a command that a composer, empty or with
@@ -313,11 +313,11 @@ func (a *pushAttempt) noteCommand(ctx context.Context, typed bool) {
 		a.left = a.prior
 		return
 	}
-	last, now := lastInput(ctx, a.port)
+	input, now := lastInput(ctx, a.port)
 	a.left = store.LeftCommand{
 		Command: a.command, Name: sentForm(a.adapter, a.session.PushDueName),
 		Pane: paneID(a.port), Generation: a.session.LaunchGeneration,
-		TypedAt: now, LastInput: last,
+		TypedAt: now, InputRecord: input.Record,
 	}
 }
 

@@ -350,12 +350,12 @@ func TestInteractiveKeyCountsAsAPersonsInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for time.Now().Unix() <= before {
+	for time.Now().Unix() <= before.Last {
 		time.Sleep(20 * time.Millisecond)
 	}
 	r.press(t, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	r.waitReceived(t, r.a.ID, "x")
-	if after, err := r.m.tmuxClient.PaneLastInput(ctx, pane); err != nil || after <= before {
-		t.Fatalf("last input %d, %v; it was %d before the key", after, err, before)
+	if after, err := r.m.tmuxClient.PaneLastInput(ctx, pane); err != nil || after.Last <= before.Last || after.Record == before.Record {
+		t.Fatalf("input %+v, %v; it was %+v before the key", after, err, before)
 	}
 }

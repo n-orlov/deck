@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,9 +50,9 @@ type inputClock struct {
 	noClock    error
 }
 
-func (c *inputClock) LastInput(context.Context) (last, now int64, err error) {
+func (c *inputClock) LastInput(context.Context) (input tmux.PaneInput, now int64, err error) {
 	c.now++
-	return c.input, c.now, c.noClock
+	return tmux.PaneInput{Last: c.input, Record: strconv.FormatInt(c.input, 10)}, c.now, c.noClock
 }
 
 // person is somebody at the pane typing now.
@@ -722,7 +723,7 @@ func TestPushDueNeverSubmitsWhatAPersonMayHaveTyped(t *testing.T) {
 			r.pane.typed = typedOne
 		},
 		"a clock that went back": func(r dueRig) {
-			r.pane.input, r.pane.typed = r.get().LeftCommand.LastInput-1, typedOne
+			r.pane.input, r.pane.typed = -1, typedOne
 		},
 		"an input time that cannot be read": func(r dueRig) { r.pane.noClock = context.DeadlineExceeded },
 	} {
@@ -1073,17 +1074,17 @@ func TestPushDueMessageAfterAnEndedAttemptArrivesAlone(t *testing.T) {
 	awaitLines(t, log, "\x1b[200~hello from send\x1b[201~", typedOne)
 }
 
-// nextSecond waits until the pane's last input, its creation included, lies in
-// an earlier second: only then can deck tell that nobody typed after it.
+// nextSecond waits until the pane's last input, attaching included, lies in an
+// earlier second: only then can deck tell that nobody typed after it.
 func nextSecond(t *testing.T, port PanePort) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		last, now, err := port.(inputReader).LastInput(context.Background())
-		if err == nil && last < now {
+		input, now, err := port.(inputReader).LastInput(context.Background())
+		if err == nil && input.Last < now {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("last input %d, now %d: %v", last, now, err)
+			t.Fatalf("last input %d, now %d: %v", input.Last, now, err)
 		}
 	}
 }
@@ -1098,17 +1099,8 @@ func TestPushDueTellsItsLeftoverFromTheSameTextTypedAgain(t *testing.T) {
 			r.svc.Pause = nil
 			session := r.row("idle")
 			log := r.livePane(session)
-			pinned, err := (tmuxPanePort{r.svc}).Pin(context.Background(), session.Slug)
-			if err != nil {
-				t.Fatal(err)
-			}
 			keyboard := attachKeyboard(t, r.svc.TMux.Socket, session.Slug)
-			nextSecond(t, pinned)
-			r.svc.NamePane = &dialogPane{pinnedPane: pinned.(pinnedPane)}
-			if result := r.rename("new name"); result.Sent {
-				t.Fatal("the attempt sent its Enter")
-			}
-			r.svc.NamePane = nil
+			pinned := r.leaveOnLivePane(session)
 			if !retyped {
 				r.tick()
 				awaitLines(t, log, typedOne)
@@ -1121,8 +1113,8 @@ func TestPushDueTellsItsLeftoverFromTheSameTextTypedAgain(t *testing.T) {
 			awaitComposer(t, pinned, "")
 			keyboard(typedOne)
 			awaitComposer(t, pinned, typedOne)
-			if last, _, err := pinned.(inputReader).LastInput(context.Background()); err != nil || left.Untouched(last) {
-				t.Fatalf("the typed keys do not count: last input %d, left %+v, %v", last, left, err)
+			if input, _, err := pinned.(inputReader).LastInput(context.Background()); err != nil || left.Untouched(input.Last, input.Record) {
+				t.Fatalf("the typed keys do not count: input %+v, left %+v, %v", input, left, err)
 			}
 			r.tick()
 			r.tick()
@@ -1136,6 +1128,112 @@ func TestPushDueTellsItsLeftoverFromTheSameTextTypedAgain(t *testing.T) {
 			}
 		})
 	}
+}
+
+// R538 lines 8 and 10 on a real pane: tmux keeps no trace of a window that was
+// shown in another session and is gone from it again, nor of the keys pressed in a
+// session that has ended. A draft typed there is still not deck's. A session that
+// nobody was attached to takes nothing from what deck left.
+func TestPushDueNeverSubmitsADraftTypedWhereTheWindowIsNotAnyMore(t *testing.T) {
+	const alias = "=deck_alias"
+	for name, tc := range map[string]struct {
+		show, hide []string
+		untouched  bool
+	}{
+		"linked and unlinked": {
+			show: []string{"link-window", "-s", "WINDOW", "-t", alias + ":9"},
+			hide: []string{"unlink-window", "-t", alias + ":9"},
+		},
+		"linked, and the session killed": {
+			show: []string{"link-window", "-s", "WINDOW", "-t", alias + ":9"},
+			hide: []string{"kill-session", "-t", alias},
+		},
+		"the window swapped there and back": {
+			show: []string{"swap-window", "-d", "-s", "WINDOW", "-t", alias + ":9"},
+			hide: []string{"swap-window", "-d", "-s", "WINDOW", "-t", "HOME"},
+		},
+		"the pane swapped there and back": {
+			show: []string{"swap-pane", "-d", "-s", "PANE", "-t", alias + ":9.0"},
+			hide: []string{"swap-pane", "-d", "-s", "PANE", "-t", "HOME"},
+		},
+		"nobody attached": {untouched: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newDueRig(t)
+			r.svc.Pause = nil
+			session := r.row("idle")
+			log := r.livePane(session)
+			pinned := r.leaveOnLivePane(session)
+			home := r.tmux("list-panes", "-t", "=deck_"+session.Slug+":", "-F", "#{session_name}:#{window_index}.#{pane_index}")
+			window := r.tmux("list-panes", "-t", "=deck_"+session.Slug+":", "-F", "#{window_id}")
+			run := func(args []string) {
+				argv := slices.Clone(args)
+				for i, arg := range argv {
+					argv[i] = strings.NewReplacer("WINDOW", window, "PANE", paneID(pinned), "HOME", home).Replace(arg)
+				}
+				r.tmux(argv...)
+			}
+			r.tmux("new-session", "-d", "-s", "deck_alias", "cat")
+			if tc.untouched {
+				r.tick()
+				awaitLines(t, log, typedOne)
+				return
+			}
+			r.tmux("new-window", "-d", "-t", alias+":9", "cat")
+			if tc.show[0] == "link-window" {
+				r.tmux("kill-window", "-t", alias+":9")
+			}
+			run(tc.show)
+			r.tmux("select-window", "-t", alias+":9")
+			keyboard := attachKeyboard(t, r.svc.TMux.Socket, "alias")
+			keyboard("\x15")
+			awaitComposer(t, pinned, "")
+			keyboard(typedOne)
+			awaitComposer(t, pinned, typedOne)
+			run(tc.hide)
+			awaitComposer(t, pinned, typedOne)
+			r.tick()
+			r.tick()
+			// A refused message waits for the whole time of one send: once is enough.
+			if name == "linked and unlinked" {
+				if err := r.letMessageIn(); !errors.Is(err, ErrUnsentRename) {
+					t.Fatalf("message: %v, want ErrUnsentRename", err)
+				}
+			}
+			awaitComposer(t, pinned, typedOne)
+			r.wantDue("new name", 1)
+			if body, err := os.ReadFile(log); err == nil {
+				t.Fatalf("submitted %q", body)
+			}
+		})
+	}
+}
+
+// leaveOnLivePane has a rename end at a dialog, its command left in the
+// composer of the row's tmux pane, and returns that pane.
+func (r *dueRig) leaveOnLivePane(session store.Session) PanePort {
+	r.t.Helper()
+	pinned, err := (tmuxPanePort{r.svc}).Pin(context.Background(), session.Slug)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	nextSecond(r.t, pinned)
+	r.svc.NamePane = &dialogPane{pinnedPane: pinned.(pinnedPane)}
+	if result := r.rename("new name"); result.Sent {
+		r.t.Fatal("the attempt sent its Enter")
+	}
+	r.svc.NamePane = nil
+	return pinned
+}
+
+// tmux runs a command on the rig's private server.
+func (r dueRig) tmux(args ...string) string {
+	r.t.Helper()
+	out, err := exec.Command("tmux", append([]string{"-L", r.svc.TMux.Socket}, args...)...).CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("tmux %q: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // attachKeyboard attaches a tmux client to the session and returns what types

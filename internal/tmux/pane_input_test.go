@@ -3,6 +3,7 @@ package tmux
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -29,11 +30,11 @@ func TestPaneLastInputCountsAPersonOnly(t *testing.T) {
 	}
 	read := func() int64 {
 		t.Helper()
-		last, err := client.PaneLastInput(ctx, pane.ID)
+		input, err := client.PaneLastInput(ctx, pane.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return last
+		return input.Last
 	}
 	// after runs act in a later second than the last input and returns both.
 	after := func(act func()) (before, last int64) {
@@ -99,26 +100,120 @@ func TestPaneLastInputCountsAPersonOnly(t *testing.T) {
 	moves("a key in another session that shows the pane", key)
 }
 
+// The record of a pane's input changes with whatever may have been a person's
+// key there, and with nothing else (SPEC §8, R538).
+func TestPaneInputRecordChangesWithAPersonsInput(t *testing.T) {
+	client := privateClient(t, "record")
+	ctx := context.Background()
+	for _, slug := range []string{"a", "b"} {
+		if _, err := client.Create(ctx, Launch{Slug: slug, CWD: t.TempDir(), Command: []string{"cat"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	split, err := client.run(ctx, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=deck_a:", "cat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	beside := strings.TrimSpace(string(split))
+	pane, _, err := client.PreviewPane(ctx, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() PaneInput {
+		t.Helper()
+		input, err := client.PaneLastInput(ctx, pane.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return input
+	}
+	tmux := func(args ...string) {
+		t.Helper()
+		if _, err := client.run(ctx, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forward := func() {
+		t.Helper()
+		person, err := NewDispatcher(ctx, client, beside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		person.ForPerson()
+		if err := person.SendLiteral(ctx, "a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if input := read(); input.Last != 0 || input.Record == "" {
+		t.Fatalf("input before anyone attached: %+v", input)
+	}
+	for _, step := range []struct {
+		what    string
+		act     func()
+		changes bool
+	}{
+		{"a session that is created", func() { tmux("new-session", "-d", "-s", "c", "cat") }, false},
+		{"a forwarded key in the pane beside", forward, false},
+		{"synchronized panes", func() { tmux("set-option", "-w", "-t", "=deck_a:", "synchronize-panes", "on") }, false},
+		{"a forwarded key that every pane of the window gets", forward, true},
+		{"a session that ends", func() { tmux("kill-session", "-t", "c") }, true},
+		{"a session created and ended", func() {
+			tmux("new-session", "-d", "-s", "d", "cat")
+			tmux("kill-session", "-t", "d")
+		}, true},
+	} {
+		before := read()
+		nextSecond(time.Now().Unix())
+		step.act()
+		if after := read(); (after.Record != before.Record) != step.changes {
+			t.Fatalf("%s: %+v, then %+v", step.what, before, after)
+		}
+	}
+	// The window may have been in any session when its client typed.
+	before := read()
+	nextSecond(time.Now().Unix())
+	terminal, _ := attachThroughPTY(t, client.Socket, "deck_b", 80, 24)
+	t.Cleanup(func() { _ = terminal.Close() })
+	waitForSessionAttachedCount(t, client, "deck_b")
+	if after := read(); after.Record == before.Record || after.Last <= before.Last {
+		t.Fatalf("a client of another session: %+v, then %+v", before, after)
+	}
+}
+
 func TestPaneLastInputReadsTheListing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		listing string
 		want    int64
 		fails   bool
 	}{
-		"its session's":        {"%1 50 \n%2 90 \n", 50, false},
-		"the latest session's": {"%1 50 \n%1 70 \n", 70, false},
-		"the forwarded one":    {"%1 50 80\n%1 70 80\n", 80, false},
-		"an older forward":     {"%1 50 20\n", 50, false},
-		"no such pane":         {"%11 50 \n", 0, true},
-		"no time":              {"%1\n", 0, true},
-		"a broken option":      {"%1 50 soon\n", 0, true},
+		"no key time":                 {"%1|$0|$1|10|50|||\n", 0, true},
+		"one session":                 {"%1|$0|$1|10|40|50||\n", 50, false},
+		"any session's":               {"%1|$0|$2|10|40|50||\n%2|$1|$2|10|40|90||\n", 90, false},
+		"nobody attached":             {"%1|$0|$1|10||10||\n", 0, false},
+		"a key in a session unknown":  {"%1|$0|$1|10||50||\n", 50, false},
+		"attached and no key":         {"%1|$0|$1|10|40|10||\n", 40, false},
+		"the forwarded one":           {"%1|$0|$1|10|40|50|80|\n", 80, false},
+		"another pane's forward":      {"%1|$0|$1|10|40|50||\n%2|$0|$1|10|40|50|80|\n", 50, false},
+		"a forward to a whole window": {"%1|$0|$1|10|40|50|20|80\n", 80, false},
+		"no such pane":                {"%11|$0|$1|10|40|50||\n", 0, true},
+		"no time":                     {"%1\n", 0, true},
+		"no creation time":            {"%1|$0|$1||40|50||\n", 0, true},
+		"a broken option":             {"%1|$0|$1|10|40|50|soon|\n", 0, true},
+		"a tmux before 3.3":           {"%1|$0||10|40|50||\n", 0, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := parsePaneInput(tc.listing, "%1")
-			if (err != nil) != tc.fails || got != tc.want {
-				t.Fatalf("got %d, %v", got, err)
+			if (err != nil) != tc.fails || got.Last != tc.want {
+				t.Fatalf("got %+v, %v", got, err)
 			}
 		})
+	}
+	// The latest key hides no earlier one: a clock that went back between two
+	// readings leaves another record.
+	first, _ := parsePaneInput("%1|$0|$2|10|40|50||\n%2|$1|$2|10|40|90||\n", "%1")
+	second, _ := parsePaneInput("%1|$0|$2|10|40|60||\n%2|$1|$2|10|40|90||\n", "%1")
+	if first.Last != second.Last || first.Record == second.Record {
+		t.Fatalf("%+v, then %+v", first, second)
 	}
 	if _, err := (Client{}).PaneLastInput(context.Background(), "%1"); err == nil {
 		t.Fatal("no error without a socket")
