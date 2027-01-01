@@ -372,6 +372,10 @@ func (s ctlSender) dialogRefusal(row store.Session, waited bool) int {
 // before its audit record; tests substitute them.
 var ctlSendAfterWait, ctlSendBeforeRecord = func() {}, func() {}
 
+// ctlSendContext is the context one look at the pane types under; tests
+// substitute it to meet a deadline that has passed before its timer fired.
+var ctlSendContext = (*ctlWaiter).context
+
 // ctlSendBetweenLooks runs each time a send has let the pane go to wait for
 // typed text to leave the input line, with the moment the wait ends (zero:
 // none); tests substitute it to change what the next look meets.
@@ -489,7 +493,7 @@ func (s ctlSender) expiredBeforeTyping(sessions service.Service, row store.Sessi
 // typeOnce takes the pane, judges it and types the message. The send's
 // --timeout, once it runs, ends all of it up to the first key.
 func (s ctlSender) typeOnce(sessions service.Service, row store.Session, held bool) error {
-	ctx, cancel := s.waiter.context()
+	ctx, cancel := ctlSendContext(s.waiter)
 	defer cancel()
 	checks := service.SendChecks{IgnoreInput: s.args.ignoreInput, AfterTypedText: held}
 	if s.args.waitTurn {

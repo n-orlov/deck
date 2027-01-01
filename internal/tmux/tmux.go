@@ -568,7 +568,7 @@ func (c Client) lineDispatcher(ctx context.Context, slug string) (*Dispatcher, e
 // lineNotBegun is err, which came before a line's first key, as
 // ErrLineNotBegun when ctx had ended by then.
 func lineNotBegun(ctx context.Context, err error) error {
-	if ctx.Err() == nil {
+	if Ended(ctx) == nil {
 		return err
 	}
 	return fmt.Errorf("%w: %w", ErrLineNotBegun, err)

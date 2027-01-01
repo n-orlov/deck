@@ -9,6 +9,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/tmux"
 )
 
 // What the pane says against a message, with nothing of it typed (SPEC §3.4,
@@ -93,10 +94,11 @@ func paneWorking(adapter agent.Adapter, screen string) bool {
 }
 
 // sendExpired is err, what came of a step before the typing, or ErrSendExpired
-// with it when ctx has ended: no message is typed after that.
+// with it when ctx has ended or its deadline has passed: no message is typed
+// after that.
 func sendExpired(ctx context.Context, err error) error {
 	switch {
-	case ctx.Err() == nil:
+	case tmux.Ended(ctx) == nil:
 		return err
 	case err == nil:
 		return ErrSendExpired

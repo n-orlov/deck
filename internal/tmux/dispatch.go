@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Identity is the five-field tuple PRD phase3b II-28 requires interactive
@@ -175,6 +176,19 @@ type Dispatcher struct {
 // context ended before the first key: nothing of the line was typed.
 var ErrLineNotBegun = errors.New("the time ran out before the first key was sent")
 
+// Ended is ctx.Err(), or context.DeadlineExceeded once ctx's deadline has
+// passed by the clock though its timer has not fired yet. A bounded store write
+// answers by the clock, so what comes before a line's first key does too.
+func Ended(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
 // context is ctx, or ctx without its end once a line has begun.
 func (d *Dispatcher) context(ctx context.Context) context.Context {
 	if d.begun {
@@ -190,7 +204,7 @@ func (d *Dispatcher) begin(ctx context.Context) (context.Context, error) {
 	if !d.line {
 		return ctx, nil
 	}
-	if err := ctx.Err(); err != nil {
+	if err := Ended(ctx); err != nil {
 		return ctx, err
 	}
 	d.begun = true

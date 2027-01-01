@@ -630,6 +630,26 @@ func TestCtlSendTimeoutWhileThePaneIsHeld(t *testing.T) {
 	}
 }
 
+// lapsedContext is a context whose deadline has passed by the clock while its
+// timer has not fired: Err is still nil.
+type lapsedContext struct{ context.Context }
+
+func (lapsedContext) Deadline() (time.Time, bool) { return time.Now().Add(-time.Second), true }
+
+// R556: a --timeout that has passed by the clock is a timeout at the pane-lock
+// write, which answers by the clock, before the send's context says so.
+func TestCtlSendDeadlinePassedBeforeItsTimer(t *testing.T) {
+	usual := ctlSendContext
+	t.Cleanup(func() { ctlSendContext = usual })
+	ctlSendContext = func(w *ctlWaiter) (context.Context, context.CancelFunc) {
+		ctx, cancel := usual(w)
+		return lapsedContext{ctx}, cancel
+	}
+	env, pane := sendSession(t, "claude", "idle", sendEmpty)
+	code, stdout, stderr := sendOne(t, env, "--wait", "--timeout", "1m")
+	wantRefused(t, pane, code, stdout, stderr, 5, "timed out waiting to type")
+}
+
 // slowDispatch puts a tmux on PATH that takes longer than bound to answer the
 // dispatcher's read of the pane's identity, the last step before a key.
 func slowDispatch(t *testing.T, bound time.Duration) {

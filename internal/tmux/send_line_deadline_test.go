@@ -164,6 +164,26 @@ func TestALineWhoseContextHasEndedIsNotTypedWhateverItsSend(t *testing.T) {
 	}
 }
 
+type lapsedContext struct{ context.Context }
+
+func (lapsedContext) Deadline() (time.Time, bool) { return time.Now().Add(-time.Second), true }
+
+// R556, the rule of the first key: a deadline that has passed by the clock ends
+// the line too, though the context's timer has not fired.
+func TestALineWhoseDeadlinePassedBeforeItsTimerIsNotTyped(t *testing.T) {
+	long := strings.Repeat("x", literalChunkBytes+1)
+	for _, text := range []string{"x", long} {
+		client := lineTmux(t, "no such call 0", "exit 0")
+		err := client.SendPasted(lapsedContext{context.Background()}, "a", text)
+		if !errors.Is(err, ErrLineNotBegun) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("err = %v, want ErrLineNotBegun for a passed deadline", err)
+		}
+		if got := keysSent(t, client); strings.Contains(got, "send-keys") || strings.Contains(got, "paste-buffer") || strings.Contains(got, "enter") {
+			t.Errorf("keys were sent: %q", got)
+		}
+	}
+}
+
 // R556, the rule of a line that has begun: a context that ends once the first
 // key is sent, and here even before the line's Enter, still gets the Enter and
 // one submit. The Enter's own checks are not bounded by the context, so the
