@@ -773,8 +773,9 @@ so that work and home, or two organisations, never share a session list. (It is 
     redrawn since and the wait's own samples never show it; the error of the submission that one stores
     once more stays that error, whatever sign of the turn follows.
   - One `--timeout` covers the wait before the message and the wait for the turn. The line of exit 5
-    says whether the message was sent. `<name>: sent` is printed when the message is sent; with
-    `--json` the one object is printed at the end of that wait, whatever its exit code, with the added key
+    says whether the message was sent. `<name>: sent` is printed as soon as the message is sent, before
+    the send's audit record is written, so it stays on stdout also when deck fails after it; with
+    `--json` there is no such line and the one object is printed at the end of that wait, whatever its exit code, with the added key
     `outcome` (`idle`, `waiting`, `stopped`, `error` or `timeout`), and `status` still the row's status
     when the message was sent. A failure of deck's own after the message was typed (its audit record, the
     wait for the turn) is exit 1 with the cause on stderr and no object, so a missing object does not

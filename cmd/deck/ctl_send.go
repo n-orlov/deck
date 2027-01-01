@@ -72,14 +72,15 @@ One --timeout covers the wait before the message and the wait for the turn. The
 promise holds for a session to which nobody else submits before the turn ends.
 A message that starts no turn (/clear) is waited for until --timeout. A shell
 session has no turns: exit 4, nothing typed. It does not imply --wait.
-On success stdout holds "<name>: sent", printed as soon as the message is sent;
-with --json one object with the keys session, id, status (the row's status when
-the message was sent) and bytes. With --wait-turn the object is printed at the
-end of that wait, whatever its exit code, with the added key outcome (idle,
-waiting, stopped, error or timeout). Nothing is written to stdout when nothing
-was sent. The reverse does not hold: after exit 1 (deck itself failed, also in
-its record of the message or in the wait for the turn) the message may have been
-sent with no object printed.`,
+On success stdout holds "<name>: sent"; with --json one object with the keys
+session, id, status (the row's status when the message was sent) and bytes.
+With --wait-turn "<name>: sent" is printed as soon as the message is sent,
+before deck records it and whatever the exit code of the wait, and the object is
+printed at the end of that wait, whatever its exit code, with the added key
+outcome (idle, waiting, stopped, error or timeout). Nothing is written to stdout
+when nothing was sent. The reverse does not hold: after exit 1 (deck itself
+failed, also in its record of the message or in the wait for the turn) the
+message may have been sent with no object printed.`,
 		run: runCtlSend,
 	})
 }
@@ -505,18 +506,28 @@ func (s ctlSender) typeOnce(sessions service.Service, row store.Session, held bo
 	return sessions.TypeMessage(ctx, row, s.message, checks)
 }
 
-// sent records and prints a message that was typed.
+// saySent prints the plain line of a message that was typed; --json prints its
+// object instead.
+func (s ctlSender) saySent(row store.Session) {
+	if !s.args.asJSON {
+		sayf(s.inv.stdout, "%s: sent\n", row.Name)
+	}
+}
+
+// sent records and prints a message that was typed. With --wait-turn the plain
+// line is printed first: neither the record nor the turn holds it back.
 func (s ctlSender) sent(sessions service.Service, row store.Session) int {
+	if s.args.waitTurn {
+		s.saySent(row)
+	}
 	ctlSendBeforeRecord()
 	if err := sessions.RecordCtl(context.Background(), row.ID, "send", &s.message); err != nil {
 		return ctlFail(s.inv, ctlExitFailure, "message to %q was sent but its audit record failed: %v", row.Name, err)
 	}
-	if !s.args.asJSON {
-		sayf(s.inv.stdout, "%s: sent\n", row.Name)
-	}
 	if s.args.waitTurn {
 		return s.awaitTurn(row, *s.boundary)
 	}
+	s.saySent(row)
 	if s.args.asJSON {
 		if err := writeCtlJSON(s.inv.stdout, ctlSendView{Session: row.Name, ID: row.ID, Status: row.Status, Bytes: len(s.message)}); err != nil {
 			return ctlFail(s.inv, ctlExitFailure, "%v", err)

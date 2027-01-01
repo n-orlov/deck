@@ -109,8 +109,10 @@ func (p *sendPane) nothingTyped(when string) {
 	}
 }
 
-func (p *sendPane) awaitTyped(message string) {
+// awaitTyped waits until the pane has read the made-up message and its Enter.
+func (p *sendPane) awaitTyped() {
 	p.t.Helper()
+	const message = "made-up message"
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if got := p.typed(); strings.Contains(got, message) && strings.HasSuffix(got, "\n") {
 			return
@@ -203,7 +205,7 @@ func wantSent(t *testing.T, pane *sendPane, code int, stdout, stderr string) {
 	if code != 0 || stdout != "one: sent\n" {
 		t.Fatalf("exit %d stdout %q stderr %q, want a sent message", code, stdout, stderr)
 	}
-	pane.awaitTyped("made-up message")
+	pane.awaitTyped()
 }
 
 // R556: a dialog on the pane of a row stored as idle is never typed into.

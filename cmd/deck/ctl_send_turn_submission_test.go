@@ -107,7 +107,7 @@ func TestSendWaitTurnIgnoresErrorAlreadyStoredAtSubmission(t *testing.T) {
 		t.Fatalf("setup did not store the earlier error: status=%q at=%d err=%v", row.Status, row.StatusAt, err)
 	}
 	code := rig.send("--timeout", "2s")
-	rig.pane.awaitTyped("made-up message")
+	rig.pane.awaitTyped()
 	rig.ends(code, 5, "message was sent")
 }
 
@@ -147,7 +147,7 @@ func TestSendWaitTurnAfterTheClockWasSetBack(t *testing.T) {
 				timeout = "3s"
 			}
 			code := r.send("--timeout", timeout)
-			r.pane.awaitTyped("made-up message")
+			r.pane.awaitTyped()
 			r.ends(code, c.code, c.cause)
 		})
 	}
