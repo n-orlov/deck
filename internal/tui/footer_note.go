@@ -6,6 +6,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/n-orlov/deck/internal/agent"
 )
 
 // footerNoteSource names one of the finite transient-note sources that
@@ -187,7 +189,8 @@ func (m Model) footerNoteText(src footerNoteSource) string {
 }
 
 // footerNote is the one note the footer slot shows: the newest set source,
-// collapsed to a single line (a multi-line message never wraps).
+// cleaned (agent.DisplayText, SPEC §11) and collapsed to a single line (a
+// multi-line message never wraps).
 func (m Model) footerNote() string {
 	best, bestStamp := footerNoteSource(-1), uint64(0)
 	for src := footerNoteSource(0); src < footerNoteSourceCount; src++ {
@@ -202,7 +205,7 @@ func (m Model) footerNote() string {
 		// Nothing transient is showing: the update indicator rests here.
 		best = noteUpdate
 	}
-	return strings.Join(strings.Fields(m.footerNoteText(best)), " ")
+	return strings.Join(strings.Fields(agent.DisplayText(m.footerNoteText(best))), " ")
 }
 
 // stampFooterNotes records, on the model Update is about to return, which

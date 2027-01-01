@@ -6976,6 +6976,7 @@ func (m Model) previewPlaceholderLines(session store.Session, contentWidth, cont
 // room for, the newest (last) lines win.
 func (m Model) crashTailPreviewLines(tail string, contentWidth, contentHeight int) []string {
 	header := wrapText(m.glyph("Last output before exit \u2014 not live:", "Last output before exit - not live:"), contentWidth)
+	tail = agent.DisplayText(tail)
 	if tail == "" {
 		return append(header, wrapText("No crash output was captured.", contentWidth)...)
 	}
@@ -8302,7 +8303,7 @@ func (m Model) detailBody() string {
 // writeDetailIdentity writes detailBody's agent, directory, group, pin and PATH-advisory fields.
 func (m Model) writeDetailIdentity(b *strings.Builder, session store.Session) {
 	fmt.Fprintf(b, "%s\n", m.detailField("Agent:              ", session.Agent))
-	fmt.Fprintf(b, "%s\n", m.detailField("Working directory:  ", session.CWD))
+	fmt.Fprintf(b, "%s\n", m.detailField("Working directory:  ", agent.DisplayText(session.CWD)))
 	fmt.Fprintf(b, "%s\n", m.detailField("Group:              ", sessionGroupLabel(session)))
 	// Task 011 (SPEC §11's pin rule, R159's own detail-dialog leg):
 	// pinned mirrors sessionsPinned's own store field (session.PinnedAt !=
@@ -8509,9 +8510,10 @@ func (m Model) detailView() string {
 // output -- distinct from task 078's whole-dialog PgUp/PgDn scrolling,
 // which bounds the OVERALL detail view, not any one field. The stored
 // artifact is unchanged; detail shows both ends and says exactly how much
-// was omitted.
+// was omitted. The tail is cleaned (agent.DisplayText, SPEC §11) before deck
+// adds its own colour to the omission line.
 func (m Model) renderCrashTail(tail string) string {
-	lines := strings.Split(strings.Trim(tail, "\n"), "\n")
+	lines := strings.Split(strings.Trim(agent.DisplayText(tail), "\n"), "\n")
 	const maxLines = 8
 	if len(lines) <= maxLines {
 		return strings.Join(lines, "\n")

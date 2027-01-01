@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/theme"
 	"github.com/n-orlov/deck/internal/tmux"
@@ -288,7 +289,7 @@ func (m Model) bookmarkNoteLine() string {
 		return ""
 	}
 	width, _ := m.frameSize()
-	return m.elideToWidth(m.bookmarkNote, width)
+	return m.elideToWidth(agent.DisplayText(m.bookmarkNote), width)
 }
 
 // handleInteractiveBookmarkKey is the attached-mode bookmark layer (R276).

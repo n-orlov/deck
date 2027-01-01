@@ -4907,6 +4907,13 @@ footer is one line, so a newline or tab in the status reason is drawn there as a
 masked first, then cleaned, then cut to length. This applies to drawing only: the stored columns keep
 the original bytes.
 
+**Hook output and the other stored texts of R560 are drawn the same way**, without the sequences,
+controls and format characters above: the event hook's output in the list's health lines and in the
+`i` detail dialog; the working directory and the crash tail in the detail dialog; the crash tail in
+the preview; the session name in the question about a lost conversation (§9.1); and the footer's note,
+the bookmark message that takes the list's footer included. A colour that deck itself adds at these
+places is still drawn, and the stored text is unchanged.
+
 The mouse is a **shortcut over that keymap and never an alternative to it** (§11.8): click a
 row to switch to it *and* enter its interactive preview, `Ctrl+Q` to come back out to the
 list, wheel to scroll, drag the seam to resize the sidebar. Every mouse action names the key it duplicates, so the keymap above stays the

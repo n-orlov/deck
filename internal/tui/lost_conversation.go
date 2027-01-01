@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/service"
 	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/theme"
@@ -65,7 +66,7 @@ func (m Model) updateLostQuestion(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // lostQuestionView draws the question.
 func (m Model) lostQuestionView() string {
 	d := m.newCycleDialogBody()
-	d.whole(theme.Title, fmt.Sprintf("Start %s blank?", m.lostAsk.session.Name))
+	d.whole(theme.Title, fmt.Sprintf("Start %s blank?", agent.DisplayText(m.lostAsk.session.Name)))
 	d.blank()
 	d.whole(theme.BadgeWarn, "The agent no longer has this conversation.\nA blank one will start in its place.")
 	if m.lostAsk.restart {

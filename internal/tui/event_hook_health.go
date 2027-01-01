@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/notify"
 	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/theme"
@@ -87,10 +88,11 @@ func (m Model) hookRunSurface(run store.EventHookRun, text string) string {
 	return text
 }
 
-// hookOutputTail returns the last n non-blank lines of a result's output.
+// hookOutputTail returns the last n non-blank lines of a result's output as
+// they are drawn: cleaned by agent.DisplayText (SPEC §11, R560).
 func hookOutputTail(output string, n int) []string {
 	var lines []string
-	for _, l := range strings.Split(strings.ReplaceAll(output, "\r", ""), "\n") {
+	for _, l := range strings.Split(agent.DisplayText(output), "\n") {
 		if strings.TrimSpace(l) != "" {
 			lines = append(lines, l)
 		}
