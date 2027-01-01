@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/n-orlov/deck/internal/agent"
@@ -29,8 +28,10 @@ type TurnBoundary struct {
 
 // ReadTurnBoundary reads the boundary of the message about to be typed into
 // session's pane. The caller holds the pane, has waited all it will, and types
-// straight after.
-func (s Service) ReadTurnBoundary(ctx context.Context, session store.Session) (TurnBoundary, error) {
+// straight after. pane is what SendChecks.BeforeTyping was given: the capture
+// the send was judged on says what error the pane showed, and no newer one,
+// which nothing would judge, is taken.
+func (s Service) ReadTurnBoundary(ctx context.Context, session store.Session, pane string) (TurnBoundary, error) {
 	var boundary TurnBoundary
 	row, err := s.Store.GetSession(ctx, session.ID)
 	if err != nil {
@@ -41,8 +42,8 @@ func (s Service) ReadTurnBoundary(ctx context.Context, session store.Session) (T
 		return boundary, fmt.Errorf("no adapter for agent kind %q", row.Agent)
 	}
 	boundary.LaunchGeneration = row.LaunchGeneration
-	if boundary.PaneError, err = s.paneError(ctx, adapter, row); err != nil {
-		return boundary, err
+	if status, reason := adapter.Probe(pane); status == "error" {
+		boundary.PaneError = reason
 	}
 	boundary.Replies = s.markReplies(ctx, adapter, row)
 	// The numbers before the clock: an event recorded between the two, or a
@@ -54,22 +55,6 @@ func (s Service) ReadTurnBoundary(ctx context.Context, session store.Session) (T
 	boundary.At = s.Clock.Now().UnixMilli()
 	boundary.Replies.At = boundary.At
 	return boundary, nil
-}
-
-// paneError is the probe's reason for an error on the session's pane, "" when
-// it shows none or has ended (the typing reports that).
-func (s Service) paneError(ctx context.Context, adapter agent.Adapter, session store.Session) (string, error) {
-	pane, err := s.ReadPane(ctx, session, sendProbeLines)
-	if errors.Is(err, ErrNoLivePane) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the pane before typing: %w", err)
-	}
-	if status, reason := adapter.Probe(pane); status == "error" {
-		return reason, nil
-	}
-	return "", nil
 }
 
 // markReplies marks the assistant records the transcripts hold that the session

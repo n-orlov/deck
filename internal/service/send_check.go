@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -38,39 +39,55 @@ type SendChecks struct {
 	// hook arrived or not, and one that has ended is ErrPaneEnded.
 	AfterTypedText bool
 	// BeforeTyping, when set, runs once the pane has been judged, the pane
-	// still held, straight before the message is typed. Its error ends the
-	// send with nothing typed.
-	BeforeTyping func(context.Context) error
+	// still held, straight before the message is typed. pane is the end of the
+	// capture that was judged, as a probe reads it ("" for a pane that has
+	// ended): no other is taken before the message. Its error ends the send
+	// with nothing typed.
+	BeforeTyping func(ctx context.Context, pane string) error
 }
 
 // readyToType judges the pane and then runs checks.BeforeTyping; ctx ending
 // in either is ErrSendExpired.
 func (s Service) readyToType(ctx context.Context, adapter agent.Adapter, session store.Session, checks SendChecks) error {
-	if err := sendExpired(ctx, s.checkPane(ctx, adapter, session, checks)); err != nil {
+	pane, err := s.checkPane(ctx, adapter, session, checks)
+	if err := sendExpired(ctx, err); err != nil {
 		return err
 	}
 	if checks.BeforeTyping == nil {
 		return nil
 	}
-	return sendExpired(ctx, checks.BeforeTyping(ctx))
+	return sendExpired(ctx, checks.BeforeTyping(ctx, pane))
 }
 
 // checkPane judges one capture of the held pane, straight before the message is
-// typed into it.
-func (s Service) checkPane(ctx context.Context, adapter agent.Adapter, session store.Session, checks SendChecks) error {
+// typed into it, and returns its end as a probe reads it.
+func (s Service) checkPane(ctx context.Context, adapter agent.Adapter, session store.Session, checks SendChecks) (string, error) {
 	if adapter.Capabilities().ProbeBeforeSend {
 		return s.probeDialog(ctx, adapter, session)
 	}
-	capture, err := s.TMux.CapturePreview(ctx, session.Slug)
+	capture, err := s.TMux.CaptureLive(ctx, session.Slug, sendProbeLines)
 	switch {
 	case err != nil:
-		return fmt.Errorf("read the pane before typing: %w", err)
+		return "", fmt.Errorf("read the pane before typing: %w", err)
 	case capture.Live:
-		return judgePane(adapter, string(capture.Bytes), capture.Width, checks)
+		rows := string(capture.Bytes)
+		return paneTail([]byte(ansi.Strip(rows)), sendProbeLines),
+			judgePane(adapter, screenRows(rows, capture.Height), capture.Width, checks)
 	case checks.AfterTypedText:
-		return ErrPaneEnded
+		return "", ErrPaneEnded
 	}
-	return nil // the typing reports the ended pane
+	return "", nil // the typing reports the ended pane
+}
+
+// screenRows is the visible screen, height rows, at the end of a capture that
+// reaches above it, with the style left open by the rows cut off set again.
+func screenRows(capture string, height int) string {
+	rows := strings.SplitAfter(capture, "\n")
+	if rows[len(rows)-1] == "" {
+		rows = rows[:len(rows)-1]
+	}
+	first := max(len(rows)-height, 0)
+	return openStyle(strings.Join(rows[:first], "")) + strings.Join(rows[first:], "")
 }
 
 // judgePane is checkPane's verdict on screen, the visible pane with its SGR

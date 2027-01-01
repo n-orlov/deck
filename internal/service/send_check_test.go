@@ -38,3 +38,25 @@ func TestSendExpired(t *testing.T) {
 		}
 	}
 }
+
+// R556: the screen is the capture's last rows, and it keeps the style that the
+// rows above it left open.
+func TestScreenRows(t *testing.T) {
+	for _, tc := range []struct {
+		name, capture, want string
+		height              int
+	}{
+		{"cut", "a\nb\nc\nd\n", "c\nd\n", 2},
+		{"blank rows are rows", "a\n\nc\n\n", "c\n\n", 2},
+		{"no rows above", "a\nb\n", "a\nb\n", 2},
+		{"fewer rows than the screen", "a\n", "a\n", 5},
+		{"a style left open", "\x1b[2ma\nb\n", "\x1b[2mb\n", 1},
+		{"a style closed again", "\x1b[2ma\x1b[0m\nb\n", "b\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := screenRows(tc.capture, tc.height); got != tc.want {
+				t.Errorf("screenRows(%q, %d) = %q, want %q", tc.capture, tc.height, got, tc.want)
+			}
+		})
+	}
+}

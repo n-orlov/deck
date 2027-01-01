@@ -498,8 +498,8 @@ func (s ctlSender) typeOnce(sessions service.Service, row store.Session, held bo
 	defer cancel()
 	checks := service.SendChecks{IgnoreInput: s.args.ignoreInput, AfterTypedText: held}
 	if s.args.waitTurn {
-		checks.BeforeTyping = func(ctx context.Context) (err error) {
-			*s.boundary, err = sessions.ReadTurnBoundary(ctx, row)
+		checks.BeforeTyping = func(ctx context.Context, pane string) (err error) {
+			*s.boundary, err = sessions.ReadTurnBoundary(ctx, row, pane)
 			return err
 		}
 	}

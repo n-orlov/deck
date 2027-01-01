@@ -692,7 +692,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   waited on is exit 7. **Every row's pane is then judged, for a dialog and for typed text**, on one
   capture taken while the pane is held, after deck's own leftover rename is cleared and straight
   before the message is typed, so a row stored as `idle` whose pane shows a permission dialog is
-  never typed into. A pane that cannot be read is exit 1 with nothing typed:
+  never typed into. `--wait-turn` takes no second capture: what it reads of the pane before typing
+  (below) comes from this one, so nothing newer is seen and left unjudged. A pane that cannot be read
+  is exit 1 with nothing typed:
   - *A dialog.* When the agent's dialog detector (claude, codex, copilot, pi) finds one that has the
     keyboard, nothing is typed and the row is untouched, whatever status is stored: exit 4, or exit 6
     when the send had waited first. No option skips this. A dialog that hides a kept rename command
@@ -744,7 +746,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   `new --wait` has for the first turn (the pane probe's part and the transcript's reply for a missed
   hook included), from another boundary: **the submission**, which is the session's last event number,
   the number of the status the row holds, the clock, and the assistant records the transcript holds,
-  read while the pane is held, after every wait and straight before the message is typed. Nothing from
+  read while the pane is held, after every wait and straight before the message is typed, together
+  with the error the pane showed, if any, which is probed in the last 200 rows of the capture judged
+  for a dialog and typed text. Nothing from
   before it is evidence: not the stop of the turn `--wait` waited for, not the status or `error` the row
   had (also one dated with the submission's own millisecond, or later by a clock set back since), not a
   reply the transcript held then. Nor does that status hide an event that comes after the submission,

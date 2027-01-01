@@ -16,14 +16,14 @@ const sendProbeLines = 200
 // Caps.ProbeBeforeSend, once: a waiting verdict is ErrDialogOnPane, whatever
 // status the row holds. Such an agent has no dialog detector and no composer
 // reader, so this is all its pane is asked. A pane that cannot be read is an
-// error too.
-func (s Service) probeDialog(ctx context.Context, adapter agent.Adapter, session store.Session) error {
+// error too. It returns the text it probed.
+func (s Service) probeDialog(ctx context.Context, adapter agent.Adapter, session store.Session) (string, error) {
 	pane, err := s.ReadPane(ctx, session, sendProbeLines)
 	if err != nil {
-		return fmt.Errorf("probe the pane before sending: %w", err)
+		return "", fmt.Errorf("probe the pane before sending: %w", err)
 	}
 	if status, _ := adapter.Probe(pane); status == "waiting" {
-		return ErrDialogOnPane
+		return pane, ErrDialogOnPane
 	}
-	return nil
+	return pane, nil
 }

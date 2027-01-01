@@ -855,6 +855,13 @@ func (c Client) PreviewPane(ctx context.Context, slug string) (pane Pane, ok boo
 // reported as Live: false with a nil error, exactly as before; the next
 // reconcile tick corrects the selection.
 func (c Client) CapturePreview(ctx context.Context, slug string) (PreviewCapture, error) {
+	return c.CaptureLive(ctx, slug, 0)
+}
+
+// CaptureLive is CapturePreview with up to history rows of scrollback above
+// the visible screen in Bytes, all from the one capture; Height stays the
+// pane's, so the screen is Bytes' last Height rows.
+func (c Client) CaptureLive(ctx context.Context, slug string, history int) (PreviewCapture, error) {
 	if c.Socket == "" {
 		return PreviewCapture{}, errors.New("tmux socket name is required")
 	}
@@ -868,7 +875,7 @@ func (c Client) CapturePreview(ctx context.Context, slug string) (PreviewCapture
 	data, err := c.run(ctx,
 		"display-message", "-p", "-t", target, "#{pane_dead}|#{pane_width}|#{pane_height}",
 		";",
-		"capture-pane", "-p", "-e", "-S", "0", "-E", "-", "-t", target)
+		"capture-pane", "-p", "-e", "-S", strconv.Itoa(-history), "-E", "-", "-t", target)
 	if err != nil {
 		if IsTargetAbsent(err) {
 			return PreviewCapture{}, nil
