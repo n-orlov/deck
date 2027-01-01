@@ -179,10 +179,13 @@ func (d *Dispatcher) sendLiteralBody(ctx context.Context, body string) error {
 func (d *Dispatcher) streamLiteralViaLoadBuffer(ctx context.Context, body string) error {
 	name := nextLiteralBufferName()
 	if err := d.client.runWithStdin(ctx, strings.NewReader(body), "load-buffer", "-b", name, "-"); err != nil {
+		if ctx.Err() != nil { // the server may have taken the text all the same
+			_, _ = d.client.run(context.WithoutCancel(ctx), "delete-buffer", "-b", name)
+		}
 		return fmt.Errorf("stream oversized literal payload (%d bytes) to %q via load-buffer: %w", len(body), d.target, err)
 	}
 	if err := d.Send(ctx, "paste-buffer", "-d", "-b", name); err != nil {
-		if _, delErr := d.client.run(ctx, "delete-buffer", "-b", name); delErr != nil {
+		if _, delErr := d.client.run(context.WithoutCancel(ctx), "delete-buffer", "-b", name); delErr != nil {
 			return fmt.Errorf("paste streamed literal payload (%d bytes) to %q: %w (buffer %q also left behind: delete-buffer failed: %w)", len(body), d.target, err, name, delErr)
 		}
 		return fmt.Errorf("paste streamed literal payload (%d bytes) to %q: %w", len(body), d.target, err)

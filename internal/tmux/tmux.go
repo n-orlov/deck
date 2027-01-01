@@ -524,29 +524,54 @@ func (c Client) SendPasted(ctx context.Context, slug, literal string) error {
 
 // sendLine sends payload as literal text and then one Enter, through a
 // Dispatcher on the session's verified pane id. It succeeds only when the pane
-// had not ended when the Enter was sent.
+// had not ended when the Enter was sent. ctx bounds all that comes before the
+// first key, the reads of the pane's identity included (ErrLineNotBegun); once
+// that key is sent the line is finished, so it is never left half typed.
 func (c Client) sendLine(ctx context.Context, slug, payload string) error {
 	if c.Socket == "" {
 		return errors.New("tmux socket name is required")
 	}
-	pane, ok, err := c.PreviewPane(ctx, slug)
+	dispatcher, err := c.lineDispatcher(ctx, slug)
 	if err != nil {
-		return fmt.Errorf("resolve pane for session %q: %w", slug, err)
-	}
-	if !ok {
-		return fmt.Errorf("send keys to session %q: no live pane", slug)
-	}
-	dispatcher, err := NewDispatcher(ctx, c, pane.ID)
-	if err != nil {
-		return fmt.Errorf("send keys to session %q: %w", slug, err)
+		return lineNotBegun(ctx, err)
 	}
 	if err := dispatcher.SendLiteral(ctx, payload); err != nil {
-		return fmt.Errorf("send keys to session %q: %w", slug, err)
+		err = fmt.Errorf("send keys to session %q: %w", slug, err)
+		if !dispatcher.begun {
+			return lineNotBegun(ctx, err)
+		}
+		return err
 	}
 	if err := dispatcher.Submit(ctx); err != nil {
 		return fmt.Errorf("send Enter to session %q: %w", slug, err)
 	}
 	return nil
+}
+
+// lineDispatcher is a Dispatcher on the session's live pane, for one line.
+func (c Client) lineDispatcher(ctx context.Context, slug string) (*Dispatcher, error) {
+	pane, ok, err := c.PreviewPane(ctx, slug)
+	if err != nil {
+		return nil, fmt.Errorf("resolve pane for session %q: %w", slug, err)
+	}
+	if !ok {
+		return nil, fmt.Errorf("send keys to session %q: no live pane", slug)
+	}
+	dispatcher, err := NewDispatcher(ctx, c, pane.ID)
+	if err != nil {
+		return nil, fmt.Errorf("send keys to session %q: %w", slug, err)
+	}
+	dispatcher.line = true
+	return dispatcher, nil
+}
+
+// lineNotBegun is err, which came before a line's first key, as
+// ErrLineNotBegun when ctx had ended by then.
+func lineNotBegun(ctx context.Context, err error) error {
+	if ctx.Err() == nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrLineNotBegun, err)
 }
 
 // List returns only deck-owned sessions and their pane facts. A server with no

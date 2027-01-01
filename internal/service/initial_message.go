@@ -8,6 +8,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/tmux"
 )
 
 // ErrMultilineUntyped refuses a multi-line initial message for an adapter that
@@ -173,8 +174,9 @@ func CheckTypedMessage(caps agent.Caps, message string) error {
 // initial-message delivery: as one bracketed paste when the adapter's input
 // reads one, else as one line, followed by exactly one submit keystroke. The
 // caller has checked the session's state (SPEC §3.4, the `send` state rules).
-// The pane itself is judged here, by checks, while it is held: ctx ends that
-// judging (ErrSendExpired), never the typing.
+// The pane itself is judged here, by checks, while it is held. ctx ends all that
+// comes before the first key (ErrSendExpired); a message that has begun is typed
+// to its end.
 func (s Service) TypeMessage(ctx context.Context, session store.Session, message string, checks SendChecks) error {
 	adapter, ok := s.Agents.Lookup(session.Agent)
 	if !ok {
@@ -194,9 +196,13 @@ func (s Service) TypeMessage(ctx context.Context, session store.Session, message
 	if err := sendExpired(ctx, s.checkPane(ctx, adapter, session, checks)); err != nil {
 		return err
 	}
-	ctx = context.WithoutCancel(ctx)
+	send := s.TMux.SendKeys
 	if caps.BracketedPaste {
-		return s.TMux.SendPasted(ctx, session.Slug, message)
+		send = s.TMux.SendPasted
 	}
-	return s.TMux.SendKeys(ctx, session.Slug, message)
+	err = send(ctx, session.Slug, message)
+	if errors.Is(err, tmux.ErrLineNotBegun) {
+		return sendExpired(ctx, err)
+	}
+	return err
 }

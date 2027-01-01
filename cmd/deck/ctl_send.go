@@ -52,9 +52,9 @@ The pane is then read once, straight before typing:
                 cannot read is sent to as before
 --timeout <duration> (Go duration syntax, positive, default none) ends the
 whole wait of --wait or --resume with exit 5, and nothing is sent: for the
-session, for its pane and for its input line, up to the first key typed. A
-session that stopped or errored during the wait is exit 7. A multi-line message
-for an agent that cannot take a bracketed paste is exit 4. So is a message to
+session, for its pane and for its input line, up to the first key typed; a
+message that has begun is typed to its end. A session that stopped or errored
+during the wait is exit 7. A multi-line message for an agent that cannot take a bracketed paste is exit 4. So is a message to
 an agent whose input holds an unsent rename command together with other text,
 also with --wait or --ignore-input.
 On success stdout holds "<name>: sent"; with --json one object with the keys
@@ -451,7 +451,7 @@ func (s ctlSender) expiredBeforeTyping(sessions service.Service, row store.Sessi
 }
 
 // typeOnce takes the pane, judges it and types the message. The send's
-// --timeout, once it runs, ends all of it but the typing.
+// --timeout, once it runs, ends all of it up to the first key.
 func (s ctlSender) typeOnce(sessions service.Service, row store.Session, held bool) error {
 	ctx, cancel := s.waiter.context()
 	defer cancel()

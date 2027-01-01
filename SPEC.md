@@ -699,9 +699,11 @@ so that work and home, or two organisations, never share a session list. (It is 
     began, and still is by the same verdict, stays sendable. Once typed text has gone, the capture
     that is read before typing is probed too: a pane that shows the agent working counts as a
     `running` row, also when its prompt hook has not arrived. One `--timeout` covers the whole wait,
-    for `idle`, for a pane another delivery holds and for the input line: nothing is typed once it
-    has passed, and the send is exit 5. Its line says that the input held text when typed text was
-    met, or is there as the time runs out.
+    for `idle`, for a pane another delivery holds and for the input line, and every step up to the
+    first key, the reads of the pane's tmux identity included: a message that has not begun when it
+    passes is not typed, and the send is exit 5. One that has begun is typed to its end, Enter
+    included, so it is never left half typed. The line of exit 5 says that the input held text when
+    typed text was met, or is there as the time runs out.
   - `--ignore-input` skips the check for typed text and nothing else. An input that reads `empty` or
     `unknown` (no composer reader: pi, qwen, agy, shell; or no composer on the screen) is typed into
     as the state rules allow, with no wait.

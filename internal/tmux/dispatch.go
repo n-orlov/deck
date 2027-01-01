@@ -164,6 +164,37 @@ type Dispatcher struct {
 	// notedAt is the second last noted for it.
 	person  bool
 	notedAt int64
+
+	// line and begun are for a whole line (Client.sendLine): a context that
+	// ends stops a line that has not begun, and one that has is typed to its
+	// end with its Enter.
+	line, begun bool
+}
+
+// ErrLineNotBegun is the error Client.SendKeys and SendPasted wrap when their
+// context ended before the first key: nothing of the line was typed.
+var ErrLineNotBegun = errors.New("the time ran out before the first key was sent")
+
+// context is ctx, or ctx without its end once a line has begun.
+func (d *Dispatcher) context(ctx context.Context) context.Context {
+	if d.begun {
+		return context.WithoutCancel(ctx)
+	}
+	return ctx
+}
+
+// begin is called straight before a key is sent, with everything that comes
+// before the key done. It returns the context to send it in, or the error of a
+// line whose context has ended before its first key.
+func (d *Dispatcher) begin(ctx context.Context) (context.Context, error) {
+	if !d.line {
+		return ctx, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return ctx, err
+	}
+	d.begun = true
+	return d.context(ctx), nil
 }
 
 // NewDispatcher captures target's identity NOW (PRD II-28: "at entry")
@@ -251,6 +282,23 @@ func (d *Dispatcher) Send(ctx context.Context, args ...string) error {
 	return err
 }
 
+// prepare does all that comes before a key: the verify, the note of a person's
+// input, and last the check that a line may still begin.
+func (d *Dispatcher) prepare(ctx context.Context) (context.Context, error) {
+	ctx = d.context(ctx)
+	if err := d.verify(ctx); err != nil {
+		return ctx, fmt.Errorf("refuse dispatch to %q: %w", d.target, err)
+	}
+	if err := d.noteInput(ctx); err != nil {
+		return ctx, fmt.Errorf("dispatch to %q: %w", d.target, err)
+	}
+	ctx, err := d.begin(ctx)
+	if err != nil {
+		return ctx, fmt.Errorf("dispatch to %q: %w", d.target, err)
+	}
+	return ctx, nil
+}
+
 // dispatch is Send for a sequence of commands run as one tmux invocation, each
 // given the captured pane id as its -t, and returns what they printed.
 func (d *Dispatcher) dispatch(ctx context.Context, commands ...[]string) ([]byte, error) {
@@ -268,11 +316,9 @@ func (d *Dispatcher) dispatch(ctx context.Context, commands ...[]string) ([]byte
 		full = append(full, args[0], "-t", d.target)
 		full = append(full, args[1:]...)
 	}
-	if err := d.verify(ctx); err != nil {
-		return nil, fmt.Errorf("refuse dispatch to %q: %w", d.target, err)
-	}
-	if err := d.noteInput(ctx); err != nil {
-		return nil, fmt.Errorf("dispatch to %q: %w", d.target, err)
+	ctx, err := d.prepare(ctx)
+	if err != nil {
+		return nil, err
 	}
 	output, err := d.client.run(ctx, full...)
 	if err != nil {

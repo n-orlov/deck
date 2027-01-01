@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // sendPaneScript draws the screen a file holds, again whenever the file
@@ -624,6 +626,45 @@ func TestCtlSendTimeoutWhileThePaneIsHeld(t *testing.T) {
 			if tc.name == "ignore-input" && strings.Contains(stderr, "input line") {
 				t.Errorf("stderr %q names the input line, which --ignore-input does not read", stderr)
 			}
+		})
+	}
+}
+
+// slowDispatch puts a tmux on PATH that takes longer than bound to answer the
+// dispatcher's read of the pane's identity, the last step before a key.
+func slowDispatch(t *testing.T, bound time.Duration) {
+	t.Helper()
+	realTmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	shim := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in *'display-message -p -t %%'*'#{socket_path}|#{pid}|'*) sleep %d;; esac\nexec '%s' \"$@\"\n",
+		int(bound/time.Second)+1, realTmux)
+	if err := testexec.WriteFile(filepath.Join(dir, "tmux"), []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// R556: a --timeout that passes between the look at the input line and the
+// first key still ends the send with nothing typed.
+func TestCtlSendTimeoutStraightBeforeTheFirstKey(t *testing.T) {
+	const timeout = 3 * time.Second
+	for _, tc := range []struct{ name, screen, cause string }{
+		{"typed-text-cleared", sendDraft, "input line held text"},
+		{"empty", sendEmpty, "timed out waiting to type"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, pane := sendSession(t, "claude", "idle", tc.screen)
+			slowDispatch(t, timeout)
+			betweenLooks(t, func(n int, _ time.Time) {
+				if n == 1 {
+					pane.show(sendEmpty)
+				}
+			})
+			code, stdout, stderr := sendOne(t, env, "--wait", "--timeout", timeout.String())
+			wantRefused(t, pane, code, stdout, stderr, 5, tc.cause)
 		})
 	}
 }
