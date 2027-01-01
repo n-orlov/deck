@@ -10,6 +10,7 @@ package tmux
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,7 +36,8 @@ const historyMarker = "hist-mark"
 
 // fillPaneHistory makes target produce `lines` numbered lines of output,
 // enough of which scroll off the top to give the pane real tmux-side
-// scrollback, and waits for tmux to have processed all of it. The command
+// scrollback, and waits until the last line shows with the shell's next
+// prompt under it, after which nothing more scrolls. The command
 // is a POSIX `while` loop rather than `seq`, so it needs nothing beyond
 // the /bin/sh tmux falls back to inside ci/run.sh's container.
 //
@@ -52,8 +54,26 @@ func fillPaneHistory(t *testing.T, socket, target string, lines int) {
 	cmd := "i=0; while [ $i -lt " + strconv.Itoa(lines) + " ]; do i=$((i+1)); printf '" + historyMarker + "-%04d\\n' $i; done"
 	runTmux(t, socket, "send-keys", "-t", target, "-l", "--", cmd)
 	runTmux(t, socket, "send-keys", "-t", target, "Enter")
-	time.Sleep(500 * time.Millisecond)
+
+	// The echoed command says "%04d", never the formatted number.
+	last := fmt.Sprintf("%s-%04d\n", historyMarker, lines)
+	deadline := time.Now().Add(paneShellDeadline)
+	for {
+		screen := runTmux(t, socket, "capture-pane", "-p", "-t", target)
+		if _, prompt, ok := strings.Cut(screen, last); ok && strings.TrimSpace(prompt) != "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pane %q did not finish printing %d lines within %s (screen: %q)", target, lines, paneShellDeadline, screen)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
+
+// paneShellDeadline bounds a wait for what a pane's shell has been asked to
+// do. The waits end on the pane's state, so it is only ever spent in full by a
+// failing test.
+const paneShellDeadline = 10 * time.Second
 
 // paneHistoryAndHeight reads #{history_size} and #{pane_height} in ONE
 // display-message, so the two can never describe different moments of a
@@ -152,10 +172,17 @@ func TestSeedCaptureOptionsWithHistoryClampsToAvailableHistory(t *testing.T) {
 	// exactly the visible screen and no error.
 	runTmux(t, socket, "send-keys", "-t", "s0", "-l", "--", "clear")
 	runTmux(t, socket, "send-keys", "-t", "s0", "Enter")
-	time.Sleep(500 * time.Millisecond)
+	// `clear` is a program the shell has to start: on a loaded machine it can
+	// still not have run long after Enter, whose echo alone scrolls one more
+	// row into history. Wait for the history to go, not for a time.
+	deadline := time.Now().Add(paneShellDeadline)
 	clearedHistory, clearedHeight := paneHistoryAndHeight(t, socket)
+	for clearedHistory != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		clearedHistory, clearedHeight = paneHistoryAndHeight(t, socket)
+	}
 	if clearedHistory != 0 {
-		t.Fatalf("after `clear` history_size = %d, want 0; this tmux does not zero history on ESC[3J, so case 3's premise does not hold", clearedHistory)
+		t.Fatalf("%s after `clear` history_size = %d, want 0; this tmux does not zero history on ESC[3J, so case 3's premise does not hold", paneShellDeadline, clearedHistory)
 	}
 	empty, err := client.CapturePane(ctx, paneID, SeedCaptureOptionsWithHistory(2000))
 	if err != nil {
