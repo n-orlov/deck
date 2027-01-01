@@ -88,9 +88,10 @@ type Caps struct {
 	// kind, and a waiting verdict is applied even over a hook's still-fresh
 	// running. No other verdict is treated differently.
 	WaitingFromPane bool
-	// ProbeBeforeSend declares an agent whose pane `-ctl send` probes once
-	// before typing: a waiting verdict refuses the send, whatever status the
-	// row holds. Any other kind is judged by its stored status alone.
+	// ProbeBeforeSend declares an agent whose pane `-ctl send` probes once,
+	// while it holds the pane and straight before typing: a waiting verdict
+	// refuses the send, whatever status the row holds. Any other kind is judged
+	// by its dialog detector and composer reader.
 	ProbeBeforeSend bool
 }
 

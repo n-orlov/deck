@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/service"
 	"github.com/n-orlov/deck/internal/store"
@@ -35,17 +36,14 @@ The session's state decides:
                 refused (exit 4), unless --wait: send then blocks, as wait
                 does, until the session is idle and sends
   waiting       always refused (exit 4: attach to answer it); exit 6 when it
-                came up during --wait. A qwen or agy pane is probed once
-                before typing, and a dialog on it refuses the send the same
-                way whatever the stored status
+                came up during --wait
   stopped       refused (exit 4), unless --resume: send resumes the session
                 through the same path as the TUI's r key, waits for idle and
                 sends. A lost conversation (see resume --help) is not resumed:
                 exit 4, nothing sent; -ctl resume --fresh starts it blank
 The pane is then read once, straight before typing:
   a dialog      nothing is typed, whatever status is stored: exit 4, or exit 6
-                after a wait (claude, codex, copilot, pi; qwen and agy as
-                above). No option skips it
+                after a wait (every agent but shell). No option skips it
   typed text    the input line of claude, codex or copilot holds typed text:
                 refused (exit 4), unless --wait: send then waits until it is
                 gone, and types once the session is idle and its pane does not
@@ -53,7 +51,8 @@ The pane is then read once, straight before typing:
                 suggestion or placeholder is no typed text; an input line deck
                 cannot read is sent to as before
 --timeout <duration> (Go duration syntax, positive, default none) ends the
-whole wait --wait or --resume starts with exit 5, and nothing is sent. A
+whole wait of --wait or --resume with exit 5, and nothing is sent: for the
+session, for its pane and for its input line, up to the first key typed. A
 session that stopped or errored during the wait is exit 7. A multi-line message
 for an agent that cannot take a bracketed paste is exit 4. So is a message to
 an agent whose input holds an unsent rename command together with other text,
@@ -354,7 +353,6 @@ func (s ctlSender) inputTimeout(row store.Session) int {
 // for. began is the row as the send found it: an `error` it still holds by that
 // same verdict stays sendable.
 func (s ctlSender) nextLook(began, row store.Session) (store.Session, int) {
-	s.startWait()
 	ctx, cancel := s.waiter.context()
 	defer cancel()
 	for {
@@ -389,26 +387,14 @@ func sameErrorVerdict(began, row store.Session) bool {
 	return began.Status == "error" && row.Status == "error" && row.StatusAt == began.StatusAt
 }
 
-// paneRefusal probes the pane of an agent that is probed before a send and
-// ends the send when it shows a dialog, with the codes a stored `waiting`
-// gets: exit 6 when the send waited for the session first, else exit 4. A pane
-// that cannot be read ends it with exit 1. 0 lets the send go on.
-func (s ctlSender) paneRefusal(sessions service.Service, row store.Session, waited bool) int {
-	dialog, err := sessions.PaneRefusesSend(context.Background(), row)
-	switch {
-	case err != nil:
-		return ctlFail(s.inv, ctlExitFailure, "send to %q: %v", row.Name, err)
-	case !dialog:
-		return 0
-	}
-	return s.dialogRefusal(row, waited)
-}
-
 // deliver types the message and prints the result, unless the pane shows a
 // dialog or typed text. With --wait it looks again until the typed text is
 // gone, letting the pane go in between. began is the row as the send found it,
 // and waited reports that the send waited for the session first.
 func (s ctlSender) deliver(began, row store.Session, waited bool) int {
+	if s.args.wait {
+		s.startWait()
+	}
 	db, sessions, err := openDetachedService(s.settings, newAgentRegistry())
 	if err != nil {
 		return ctlFail(s.inv, ctlExitFailure, "%v", err)
@@ -416,24 +402,14 @@ func (s ctlSender) deliver(began, row store.Session, waited bool) int {
 	defer func() { _ = db.Close() }()
 	held := false // the input held text, and the send waits for it to go
 	for {
-		if code := s.paneRefusal(sessions, row, waited || held); code != 0 {
-			return code
-		}
 		err := s.typeOnce(sessions, row, held)
-		switch {
-		case err == nil:
+		if err == nil {
 			return s.sent(sessions, row)
-		case errors.Is(err, service.ErrDialogOnPane):
-			return s.dialogRefusal(row, waited || held)
-		case errors.Is(err, service.ErrInputTyped) && !s.args.wait:
-			return ctlFail(s.inv, ctlExitRefused, "session %q has typed text in its input line: nothing was sent (--wait waits until it is gone, --ignore-input types anyway)", row.Name)
-		case ctlSendLooksAgain(err, held):
-			held = true
-		case held && errors.Is(err, service.ErrSendExpired):
-			return s.inputTimeout(row)
-		default:
-			return ctlFail(s.inv, typeMessageExitCode(err), "send to %q: %v", row.Name, err)
 		}
+		if !s.looksAgain(err, held) {
+			return s.untyped(sessions, row, err, waited, held)
+		}
+		held = true
 		var code int
 		if row, code = s.nextLook(began, row); code != 0 {
 			return code
@@ -441,20 +417,43 @@ func (s ctlSender) deliver(began, row store.Session, waited bool) int {
 	}
 }
 
-// ctlSendLooksAgain reports a pane that a waiting send looks at again: typed
-// text, and after it a working agent or a pane that has just ended.
-func ctlSendLooksAgain(err error, held bool) bool {
-	return errors.Is(err, service.ErrInputTyped) ||
-		held && (errors.Is(err, service.ErrAgentWorking) || errors.Is(err, service.ErrPaneEnded))
+// looksAgain reports a pane that a waiting send looks at again: typed text,
+// and after it a working agent or a pane that has just ended.
+func (s ctlSender) looksAgain(err error, held bool) bool {
+	if errors.Is(err, service.ErrInputTyped) {
+		return s.args.wait
+	}
+	return held && (errors.Is(err, service.ErrAgentWorking) || errors.Is(err, service.ErrPaneEnded))
 }
 
-// typeOnce takes the pane, judges it and types the message. Once the send
-// waits for typed text, its --timeout ends the judging too.
-func (s ctlSender) typeOnce(sessions service.Service, row store.Session, held bool) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	if held {
-		ctx, cancel = s.waiter.context()
+// untyped ends a send whose message was not typed, for the cause err. An
+// unsent rename stays the cause when the time ran out on it.
+func (s ctlSender) untyped(sessions service.Service, row store.Session, err error, waited, held bool) int {
+	switch {
+	case errors.Is(err, service.ErrDialogOnPane):
+		return s.dialogRefusal(row, waited || held)
+	case errors.Is(err, service.ErrInputTyped):
+		return ctlFail(s.inv, ctlExitRefused, "session %q has typed text in its input line: nothing was sent (--wait waits until it is gone, --ignore-input types anyway)", row.Name)
+	case errors.Is(err, service.ErrSendExpired) && !errors.Is(err, service.ErrUnsentRename):
+		return s.expiredBeforeTyping(sessions, row, held)
 	}
+	return ctlFail(s.inv, typeMessageExitCode(err), "send to %q: %v", row.Name, err)
+}
+
+// expiredBeforeTyping ends a send whose --timeout passed before its first key.
+// One that never got to judge the input line, another delivery having the pane,
+// reads it now, to name typed text as what it waited for.
+func (s ctlSender) expiredBeforeTyping(sessions service.Service, row store.Session, held bool) int {
+	if held || !s.args.ignoreInput && sessions.ReadInput(context.Background(), row) == agent.InputTyped {
+		return s.inputTimeout(row)
+	}
+	return ctlFail(s.inv, ctlExitTimeout, "timed out waiting to type into session %q (status %s): nothing was sent", row.Name, row.Status)
+}
+
+// typeOnce takes the pane, judges it and types the message. The send's
+// --timeout, once it runs, ends all of it but the typing.
+func (s ctlSender) typeOnce(sessions service.Service, row store.Session, held bool) error {
+	ctx, cancel := s.waiter.context()
 	defer cancel()
 	return sessions.TypeMessage(ctx, row, s.message, service.SendChecks{IgnoreInput: s.args.ignoreInput, AfterTypedText: held})
 }

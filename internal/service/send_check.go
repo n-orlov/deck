@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/n-orlov/deck/internal/agent"
+	"github.com/n-orlov/deck/internal/store"
 )
 
 // What the pane says against a message, with nothing of it typed (SPEC §3.4,
@@ -39,8 +40,11 @@ type SendChecks struct {
 
 // checkPane judges one capture of the held pane, straight before the message is
 // typed into it.
-func (s Service) checkPane(ctx context.Context, adapter agent.Adapter, slug string, checks SendChecks) error {
-	capture, err := s.TMux.CapturePreview(ctx, slug)
+func (s Service) checkPane(ctx context.Context, adapter agent.Adapter, session store.Session, checks SendChecks) error {
+	if adapter.Capabilities().ProbeBeforeSend {
+		return s.probeDialog(ctx, adapter, session)
+	}
+	capture, err := s.TMux.CapturePreview(ctx, session.Slug)
 	switch {
 	case err != nil:
 		return fmt.Errorf("read the pane before typing: %w", err)
@@ -72,11 +76,14 @@ func paneWorking(adapter agent.Adapter, screen string) bool {
 	return status == "running"
 }
 
-// sendExpired marks err, met before the message was typed, as ErrSendExpired
-// when ctx has ended.
+// sendExpired is err, what came of a step before the typing, or ErrSendExpired
+// with it when ctx has ended: no message is typed after that.
 func sendExpired(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return fmt.Errorf("%w: %w", ErrSendExpired, err)
+	switch {
+	case ctx.Err() == nil:
+		return err
+	case err == nil:
+		return ErrSendExpired
 	}
-	return err
+	return fmt.Errorf("%w: %w", ErrSendExpired, err)
 }

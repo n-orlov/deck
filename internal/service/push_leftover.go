@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -58,7 +59,7 @@ type leftover struct {
 
 // clearLeftover empties the composer of deck's own unsent rename command. A
 // draft is not touched, and one that holds a rename command refuses the
-// message once the time of one send is over. owner holds the pane. With
+// message once the time of one send, or ctx, is over. owner holds the pane. With
 // dialogEnds a dialog ends it at once, the kept command left as it is.
 func (s Service) clearLeftover(ctx context.Context, sessionID, owner string, dialogEnds bool) error {
 	l, ok := s.newLeftover(ctx, sessionID, owner)
@@ -73,21 +74,39 @@ func (s Service) clearLeftover(ctx context.Context, sessionID, owner string, dia
 		if err != nil {
 			return err
 		}
-		if dialogEnds && agent.DialogFocused(l.adapter, ansi.Strip(screen)) {
-			return ErrDialogOnPane
-		}
-		done, actErr := l.act(ctx, l.judge(screen))
-		if done || actErr != nil {
-			return l.finish(ctx, actErr)
+		if done, err := l.step(ctx, screen, dialogEnds); done {
+			return err
 		}
 		if polls <= 0 || time.Now().After(deadline) {
 			return ErrUnsentRename
 		}
-		if err := s.pause(ctx, paneWaitPoll); err != nil {
-			return err
-		}
-		screen, err = l.look(ctx)
+		screen, err = l.lookAgain(ctx)
 	}
+}
+
+// step does what screen asks for. done ends the clearing: the message may go
+// in, or err says why not.
+func (l *leftover) step(ctx context.Context, screen string, dialogEnds bool) (done bool, err error) {
+	if dialogEnds && agent.DialogFocused(l.adapter, ansi.Strip(screen)) {
+		return true, ErrDialogOnPane
+	}
+	done, err = l.act(ctx, l.judge(screen))
+	if done || err != nil {
+		return true, l.finish(ctx, err)
+	}
+	return false, nil
+}
+
+// lookAgain is look after a pause. The rename is the cause when ctx ends first.
+func (l *leftover) lookAgain(ctx context.Context) (string, error) {
+	if err := l.s.pause(ctx, paneWaitPoll); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrUnsentRename, err)
+	}
+	screen, err := l.look(ctx)
+	if err != nil && ctx.Err() != nil {
+		return "", fmt.Errorf("%w: %w", ErrUnsentRename, err)
+	}
+	return screen, err
 }
 
 // look reads the pane again, and whether the kept command is still deck's own: a

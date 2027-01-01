@@ -191,8 +191,8 @@ func (s Service) TypeMessage(ctx context.Context, session store.Session, message
 		return sendExpired(ctx, err)
 	}
 	defer release()
-	if err := s.checkPane(ctx, adapter, session.Slug, checks); err != nil {
-		return sendExpired(ctx, err)
+	if err := sendExpired(ctx, s.checkPane(ctx, adapter, session, checks)); err != nil {
+		return err
 	}
 	ctx = context.WithoutCancel(ctx)
 	if caps.BracketedPaste {

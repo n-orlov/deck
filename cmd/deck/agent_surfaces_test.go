@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -245,16 +246,14 @@ func TestCtlSendPaneRefusalAfterAWaitAndWithNoPane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, sessions, err := openDetachedService(settings, newAgentRegistry())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
 	row := surfaceSessions(t)[0]
 	var stderr strings.Builder
-	sender := ctlSender{inv: ctlInvocation{verb: "send", stderr: &stderr}}
+	sender := ctlSender{
+		inv: ctlInvocation{verb: "send", stdout: io.Discard, stderr: &stderr}, settings: settings, message: "typed-by-send",
+		waiter: &ctlWaiter{settings: settings},
+	}
 
-	if code := sender.paneRefusal(sessions, row, false); code != ctlExitFailure || !strings.Contains(stderr.String(), "no live tmux pane") {
+	if code := sender.deliver(row, row, false); code != ctlExitFailure || !strings.Contains(stderr.String(), "no live tmux pane") {
 		t.Fatalf("no pane: exit=%d stderr=%q, want %d and the reason", code, stderr.String(), ctlExitFailure)
 	}
 	dialog, err := filepath.Abs(filepath.Join("..", "..", "internal", "agent", "testdata", "probes", "qwen", "waiting-permission.txt"))
@@ -269,7 +268,7 @@ func TestCtlSendPaneRefusalAfterAWaitAndWithNoPane(t *testing.T) {
 	}
 	waitPaneHolds(t, tmuxBin, socket, "Waiting for user confirmation")
 	stderr.Reset()
-	if code := sender.paneRefusal(sessions, row, true); code != ctlExitWaiting || !strings.Contains(stderr.String(), "nothing was sent") {
+	if code := sender.deliver(row, row, true); code != ctlExitWaiting || !strings.Contains(stderr.String(), "nothing was sent") {
 		t.Fatalf("after a wait: exit=%d stderr=%q, want %d", code, stderr.String(), ctlExitWaiting)
 	}
 }

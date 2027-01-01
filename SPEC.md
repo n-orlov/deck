@@ -680,18 +680,16 @@ so that work and home, or two organisations, never share a session list. (It is 
   (exit 4, or exit 6 when it arose during `--wait`); `stopped` refuses (exit 4) unless `--resume`
   resumes it through the normal resume path first. A lost conversation (§9.1) is not resumed:
   exit 4, nothing sent, and the line names `-ctl resume --fresh`. A session that stopped or errored while being
-  waited on is exit 7. **A `qwen` or `agy` row is also judged by its pane** (`Caps.ProbeBeforeSend`):
-  once the state allows the send, and before anything is typed, its pane is captured and probed once
-  (§8.5, §8.6), and a `waiting` verdict refuses the send as a stored `waiting` does (exit 4, or
-  exit 6 after a wait), with no key sent and the row untouched, so a row stored as `idle` whose pane
-  shows a permission dialog is never typed into. A pane that cannot be read is exit 1 with nothing
-  typed. No other kind has that probe. **Every row's pane is then judged once more, for a dialog and
-  for typed text**, on one capture of the visible screen taken while the pane is held, after deck's
-  own leftover rename is cleared and straight before the message is typed:
+  waited on is exit 7. **Every row's pane is then judged, for a dialog and for typed text**, on one
+  capture taken while the pane is held, after deck's own leftover rename is cleared and straight
+  before the message is typed, so a row stored as `idle` whose pane shows a permission dialog is
+  never typed into. A pane that cannot be read is exit 1 with nothing typed:
   - *A dialog.* When the agent's dialog detector (claude, codex, copilot, pi) finds one that has the
-    keyboard, nothing is typed, whatever status is stored: exit 4, or exit 6 when the send had
-    waited first. No option skips this. A dialog that hides a kept rename command (§8) is answered
-    the same way, at once.
+    keyboard, nothing is typed and the row is untouched, whatever status is stored: exit 4, or exit 6
+    when the send had waited first. No option skips this. A dialog that hides a kept rename command
+    (§8) is answered the same way, at once. `qwen` and `agy` have no such detector: their pane is
+    probed on that capture instead (`Caps.ProbeBeforeSend`, §8.5, §8.6), and a `waiting` verdict is
+    a dialog. No other kind has that probe.
   - *Typed text.* When the input reads `typed` (as `show`'s `input` does: claude, codex and copilot,
     shell mode included; a suggestion or placeholder is not typed text), nothing is typed and the
     send is exit 4 with `input line` in the cause. With `--wait` it waits until the input is no
@@ -701,8 +699,9 @@ so that work and home, or two organisations, never share a session list. (It is 
     began, and still is by the same verdict, stays sendable. Once typed text has gone, the capture
     that is read before typing is probed too: a pane that shows the agent working counts as a
     `running` row, also when its prompt hook has not arrived. One `--timeout` covers the whole wait,
-    for `idle` and for the input line: exit 5, and a send that met typed text says that the input
-    held text.
+    for `idle`, for a pane another delivery holds and for the input line: nothing is typed once it
+    has passed, and the send is exit 5. Its line says that the input held text when typed text was
+    met, or is there as the time runs out.
   - `--ignore-input` skips the check for typed text and nothing else. An input that reads `empty` or
     `unknown` (no composer reader: pi, qwen, agy, shell; or no composer on the screen) is typed into
     as the state rules allow, with no wait.
@@ -719,8 +718,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   the same pane, also from another process, and no rename starts while the message is typed (§8
   "Pushing a rename"). A rename command that an ended attempt left unsent in the input is cleared first,
   so the message is never glued onto it; where deck cannot do that safely the message is exit 4 with
-  `unsent rename command` in the cause and nothing of it typed, also with `--wait` or
-  `--ignore-input`. A multi-line message (one holding a CR or LF) for an agent that reads no bracketed paste is exit 4
+  `unsent rename command` in the cause and nothing of it typed, also with `--wait` (when its
+  `--timeout` runs out on the rename too) or `--ignore-input`. A multi-line message (one holding a CR or LF) for an agent that reads no bracketed paste is exit 4
   with `bracketed paste` in the cause, checked before anything is waited for or typed. So is a message
   holding a control character other than tab, LF or CR (any other C0 control, DEL, or a C1 control), with
   `control character` in the cause: an ESC could close the bracketed paste early and turn the rest of
@@ -4993,7 +4992,7 @@ and it is narrow on purpose. Its state rules, from the row's status (§7):
 | `stopped` | refused, exit 4 | refused, exit 4 | resumed, waits for `idle`, then typed; a lost conversation (§9.1) is exit 4, nothing sent |
 
 - **`waiting` is never answered.** A menu is on screen and the keystrokes would blind-pick an
-  option. For `qwen` and `agy` the pane says so too: it is probed once before typing, and a dialog
+  option. For `qwen` and `agy` the pane says so too: it is probed once, straight before typing, and a dialog
   on it refuses the send whatever the stored status (§3.4). The refusal says to attach instead, and there is no `--force`: to answer a prompt, attach
   (`a`) or use the interactive preview (§11.9). The one dialog `-ctl` answers is the folder-trust dialog of
   `claude` and `agy`, with `-ctl answer` (§3.4): the caller reads it with `-ctl prompt` and names the whole

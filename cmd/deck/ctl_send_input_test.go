@@ -544,3 +544,95 @@ func TestCtlSendOneTimeoutCoversTheWholeWait(t *testing.T) {
 		t.Error("the send ended before the session was idle")
 	}
 }
+
+// heldSend runs a send while another delivery holds the pane. meanwhile runs
+// once the send is waiting for the pane, which is let go when it returns.
+func heldSend(t *testing.T, env []string, db *store.Store, meanwhile func(), options ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+	if locked, err := db.LockPane(ctx, "id-one", "test", now, now+60000); err != nil || !locked {
+		t.Fatalf("hold the pane: %v, %v", locked, err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		code, stdout, stderr = sendOne(t, env, options...)
+	}()
+	time.Sleep(time.Second)
+	meanwhile()
+	if err := db.UnlockPane(ctx, "id-one", "test"); err != nil {
+		t.Error(err)
+	}
+	<-done
+	return code, stdout, stderr
+}
+
+// R556: each agent's pane is judged as it is when the send has it, so a dialog
+// that came up while another delivery held the pane is never typed into.
+func TestCtlSendDialogWhileThePaneWasHeld(t *testing.T) {
+	probes := filepath.Join("..", "..", "internal", "agent", "testdata", "probes")
+	screen := func(kind, name string) string {
+		raw, err := os.ReadFile(filepath.Join(probes, kind, name+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	for _, tc := range []struct{ name, kind, before, dialog string }{
+		{"claude", "claude", sendEmpty, composerGolden(t, "claude", "dialog")},
+		{"qwen-permission", "qwen", screen("qwen", "idle"), screen("qwen", "waiting-permission")},
+		{"qwen-question", "qwen", screen("qwen", "idle"), screen("qwen", "waiting-question")},
+		{"agy-permission", "agy", screen("agy", "idle"), screen("agy", "waiting-permission")},
+		{"agy-question", "agy", screen("agy", "idle"), screen("agy", "waiting-question")},
+		{"agy-trust", "agy", screen("agy", "idle"), screen("agy", "waiting-trust")},
+	} {
+		for _, options := range [][]string{nil, {"--ignore-input"}} {
+			t.Run(tc.name+strings.Join(options, ""), func(t *testing.T) {
+				env, pane := sendSession(t, tc.kind, "idle", tc.before)
+				code, stdout, stderr := heldSend(t, env, sendStore(t), func() { pane.show(tc.dialog) }, options...)
+				wantRefused(t, pane, code, stdout, stderr, 4, "waiting for an answer")
+			})
+		}
+	}
+}
+
+// R556: --timeout also ends the first look's wait for the pane, whether the
+// send waited for idle before it or not: nothing is typed after the deadline,
+// though the input line is empty by then.
+func TestCtlSendTimeoutWhileThePaneIsHeld(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, screen, cause string
+		options                     []string
+	}{
+		{"typed-text", "idle", sendDraft, "input line held text", nil},
+		{"typed-text-after-idle", "running", sendDraft, "input line held text", nil},
+		{"empty", "idle", sendEmpty, "timed out waiting to type", nil},
+		{"ignore-input", "idle", sendDraft, "timed out waiting to type", []string{"--ignore-input"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, pane := sendSession(t, "claude", tc.status, tc.screen)
+			db := sendStore(t)
+			code, stdout, stderr := heldSend(t, env, db, func() {
+				if tc.status == "running" {
+					hookStatus(t, db, "idle")
+				}
+				time.Sleep(3 * time.Second)
+				pane.show(sendEmpty)
+			}, append([]string{"--wait", "--timeout", "2500ms"}, tc.options...)...)
+			wantRefused(t, pane, code, stdout, stderr, 5, tc.cause)
+			if tc.name == "ignore-input" && strings.Contains(stderr, "input line") {
+				t.Errorf("stderr %q names the input line, which --ignore-input does not read", stderr)
+			}
+		})
+	}
+}
+
+// R556: a --timeout that runs out on a rename deck cannot clear leaves the
+// rename as the cause.
+func TestCtlSendUnclearableRenameOutlastsTheTimeout(t *testing.T) {
+	env, pane := sendSession(t, "claude", "idle", claudeSendScreen("/rename night and more", "⏸ manual mode on"))
+	keepLeftRename(t, pane)
+	code, stdout, stderr := sendOne(t, env, "--wait", "--timeout", "1500ms")
+	wantRefused(t, pane, code, stdout, stderr, 4, "unsent rename command")
+}
