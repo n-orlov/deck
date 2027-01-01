@@ -33,6 +33,9 @@ type SessionWatch struct {
 	// ProbeIdle makes a pass that may sample probe the row when it is idle,
 	// rather than at the sparse idle cadence (Service.ProbeIdleNow).
 	ProbeIdle bool
+	// OnSample, when set, is told of a sample on every pass that may capture,
+	// whatever the row's status and however fresh (Service.OnSample).
+	OnSample func(PaneSample)
 	// Verdict is, after each Pass, what that pass's pane probe read on the
 	// capture it took: "" when it took none or no probe rule matched. It is
 	// the pane's own view, whether or not it won the row (a fresh hook verdict
@@ -64,6 +67,7 @@ func (w *SessionWatch) Pass(ctx context.Context) (store.Session, error) {
 	// no events row, audit transition line or event-hook offer is written.
 	s.NoEvents = true
 	s.ProbeIdleNow = w.ProbeIdle
+	s.OnSample = w.OnSample
 	// Durable intent is read before tmux is observed, for the ordering reason
 	// reconcile documents.
 	row, err := s.Store.GetSession(ctx, w.SessionID)
@@ -104,16 +108,27 @@ func (w *SessionWatch) validate() error {
 // when the row turns out not to be probe-eligible, which only ever captures
 // less often than the spacing allows.
 func (w *SessionWatch) captureAllowed() bool {
-	now := time.Now
-	if w.Now != nil {
-		now = w.Now
-	}
-	at := now()
+	at := w.now()
 	if w.captured && at.Sub(w.lastCapture) < w.CaptureMinInterval {
 		return false
 	}
 	w.captured, w.lastCapture = true, at
 	return true
+}
+
+// UntilCapture is how long it is until a pass may capture the pane again.
+func (w *SessionWatch) UntilCapture() time.Duration {
+	if !w.captured {
+		return 0
+	}
+	return max(0, w.CaptureMinInterval-w.now().Sub(w.lastCapture))
+}
+
+func (w *SessionWatch) now() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
 }
 
 // onlySession is the tmux sessions list narrowed to the one named name.

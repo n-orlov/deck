@@ -175,10 +175,25 @@ func earliestSign(a, b int64) int64 {
 // question on the pane). Newest is by the moment each is dated, insertion
 // order breaking a tie.
 const firstTurnVerdictQuery = `SELECT kind, at FROM events
-	WHERE session_id = ? AND ` + afterInMomentOrder + `
+	WHERE session_id = ? AND ` + afterInMomentOrder + turnVerdictEvents
+
+// turnVerdictEvents narrows a query of a session's events to the newest one
+// that gives a turn an outcome.
+const turnVerdictEvents = `
 	AND (kind IN ('stop', 'stop_failure', 'permission_request', 'probe.waiting')
 		OR (kind = 'notification' AND reason IN ('permission_prompt', 'elicitation_dialog')))
 	ORDER BY at DESC, seq DESC LIMIT 1`
+
+// verdictOutcome is the outcome an event of turnVerdictEvents gives.
+func verdictOutcome(kind string) string {
+	switch kind {
+	case "stop":
+		return "idle"
+	case "stop_failure":
+		return "error"
+	}
+	return "waiting"
+}
 
 // TurnVerdict is the outcome sessionID's own events give the delivered
 // message's turn, and the moment of the event that gives it.
@@ -217,14 +232,7 @@ func (s *Store) FirstTurnVerdict(ctx context.Context, sessionID string) (TurnVer
 	if err != nil {
 		return TurnVerdict{}, fmt.Errorf("read the first turn's outcome event of session %q: %w", sessionID, err)
 	}
-	switch kind {
-	case "stop":
-		verdict.Outcome = "idle"
-	case "stop_failure":
-		verdict.Outcome = "error"
-	default:
-		verdict.Outcome = "waiting"
-	}
+	verdict.Outcome = verdictOutcome(kind)
 	return verdict, nil
 }
 

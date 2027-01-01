@@ -86,6 +86,11 @@ type Service struct {
 	// Only the scoped pass sets it (SessionWatch.Verdict, VerdictAt).
 	OnProbe func(status string, sampledAt int64)
 
+	// OnSample, when set, makes every pass that may sample capture the pane of
+	// a live agent row, whatever its status, and is told what was read. Only
+	// `send --wait-turn` sets it (SessionWatch.OnSample).
+	OnSample func(PaneSample)
+
 	// Typing, set only by a running deck's reconcile wiring, makes the pass's
 	// keyboard attempts outside the pass. nil makes them inside it.
 	Typing *PaneTyping

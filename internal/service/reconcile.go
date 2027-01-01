@@ -264,13 +264,13 @@ func (s Service) samplePane(ctx context.Context, session store.Session, observed
 	if err := s.observeOutput(ctx, session, observed); err != nil {
 		return err
 	}
-	watched, err := s.watchForWaiting(ctx, session, observed)
+	watched, err := s.sampleAhead(ctx, session, observed)
 	if err != nil {
 		return err
 	}
 	// A dialog on screen is judged ahead of output movement: a quiet pane
 	// under one must not be called idle.
-	if watched != nil && watched.status == "waiting" {
+	if watched != nil && watched.status == "waiting" && s.watchesWaiting(session) {
 		return s.recordSample(ctx, session, watched, staleAfter)
 	}
 	if moved, err := s.applyMovement(ctx, session, staleAfter); err != nil || moved {
@@ -279,15 +279,27 @@ func (s Service) samplePane(ctx context.Context, session store.Session, observed
 	return s.probeWhenDue(ctx, session, observed, staleAfter, watched)
 }
 
-// watchForWaiting samples a starting or running row of an adapter that
-// declares WaitingFromPane, whatever put the row there and however fresh its
-// verdict (R498); nil for every other row. The sample counts only when it
-// reads waiting, or when the row is due a probe anyway.
-func (s Service) watchForWaiting(ctx context.Context, session store.Session, observed tmux.Session) (*paneSample, error) {
-	if !s.waitingFromPane(session.Agent) || (session.Status != "starting" && session.Status != "running") {
+// sampleAhead takes the sample a pass needs before it knows whether the row is
+// due a probe: every row's for a caller that asked to see each one (OnSample),
+// else a watched row's (watchesWaiting). The sample counts for the row only
+// when it reads waiting on a watched row, or when the row is due a probe
+// anyway.
+func (s Service) sampleAhead(ctx context.Context, session store.Session, observed tmux.Session) (*paneSample, error) {
+	if s.OnSample == nil && !s.watchesWaiting(session) {
 		return nil, nil
 	}
-	return s.takeSample(ctx, session, observed)
+	sample, err := s.takeSample(ctx, session, observed)
+	if s.OnSample != nil && sample != nil {
+		s.OnSample(PaneSample{At: sample.at.UnixMilli(), Screen: sample.screen, Status: sample.status, Reason: sample.reason})
+	}
+	return sample, err
+}
+
+// watchesWaiting reports a starting or running row of an adapter that declares
+// WaitingFromPane, which is sampled for a question whatever put the row there
+// and however fresh its verdict (R498).
+func (s Service) watchesWaiting(session store.Session) bool {
+	return s.waitingFromPane(session.Agent) && (session.Status == "starting" || session.Status == "running")
 }
 
 // waitingFromPane reports an agent kind whose adapter declares
@@ -460,6 +472,28 @@ func (s Service) promoteLiveShell(ctx context.Context, session store.Session) er
 type paneSample struct {
 	at             time.Time
 	status, reason string
+	// screen is the visible rows of the capture.
+	screen string
+}
+
+// PaneSample is one sample of a session's pane, as OnSample is told of it.
+type PaneSample struct {
+	// At is the millisecond the capture was issued.
+	At int64
+	// Screen is the visible screen, as plain text.
+	Screen string
+	// Status and Reason are what the adapter's probe read, "" for no match.
+	Status, Reason string
+}
+
+// lastRows is the last n rows of a capture: the visible screen of a pane of
+// that height, its scrollback cut off. n of 0 keeps all.
+func lastRows(capture string, n int) string {
+	rows := strings.Split(strings.TrimSuffix(capture, "\n"), "\n")
+	if n > 0 && len(rows) > n {
+		rows = rows[len(rows)-n:]
+	}
+	return strings.Join(rows, "\n")
 }
 
 // probeLivePane samples an eligible live agent pane and records the verdict.
@@ -496,7 +530,8 @@ func (s Service) takeSample(ctx context.Context, session store.Session, observed
 		return nil, err
 	}
 	status, reason := adapter.Probe(string(captured))
-	return &paneSample{at: sampledAt, status: status, reason: reason}, nil
+	return &paneSample{at: sampledAt, status: status, reason: reason,
+		screen: lastRows(string(captured), observed.Panes[0].Height)}, nil
 }
 
 // recordSample reports and stores a sample's verdict; a nil sample is nothing.

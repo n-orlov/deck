@@ -193,7 +193,7 @@ func (s Service) TypeMessage(ctx context.Context, session store.Session, message
 		return sendExpired(ctx, err)
 	}
 	defer release()
-	if err := sendExpired(ctx, s.checkPane(ctx, adapter, session, checks)); err != nil {
+	if err := s.readyToType(ctx, adapter, session, checks); err != nil {
 		return err
 	}
 	send := s.TMux.SendKeys

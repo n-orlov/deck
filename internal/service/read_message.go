@@ -36,40 +36,52 @@ func (s Service) LastAssistantMessage(ctx context.Context, session store.Session
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	return readTranscriptUnder(ctx, reader, s.sessionTranscriptInput(ctx, adapter, session))
+}
+
+// sessionTranscriptInput is where the session's transcript is looked for, its read
+// stopping when ctx ends.
+func (s Service) sessionTranscriptInput(ctx context.Context, adapter agent.Adapter, session store.Session) agent.TranscriptInput {
 	home, _ := os.UserHomeDir()
-	in := agent.TranscriptInput{
+	return agent.TranscriptInput{
 		Home:           home,
 		CWD:            session.CWD,
 		ConversationID: session.ConversationID,
 		Env:            s.probeEnv(ctx, adapter.Capabilities().TranscriptEnvKeys, session),
 		Done:           ctx.Done(),
 	}
-	return readTranscriptUnder(ctx, reader, in)
 }
 
-// transcriptRead is what one adapter read returned.
-type transcriptRead struct {
-	text string
-	err  error
+// transcriptRead is what one read of a transcript returned.
+type transcriptRead[T any] struct {
+	value T
+	err   error
 }
 
 // readTranscriptUnder runs the adapter's read (its lookup, file read and parse)
-// under ctx: the read itself stops at ctx.Done (TranscriptInput.Done), and the
-// caller is released at that moment even when a file operation is stuck, with
-// ctx's error. A read that finishes after ctx ended is never returned.
+// under ctx.
 func readTranscriptUnder(ctx context.Context, reader agent.TranscriptReader, in agent.TranscriptInput) (string, error) {
-	result := make(chan transcriptRead, 1)
+	return underContext(ctx, func() (string, error) { return reader.LastAssistantMessage(in) })
+}
+
+// underContext runs a read of a transcript under ctx: the read itself stops at
+// ctx.Done (TranscriptInput.Done), and the caller is released at that moment
+// even when a file operation is stuck, with ctx's error. A read that finishes
+// after ctx ended is never returned.
+func underContext[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	var none T
+	result := make(chan transcriptRead[T], 1)
 	go func() {
-		text, err := reader.LastAssistantMessage(in)
-		result <- transcriptRead{text, err}
+		value, err := read()
+		result <- transcriptRead[T]{value, err}
 	}()
 	select {
 	case r := <-result:
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return none, err
 		}
-		return r.text, r.err
+		return r.value, r.err
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return none, ctx.Err()
 	}
 }

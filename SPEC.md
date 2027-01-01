@@ -680,8 +680,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   carry the reply byte-exact (JSON escapes the control bytes) and `list --json` and `show --json` carry the
   stored values.
 - **`-ctl send` types a message into an existing session, by the session's state.**
-  `deck [<profile>] -ctl send <session> [--wait] [--resume] [--ignore-input] [--timeout <duration>]
-  [--json] [-m <message> | -] [--] [<message>]` types the message into the session's pane without
+  `deck [<profile>] -ctl send <session> [--wait] [--wait-turn] [--resume] [--ignore-input]
+  [--timeout <duration>] [--json] [-m <message> | -] [--] [<message>]` types the message into the session's pane without
   attaching, and prints `<name>: sent` (or, with `--json`, one object with
   the keys `session`, `id`, `status` and `bytes`). The state rules are §11.1's: a session that is
   `idle` or `error` takes the message; `running` and `starting` refuse it (exit 4) unless
@@ -738,6 +738,37 @@ so that work and home, or two organisations, never share a session list. (It is 
   holding a control character other than tab, LF or CR (any other C0 control, DEL, or a C1 control), with
   `control character` in the cause: an ESC could close the bracketed paste early and turn the rest of
   the text into keystrokes.
+- **`-ctl send --wait-turn` waits for the turn of the message it sent.** Once the message is typed, it
+  waits until that message's turn has begun and ended, and ends with `wait`'s codes: idle 0, waiting 6,
+  stopped or error 7, timeout 5. It does not imply `--wait`. The turn is judged by the rules
+  `new --wait` has for the first turn (the pane probe's part and the transcript's reply for a missed
+  hook included), from another boundary: **the submission**, which is the session's last event number,
+  the clock, and the assistant records the transcript holds, read while the pane is held, after every
+  wait and straight before the message is typed. Nothing from before it is evidence: not the stop of
+  the turn `--wait` waited for, not the status or `error` the row had, not a reply the transcript held
+  then. A turn that ends before the send's audit record is written counts.
+  - From the submission on, the wait samples the live pane every `capture_min_interval`, whatever
+    status is stored and however fresh it is, and looks for a new reply also while the row says
+    `running` or `error`. The turn has ended on a stop event, on a working and then an idle sample, or
+    on a new reply and then an idle sample. An idle row or pane alone ends nothing: the turn may not
+    have begun. A new reply is an assistant record with text that the transcript did not hold at the
+    submission, also when its text equals the reply before it; a new user prompt or title record is
+    none.
+  - A `waiting` or `error` verdict sampled after the submission ends the wait, with or without an
+    event; each sample also asks the adapter's dialog detector, so a dialog that has the keyboard is
+    `waiting` (which is how a Pi dialog is seen; the ordinary probe is unchanged). So does a session
+    that is stopped, gone or launched again after the submission (exit 7). One exception: when the pane
+    showed an error at the submission, the same error counts only after a sign of the new turn or after
+    a sample without it. A failure hook counts at once.
+  - One `--timeout` covers the wait before the message and the wait for the turn. The line of exit 5
+    says whether the message was sent. `<name>: sent` is printed when the message is sent; with
+    `--json` the one object is printed at the end, whatever the exit code, with the added key
+    `outcome` (`idle`, `waiting`, `stopped`, `error` or `timeout`), and `status` still the row's status
+    when the message was sent.
+  - The promise is for a session to which **nobody else submits before the turn ends**: what a second
+    message in between does to the wait is not defined. A message that starts no turn (`/clear`) gives
+    no evidence, so the wait lasts until `--timeout`. A shell session has no turns: exit 4, nothing
+    typed. `send` without the option, `wait` and `new --wait` are unchanged.
 - **`-ctl resume`, `stop`, `rename` and `delete` are the TUI's `r`, `x`, rename dialog and `dd`, without the TUI.**
   Each opens the profile's store and calls the service function the key calls (`Service.Resume`,
   `Service.Kill`, `Service.RenameAndPush`, `Service.Delete`), so a row, an event and an audit line

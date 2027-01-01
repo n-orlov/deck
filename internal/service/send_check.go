@@ -36,6 +36,22 @@ type SendChecks struct {
 	// pane that shows the agent working is then ErrAgentWorking, its prompt
 	// hook arrived or not, and one that has ended is ErrPaneEnded.
 	AfterTypedText bool
+	// BeforeTyping, when set, runs once the pane has been judged, the pane
+	// still held, straight before the message is typed. Its error ends the
+	// send with nothing typed.
+	BeforeTyping func(context.Context) error
+}
+
+// readyToType judges the pane and then runs checks.BeforeTyping; ctx ending
+// in either is ErrSendExpired.
+func (s Service) readyToType(ctx context.Context, adapter agent.Adapter, session store.Session, checks SendChecks) error {
+	if err := sendExpired(ctx, s.checkPane(ctx, adapter, session, checks)); err != nil {
+		return err
+	}
+	if checks.BeforeTyping == nil {
+		return nil
+	}
+	return sendExpired(ctx, checks.BeforeTyping(ctx))
 }
 
 // checkPane judges one capture of the held pane, straight before the message is

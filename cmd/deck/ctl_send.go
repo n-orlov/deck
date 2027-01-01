@@ -18,8 +18,8 @@ func init() {
 	registerCtlVerb(ctlVerb{
 		name:         "send",
 		valueOptions: []string{"-m", "--timeout"},
-		summary:      "type a message into a session that is ready for it (--wait, --resume, --ignore-input, --json)",
-		usage: `usage: deck [<profile>] -ctl send <session> [--wait] [--resume] [--ignore-input]
+		summary:      "type a message into a session that is ready for it (--wait, --wait-turn, --resume, --ignore-input, --json)",
+		usage: `usage: deck [<profile>] -ctl send <session> [--wait] [--wait-turn] [--resume] [--ignore-input]
                                [--timeout <duration>] [--json] [-m MSG | -] [--] [<message>]
 Types the message into the session's pane, without attaching: as one bracketed
 paste (so a multi-line message stays one prompt) when the agent reads one, then
@@ -51,7 +51,8 @@ The pane is then read once, straight before typing:
                 suggestion or placeholder is no typed text; an input line deck
                 cannot read is sent to as before
 --timeout <duration> (Go duration syntax, positive, default none) ends the
-whole wait of --wait or --resume with exit 5, and nothing is sent: for the
+whole wait of --wait or --resume with exit 5, and nothing is sent (with
+--wait-turn it also bounds the wait for the turn, below): for the
 session, for its pane and for its input line, up to the first key typed. A message
 has begun when its first key is handed to tmux: the timeout is checked straight
 before that call, and a call to tmux that has started is never cancelled (deck
@@ -61,9 +62,21 @@ during the wait is exit 7. A multi-line message for an agent that cannot take a
 bracketed paste is exit 4. So is a message to
 an agent whose input holds an unsent rename command together with other text,
 also with --wait or --ignore-input.
-On success stdout holds "<name>: sent"; with --json one object with the keys
-session, id, status (the row's status when the message was sent) and bytes.
-Nothing is written to stdout when nothing was sent.`,
+--wait-turn waits, once the message is sent, until the turn of that message has
+begun and ended. Nothing from before the send counts. It ends as wait does:
+  exit 0  the turn ended and the session is idle
+  exit 6  the session is waiting for an answer
+  exit 7  the session errored or stopped, or it is gone or launched again
+  exit 5  --timeout elapsed first: the line says whether the message was sent
+One --timeout covers the wait before the message and the wait for the turn. The
+promise holds for a session to which nobody else submits before the turn ends.
+A message that starts no turn (/clear) is waited for until --timeout. A shell
+session has no turns: exit 4, nothing typed. It does not imply --wait.
+On success stdout holds "<name>: sent", printed as soon as the message is sent;
+with --json one object with the keys session, id, status (the row's status when
+the message was sent) and bytes. With --wait-turn the object is printed at the
+end, whatever the exit code, with the added key outcome (idle, waiting, stopped,
+error or timeout). Nothing is written to stdout when nothing was sent.`,
 		run: runCtlSend,
 	})
 }
@@ -75,7 +88,9 @@ type ctlSendArgs struct {
 	sources int    // how many message sources were given: argument, -m, "-"
 	stdin   bool   // the "-" source was given
 	wait    bool
-	resume  bool
+	// waitTurn waits for the turn of the message once it is sent.
+	waitTurn bool
+	resume   bool
 	// ignoreInput types the message whatever the input line holds.
 	ignoreInput bool
 	timeout     time.Duration // 0: none
@@ -90,7 +105,7 @@ func parseCtlSendArgs(args []string) (ctlSendArgs, error) {
 	timeoutText := ""
 	targets := map[string]*string{"-m": &out.message, "--timeout": &timeoutText}
 	switches := map[string]*bool{
-		"--wait": &out.wait, "--resume": &out.resume, "--ignore-input": &out.ignoreInput, "--json": &out.asJSON,
+		"--wait": &out.wait, "--wait-turn": &out.waitTurn, "--resume": &out.resume, "--ignore-input": &out.ignoreInput, "--json": &out.asJSON,
 	}
 	options := true
 	for i := 0; i < len(args); i++ {
@@ -154,6 +169,8 @@ type ctlSendView struct {
 	ID      string `json:"id"`
 	Status  string `json:"status"`
 	Bytes   int    `json:"bytes"`
+	// Outcome is how the sent message's turn ended; only --wait-turn has one.
+	Outcome string `json:"outcome,omitempty"`
 }
 
 // ctlSendPlan is what the session's state asks `send` to do before typing.
@@ -231,6 +248,8 @@ type ctlSender struct {
 	message  string
 	// waiter runs every wait of the send, under the one --timeout.
 	waiter *ctlWaiter
+	// boundary is read for --wait-turn as the message is typed.
+	boundary *service.TurnBoundary
 }
 
 // run applies the state rules, resumes and waits as they ask, then types.
@@ -238,12 +257,16 @@ func (s ctlSender) run(session store.Session) int {
 	if err := s.checkTypeable(session); err != nil {
 		return ctlFail(s.inv, ctlExitRefused, "%v", err)
 	}
+	if s.args.waitTurn && session.Agent == "shell" {
+		return ctlFail(s.inv, ctlExitRefused, "session %q is a shell: it has no turns to wait for: nothing was sent", session.Name)
+	}
 	plan := planCtlSend(session, s.args)
 	if plan.refusal != "" {
 		return ctlFail(s.inv, ctlExitRefused, "%s", plan.refusal)
 	}
 	s.waiter = &ctlWaiter{settings: s.settings}
 	defer s.waiter.close()
+	s.boundary = &service.TurnBoundary{}
 	row := session
 	if plan.resume {
 		var code int
@@ -341,6 +364,11 @@ func (s ctlSender) dialogRefusal(row store.Session, waited bool) int {
 	return ctlFail(s.inv, ctlExitRefused, "%s", ctlSendWaitingRefusal(row.Name))
 }
 
+// ctlSendAfterWait runs once a send has waited for the session all it will,
+// before it takes the pane, and ctlSendBeforeRecord once the message is typed,
+// before its audit record; tests substitute them.
+var ctlSendAfterWait, ctlSendBeforeRecord = func() {}, func() {}
+
 // ctlSendBetweenLooks runs each time a send has let the pane go to wait for
 // typed text to leave the input line, with the moment the wait ends (zero:
 // none); tests substitute it to change what the next look meets.
@@ -396,9 +424,10 @@ func sameErrorVerdict(began, row store.Session) bool {
 // gone, letting the pane go in between. began is the row as the send found it,
 // and waited reports that the send waited for the session first.
 func (s ctlSender) deliver(began, row store.Session, waited bool) int {
-	if s.args.wait {
+	if s.args.wait || s.args.waitTurn {
 		s.startWait()
 	}
+	ctlSendAfterWait()
 	db, sessions, err := openDetachedService(s.settings, newAgentRegistry())
 	if err != nil {
 		return ctlFail(s.inv, ctlExitFailure, "%v", err)
@@ -459,21 +488,33 @@ func (s ctlSender) expiredBeforeTyping(sessions service.Service, row store.Sessi
 func (s ctlSender) typeOnce(sessions service.Service, row store.Session, held bool) error {
 	ctx, cancel := s.waiter.context()
 	defer cancel()
-	return sessions.TypeMessage(ctx, row, s.message, service.SendChecks{IgnoreInput: s.args.ignoreInput, AfterTypedText: held})
+	checks := service.SendChecks{IgnoreInput: s.args.ignoreInput, AfterTypedText: held}
+	if s.args.waitTurn {
+		checks.BeforeTyping = func(ctx context.Context) (err error) {
+			*s.boundary, err = sessions.ReadTurnBoundary(ctx, row)
+			return err
+		}
+	}
+	return sessions.TypeMessage(ctx, row, s.message, checks)
 }
 
 // sent records and prints a message that was typed.
 func (s ctlSender) sent(sessions service.Service, row store.Session) int {
+	ctlSendBeforeRecord()
 	if err := sessions.RecordCtl(context.Background(), row.ID, "send", &s.message); err != nil {
 		return ctlFail(s.inv, ctlExitFailure, "message to %q was sent but its audit record failed: %v", row.Name, err)
+	}
+	if !s.args.asJSON {
+		sayf(s.inv.stdout, "%s: sent\n", row.Name)
+	}
+	if s.args.waitTurn {
+		return s.awaitTurn(row, *s.boundary)
 	}
 	if s.args.asJSON {
 		if err := writeCtlJSON(s.inv.stdout, ctlSendView{Session: row.Name, ID: row.ID, Status: row.Status, Bytes: len(s.message)}); err != nil {
 			return ctlFail(s.inv, ctlExitFailure, "%v", err)
 		}
-		return 0
 	}
-	sayf(s.inv.stdout, "%s: sent\n", row.Name)
 	return 0
 }
 
