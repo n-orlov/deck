@@ -29,7 +29,8 @@ func TestSendKeysSendsTheLiteralThenEnterToTheResolvedPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := readFakeSent(t, client)
-	if want := "-L fake-socket send-keys -t %1 -l -- export K=v\n-L fake-socket send-keys -t %1 Enter\n"; sent != want {
+	// The Enter reads pane_dead in its own tmux invocation (Dispatcher.Submit).
+	if want := "-L fake-socket send-keys -t %1 -l -- export K=v\n-L fake-socket send-keys -t %1 Enter ; display-message -t %1 -p #{pane_dead}\n"; sent != want {
 		t.Fatalf("send-keys calls = %q, want %q", sent, want)
 	}
 }
@@ -48,6 +49,7 @@ func TestSendKeysNamesTheStepThatFailed(t *testing.T) {
 		{"identity unreadable", sendKeysFake(t, livePaneList, `echo "can't find pane" >&2; exit 1`, sendKeysAllOK), `send keys to session "a"`},
 		{"literal refused", sendKeysFake(t, livePaneList, liveIdentity, `case "$*" in *Enter*) exit 0;; esac; echo boom >&2; exit 1`), `send keys to session "a"`},
 		{"enter refused", sendKeysFake(t, livePaneList, liveIdentity, `case "$*" in *Enter*) echo boom >&2; exit 1;; esac`), `send Enter to session "a"`},
+		{"pane dead at the enter", sendKeysFake(t, livePaneList, liveIdentity, `case "$*" in *Enter*) echo 1;; esac`), "dispatch target pane is dead"},
 	} {
 		err := tc.client.SendKeys(ctx, "a", "x")
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -62,7 +64,7 @@ func TestSendPastedWrapsTheLiteralInPasteMarkersAndSubmitsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := readFakeSent(t, client)
-	want := "-L fake-socket send-keys -t %1 -l -- \x1b[200~one\ntwo\x1b[201~\n-L fake-socket send-keys -t %1 Enter\n"
+	want := "-L fake-socket send-keys -t %1 -l -- \x1b[200~one\ntwo\x1b[201~\n-L fake-socket send-keys -t %1 Enter ; display-message -t %1 -p #{pane_dead}\n"
 	if sent != want {
 		t.Fatalf("send-keys calls = %q, want %q", sent, want)
 	}

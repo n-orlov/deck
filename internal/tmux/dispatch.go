@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -246,27 +247,38 @@ func (d *Dispatcher) verify(ctx context.Context) error {
 // TestDispatcherRefusesAfterSessionRenameEvenThoughPaneIDIsUnchanged
 // proves this Dispatcher refuses in the identical setup).
 func (d *Dispatcher) Send(ctx context.Context, args ...string) error {
-	if len(args) == 0 {
-		return errors.New("dispatch: args must include a tmux command name")
-	}
-	for _, arg := range args {
-		if arg == "-t" {
-			return fmt.Errorf("dispatch to %q: args must not include -t; Send always supplies the pane id captured at entry so no caller can dispatch by session name (PRD II-30)", d.target)
+	_, err := d.dispatch(ctx, args)
+	return err
+}
+
+// dispatch is Send for a sequence of commands run as one tmux invocation, each
+// given the captured pane id as its -t, and returns what they printed.
+func (d *Dispatcher) dispatch(ctx context.Context, commands ...[]string) ([]byte, error) {
+	var full []string
+	for i, args := range commands {
+		if len(args) == 0 {
+			return nil, errors.New("dispatch: args must include a tmux command name")
 		}
+		if slices.Contains(args, "-t") {
+			return nil, fmt.Errorf("dispatch to %q: args must not include -t; Send always supplies the pane id captured at entry so no caller can dispatch by session name (PRD II-30)", d.target)
+		}
+		if i > 0 {
+			full = append(full, ";")
+		}
+		full = append(full, args[0], "-t", d.target)
+		full = append(full, args[1:]...)
 	}
 	if err := d.verify(ctx); err != nil {
-		return fmt.Errorf("refuse dispatch to %q: %w", d.target, err)
+		return nil, fmt.Errorf("refuse dispatch to %q: %w", d.target, err)
 	}
-	full := make([]string, 0, len(args)+2)
-	full = append(full, args[0], "-t", d.target)
-	full = append(full, args[1:]...)
 	if err := d.noteInput(ctx); err != nil {
-		return fmt.Errorf("dispatch to %q: %w", d.target, err)
+		return nil, fmt.Errorf("dispatch to %q: %w", d.target, err)
 	}
-	if _, err := d.client.run(ctx, full...); err != nil {
-		return fmt.Errorf("dispatch to %q: %w", d.target, err)
+	output, err := d.client.run(ctx, full...)
+	if err != nil {
+		return nil, fmt.Errorf("dispatch to %q: %w", d.target, err)
 	}
 	// The key is in: a note that fails now must not read as a lost key.
 	_ = d.noteInput(ctx)
-	return nil
+	return output, nil
 }

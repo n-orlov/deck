@@ -21,6 +21,10 @@ var ErrMultilineUntyped = errors.New("this agent's input does not read a bracket
 // Shift+Tab, Ctrl-U, a `!` shell escape, all submitted by deck's own Enter.
 var ErrControlCharacter = errors.New("the message holds a control character (only tab and newline are allowed), so it cannot be typed into a pane")
 
+// ErrPaneEnded reports a typed initial message whose session's pane ended
+// before the message was submitted, so the session was never given it.
+var ErrPaneEnded = errors.New("the session's pane ended before the message was typed")
+
 // checkTypedText refuses what cannot safely be typed into a pane: any C0
 // control except tab, newline and carriage return, DEL, and the C1 controls.
 func checkTypedText(message string) error {
@@ -106,7 +110,8 @@ func (sp initialMessageSplice) apply(argv []string, redact bool) []string {
 // DeliverTypedMessage types message into a session whose adapter declares typed
 // delivery, as one line followed by one submit keystroke. The caller waits for
 // the session to be ready first. It refuses a session whose adapter takes its
-// message on the argv, and a multi-line message the adapter cannot paste.
+// message on the argv, and a multi-line message the adapter cannot paste. A
+// pane that has ended since it was ready is ErrPaneEnded.
 func (s Service) DeliverTypedMessage(ctx context.Context, session store.Session, message string) error {
 	adapter, ok := s.Agents.Lookup(session.Agent)
 	if !ok {
@@ -124,7 +129,18 @@ func (s Service) DeliverTypedMessage(ctx context.Context, session store.Session,
 		return err
 	}
 	defer release()
-	return s.TMux.SendKeys(ctx, session.Slug, message)
+	err = s.TMux.SendKeys(ctx, session.Slug, message)
+	if err != nil && s.paneEnded(ctx, session.Slug) {
+		return fmt.Errorf("%w: %w", ErrPaneEnded, err)
+	}
+	return err
+}
+
+// paneEnded reports that the session has no live pane: it is dead or gone. A
+// tmux that cannot be asked does not say so.
+func (s Service) paneEnded(ctx context.Context, slug string) bool {
+	_, live, err := s.TMux.PreviewPane(ctx, slug)
+	return err == nil && !live
 }
 
 // commonAffixes is the lengths of the longest common prefix of base and with,

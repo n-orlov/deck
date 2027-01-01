@@ -3,6 +3,7 @@ package tmux
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // namedKeyAllowlist is PRD phase3c item 35 (II-35): every name interactive
@@ -197,6 +198,25 @@ func (d *Dispatcher) SendNamedKey(ctx context.Context, name string) error {
 	}
 	if err := d.Send(ctx, "send-keys", name); err != nil {
 		return fmt.Errorf("send named key %q to %q: %w", name, d.target, err)
+	}
+	return nil
+}
+
+// Submit sends the Enter that submits what was typed, and refuses with
+// ErrPaneDead when the pane had ended by then. tmux accepts a key for a
+// retained dead pane and drops it, so the verify of the send before is not
+// enough: the pane can end between the two. The key and the read of
+// pane_dead are one tmux invocation, which tmux runs with no pane exit
+// handled in between, so a pane the Enter itself ends still reads live.
+func (d *Dispatcher) Submit(ctx context.Context) error {
+	output, err := d.dispatch(ctx,
+		[]string{"send-keys", "Enter"},
+		[]string{"display-message", "-p", "#{pane_dead}"})
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(output)) == "1" {
+		return fmt.Errorf("dispatch to %q: the Enter was dropped: %w", d.target, ErrPaneDead)
 	}
 	return nil
 }

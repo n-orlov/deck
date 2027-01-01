@@ -67,7 +67,7 @@ instead of the name.
           session to answer it; a folder-trust dialog of claude or agy: read
           it with -ctl prompt and name an option to -ctl answer --wait)
   exit 7  --wait: the session stopped or errored (also a typed session that did
-          before it was ready, with or without --wait: its message was not typed)
+          before its message was typed, with or without --wait)
   exit 1  the session could not be created (an unknown profile or a missing agent
           executable, for example); no session is left behind. Also --print when
           the reply cannot be read (after the name has been printed)`,
@@ -376,9 +376,13 @@ func driveCtlNew(inv ctlInvocation, settings config.Settings, session store.Sess
 	if !typed && !args.wait {
 		return session, "", 0
 	}
-	row, outcome, err := waitCtlTurn(settings, session, args.timeout, ctlNewOwnsTurn(args, typed))
-	if err == nil && typed {
-		err = typeWhenIdle(settings, row, outcome, args.message)
+	var row store.Session
+	var outcome string
+	var err error
+	if typed {
+		row, outcome, err = typeWhenIdle(settings, session, args)
+	} else {
+		row, outcome, err = waitCtlTurn(settings, session, args.timeout, ctlNewOwnsTurn(args, typed))
 	}
 	if err != nil {
 		return row, outcome, ctlFail(inv, ctlExitFailure, "%v", err)
@@ -408,21 +412,46 @@ func ctlNewReportedOutcome(args ctlNewArgs, outcome string) string {
 // ownTurn makes the wait accept an agent's idle only once the turn of the
 // message delivered at launch has begun and ended (ctlWaiter.ownTurn).
 func waitCtlTurn(settings config.Settings, session store.Session, timeout time.Duration, ownTurn bool) (store.Session, string, error) {
-	w := &ctlWaiter{settings: settings, ownTurn: ownTurn}
+	w := newCtlWaiter(settings, timeout, ownTurn)
 	defer w.close()
-	if timeout > 0 {
-		w.deadline = time.Now().Add(timeout)
-	}
 	return w.untilTurnEnds(session)
 }
 
-// typeWhenIdle types message once the wait ended idle; a session that stopped
-// or is waiting is left alone and reported by the wait's outcome.
-func typeWhenIdle(settings config.Settings, row store.Session, outcome, message string) error {
-	if outcome != "idle" {
-		return nil
+// newCtlWaiter is the waiter of a scoped wait, its deadline timeout from now
+// when positive.
+func newCtlWaiter(settings config.Settings, timeout time.Duration, ownTurn bool) *ctlWaiter {
+	w := &ctlWaiter{settings: settings, ownTurn: ownTurn}
+	if timeout > 0 {
+		w.deadline = time.Now().Add(timeout)
 	}
-	return deliverTypedInitialMessage(settings, row, message)
+	return w
+}
+
+// typeWhenIdle waits for a typed session to be ready and types the message
+// once the wait ends idle; a session that stopped or is waiting is left alone
+// and reported by the wait's outcome. A pane that has ended by the time the
+// message is typed was never given it, whatever the wait had just read, so the
+// wait goes on until the row says how the session ended.
+func typeWhenIdle(settings config.Settings, session store.Session, args ctlNewArgs) (store.Session, string, error) {
+	w := newCtlWaiter(settings, args.timeout, false)
+	defer w.close()
+	// No pause before the first wait or the one that reads the ended pane.
+	var pause time.Duration
+	for attempt := 0; ; attempt++ {
+		if attempt > 1 {
+			pause, _ = w.pause()
+		}
+		time.Sleep(pause)
+		row, outcome, err := w.untilTurnEnds(session)
+		if err != nil || outcome != "idle" {
+			return row, outcome, err
+		}
+		err = deliverTypedInitialMessage(settings, row, args.message)
+		if !errors.Is(err, service.ErrPaneEnded) {
+			return row, outcome, err
+		}
+		session = row
+	}
 }
 
 // deliverTypedInitialMessage types message into a session whose agent takes its

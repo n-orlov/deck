@@ -523,7 +523,8 @@ func (c Client) SendPasted(ctx context.Context, slug, literal string) error {
 }
 
 // sendLine sends payload as literal text and then one Enter, through a
-// Dispatcher on the session's verified pane id.
+// Dispatcher on the session's verified pane id. It succeeds only when the pane
+// had not ended when the Enter was sent.
 func (c Client) sendLine(ctx context.Context, slug, payload string) error {
 	if c.Socket == "" {
 		return errors.New("tmux socket name is required")
@@ -542,7 +543,7 @@ func (c Client) sendLine(ctx context.Context, slug, payload string) error {
 	if err := dispatcher.SendLiteral(ctx, payload); err != nil {
 		return fmt.Errorf("send keys to session %q: %w", slug, err)
 	}
-	if err := dispatcher.Send(ctx, "send-keys", "Enter"); err != nil {
+	if err := dispatcher.Submit(ctx); err != nil {
 		return fmt.Errorf("send Enter to session %q: %w", slug, err)
 	}
 	return nil
