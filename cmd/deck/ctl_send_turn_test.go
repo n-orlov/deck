@@ -190,6 +190,70 @@ func TestSendWaitTurnCountsNothingFromBeforeTheSubmission(t *testing.T) {
 	r.goesOn(r.send("--wait", "--timeout", "4s"))
 }
 
+// forget makes the session one whose conversation deck does not know, with no
+// transcript, and learn gives it that conversation.
+func (r *turnRig) forget() {
+	r.t.Helper()
+	if err := r.db.ForgetConversationID(context.Background(), "id-one", turnConversation, "hook", time.Now().UnixMilli()); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.Remove(r.transcript); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *turnRig) learn() {
+	if err := r.db.SetConversationID(context.Background(), "id-one", turnConversation, "hook", time.Now().UnixMilli()); err != nil {
+		r.t.Error(err)
+	}
+}
+
+// R558: a reply from before the submission counts for nothing also when deck
+// learns only after it which conversation the session has; a reply that comes
+// after it does.
+func TestSendWaitTurnWithAConversationLearnedAfterTheSubmission(t *testing.T) {
+	datedReply := func() string {
+		return strings.Replace(turnReply, "{", `{"timestamp":"`+time.Now().UTC().Format("2006-01-02T15:04:05.000Z")+`",`, 1)
+	}
+	start := func(t *testing.T) *turnRig {
+		r := newTurnRig(t, "claude", "running", sendEmpty)
+		r.forget()
+		timer := time.AfterFunc(500*time.Millisecond, func() { r.hook("idle", "stop") })
+		t.Cleanup(func() { timer.Stop() })
+		ctlSendAfterWait = func() {
+			r.hook("idle", "stop")
+			r.write(turnReply + datedReply())
+		}
+		return r
+	}
+	t.Run("the old replies alone", func(t *testing.T) {
+		r := start(t)
+		r.script(step{"idle", r.learn})
+		r.goesOn(r.send("--wait", "--timeout", "6s"))
+	})
+	t.Run("a new reply once it is known", func(t *testing.T) {
+		r := start(t)
+		r.script(step{"idle", r.learn}, step{"idle", func() { r.write(turnReply) }})
+		r.ends(r.send("--wait", "--timeout", "30s"), 0, "")
+	})
+	t.Run("a new reply before it is known", func(t *testing.T) {
+		r := start(t)
+		r.script(step{"idle", func() { r.write(datedReply()); r.learn() }})
+		r.ends(r.send("--wait", "--timeout", "30s"), 0, "")
+	})
+}
+
+// R558: the first reply of a conversation whose transcript the agent had not
+// begun at the submission is new.
+func TestSendWaitTurnSeesTheFirstReplyOfAConversation(t *testing.T) {
+	r := newTurnRig(t, "claude", "idle", sendEmpty)
+	if err := os.Remove(r.transcript); err != nil {
+		t.Fatal(err)
+	}
+	r.script(step{"idle", func() { r.write(turnPrompt + turnReply) }})
+	r.ends(r.send("--timeout", "30s"), 0, "")
+}
+
 // R558: an idle row and pane right after the send end nothing; the turn that
 // begins late does.
 func TestSendWaitTurnWaitsForATurnThatBeginsLate(t *testing.T) {

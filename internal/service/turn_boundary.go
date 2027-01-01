@@ -16,10 +16,9 @@ type TurnBoundary struct {
 	EventSeq, At int64
 	// LaunchGeneration names the launch the message was typed into.
 	LaunchGeneration string
-	// Replies marks the assistant records the transcript held; RepliesUnread
-	// is set when it could not be read, so no later record can be called new.
-	Replies       agent.ReplyMark
-	RepliesUnread bool
+	// Replies marks the assistant records the transcript held then, or as soon
+	// after as it was known and could be read (agent.RepliedSince).
+	Replies agent.ReplyMark
 	// PaneError is the probe's reason for an error the pane showed then, "" for
 	// none.
 	PaneError string
@@ -42,13 +41,14 @@ func (s Service) ReadTurnBoundary(ctx context.Context, session store.Session) (T
 	if boundary.PaneError, err = s.paneError(ctx, adapter, row); err != nil {
 		return boundary, err
 	}
-	boundary.Replies, boundary.RepliesUnread = s.markReplies(ctx, adapter, row)
+	boundary.Replies = s.markReplies(ctx, adapter, row)
 	// The number before the clock: an event recorded between the two is dated
 	// before the boundary, or counts as after it by both.
 	if boundary.EventSeq, err = s.Store.LastEventSeq(ctx, row.ID); err != nil {
 		return boundary, err
 	}
 	boundary.At = s.Clock.Now().UnixMilli()
+	boundary.Replies.At = boundary.At
 	return boundary, nil
 }
 
@@ -75,31 +75,48 @@ func replyJournal(adapter agent.Adapter, session store.Session) (agent.ReplyJour
 	return journal, ok && session.ConversationID != ""
 }
 
-// markReplies marks the assistant records the session's transcript holds.
-// unread reports a transcript that is there and could not be read.
-func (s Service) markReplies(ctx context.Context, adapter agent.Adapter, session store.Session) (mark agent.ReplyMark, unread bool) {
+// markReplies marks the assistant records the session's transcript holds. The
+// mark is zero when there is no conversation yet, or its transcript could not
+// be read: RepliedSince then marks it once it can.
+func (s Service) markReplies(ctx context.Context, adapter agent.Adapter, session store.Session) agent.ReplyMark {
 	journal, ok := replyJournal(adapter, session)
 	if !ok {
-		return mark, false
+		return agent.ReplyMark{}
 	}
 	in := s.sessionTranscriptInput(ctx, adapter, session)
 	mark, err := underContext(ctx, func() (agent.ReplyMark, error) { return agent.MarkReplies(journal, in) })
-	return mark, err != nil
+	if err != nil {
+		return agent.ReplyMark{}
+	}
+	return mark
+}
+
+// replySearch is one answer of agent.RepliedSince.
+type replySearch struct {
+	replied bool
+	mark    agent.ReplyMark
 }
 
 // RepliedSince reports whether the session's transcript holds an assistant
 // record it did not hold at boundary. A transcript that cannot be read holds
-// none.
-func (s Service) RepliedSince(ctx context.Context, session store.Session, boundary TurnBoundary) bool {
+// none. One that the boundary does not mark is marked in it now.
+func (s Service) RepliedSince(ctx context.Context, session store.Session, boundary *TurnBoundary) bool {
 	adapter, ok := s.Agents.Lookup(session.Agent)
-	if !ok || boundary.RepliesUnread {
+	if !ok {
 		return false
 	}
 	journal, ok := replyJournal(adapter, session)
 	if !ok {
 		return false
 	}
-	in := s.sessionTranscriptInput(ctx, adapter, session)
-	replied, err := underContext(ctx, func() (bool, error) { return agent.RepliedSince(journal, in, boundary.Replies) })
-	return err == nil && replied
+	in, mark := s.sessionTranscriptInput(ctx, adapter, session), boundary.Replies
+	search, err := underContext(ctx, func() (search replySearch, err error) {
+		search.replied, search.mark, err = agent.RepliedSince(journal, in, mark)
+		return search, err
+	})
+	if err != nil {
+		return false
+	}
+	boundary.Replies = search.mark
+	return search.replied
 }

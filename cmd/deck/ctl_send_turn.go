@@ -197,7 +197,7 @@ func (w *ctlWaiter) lookAtTurn(ctx context.Context, before store.Session, turn *
 	if outcome == "" && *sample != nil {
 		outcome = turn.sampled(**sample)
 	}
-	if outcome == "" && !turn.replied && w.watch.Service.RepliedSince(ctx, row, turn.boundary) {
+	if outcome == "" && !turn.replied && w.watch.Service.RepliedSince(ctx, row, &turn.boundary) {
 		turn.replied, turn.begun = true, true
 	}
 	return row, outcome, nil
