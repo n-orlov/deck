@@ -168,10 +168,10 @@ func findCtlReadSession(inv ctlInvocation, ref string) (config.Settings, store.S
 	if code != 0 {
 		return config.Settings{}, store.Session{}, code
 	}
-	_ = target.db.Close()
 	if !found {
-		return target.settings, store.Session{}, ctlFail(inv, ctlExitNotFound, "no session %q", ref)
+		return config.Settings{}, store.Session{}, ctlFail(inv, ctlExitNotFound, "no session %q", ref)
 	}
+	_ = target.db.Close()
 	return target.settings, target.session, 0
 }
 

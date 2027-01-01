@@ -408,6 +408,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   3 with one line on stderr, and nothing is created: for a profile that does not exist the line
   names it and says so (`deck -ctl show: no session "work/api": no profile "work"`), and a session
   missing from a profile that exists, or a name with a `/` that matches nothing, is the same exit 3.
+  A profile that has no `state.db` yet holds no session, and looking one up there does not create the file.
   The call's own unknown profile (`deck <profile> -ctl`) stays exit 1.
 
   Output is human-readable lines by default and, with `--json`, exactly one JSON document on stdout followed

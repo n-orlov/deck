@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -34,7 +36,6 @@ func openCtlSession(inv ctlInvocation, ref string) (ctlTarget, int) {
 	if code != 0 || found {
 		return target, code
 	}
-	_ = target.db.Close()
 	addressed, rest, code := ctlAddressed(inv, ref)
 	if code != 0 {
 		return ctlTarget{}, code
@@ -43,17 +44,21 @@ func openCtlSession(inv ctlInvocation, ref string) (ctlTarget, int) {
 	if code != 0 || found {
 		return target, code
 	}
-	_ = target.db.Close()
 	return ctlTarget{}, ctlFail(inv, ctlExitNotFound, "no session %q", ref)
 }
 
-// lookCtlSession opens the profile of inv and looks ref up in it by exact name
-// or #<id>. A code other than 0 was already reported; with 0 the caller owes
-// db.Close, whether or not the session was found.
+// lookCtlSession looks ref up in the profile of inv by exact name or #<id>. A
+// code other than 0 was already reported. Only a session that was found comes
+// with an open store, which the caller then owes db.Close.
 func lookCtlSession(inv ctlInvocation, ref string) (ctlTarget, bool, int) {
 	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, inv.profile)
 	if err != nil {
 		return ctlTarget{}, false, ctlFail(inv, ctlExitFailure, "configuration: %v", err)
+	}
+	// Opening the store would create it. A profile without one holds no
+	// session, and a lookup that finds nothing creates nothing (SPEC §3.4).
+	if _, err := os.Stat(settings.Paths.StateDB); errors.Is(err, fs.ErrNotExist) {
+		return ctlTarget{}, false, 0
 	}
 	db, code := openCtlStore(inv)
 	if db == nil {
@@ -64,7 +69,11 @@ func lookCtlSession(inv ctlInvocation, ref string) (ctlTarget, bool, int) {
 		_ = db.Close()
 		return ctlTarget{}, false, ctlFail(inv, ctlExitFailure, "%v", err)
 	}
-	return ctlTarget{inv: inv, settings: settings, db: db, session: session}, found, 0
+	if !found {
+		_ = db.Close()
+		return ctlTarget{}, false, 0
+	}
+	return ctlTarget{inv: inv, settings: settings, db: db, session: session}, true, 0
 }
 
 // ctlAddressed reads ref as an address: the invocation on the profile before

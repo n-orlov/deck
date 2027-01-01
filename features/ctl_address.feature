@@ -7,6 +7,7 @@ Feature: `deck -ctl` reaches a session of another profile by <profile>/<name> an
   Background:
     Given the profile "work" exists
     And deck runs use the tmux socket deck derives for each profile
+    And a shell session "near" is created in the profile "default"
     And a shell session "far" is created in the profile "work"
 
   Scenario: wait, send, read and show from the default profile act on the other profile's session

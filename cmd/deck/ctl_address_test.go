@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,6 +140,53 @@ func TestCtlAddressThatFindsNothingIsExit3(t *testing.T) {
 	}
 	if code, _, stderr := runWithEnv(t, env, "nosuch", "-ctl", "show", "far"); code != ctlExitFailure || !strings.Contains(stderr, `no profile "nosuch"`) {
 		t.Errorf("deck nosuch -ctl show: exit %d, stderr %q, want 1", code, stderr)
+	}
+}
+
+// deckFiles lists every file and directory under the directories env names.
+func deckFiles(t *testing.T, env []string) []string {
+	t.Helper()
+	var files []string
+	for _, kv := range env {
+		_, root, _ := strings.Cut(kv, "=")
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			files = append(files, path)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return files
+}
+
+// R571: a lookup that finds nothing creates nothing, also in a profile that
+// exists and has no state database yet, addressed or the call's own.
+func TestCtlAddressThatFindsNothingCreatesNothing(t *testing.T) {
+	env := addressEnv(t)
+	if code, _, stderr := runWithEnv(t, env, "--create-profile", "empty"); code != 0 {
+		t.Fatalf("--create-profile: exit %d, %q", code, stderr)
+	}
+	before := deckFiles(t, env)
+	for _, lead := range [][]string{{"-ctl"}, {"empty", "-ctl"}} {
+		for _, verb := range [][]string{{"show"}, {"read"}, {"wait"}, {"send", "-m", "hi"}} {
+			for _, ref := range []string{"empty/missing", "empty/#missing", "nosuch/missing", "work/missing", "missing"} {
+				args := append(append(append([]string{}, lead...), verb[0], ref), verb[1:]...)
+				code, stdout, stderr := runWithEnv(t, env, args...)
+				if code != ctlExitNotFound || stdout != "" || strings.Count(stderr, "\n") != 1 {
+					t.Errorf("deck %q: exit %d, stdout %q, stderr %q, want 3, nothing and one line", args, code, stdout, stderr)
+				}
+				if after := deckFiles(t, env); !slices.Equal(after, before) {
+					t.Fatalf("deck %q changed the files from %q to %q", args, before, after)
+				}
+			}
+		}
 	}
 }
 
