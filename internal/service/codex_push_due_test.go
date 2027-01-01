@@ -285,7 +285,7 @@ func TestCodexLaunchNameNotKeptSendsNoEnterIntoAChangedPane(t *testing.T) {
 		r.pane.onTyped = func() { r.pane.screen = codexFixture(t, "waiting") }
 		r.tick()
 		r.pane.screen = codexFixture(t, "idle")
-		release, err := r.svc.holdPaneForMessage(context.Background(), "row-a")
+		release, err := r.svc.holdPaneForMessage(context.Background(), "row-a", false)
 		release()
 		if err != nil || r.pane.typed != "" {
 			t.Fatalf("err %v, composer %q, keys %v", err, r.pane.typed, r.pane.log)
@@ -472,7 +472,7 @@ func TestCodexMessageNeverJoinsALeftoverRename(t *testing.T) {
 	r.pane.onTyped = func() { r.pane.screen = codexFixture(t, "waiting") }
 	r.rename("new name")
 	r.pane.screen = codexFixture(t, "idle")
-	release, err := r.svc.holdPaneForMessage(context.Background(), "row-a")
+	release, err := r.svc.holdPaneForMessage(context.Background(), "row-a", false)
 	release()
 	if err != nil || r.pane.typed != "" || !slices.Contains(r.pane.log, "send:\x15") {
 		t.Fatalf("err %v, composer %q, keys %v", err, r.pane.typed, r.pane.log)

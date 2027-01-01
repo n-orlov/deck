@@ -131,21 +131,21 @@ func TestNewAndCtlNewReportAMissingQwenAndAgy(t *testing.T) {
 	}
 }
 
-// R499: `-ctl send` probes the pane of a qwen or agy row before typing and
-// refuses a dialog even though the row is stored idle. A claude, codex, copilot
-// or pi row is not probed: its pane, showing that agent's own dialog where deck
-// has a rule for one, is never captured and takes the message.
-func TestCtlSendProbesOnlyQwenAndAgyPanes(t *testing.T) {
+// R499, R556: `-ctl send` reads the pane of every row before typing and
+// refuses a dialog even though the row is stored idle: a qwen or agy one by its
+// probe, a claude, codex or copilot one by its dialog detector. A pi pane with
+// no dialog takes the message.
+func TestCtlSendRefusesTheDialogOnEachKindsPane(t *testing.T) {
 	cases := []struct {
 		kind, capture string
-		probed        bool
+		refused       bool
 	}{
-		{kind: "claude", capture: "claude/waiting-permission.txt"},
-		{kind: "codex", capture: "codex/waiting.txt"},
-		{kind: "copilot", capture: "copilot/permission.txt"},
+		{kind: "claude", capture: "claude/waiting-permission.txt", refused: true},
+		{kind: "codex", capture: "codex/waiting.txt", refused: true},
+		{kind: "copilot", capture: "copilot/permission.txt", refused: true},
 		{kind: "pi"},
-		{kind: "qwen", capture: "qwen/waiting-permission.txt", probed: true},
-		{kind: "agy", capture: "agy/waiting-permission.txt", probed: true},
+		{kind: "qwen", capture: "qwen/waiting-permission.txt", refused: true},
+		{kind: "agy", capture: "agy/waiting-permission.txt", refused: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -168,7 +168,7 @@ func TestCtlSendProbesOnlyQwenAndAgyPanes(t *testing.T) {
 				}
 				pane = path
 			}
-			checkCtlSendProbe(t, tc.kind, pane, tc.probed)
+			checkCtlSendProbe(t, tc.kind, pane, tc.refused)
 		})
 	}
 }
@@ -176,7 +176,7 @@ func TestCtlSendProbesOnlyQwenAndAgyPanes(t *testing.T) {
 // checkCtlSendProbe seeds one idle row of kind whose pane shows the file dialog,
 // sends it a message through a tmux that logs its commands, and checks whether
 // the pane was captured and whether anything was typed.
-func checkCtlSendProbe(t *testing.T, kind, dialog string, probed bool) {
+func checkCtlSendProbe(t *testing.T, kind, dialog string, refused bool) {
 	t.Helper()
 	env, bin := surfaceEnv(t)
 	realTmux, err := exec.LookPath("tmux")
@@ -217,10 +217,10 @@ func checkCtlSendProbe(t *testing.T, kind, dialog string, probed bool) {
 	}
 	captured := strings.Contains(string(commands), "capture-pane")
 	typed := strings.Contains(string(commands), "send-keys")
-	if captured != probed {
-		t.Errorf("%s: pane captured = %v, want %v; tmux commands:\n%s", kind, captured, probed, commands)
+	if !captured {
+		t.Errorf("%s: the pane was not captured; tmux commands:\n%s", kind, commands)
 	}
-	if probed {
+	if refused {
 		if code != ctlExitRefused || stdout != "" || !strings.Contains(stderr, "waiting for an answer") || typed {
 			t.Errorf("%s: exit=%d stdout=%q stderr=%q typed=%v, want the waiting refusal and no key; tmux commands:\n%s", kind, code, stdout, stderr, typed, commands)
 		}

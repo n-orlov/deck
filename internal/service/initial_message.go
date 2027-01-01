@@ -124,7 +124,7 @@ func (s Service) DeliverTypedMessage(ctx context.Context, session store.Session,
 	if err := checkInitialMessage(caps, message); err != nil {
 		return err
 	}
-	release, err := s.holdPaneForMessage(ctx, session.ID)
+	release, err := s.holdPaneForMessage(ctx, session.ID, false)
 	if err != nil {
 		return err
 	}
@@ -173,7 +173,9 @@ func CheckTypedMessage(caps agent.Caps, message string) error {
 // initial-message delivery: as one bracketed paste when the adapter's input
 // reads one, else as one line, followed by exactly one submit keystroke. The
 // caller has checked the session's state (SPEC §3.4, the `send` state rules).
-func (s Service) TypeMessage(ctx context.Context, session store.Session, message string) error {
+// The pane itself is judged here, by checks, while it is held: ctx ends that
+// judging (ErrSendExpired), never the typing.
+func (s Service) TypeMessage(ctx context.Context, session store.Session, message string, checks SendChecks) error {
 	adapter, ok := s.Agents.Lookup(session.Agent)
 	if !ok {
 		return fmt.Errorf("no adapter for agent kind %q", session.Agent)
@@ -184,11 +186,15 @@ func (s Service) TypeMessage(ctx context.Context, session store.Session, message
 	}
 	// A rename being typed into this pane is finished first, and a command one
 	// left unsent is cleared (SPEC §8).
-	release, err := s.holdPaneForMessage(ctx, session.ID)
+	release, err := s.holdPaneForMessage(ctx, session.ID, true)
 	if err != nil {
-		return err
+		return sendExpired(ctx, err)
 	}
 	defer release()
+	if err := s.checkPane(ctx, adapter, session.Slug, checks); err != nil {
+		return sendExpired(ctx, err)
+	}
+	ctx = context.WithoutCancel(ctx)
 	if caps.BracketedPaste {
 		return s.TMux.SendPasted(ctx, session.Slug, message)
 	}

@@ -885,7 +885,7 @@ func TestPushDueSendHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := mustGet(t, db, "row-a")
-	if err := svc.TypeMessage(context.Background(), session, "hello from send"); err != nil {
+	if err := svc.TypeMessage(context.Background(), session, "hello from send", SendChecks{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -936,7 +936,7 @@ func TestPushDueAndASendFromAnotherProcessDoNotMix(t *testing.T) {
 // message's, and the composer as the message would find it.
 func (r dueRig) letMessageIn() error {
 	r.t.Helper()
-	release, err := r.svc.holdPaneForMessage(context.Background(), "row-a")
+	release, err := r.svc.holdPaneForMessage(context.Background(), "row-a", false)
 	release()
 	return err
 }
@@ -1066,7 +1066,7 @@ func TestPushDueMessageAfterAnEndedAttemptArrivesAlone(t *testing.T) {
 		t.Fatal("the attempt sent its Enter")
 	}
 	r.svc.NamePane = nil
-	if err := r.svc.TypeMessage(context.Background(), session, "hello from send"); err != nil {
+	if err := r.svc.TypeMessage(context.Background(), session, "hello from send", SendChecks{}); err != nil {
 		t.Fatal(err)
 	}
 	awaitLines(t, log, "\x1b[200~hello from send\x1b[201~")

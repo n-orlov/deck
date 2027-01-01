@@ -17,9 +17,9 @@ func init() {
 	registerCtlVerb(ctlVerb{
 		name:         "send",
 		valueOptions: []string{"-m", "--timeout"},
-		summary:      "type a message into a session that is ready for it (--wait, --resume, --json)",
-		usage: `usage: deck [<profile>] -ctl send <session> [--wait] [--resume] [--timeout <duration>] [--json]
-                               [-m MSG | -] [--] [<message>]
+		summary:      "type a message into a session that is ready for it (--wait, --resume, --ignore-input, --json)",
+		usage: `usage: deck [<profile>] -ctl send <session> [--wait] [--resume] [--ignore-input]
+                               [--timeout <duration>] [--json] [-m MSG | -] [--] [<message>]
 Types the message into the session's pane, without attaching: as one bracketed
 paste (so a multi-line message stays one prompt) when the agent reads one, then
 one submit keystroke. The message is one source: the <message> argument, -m MSG,
@@ -42,11 +42,22 @@ The session's state decides:
                 through the same path as the TUI's r key, waits for idle and
                 sends. A lost conversation (see resume --help) is not resumed:
                 exit 4, nothing sent; -ctl resume --fresh starts it blank
+The pane is then read once, straight before typing:
+  a dialog      nothing is typed, whatever status is stored: exit 4, or exit 6
+                after a wait (claude, codex, copilot, pi; qwen and agy as
+                above). No option skips it
+  typed text    the input line of claude, codex or copilot holds typed text:
+                refused (exit 4), unless --wait: send then waits until it is
+                gone, and types once the session is idle and its pane does not
+                show the agent working. --ignore-input types anyway. A
+                suggestion or placeholder is no typed text; an input line deck
+                cannot read is sent to as before
 --timeout <duration> (Go duration syntax, positive, default none) ends the
-wait --wait or --resume starts with exit 5, and nothing is sent. A session
-that stopped or errored during the wait is exit 7. A multi-line message for an
-agent that cannot take a bracketed paste is exit 4. So is a message to an agent
-whose input holds an unsent rename command together with other text.
+whole wait --wait or --resume starts with exit 5, and nothing is sent. A
+session that stopped or errored during the wait is exit 7. A multi-line message
+for an agent that cannot take a bracketed paste is exit 4. So is a message to
+an agent whose input holds an unsent rename command together with other text,
+also with --wait or --ignore-input.
 On success stdout holds "<name>: sent"; with --json one object with the keys
 session, id, status (the row's status when the message was sent) and bytes.
 Nothing is written to stdout when nothing was sent.`,
@@ -62,8 +73,10 @@ type ctlSendArgs struct {
 	stdin   bool   // the "-" source was given
 	wait    bool
 	resume  bool
-	timeout time.Duration // 0: none
-	asJSON  bool
+	// ignoreInput types the message whatever the input line holds.
+	ignoreInput bool
+	timeout     time.Duration // 0: none
+	asJSON      bool
 }
 
 // parseCtlSendArgs reads `<session>`, the options and the message sources; an
@@ -73,7 +86,9 @@ func parseCtlSendArgs(args []string) (ctlSendArgs, error) {
 	var positional []string
 	timeoutText := ""
 	targets := map[string]*string{"-m": &out.message, "--timeout": &timeoutText}
-	switches := map[string]*bool{"--wait": &out.wait, "--resume": &out.resume, "--json": &out.asJSON}
+	switches := map[string]*bool{
+		"--wait": &out.wait, "--resume": &out.resume, "--ignore-input": &out.ignoreInput, "--json": &out.asJSON,
+	}
 	options := true
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -211,6 +226,8 @@ type ctlSender struct {
 	settings config.Settings
 	args     ctlSendArgs
 	message  string
+	// waiter runs every wait of the send, under the one --timeout.
+	waiter *ctlWaiter
 }
 
 // run applies the state rules, resumes and waits as they ask, then types.
@@ -222,6 +239,8 @@ func (s ctlSender) run(session store.Session) int {
 	if plan.refusal != "" {
 		return ctlFail(s.inv, ctlExitRefused, "%s", plan.refusal)
 	}
+	s.waiter = &ctlWaiter{settings: s.settings}
+	defer s.waiter.close()
 	row := session
 	if plan.resume {
 		var code int
@@ -235,7 +254,7 @@ func (s ctlSender) run(session store.Session) int {
 			return code
 		}
 	}
-	return s.deliver(row, plan.wait)
+	return s.deliver(session, row, plan.wait)
 }
 
 // checkTypeable refuses, before anything is waited for, a message the
@@ -278,26 +297,96 @@ func ctlSendLostHint(err error) string {
 	return ""
 }
 
+// startWait starts the send's --timeout, once: a later wait gets what is left.
+func (s ctlSender) startWait() {
+	if s.args.timeout > 0 && s.waiter.deadline.IsZero() {
+		s.waiter.deadline = time.Now().Add(s.args.timeout)
+	}
+}
+
 // waitForIdle blocks until the session is idle, as `wait` does, ending the
 // send with the wait's own codes when it is not.
 func (s ctlSender) waitForIdle(session store.Session) (store.Session, int) {
-	w := &ctlWaiter{settings: s.settings}
-	defer w.close()
-	if s.args.timeout > 0 {
-		w.deadline = time.Now().Add(s.args.timeout)
-	}
-	row, outcome, err := w.untilTurnEnds(session)
+	s.startWait()
+	row, outcome, err := s.waiter.untilTurnEnds(session)
 	switch {
 	case err != nil:
 		return row, ctlFail(s.inv, ctlExitFailure, "%v", err)
-	case outcome == "waiting":
-		return row, ctlFail(s.inv, ctlExitWaiting, "session %q is waiting for an answer: nothing was sent", row.Name)
-	case outcome == "stopped" || outcome == "error":
-		return row, ctlFail(s.inv, ctlExitStopped, "session %q is %s: nothing was sent", row.Name, row.Status)
 	case outcome == "timeout":
 		return row, ctlFail(s.inv, ctlExitTimeout, "timed out waiting for session %q to be idle (status %s): nothing was sent", row.Name, row.Status)
+	case outcome != "idle":
+		return row, s.endedWait(row, outcome)
 	}
 	return row, 0
+}
+
+// endedWait ends a send whose wait met a session that is waiting, stopped or
+// errored.
+func (s ctlSender) endedWait(row store.Session, outcome string) int {
+	if outcome == "waiting" {
+		return s.dialogRefusal(row, true)
+	}
+	return ctlFail(s.inv, ctlExitStopped, "session %q is %s: nothing was sent", row.Name, row.Status)
+}
+
+// dialogRefusal ends a send that met a dialog, with the codes a stored
+// `waiting` gets: exit 6 when the send had waited first, else exit 4.
+func (s ctlSender) dialogRefusal(row store.Session, waited bool) int {
+	if waited {
+		return ctlFail(s.inv, ctlExitWaiting, "session %q is waiting for an answer: nothing was sent", row.Name)
+	}
+	return ctlFail(s.inv, ctlExitRefused, "%s", ctlSendWaitingRefusal(row.Name))
+}
+
+// ctlSendBetweenLooks runs each time a send has let the pane go to wait for
+// typed text to leave the input line, with the moment the wait ends (zero:
+// none); tests substitute it to change what the next look meets.
+var ctlSendBetweenLooks = func(time.Time) {}
+
+// inputTimeout ends a send whose --timeout passed while it waited for typed
+// text to leave the input line.
+func (s ctlSender) inputTimeout(row store.Session) int {
+	return ctlFail(s.inv, ctlExitTimeout, "timed out waiting for session %q: its input line held text (status %s): nothing was sent", row.Name, row.Status)
+}
+
+// nextLook waits, the pane not held, until the input line is worth another
+// look: the row is read again, and one that is running or starting is waited
+// for. began is the row as the send found it: an `error` it still holds by that
+// same verdict stays sendable.
+func (s ctlSender) nextLook(began, row store.Session) (store.Session, int) {
+	s.startWait()
+	ctx, cancel := s.waiter.context()
+	defer cancel()
+	for {
+		ctlSendBetweenLooks(s.waiter.deadline)
+		pause, expired := s.waiter.pause()
+		if expired {
+			return row, s.inputTimeout(row)
+		}
+		time.Sleep(pause)
+		next, err := s.waiter.pass(ctx, row.ID)
+		if s.waiter.expired(ctx) {
+			return row, s.inputTimeout(row)
+		}
+		if err != nil {
+			return row, ctlFail(s.inv, ctlExitFailure, "%v", err)
+		}
+		row = next
+		outcome, done := ctlWaitOutcome(row)
+		switch {
+		case !done: // running or starting
+		case outcome == "idle" || sameErrorVerdict(began, row):
+			return row, 0
+		default:
+			return row, s.endedWait(row, outcome)
+		}
+	}
+}
+
+// sameErrorVerdict reports that row still holds the `error` of began: the
+// same status since the same moment.
+func sameErrorVerdict(began, row store.Session) bool {
+	return began.Status == "error" && row.Status == "error" && row.StatusAt == began.StatusAt
 }
 
 // paneRefusal probes the pane of an agent that is probed before a send and
@@ -311,27 +400,67 @@ func (s ctlSender) paneRefusal(sessions service.Service, row store.Session, wait
 		return ctlFail(s.inv, ctlExitFailure, "send to %q: %v", row.Name, err)
 	case !dialog:
 		return 0
-	case waited:
-		return ctlFail(s.inv, ctlExitWaiting, "session %q is waiting for an answer: nothing was sent", row.Name)
 	}
-	return ctlFail(s.inv, ctlExitRefused, "%s", ctlSendWaitingRefusal(row.Name))
+	return s.dialogRefusal(row, waited)
 }
 
-// deliver types the message and prints the result, unless the pane of an agent
-// that is probed before a send shows a dialog. waited reports that the send
-// waited for the session first.
-func (s ctlSender) deliver(row store.Session, waited bool) int {
+// deliver types the message and prints the result, unless the pane shows a
+// dialog or typed text. With --wait it looks again until the typed text is
+// gone, letting the pane go in between. began is the row as the send found it,
+// and waited reports that the send waited for the session first.
+func (s ctlSender) deliver(began, row store.Session, waited bool) int {
 	db, sessions, err := openDetachedService(s.settings, newAgentRegistry())
 	if err != nil {
 		return ctlFail(s.inv, ctlExitFailure, "%v", err)
 	}
 	defer func() { _ = db.Close() }()
-	if code := s.paneRefusal(sessions, row, waited); code != 0 {
-		return code
+	held := false // the input held text, and the send waits for it to go
+	for {
+		if code := s.paneRefusal(sessions, row, waited || held); code != 0 {
+			return code
+		}
+		err := s.typeOnce(sessions, row, held)
+		switch {
+		case err == nil:
+			return s.sent(sessions, row)
+		case errors.Is(err, service.ErrDialogOnPane):
+			return s.dialogRefusal(row, waited || held)
+		case errors.Is(err, service.ErrInputTyped) && !s.args.wait:
+			return ctlFail(s.inv, ctlExitRefused, "session %q has typed text in its input line: nothing was sent (--wait waits until it is gone, --ignore-input types anyway)", row.Name)
+		case ctlSendLooksAgain(err, held):
+			held = true
+		case held && errors.Is(err, service.ErrSendExpired):
+			return s.inputTimeout(row)
+		default:
+			return ctlFail(s.inv, typeMessageExitCode(err), "send to %q: %v", row.Name, err)
+		}
+		var code int
+		if row, code = s.nextLook(began, row); code != 0 {
+			return code
+		}
 	}
-	if err := sessions.TypeMessage(context.Background(), row, s.message); err != nil {
-		return ctlFail(s.inv, typeMessageExitCode(err), "send to %q: %v", row.Name, err)
+}
+
+// ctlSendLooksAgain reports a pane that a waiting send looks at again: typed
+// text, and after it a working agent or a pane that has just ended.
+func ctlSendLooksAgain(err error, held bool) bool {
+	return errors.Is(err, service.ErrInputTyped) ||
+		held && (errors.Is(err, service.ErrAgentWorking) || errors.Is(err, service.ErrPaneEnded))
+}
+
+// typeOnce takes the pane, judges it and types the message. Once the send
+// waits for typed text, its --timeout ends the judging too.
+func (s ctlSender) typeOnce(sessions service.Service, row store.Session, held bool) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	if held {
+		ctx, cancel = s.waiter.context()
 	}
+	defer cancel()
+	return sessions.TypeMessage(ctx, row, s.message, service.SendChecks{IgnoreInput: s.args.ignoreInput, AfterTypedText: held})
+}
+
+// sent records and prints a message that was typed.
+func (s ctlSender) sent(sessions service.Service, row store.Session) int {
 	if err := sessions.RecordCtl(context.Background(), row.ID, "send", &s.message); err != nil {
 		return ctlFail(s.inv, ctlExitFailure, "message to %q was sent but its audit record failed: %v", row.Name, err)
 	}

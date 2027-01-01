@@ -671,8 +671,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   carry the reply byte-exact (JSON escapes the control bytes) and `list --json` and `show --json` carry the
   stored values.
 - **`-ctl send` types a message into an existing session, by the session's state.**
-  `deck [<profile>] -ctl send <session> [--wait] [--resume] [--timeout <duration>] [--json]
-  [-m <message> | -] [--] [<message>]` types the message into the session's pane without
+  `deck [<profile>] -ctl send <session> [--wait] [--resume] [--ignore-input] [--timeout <duration>]
+  [--json] [-m <message> | -] [--] [<message>]` types the message into the session's pane without
   attaching, and prints `<name>: sent` (or, with `--json`, one object with
   the keys `session`, `id`, `status` and `bytes`). The state rules are §11.1's: a session that is
   `idle` or `error` takes the message; `running` and `starting` refuse it (exit 4) unless
@@ -685,7 +685,28 @@ so that work and home, or two organisations, never share a session list. (It is 
   (§8.5, §8.6), and a `waiting` verdict refuses the send as a stored `waiting` does (exit 4, or
   exit 6 after a wait), with no key sent and the row untouched, so a row stored as `idle` whose pane
   shows a permission dialog is never typed into. A pane that cannot be read is exit 1 with nothing
-  typed. No other kind is probed: its stored status alone decides. The message is exactly one of the `<message>` argument, `-m`, or stdin
+  typed. No other kind has that probe. **Every row's pane is then judged once more, for a dialog and
+  for typed text**, on one capture of the visible screen taken while the pane is held, after deck's
+  own leftover rename is cleared and straight before the message is typed:
+  - *A dialog.* When the agent's dialog detector (claude, codex, copilot, pi) finds one that has the
+    keyboard, nothing is typed, whatever status is stored: exit 4, or exit 6 when the send had
+    waited first. No option skips this. A dialog that hides a kept rename command (§8) is answered
+    the same way, at once.
+  - *Typed text.* When the input reads `typed` (as `show`'s `input` does: claude, codex and copilot,
+    shell mode included; a suggestion or placeholder is not typed text), nothing is typed and the
+    send is exit 4 with `input line` in the cause. With `--wait` it waits until the input is no
+    longer `typed`, letting the pane go between two looks, and at each look runs the wait's scoped
+    reconcile and probe and reads the row again: `running` and `starting` are waited out, `waiting`
+    is exit 6, `stopped` and `error` are exit 7, except that a row that was `error` when the send
+    began, and still is by the same verdict, stays sendable. Once typed text has gone, the capture
+    that is read before typing is probed too: a pane that shows the agent working counts as a
+    `running` row, also when its prompt hook has not arrived. One `--timeout` covers the whole wait,
+    for `idle` and for the input line: exit 5, and a send that met typed text says that the input
+    held text.
+  - `--ignore-input` skips the check for typed text and nothing else. An input that reads `empty` or
+    `unknown` (no composer reader: pi, qwen, agy, shell; or no composer on the screen) is typed into
+    as the state rules allow, with no wait.
+  The message is exactly one of the `<message>` argument, `-m`, or stdin
   (`-`, or a stdin that is not a terminal when none was given); more than one source, an empty
   message and one over 64 KiB are exit 2 and nothing is typed; a message that starts with `-`
   follows `--`. A session that matches nothing is exit 3. `send` types into the pane only after the
@@ -698,7 +719,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   the same pane, also from another process, and no rename starts while the message is typed (§8
   "Pushing a rename"). A rename command that an ended attempt left unsent in the input is cleared first,
   so the message is never glued onto it; where deck cannot do that safely the message is exit 4 with
-  `unsent rename command` in the cause and nothing of it typed. A multi-line message (one holding a CR or LF) for an agent that reads no bracketed paste is exit 4
+  `unsent rename command` in the cause and nothing of it typed, also with `--wait` or
+  `--ignore-input`. A multi-line message (one holding a CR or LF) for an agent that reads no bracketed paste is exit 4
   with `bracketed paste` in the cause, checked before anything is waited for or typed. So is a message
   holding a control character other than tab, LF or CR (any other C0 control, DEL, or a C1 control), with
   `control character` in the cause: an ESC could close the bracketed paste early and turn the rest of
@@ -2748,7 +2770,9 @@ launch, a hook's pass) types in its own course.
   one `Ctrl-U` goes before the message. When the composer holds any other rename command, or the kept
   one with other text or only a part of it, or a dialog hides the composer while a command is kept,
   deck clears nothing: it waits, within the time one tmux send has, for that to pass, and else refuses
-  the message. Any other draft in the composer is left as it is.
+  the message. `-ctl send` does not wait out a dialog that the adapter detects: it refuses with the
+  dialog's own codes at once (§3.4). Any other draft in the composer is left as it is; `-ctl send`
+  then refuses it as typed text unless `--ignore-input` (§3.4).
 
 After a send, an adapter that claims an observation source has the pushed name held in
 `pending_harness_name`, stamped with the send time. While a name is pending, the hook and tick
@@ -4974,9 +4998,13 @@ and it is narrow on purpose. Its state rules, from the row's status (§7):
   (`a`) or use the interactive preview (§11.9). The one dialog `-ctl` answers is the folder-trust dialog of
   `claude` and `agy`, with `-ctl answer` (§3.4): the caller reads it with `-ctl prompt` and names the whole
   label of the option to press. `send` never does.
+- **Neither typed text nor a dialog is typed into** (§3.4). Whatever the status, the pane is read
+  straight before typing: a dialog is refused like `waiting`, and typed text in the input line is
+  exit 4, or with `--wait` waited out. `--ignore-input` types over typed text, never into a dialog.
 - **`--wait` waits as `wait` does** (§3.4): from the stored status, running the scoped liveness
-  reconcile and pane probe, with no TUI needed, and nothing is typed until the session is `idle`.
-  `--timeout <duration>` ends the wait with exit 5; a session that is `waiting` when the wait ends
+  reconcile and pane probe, with no TUI needed, and nothing is typed until the session is `idle`
+  and the input line holds no typed text (a row that still holds the `error` it was sent in stays
+  sendable). `--timeout <duration>` ends the wait with exit 5; a session that is `waiting` when the wait ends
   it is exit 6, one that is `stopped` or `error` is exit 7, and in all three nothing is typed and
   stdout is empty.
 - **`--resume` goes through the normal resume path** (§8, §9.3: the launch lease included, the same

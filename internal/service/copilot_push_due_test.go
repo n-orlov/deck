@@ -219,7 +219,7 @@ func TestCopilotPushDueClearsItsOwnCommand(t *testing.T) {
 	})
 	t.Run("message", func(t *testing.T) {
 		r := leftover(t)
-		release, err := r.svc.holdPaneForMessage(context.Background(), "row-a")
+		release, err := r.svc.holdPaneForMessage(context.Background(), "row-a", false)
 		release()
 		if err != nil || r.pane.typed != "" || !slices.Contains(r.pane.log, "send:\x15") {
 			t.Fatalf("err %v, composer %q, keys %v", err, r.pane.typed, r.pane.log)

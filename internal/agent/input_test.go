@@ -191,3 +191,15 @@ func TestReadInputCapturedDialogsAreStillFound(t *testing.T) {
 		readsInput(t, a, path, screen, InputUnknown)
 	}
 }
+
+// R556: rules drawn for a wider pane wrap onto a second line each, which is the
+// composer's frame still and no typed text.
+func TestReadInputTakesAWrappedRuleForTheFrame(t *testing.T) {
+	full, rest := strings.Repeat("─", 40), strings.Repeat("─", 12)
+	for composer, want := range map[string]InputState{"❯ ": InputEmpty, "❯ half a sentence": InputTyped} {
+		screen := "● A made-up answer.\n\n" + full + "\n" + rest + "\n" + composer + "\n" + full + "\n" + rest + "\n  ⏸ manual mode on"
+		if got := ReadInput(Claude{}, screen, 40); got != want {
+			t.Errorf("%q: input = %q, want %q", composer, got, want)
+		}
+	}
+}

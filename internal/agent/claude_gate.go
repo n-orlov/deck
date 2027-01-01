@@ -165,6 +165,11 @@ func claudeRuledComposer(lines []string) (claudeSpan, bool) {
 	for end >= 0 && !isSeparatorLine(strings.TrimSpace(lines[end])) {
 		end--
 	}
+	// A rule drawn for a wider pane is wrapped onto a second line, which is the
+	// frame still: a draft's further lines are indented.
+	for end > 0 && strings.HasPrefix(lines[end-1], "─") && isSeparatorLine(strings.TrimRight(lines[end-1], " ")) {
+		end--
+	}
 	for i := end - 1; i > 0; i-- {
 		if !isClaudeDraftLine(lines[i]) {
 			return claudeSpan{first: i, end: end, width: utf8.RuneCountInString(lines[end])},

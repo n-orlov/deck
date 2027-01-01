@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
 )
@@ -17,14 +19,16 @@ import (
 var ErrUnsentRename = errors.New("the agent's input may still hold an unsent rename command that deck cannot safely clear, so the message was not typed")
 
 // holdPaneForMessage takes the pane for a message, with no rename command of
-// deck's left in the composer by an attempt that ended before its Enter.
-func (s Service) holdPaneForMessage(ctx context.Context, sessionID string) (func(), error) {
+// deck's left in the composer by an attempt that ended before its Enter. With
+// dialogEnds a dialog on the pane is ErrDialogOnPane at once, also when a kept
+// command may be hidden under it.
+func (s Service) holdPaneForMessage(ctx context.Context, sessionID string, dialogEnds bool) (func(), error) {
 	owner := newHoldOwner()
 	release, err := s.holdPaneAs(ctx, sessionID, owner)
 	if err != nil {
 		return release, err
 	}
-	if err := s.clearLeftover(ctx, sessionID, owner); err != nil {
+	if err := s.clearLeftover(ctx, sessionID, owner, dialogEnds); err != nil {
 		release()
 		return func() {}, err
 	}
@@ -54,8 +58,9 @@ type leftover struct {
 
 // clearLeftover empties the composer of deck's own unsent rename command. A
 // draft is not touched, and one that holds a rename command refuses the
-// message once the time of one send is over. owner holds the pane.
-func (s Service) clearLeftover(ctx context.Context, sessionID, owner string) error {
+// message once the time of one send is over. owner holds the pane. With
+// dialogEnds a dialog ends it at once, the kept command left as it is.
+func (s Service) clearLeftover(ctx context.Context, sessionID, owner string, dialogEnds bool) error {
 	l, ok := s.newLeftover(ctx, sessionID, owner)
 	if !ok {
 		return nil
@@ -67,6 +72,9 @@ func (s Service) clearLeftover(ctx context.Context, sessionID, owner string) err
 	for polls := bound / paneWaitPoll; ; polls-- {
 		if err != nil {
 			return err
+		}
+		if dialogEnds && agent.DialogFocused(l.adapter, ansi.Strip(screen)) {
+			return ErrDialogOnPane
 		}
 		done, actErr := l.act(ctx, l.judge(screen))
 		if done || actErr != nil {
