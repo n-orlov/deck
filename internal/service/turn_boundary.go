@@ -14,6 +14,9 @@ import (
 type TurnBoundary struct {
 	// EventSeq is the session's newest event then, and At the millisecond.
 	EventSeq, At int64
+	// StatusSeq numbers the status the row held then: that one says nothing of
+	// the turn, even when it is dated with At.
+	StatusSeq int64
 	// LaunchGeneration names the launch the message was typed into.
 	LaunchGeneration string
 	// Replies marks the assistant records held then by the transcript of every
@@ -42,9 +45,10 @@ func (s Service) ReadTurnBoundary(ctx context.Context, session store.Session) (T
 		return boundary, err
 	}
 	boundary.Replies = s.markReplies(ctx, adapter, row)
-	// The number before the clock: an event recorded between the two is dated
-	// before the boundary, or counts as after it by both.
-	if boundary.EventSeq, err = s.Store.LastEventSeq(ctx, row.ID); err != nil {
+	// The numbers before the clock: an event recorded between the two, or a
+	// status taken there, is dated before the boundary, or counts as after it by
+	// both.
+	if boundary.EventSeq, boundary.StatusSeq, err = s.Store.TurnMark(ctx, row.ID); err != nil {
 		return boundary, err
 	}
 	boundary.At = s.Clock.Now().UnixMilli()

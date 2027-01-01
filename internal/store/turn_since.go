@@ -27,14 +27,16 @@ type TurnSince struct {
 	RanAt int64
 }
 
-// LastEventSeq is the number of the newest event of sessionID, 0 when it has
-// none.
-func (s *Store) LastEventSeq(ctx context.Context, sessionID string) (int64, error) {
-	var seq int64
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id = ?`, sessionID).Scan(&seq); err != nil {
-		return 0, fmt.Errorf("read the last event number of session %q: %w", sessionID, err)
+// TurnMark reads, as of one moment, the number of the newest event of
+// sessionID (0 when it has none) and the number of the status its row holds
+// (Session.StatusSeq).
+func (s *Store) TurnMark(ctx context.Context, sessionID string) (eventSeq, statusSeq int64, err error) {
+	if err := s.db.QueryRowContext(ctx, `SELECT
+		(SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id = sessions.id), status_seq
+		FROM sessions WHERE id = ?`, sessionID).Scan(&eventSeq, &statusSeq); err != nil {
+		return 0, 0, fmt.Errorf("read the turn mark of session %q: %w", sessionID, err)
 	}
-	return seq, nil
+	return eventSeq, statusSeq, nil
 }
 
 // sinceMoment selects the events of a session recorded after the event numbered

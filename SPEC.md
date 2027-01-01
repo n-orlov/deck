@@ -743,10 +743,11 @@ so that work and home, or two organisations, never share a session list. (It is 
   stopped or error 7, timeout 5. It does not imply `--wait`. The turn is judged by the rules
   `new --wait` has for the first turn (the pane probe's part and the transcript's reply for a missed
   hook included), from another boundary: **the submission**, which is the session's last event number,
-  the clock, and the assistant records the transcript holds, read while the pane is held, after every
-  wait and straight before the message is typed. Nothing from before it is evidence: not the stop of
-  the turn `--wait` waited for, not the status or `error` the row had, not a reply the transcript held
-  then. A turn that ends before the send's audit record is written counts.
+  the number of the status the row holds, the clock, and the assistant records the transcript holds,
+  read while the pane is held, after every wait and straight before the message is typed. Nothing from
+  before it is evidence: not the stop of the turn `--wait` waited for, not the status or `error` the row
+  had (also one dated with the submission's own millisecond), not a reply the transcript held then. A
+  turn that ends before the send's audit record is written counts.
   - From the submission on, the wait samples the live pane every `capture_min_interval`, whatever
     status is stored and however fresh it is, and looks for a new reply also while the row says
     `running` or `error`. The turn has ended on a stop event, on a working and then an idle sample, or

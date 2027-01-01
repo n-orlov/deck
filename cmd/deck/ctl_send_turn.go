@@ -65,12 +65,19 @@ func (t *sentTurn) sessionEnded(row store.Session, events store.TurnSince) strin
 	return ""
 }
 
+// tookStatus reports that the row took its status after the boundary: it is
+// neither the one that stood there, whatever its millisecond, nor one dated
+// before.
+func (t *sentTurn) tookStatus(row store.Session) bool {
+	return row.StatusSeq != t.boundary.StatusSeq && row.StatusAt >= t.boundary.At
+}
+
 // verdictOfRow is a `waiting` or `error` the row took after the boundary,
 // with or without an event. A probe's error is judged from the samples, where
 // an error the pane already showed is told apart.
 func (t *sentTurn) verdictOfRow(row store.Session) string {
 	switch {
-	case row.StatusAt < t.boundary.At:
+	case !t.tookStatus(row):
 		return ""
 	case row.Status == "waiting":
 		return "waiting"
@@ -83,7 +90,7 @@ func (t *sentTurn) verdictOfRow(row store.Session) string {
 // noteSigns remembers what the row and the events say of the turn having begun.
 func (t *sentTurn) noteSigns(row store.Session, events store.TurnSince) {
 	t.workedAt = max(t.workedAt, events.RanAt)
-	running := row.Status == "running" && row.StatusAt >= t.boundary.At
+	running := row.Status == "running" && t.tookStatus(row)
 	if running && row.StatusSource == "probe" {
 		t.workedAt = max(t.workedAt, row.StatusAt)
 	}
