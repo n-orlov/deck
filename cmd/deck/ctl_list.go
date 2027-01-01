@@ -49,7 +49,7 @@ holds, read once from the live pane without changing anything. It is "typed"
 placeholder or suggestion the agent drew) or "unknown" (no live pane, a dialog,
 no composer on the screen, or an agent whose composer deck cannot read: Pi, Qwen,
 Antigravity, shell). --json prints one JSON object with the same keys. A session
-that matches nothing is exit 3.`,
+that matches nothing is exit 3.` + ctlAddressUsage,
 		run: runCtlShow,
 	})
 }
@@ -239,23 +239,16 @@ func runCtlShow(inv ctlInvocation) int {
 	if len(positional) != 1 {
 		return ctlFail(inv, ctlExitUsage, "show takes exactly one session (a name or #<id>), got %d arguments", len(positional))
 	}
-	db, code := openCtlStore(inv)
-	if db == nil {
-		return code
-	}
-	defer func() { _ = db.Close() }()
-	session, found, err := findCtlSession(context.Background(), db, positional[0])
-	if err != nil {
-		return ctlFail(inv, ctlExitFailure, "%v", err)
-	}
-	if !found {
-		return ctlFail(inv, ctlExitNotFound, "no session %q", positional[0])
-	}
-	input, code := readCtlInput(inv, session)
+	target, code := openCtlSession(inv, positional[0])
 	if code != 0 {
 		return code
 	}
-	return printCtlShow(inv, ctlShowView{ctlSessionView: newCtlSessionView(session), Input: input}, asJSON)
+	defer func() { _ = target.db.Close() }()
+	input, code := readCtlInput(target.inv, target.session)
+	if code != 0 {
+		return code
+	}
+	return printCtlShow(target.inv, ctlShowView{ctlSessionView: newCtlSessionView(target.session), Input: input}, asJSON)
 }
 
 // readCtlInput reads the input line of the session's pane through the service.

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,7 +33,7 @@ one JSON object {"session","source","text"}, source being "transcript" or "pane"
   exit 2  --lines or --ansi without --pane on an agent session, or n not a
           positive number
   exit 1  no transcript, no assistant message yet, an agent whose adapter
-          cannot read a transcript, or no live pane to capture`,
+          cannot read a transcript, or no live pane to capture` + ctlAddressUsage,
 		run: runCtlRead,
 	})
 }
@@ -68,11 +67,12 @@ func runCtlRead(inv ctlInvocation) int {
 	if len(positional) != 1 {
 		return ctlFail(inv, ctlExitUsage, "read takes exactly one session (a name or #<id>), got %d arguments", len(positional))
 	}
-	settings, session, code := findCtlReadSession(inv, positional[0])
+	target, code := openCtlSession(inv, positional[0])
 	if code != 0 {
 		return code
 	}
-	return readCtlSession(inv, settings, session, wanted)
+	_ = target.db.Close()
+	return readCtlSession(target.inv, target.settings, target.session, wanted)
 }
 
 // readCtlSession prints the session's pane (always, for a shell session) or its
@@ -161,26 +161,18 @@ func parseCtlReadPane(inv ctlInvocation) (pane bool, lines int, rest ctlInvocati
 	return pane, lines, inv, true
 }
 
-// findCtlReadSession loads the profile's settings and resolves ref to a
-// session; a code other than 0 says it was already reported.
+// findCtlReadSession loads the profile's settings and resolves ref to one of
+// its own sessions; a code other than 0 says it was already reported.
 func findCtlReadSession(inv ctlInvocation, ref string) (config.Settings, store.Session, int) {
-	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, inv.profile)
-	if err != nil {
-		return settings, store.Session{}, ctlFail(inv, ctlExitFailure, "configuration: %v", err)
+	target, found, code := lookCtlSession(inv, ref)
+	if code != 0 {
+		return config.Settings{}, store.Session{}, code
 	}
-	db, code := openCtlStore(inv)
-	if db == nil {
-		return settings, store.Session{}, code
-	}
-	defer func() { _ = db.Close() }()
-	session, found, err := findCtlSession(context.Background(), db, ref)
-	if err != nil {
-		return settings, session, ctlFail(inv, ctlExitFailure, "%v", err)
-	}
+	_ = target.db.Close()
 	if !found {
-		return settings, session, ctlFail(inv, ctlExitNotFound, "no session %q", ref)
+		return target.settings, store.Session{}, ctlFail(inv, ctlExitNotFound, "no session %q", ref)
 	}
-	return settings, session, 0
+	return target.settings, target.session, 0
 }
 
 // printCtlRead writes the message, or its JSON document.

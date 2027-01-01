@@ -384,7 +384,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   that has the keyboard, no composer on the screen, or an agent deck has no composer reader for: Pi, Qwen,
   Antigravity and shell). Claude, Codex and Copilot have a reader, and their dialogs count only in the live region
   (§8 "Pushing a rename"). `<session>` is the session's exact name, or `#<id>` with the id exactly as
-  `list --json` reports it; one that matches no session that is not deleted is exit 3
+  `list --json` reports it (or the address of another profile's session, below); one that matches no session that is not deleted is exit 3
   (`deck -ctl show: no session "<ref>"` on stderr), a missing or extra `<session>` or an unknown
   option is exit 2, and nothing is written to stdout on an error. A `--json` call writes exactly
   one JSON document and nothing else on stdout.
@@ -393,8 +393,24 @@ so that work and home, or two organisations, never share a session list. (It is 
   other: the session's name compared byte for byte (a prefix, a name in different case, or a name
   with stray whitespace matches nothing), or `#<id>` with the id compared the same way (a bare `#`,
   an id without the `#`, or the id of no row matches nothing). The name of a tombstoned row matches
-  nothing. A reference that matches nothing is exit 3 and writes nothing to stdout. Output is
-  human-readable lines by default and, with `--json`, exactly one JSON document on stdout followed
+  nothing. A reference that matches nothing is exit 3 and writes nothing to stdout.
+
+  **A session of another profile.** `show`, `read`, `send` and `wait` also take `<profile>/<name>`
+  and `<profile>/#<id>`; every other verb takes the two forms above only, so an address matches
+  nothing there. The call's own profile comes first: the whole reference is looked up in it by
+  those two forms, so a session whose own name contains `/` is found as before. Only when that
+  finds nothing, and the part before the first `/` is a valid profile name, is the rest looked up
+  in that profile, by the same two forms; `<profile>` may be the call's own. An addressed call is
+  the same call made there: from then on it does what `deck <profile> -ctl <verb> <name>` does,
+  with that profile's settings, state, audit log and tmux socket, the same output and the same exit
+  codes, and its events and audit lines are written in the addressed profile only
+  (`DECK_TMUX_SOCKET` keeps the meaning it has for such a call). When nothing is found it is exit
+  3 with one line on stderr, and nothing is created: for a profile that does not exist the line
+  names it and says so (`deck -ctl show: no session "work/api": no profile "work"`), and a session
+  missing from a profile that exists, or a name with a `/` that matches nothing, is the same exit 3.
+  The call's own unknown profile (`deck <profile> -ctl`) stays exit 1.
+
+  Output is human-readable lines by default and, with `--json`, exactly one JSON document on stdout followed
   by a newline and nothing else. An error is never written to stdout: it is one line on stderr,
   `deck -ctl <verb>: <cause>`. The exit codes are:
 
@@ -403,7 +419,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 0 | ok |
   | 1 | failure, including an unknown profile and a missing agent executable |
   | 2 | usage: an unknown verb or option, a missing or extra argument, or an invalid profile name (for `answer`, also an option that is not on the dialog) |
-  | 3 | session not found (matches no name or `#<id>`, or is deleted) |
+  | 3 | session not found (matches no name or `#<id>`, or is deleted; for an address, also a profile that does not exist) |
   | 4 | refused by the session's state (for `prompt`, its pane shows no dialog; for `answer`, no folder-trust dialog) |
   | 5 | timeout |
   | 6 | a wait (or a `--wait`) ended because the session is `waiting` |
@@ -1135,7 +1151,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   checkpoints and log rotation). It never opens a `state.db`. A directory under `profiles/` whose name fails
   validation is listed flagged `(invalid name: not selectable)`, and the exit code is still 0.
 - **A hard wall.** A profile never reads another profile's `state.db`: no cross-profile
-  counts, no aggregate view. Settings (§11.5) always write the running profile's own
+  counts, no aggregate view. The one exception is an addressed `-ctl` call (`<profile>/<name>`
+  or `<profile>/#<id>`, above), which acts in the profile it names. Settings (§11.5) always write the running profile's own
   `config.toml`. **deck never deletes a profile** — it owns a socket that may hold live
   agents; help gives the manual steps (`tmux -L deck-<name> kill-server`, then remove its
   `profiles/<name>/` directories).

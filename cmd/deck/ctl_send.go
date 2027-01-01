@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -80,7 +79,7 @@ printed at the end of that wait, whatever its exit code, with the added key
 outcome (idle, waiting, stopped, error or timeout). Nothing is written to stdout
 when nothing was sent. The reverse does not hold: after exit 1 (deck itself
 failed, also in its record of the message or in the wait for the turn) the
-message may have been sent with no object printed.`,
+message may have been sent with no object printed.` + ctlAddressUsage,
 		run: runCtlSend,
 	})
 }
@@ -224,24 +223,13 @@ func runCtlSend(inv ctlInvocation) int {
 	if message == "" {
 		return ctlFail(inv, ctlExitUsage, "the message is empty")
 	}
-	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, inv.profile)
-	if err != nil {
-		return ctlFail(inv, ctlExitFailure, "configuration: %v", err)
-	}
-	db, code := openCtlStore(inv)
-	if db == nil {
+	target, code := openCtlSession(inv, args.ref)
+	if code != 0 {
 		return code
 	}
-	defer func() { _ = db.Close() }()
-	session, found, err := findCtlSession(context.Background(), db, args.ref)
-	if err != nil {
-		return ctlFail(inv, ctlExitFailure, "%v", err)
-	}
-	if !found {
-		return ctlFail(inv, ctlExitNotFound, "no session %q", args.ref)
-	}
-	sender := ctlSender{inv: inv, settings: settings, args: args, message: message}
-	return sender.run(session)
+	defer func() { _ = target.db.Close() }()
+	sender := ctlSender{inv: target.inv, settings: target.settings, args: args, message: message}
+	return sender.run(target.session)
 }
 
 // ctlSender is one send in progress.

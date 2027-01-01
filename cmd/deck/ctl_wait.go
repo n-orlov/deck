@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -38,7 +37,7 @@ more often than capture_min_interval.
   exit 5  --timeout (Go duration syntax, default none) elapsed first
 --json prints one JSON object with the keys session, id, status and outcome
 (idle, waiting, stopped, error or timeout) for every exit that ends the wait.
-A session that matches nothing is exit 3. wait writes no event.`,
+A session that matches nothing is exit 3. wait writes no event.` + ctlAddressUsage,
 		run: runCtlWait,
 	})
 }
@@ -257,28 +256,17 @@ func runCtlWait(inv ctlInvocation) int {
 	if !ok {
 		return ctlExitUsage
 	}
-	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, inv.profile)
-	if err != nil {
-		return ctlFail(inv, ctlExitFailure, "configuration: %v", err)
-	}
-	db, code := openCtlStore(inv)
-	if db == nil {
+	target, code := openCtlSession(inv, args.ref)
+	if code != 0 {
 		return code
 	}
-	defer func() { _ = db.Close() }()
-	session, found, err := findCtlSession(context.Background(), db, args.ref)
-	if err != nil {
-		return ctlFail(inv, ctlExitFailure, "%v", err)
-	}
-	if !found {
-		return ctlFail(inv, ctlExitNotFound, "no session %q", args.ref)
-	}
-	w := &ctlWaiter{settings: settings, db: db}
+	defer func() { _ = target.db.Close() }()
+	w := &ctlWaiter{settings: target.settings, db: target.db}
 	defer w.close()
 	if args.timeout > 0 {
 		w.deadline = time.Now().Add(args.timeout)
 	}
-	return w.run(inv, session, args.asJSON)
+	return w.run(target.inv, target.session, args.asJSON)
 }
 
 // run is the wait loop: the stored status first, then a scoped pass, then a

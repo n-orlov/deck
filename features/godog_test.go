@@ -138,6 +138,7 @@ func initializeScenario(sc *godog.ScenarioContext) {
 	registerCtlNewAliasSteps(sc)
 	registerCtlNewOptionSteps(sc)
 	registerCtlSendSteps(sc)
+	registerCtlAddressSteps(sc)
 	registerCtlReadSteps(sc)
 	registerCtlLifecycleSteps(sc)
 	registerCtlAuditSteps(sc)
