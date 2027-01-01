@@ -6265,7 +6265,9 @@ must be restored afterwards.
   swallows every key while it is up, because that is its point. Detection rides the preview
   tick, with the pipe transport's own displacement signal as the fast path; the keystrokes
   typed in the window between the steal and the tick that notices are a **known, accepted
-  loss**, deliberately not paid for with a tmux round-trip per keystroke.
+  loss**, deliberately not paid for with a tmux round-trip per keystroke. A tick read
+  answers only for the entry that issued it: one that lands after `Ctrl+Q` is dropped, also
+  when the same window has been entered again.
   **A dead pane is not a takeover.** The same tick read also answers whether the pane is
   gone. When the read fails because the target no longer resolves, or reports the pane dead,
   the tick reports a dead pane **only**: the claim and attached-client checks are skipped, the

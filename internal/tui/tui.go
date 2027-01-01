@@ -4442,16 +4442,19 @@ func (m Model) tickInteractiveDisplacement() (Model, tea.Cmd) {
 }
 
 func (m Model) onInteractiveDisplacementChecked(msg interactiveDisplacementChecked) (tea.Model, tea.Cmd) {
-	// Ignored unless interactive mode is both still active AND still
-	// against the exact window this poll was issued against: the fast
-	// path above may already have raised the dialog this same tick, or
-	// Ctrl+Q may have left interactive mode (and possibly re-entered a
-	// different session) before this round trip landed.
-	if msg.paneDead && m.interactive && m.interactiveWindowTarget == msg.windowTarget && m.interactiveGrid != nil {
+	// Ignored unless the entry this poll was issued for is still the live
+	// one: same window and same claim. The fast path above may already have
+	// raised the dialog this same tick, or Ctrl+Q may have left interactive
+	// mode (and possibly entered again, any session) before this round trip
+	// landed.
+	if !m.interactive || m.interactiveWindowTarget != msg.windowTarget || m.interactiveOwnership != msg.ownership {
+		return m, nil
+	}
+	if msg.paneDead && m.interactiveGrid != nil {
 		// R185: the dead-pane check rides the backstop's one read.
 		m.interactiveGrid.NotePaneDead()
 	}
-	if msg.displaced && m.interactive && m.interactiveWindowTarget == msg.windowTarget {
+	if msg.displaced {
 		next, cmd := m.raiseLostAttach(msg.sessionName)
 		return next, cmd
 	}

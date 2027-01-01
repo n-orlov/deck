@@ -10,16 +10,16 @@ import (
 
 // interactiveDisplacementChecked carries task 118's claim-still-ours /
 // SessionAttachedCount backstop poll's own account back into Update.
-// windowTarget is the target the poll actually ran against, captured at
-// SCHEDULING time rather than trusted to still equal
-// m.interactiveWindowTarget by the time the round trip completes: the
-// fast path may have already raised the dialog this same tick, or
-// interactive mode may have been left (Ctrl+Q) and re-entered against a
-// different session entirely, and this message must be ignored rather
-// than misattributed to whichever window happens to be live when it
-// lands (case interactiveDisplacementChecked below checks this).
+// windowTarget and ownership are the target the poll ran against and the
+// claim it judged, both captured at SCHEDULING time: by the time the round
+// trip completes, the fast path may already have raised the dialog, or
+// interactive mode may have been left (Ctrl+Q) and re-entered, against
+// another session or against the same one. A read for an ended entry sees
+// that entry's claim gone, because deck released it itself, so
+// onInteractiveDisplacementChecked ignores it.
 type interactiveDisplacementChecked struct {
 	windowTarget string
+	ownership    *tmux.WindowOwnership
 	displaced    bool
 	sessionName  string
 	// paneDead is the dead-pane check that shares the backstop's one
@@ -84,7 +84,9 @@ func (m Model) checkInteractiveDisplacementBackstop() tea.Cmd {
 	}
 	return func() tea.Msg {
 		tick, err := client.InteractiveTickRead(context.Background(), target)
-		return interactiveDisplacementVerdict(target, name, tick, err, ownership.StillMine)
+		msg := interactiveDisplacementVerdict(target, name, tick, err, ownership.StillMine)
+		msg.ownership = ownership
+		return msg
 	}
 }
 
