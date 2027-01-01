@@ -66,8 +66,11 @@ func groupMarker(want string) string {
 }
 
 // clientCyclesCreateModalGroupTo presses left or right on the focused Group
-// field until its row reads want; it never overshoots onto the new option
-// when want is another one, because the caller names the short way round.
+// field until its row reads want, waiting after each press for the row to
+// change: a second press sent to a client that has not drawn the first goes
+// one option too far (#221, #226). One defaultWaitDeadline bounds the whole
+// move. It never overshoots onto the new option when want is another one,
+// because the caller names the short way round.
 func clientCyclesCreateModalGroupTo(ctx context.Context, clientName, direction, want string) error {
 	client, err := assertionClient(ctx, clientName)
 	if err != nil {
@@ -78,11 +81,19 @@ func clientCyclesCreateModalGroupTo(ctx context.Context, clientName, direction, 
 	reads := func(frame string) bool {
 		return strings.Contains(dewrapCreateModalGroupRow(frame), marker)
 	}
-	for attempt := 0; attempt < 8 && !reads(client.Frame(false)); attempt++ {
+	ctx, cancel := withDefaultWaitDeadline(ctx)
+	defer cancel()
+	frame := client.Frame(false)
+	for attempt := 0; attempt < 8 && !reads(frame); attempt++ {
+		before := dewrapCreateModalGroupRow(frame)
 		if err := client.Send(key); err != nil {
 			return err
 		}
-		time.Sleep(40 * time.Millisecond)
+		if frame, err = client.WaitForFrameFunc(ctx, false, func(frame string) bool {
+			return dewrapCreateModalGroupRow(frame) != before
+		}); err != nil {
+			return fmt.Errorf("cycle the create modal's Group field to %q: %w\nframe:\n%s", want, err, client.diagFrame(false))
+		}
 	}
 	if _, err := client.WaitForFrameFunc(ctx, false, reads); err != nil {
 		return fmt.Errorf("cycle the create modal's Group field to %q: %w", want, err)

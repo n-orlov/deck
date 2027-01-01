@@ -3,6 +3,7 @@ package features
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -160,6 +161,9 @@ func (m *laggyGroupModal) view() string {
 		}
 		lines = append(lines, line(marker+"Group: "+value))
 	}
+	// The dialog draws more below the row; a step reads the row with the line
+	// under it.
+	lines = append(lines, line(""))
 	return strings.Join(lines, "\r\n")
 }
 
@@ -195,5 +199,57 @@ func TestCycleCreateModalGroupFieldToNeverOvershootsWhenTheFocusRendersLate(t *t
 	field, group, lefts := modal.state()
 	if field != laggyGroupField || group != "tooling" || lefts != 1 {
 		t.Fatalf("modal after the cycle: focus on field %d, Group %q after %d left presses; want field %d, Group \"tooling\" after exactly 1", field, group, lefts, laggyGroupField)
+	}
+}
+
+// startLaggyGroupStep focuses the Group field of a stand-in modal that paints
+// lag late, as the scenarios' preceding step does, and returns the context in
+// which the step finds it as client "A".
+func startLaggyGroupStep(t *testing.T, lag time.Duration) (*laggyGroupModal, *ScreenDriver, context.Context) {
+	t.Helper()
+	modal, d := startLaggyGroupModal(t, lag)
+	ctx := context.WithValue(context.Background(), scenarioHarnessKey{}, &ScenarioHarness{namedClients: map[string]*ScreenDriver{"A": d}})
+	if err := d.Send(strings.Repeat("\x1b[B", createModalCWDToGroupFieldDowns)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.WaitForFrameFunc(ctx, false, func(frame string) bool { return strings.Contains(frame, "> Group:") }); err != nil {
+		t.Fatal(err)
+	}
+	return modal, d, ctx
+}
+
+// TestClientCyclesCreateModalGroupToPressesAgainOnlyOnAChangedRow is the
+// regression test for create_new_group.feature's Esc (#221) and empty-name
+// (#226) scenarios. The step pressed an arrow, slept 40 ms and read the Group
+// row; against a client that draws the changed row later than that it pressed
+// again and went past the group onto "+ new group…".
+func TestClientCyclesCreateModalGroupToPressesAgainOnlyOnAChangedRow(t *testing.T) {
+	for _, move := range []struct {
+		want  string
+		lefts int
+	}{{"tooling", 1}, {newGroupOptionLabel, 2}} {
+		t.Run(move.want, func(t *testing.T) {
+			modal, d, ctx := startLaggyGroupStep(t, 200*time.Millisecond)
+			if err := clientCyclesCreateModalGroupTo(ctx, "A", "left", move.want); err != nil {
+				t.Fatalf("cycle against a client painting 200 ms late: %v\nframe:\n%s", err, d.Frame(false))
+			}
+			if field, group, lefts := modal.state(); field != laggyGroupField || group != move.want || lefts != move.lefts {
+				t.Fatalf("modal after the cycle: focus on field %d, Group %q after %d left presses; want field %d, Group %q after exactly %d", field, group, lefts, laggyGroupField, move.want, move.lefts)
+			}
+		})
+	}
+}
+
+// TestClientCyclesCreateModalGroupToHasOneDeadlineForTheWholeMove moves two
+// options over a client that takes 300 ms to draw each: either press is inside
+// a 500 ms limit, the move of both is not.
+func TestClientCyclesCreateModalGroupToHasOneDeadlineForTheWholeMove(t *testing.T) {
+	_, _, ctx := startLaggyGroupStep(t, 300*time.Millisecond)
+	limit := defaultWaitDeadline
+	defaultWaitDeadline = 500 * time.Millisecond
+	defer func() { defaultWaitDeadline = limit }()
+	err := clientCyclesCreateModalGroupTo(ctx, "A", "left", newGroupOptionLabel)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a move of 600 ms under a 500 ms limit returned %v, want the deadline exceeded", err)
 	}
 }
