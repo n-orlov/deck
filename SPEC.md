@@ -748,7 +748,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   before it is evidence: not the stop of the turn `--wait` waited for, not the status or `error` the row
   had (also one dated with the submission's own millisecond, or later by a clock set back since), not a
   reply the transcript held then. Nor does that status hide an event that comes after the submission,
-  whichever of the two is dated later. A turn that ends before the send's audit record is written counts.
+  whichever of the two is dated later. An event or a status stored after the submission but dated before
+  it (a hook that was late, a sample begun earlier) is from before it. A turn that ends before the
+  send's audit record is written counts.
   - From the submission on, the wait samples the live pane every `capture_min_interval`, whatever
     status is stored and however fresh it is, and looks for a new reply also while the row says
     `running` or `error`. The turn has ended on a stop event, on a working and then an idle sample, or
@@ -766,7 +768,10 @@ so that work and home, or two organisations, never share a session list. (It is 
     `waiting` (which is how a Pi dialog is seen; the ordinary probe is unchanged). So does a session
     that is stopped, gone or launched again after the submission (exit 7). One exception: when the pane
     showed an error at the submission, the same error counts only after a sign of the new turn or after
-    a sample without it. A failure hook counts at once.
+    a sample without it. A failure hook counts at once. All this holds also for a verdict that another
+    process (a TUI, a `wait`) sampled after the submission and stored on the row, when the pane has
+    redrawn since and the wait's own samples never show it; the error of the submission that one stores
+    once more stays that error, whatever sign of the turn follows.
   - One `--timeout` covers the wait before the message and the wait for the turn. The line of exit 5
     says whether the message was sent. `<name>: sent` is printed when the message is sent; with
     `--json` the one object is printed at the end of that wait, whatever its exit code, with the added key

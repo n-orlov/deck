@@ -33,6 +33,9 @@ type sentTurn struct {
 	begun bool
 	// clean is set once a sample did not show the error of the boundary.
 	clean bool
+	// oldError is the status episode in which a probe, by whatever process,
+	// stored the error of the boundary once more: the zero one for none.
+	oldError store.StatusEpisode
 }
 
 // recorded judges the row and the events: the outcome, "" while they give none.
@@ -81,18 +84,35 @@ func (t *sentTurn) movedOn(row store.Session, events store.TurnSince) bool {
 }
 
 // verdictOfRow is a `waiting` or `error` the row took after the boundary,
-// with or without an event. A probe's error is judged from the samples, where
-// an error the pane already showed is told apart.
+// with or without an event, from whatever process: another one (a TUI, a
+// `wait`) may have sampled what the pane no longer shows to this one.
 func (t *sentTurn) verdictOfRow(row store.Session) string {
-	switch {
-	case !t.tookStatus(row):
+	if !t.tookStatus(row) {
 		return ""
+	}
+	switch {
 	case row.Status == "waiting":
 		return "waiting"
-	case row.Status == "error" && row.StatusSource != "probe":
+	case row.Status == "error" && row.StatusSource == "probe":
+		return t.probedError(row)
+	case row.Status == "error":
 		return "error"
 	}
 	return ""
+}
+
+// probedError is an error a probe stored on the row after the boundary. It is
+// judged as a sample is, and one that was the error of the boundary when it was
+// stored stays that, whatever sign of the turn follows it.
+func (t *sentTurn) probedError(row store.Session) string {
+	if t.oldError == row.Episode() {
+		return ""
+	}
+	outcome := t.sampledError(row.StatusReason)
+	if outcome == "" {
+		t.oldError = row.Episode()
+	}
+	return outcome
 }
 
 // noteSigns remembers what the row and the events say of the turn having begun.
@@ -114,6 +134,9 @@ func (t *sentTurn) sampled(sample service.PaneSample) string {
 		return t.sampledError(sample.Reason)
 	}
 	t.clean = true
+	if t.oldError.At > sample.At { // stored after this sample did not show it
+		t.oldError = store.StatusEpisode{}
+	}
 	switch sample.Status {
 	case "running":
 		t.workedAt, t.begun = max(t.workedAt, sample.At), true
