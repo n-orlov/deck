@@ -56,8 +56,8 @@ func fakeClaudeResumesInSession(ctx context.Context, name string) error {
 		return err
 	}
 	defer db.Close()
-	var before int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE session_id = ?`, sessionID).Scan(&before); err != nil {
+	var before int64
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(max(seq), 0) FROM events WHERE session_id = ?`, sessionID).Scan(&before); err != nil {
 		return err
 	}
 
@@ -73,15 +73,18 @@ func fakeClaudeResumesInSession(ctx context.Context, name string) error {
 		return fmt.Errorf("submit resume command to fake Claude pane %q: %w", paneTarget, err)
 	}
 
-	// fireResumePair (cmd/fake-claude) records a SessionEnd then a
-	// SessionStart event: wait for both to land before returning.
+	// fireResumePair (cmd/fake-claude) fires a SessionEnd then a SessionStart
+	// hook: wait for both events by kind. Other events of the session, such as
+	// the conversation id's own change, land in between, and the SessionStart
+	// event is stored in one transaction with its status write.
 	deadline := time.Now().Add(defaultWaitDeadline)
 	for {
-		var count int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE session_id = ?`, sessionID).Scan(&count); err != nil {
+		var kinds int
+		if err := db.QueryRowContext(ctx, `SELECT count(DISTINCT kind) FROM events
+			WHERE session_id = ? AND seq > ? AND kind IN ('session_end', 'session_start')`, sessionID, before).Scan(&kinds); err != nil {
 			return err
 		}
-		if count >= before+2 {
+		if kinds == 2 {
 			return nil
 		}
 		if time.Now().After(deadline) {
