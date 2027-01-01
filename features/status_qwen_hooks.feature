@@ -74,7 +74,10 @@ Feature: Qwen Code hook status truth
 
     When the fake qwen of session "qwen escapes" is told {"command":"prompt","text":"make a file","hold":true}
     And the fake qwen of session "qwen escapes" is told {"command":"dialog","kind":"permission","text":"touch zz.txt"}
-    Then the state database session "qwen escapes" has probe status "waiting" with reason "confirmation dialog"
+    # The fake draws the dialog before it runs the dialog's hooks and reads no
+    # input until they return, so Esc waits for the last of them (#219).
+    Then the state database session "qwen escapes" has an event of kind "notification" with reason containing "permission_prompt"
+    And the state database session "qwen escapes" has probe status "waiting" with reason "confirmation dialog"
     When the fake qwen of session "qwen escapes" is told {"command":"esc"}
     Then the state database session "qwen escapes" has probe status "idle" with reason "composer ready"
     And session "qwen escapes" has no "stop" event
