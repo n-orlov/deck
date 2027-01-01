@@ -1247,7 +1247,8 @@ CREATE TABLE sessions (
   pane_lock_until    INTEGER NOT NULL DEFAULT 0, -- ms at which the pane lock expires
   conversation_used  INTEGER NOT NULL DEFAULT 0 CHECK (conversation_used IN (0,1,2)), -- 1 = deck has seen a message in the current conversation; 2 = used, with a blank start of it in flight (§9.1)
   resume_pin_used    INTEGER NOT NULL DEFAULT 0 CHECK (resume_pin_used IN (0,1,2)), -- the same for the locked conversation (resume_pin) (§9.1)
-  deleted_at         INTEGER NOT NULL DEFAULT 0  -- tombstone; purged after grace (§9.2)
+  deleted_at         INTEGER NOT NULL DEFAULT 0, -- tombstone; purged after grace (§9.2)
+  unfinished_from    TEXT                    -- the profile an unfinished move is bringing the row from (schema v23, §9.3); NULL = none. A marked row cannot be launched
 );
 
 CREATE TABLE events (               -- append-only within a retention bound: audit trail, search corpus, event-hook source
@@ -1276,6 +1277,13 @@ CREATE TABLE groups (               -- manual session groups (§11); machine-loc
   id         INTEGER PRIMARY KEY,
   name       TEXT NOT NULL UNIQUE COLLATE NOCASE  -- "default" is reserved: it is group_id IS NULL
 );                                  -- membership is sessions.group_id, so a rename carries it
+
+CREATE TABLE moved_sessions (       -- in the profile a session moved out of: a move not yet finished (§9.3)
+  session_id TEXT PRIMARY KEY,      -- no reference to sessions: reaping the tombstone keeps the record
+  to_profile TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  moved_at   INTEGER NOT NULL
+);
 
 CREATE TABLE ui_state (             -- machine-local UI state, never in config.toml (§6.5)
   key        TEXT PRIMARY KEY,      -- layout_mode, sidebar_width (§11.2), collapsed_groups, selection (§11)
@@ -1379,6 +1387,10 @@ Invariants:
   `pane_lock_*` keeps a push and a message delivery to the same pane apart, also between processes.
   `conversation_used` and `resume_pin_used` tell a lost conversation from one that never had a
   message (§9.1).
+- Schema version 23 serves a session's move to another profile (§9.3). It adds
+  `sessions.unfinished_from`, `NULL` on every migrated row, the table `moved_sessions`, which
+  neither the sweep of tombstones (§9.2) nor event retention touches, and a trigger that refuses a
+  launch lease for a row that is unfinished or tombstoned.
 
 ---
 
@@ -4070,6 +4082,17 @@ restart is still undoable — so a tombstone waiting for a grace window that no 
 is counting is not protecting anything. Left unreaped it leaks the row, its events, its files
 and its **name**, none of which anything would ever collect.
 
+**The sweep of expired tombstones deletes only what is still one.** It lists the expired rows and
+deletes them in a later transaction, which looks at each row again: a row that is by then live, or
+no longer expired, such as one a move brought back to this profile (§9.3), stays.
+
+**The tombstone a move leaves is not restored.** A session that has moved to another profile
+(§9.3) leaves its row here tombstoned, reaped like any deleted one. `u` refuses to restore it and
+names the profile it moved to, also when a client that still showed the row has deleted it again:
+restoring it would make one conversation startable in two profiles. The row's newest `ctl.move`
+event says which way it moved, so a session that moved back and was then deleted is restored as
+any other. An ordinary delete is restored as before.
+
 **A deleted session's name is available again, and taking it forfeits that session's undo.**
 "Gone without a trace" includes the name: a name that can never be reused is the deleted
 session still occupying the one namespace the user types into. So creating a session — or
@@ -4138,6 +4161,43 @@ relaunch of §8.2 accepts) → the row's own status and reason
 hunting for a second TUI that does not exist, and it hides the real state of the row — the
 same class of lie as a fabricated status (§7). The store's answer therefore distinguishes
 "held by <owner>" from "not leasable, status is <status>", and the UI says which.
+
+**A tombstoned row and an unfinished one cannot be launched (R573).** deck checks both before
+anything else about the lease and says which it is, naming the profile an unfinished row comes
+from; neither is ever *starting elsewhere*. A database trigger refuses the lease write for such a
+row too, so the rule also holds for a deck of an earlier release that had the database open before
+the schema 23 migration. Tombstoning a row and releasing a lease are not refused.
+
+**A move between profiles never loses a session and never makes it startable twice (R572,
+R573).** A stopped session moves from its profile's `state.db` to another's as the same row with
+the same id. Every column is carried except `group_id` (the target's group), the pane lock and push
+claim columns, the launch lease columns, `deleted_at` and `unfinished_from`, which take their fresh
+defaults; events and bookmarks stay behind. The two databases share no transaction, so each move is
+four committed steps:
+
+1. take the source database's write lock, read the row again and repeat the checks: the row is
+   there and stopped, not itself unfinished, its pane not live, and no row of the target holds its
+   id, name or slug (a tombstoned holder is reaped, an archived one refuses);
+2. write the row into the target, marked in `unfinished_from` with the source profile, and commit;
+3. tombstone the source row, record the move in the source's `moved_sessions`, and commit: from
+   here on the session has moved;
+4. clear the mark in the target, then delete the record in the source.
+
+The source's write lock is held from the checks of step 1 to the commit of step 3, so a launch in
+the source happens before the move, which then refuses, or not at all. The transaction that writes
+the row into the target and the one that tombstones it each write a `ctl.move` event whose payload
+names the other profile (`from_profile`, `to_profile`). A failure before step 3 is committed leaves
+the source row as it was and takes the new row out of the target again; if that fails too, the row
+there stays unfinished. A failure after it undoes nothing.
+
+A move cut short by a killed process therefore leaves a source row that can be launched, or an
+unfinished row in the target, or both. Before step 3, moving the session again replaces the
+unfinished row and starts over. After step 3, finishing the source's records for that profile does
+step 4. Only such a record clears a mark: that the source no longer has the session is not enough,
+so an unfinished row left behind by a session that then moved to a third profile stays unlaunchable,
+and can be deleted like any other. An unfinished row cannot be moved on, and any other row of the
+target with the same id refuses the move, both rows kept. A session that arrives in a profile drops
+that profile's own record of it.
 
 ### 9.4 Shell-session state
 

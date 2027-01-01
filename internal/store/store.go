@@ -25,7 +25,7 @@ import (
 const busyTimeoutMillis = 5000
 
 // SchemaVersion is the newest schema understood by this binary.
-const SchemaVersion = 22
+const SchemaVersion = 23
 
 // SupportedSchemaVersion is the newest schema this binary opens: SchemaVersion
 // in every shipped build. A test build (-tags deckoldschema, see
@@ -526,6 +526,10 @@ type Session struct {
 	// grace window has elapsed) to act on by id; ListDeletedSessions is the
 	// only accessor that surfaces it.
 	DeletedAt int64
+	// UnfinishedFrom is the sessions.unfinished_from column (R573): the profile
+	// a move is bringing the row from, "" once the move is finished. A marked
+	// row cannot be launched.
+	UnfinishedFrom string
 	// ArchivedAt is SPEC requirement 27's `A` retention flag (task 111): zero
 	// for a live row, and the wall-clock millisecond ArchiveSession ran at
 	// once a row has been archived. It is a FLAG, never a status -- an
@@ -922,7 +926,7 @@ func scanSession(row interface {
 		&groupID, &groupName, &session.LastProbeAt, &session.LastOutputAt, &session.LastSeenAt, &session.ProbeMissStreak, &session.LastEventAt, &envDirty, &session.DeletedAt, &session.ArchivedAt, &launchDirty,
 		&leaseOwner, &session.PinnedAt, &session.HookExecutable, &eventHookEnabled, &eventHookEvents, &session.NameSource, &pendingName, &pendingAt, &nameAdopt, &nameAdopted, &session.HookAt, &session.StatusSeq,
 		&session.NameBaseline, &baselineRead, &sentNamesJSON, &session.RenameRevision,
-		&conversationUsed, &pinUsed, &session.PushDueName, &session.PushDueReason, &session.PushSends); err != nil {
+		&conversationUsed, &pinUsed, &session.PushDueName, &session.PushDueReason, &session.PushSends, &session.UnfinishedFrom); err != nil {
 		return Session{}, err
 	}
 	session.NameAdopted = nameAdopted != 0
@@ -979,7 +983,7 @@ const sessionColumns = `sessions.id, sessions.name, slug, cwd, agent, captured_p
 		COALESCE(launch_lease_owner, ''), pinned_at, COALESCE(hook_executable, ''),
 		event_hook_enabled, event_hook_events, name_source, pending_harness_name, pending_harness_name_at, harness_name_adopt, name_adopted, hook_at, status_seq,
 		name_baseline, name_baseline_read, sent_names, rename_revision, conversation_used, resume_pin_used,
-		COALESCE(push_due_name, ''), COALESCE(push_due_reason, ''), push_sends`
+		COALESCE(push_due_name, ''), COALESCE(push_due_reason, ''), push_sends, COALESCE(unfinished_from, '')`
 
 // sessionsFromClause is every sessionColumns-backed query's shared FROM:
 // a LEFT JOIN against groups so GroupName resolves (or reads back empty
@@ -2653,13 +2657,22 @@ func (s *Store) RestoreSession(ctx context.Context, sessionID string, at int64) 
 	if sessionID == "" {
 		return errors.New("session id is required")
 	}
+	// The tombstone a move left is not restored: the session is in that other
+	// profile, and would be startable in both (R573).
 	err := s.mutateSessionWithEvent(ctx, sessionID, "deleted_at", "restored", "user", "", at,
-		`UPDATE sessions SET deleted_at = 0 WHERE id = ?`)
+		`UPDATE sessions SET deleted_at = 0 WHERE `+movedToSQL+` = '' AND id = ?`)
 	if err == nil {
 		return nil
 	}
 	if !strings.Contains(err.Error(), "not found") {
 		return err
+	}
+	profile, checkErr := s.movedTo(ctx, sessionID)
+	if checkErr != nil {
+		return fmt.Errorf("%w (also failed to check its moves: %w)", err, checkErr)
+	}
+	if profile != "" {
+		return fmt.Errorf("session %q was moved to profile %q and cannot be restored here", sessionID, profile)
 	}
 	var reaped int
 	if checkErr := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE session_id IS NULL AND kind = 'reaped' AND payload = ?`, sessionID).Scan(&reaped); checkErr != nil {
@@ -3031,7 +3044,7 @@ func (s *Store) sweepTombstoneBatch(ctx context.Context, cutoff, now int64) (boo
 		return false, fmt.Errorf("list expired tombstones: %w", err)
 	}
 	if len(ids) > 0 {
-		if err := s.reapTombstoneBatch(ctx, ids, now); err != nil {
+		if err := s.reapTombstoneBatch(ctx, ids, cutoff, now); err != nil {
 			return false, err
 		}
 	}
@@ -3096,11 +3109,13 @@ func (s *Store) tombstonesOlderThan(ctx context.Context, cutoff int64, limit int
 	return ids, rows.Err()
 }
 
-// reapTombstoneBatch reaps every id in ids inside a single transaction,
-// via the same reapSessionTx CreateSession's own tombstoned-holder reap
-// (R77) and ReapSession use, so a sweep batch never opens more than one
-// transaction against the shared *sql.DB at a time.
-func (s *Store) reapTombstoneBatch(ctx context.Context, ids []string, at int64) error {
+// reapTombstoneBatch reaps those of ids that are still tombstones older than
+// cutoff, inside a single transaction, via the same reapSessionTx
+// CreateSession's own tombstoned-holder reap (R77) and ReapSession use, so a
+// sweep batch never opens more than one transaction against the shared *sql.DB
+// at a time. The list of ids was read before this transaction: a row that has
+// since been restored, or replaced by a session moved back here (R573), stays.
+func (s *Store) reapTombstoneBatch(ctx context.Context, ids []string, cutoff, at int64) error {
 	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tombstone sweep batch: %w", err)
@@ -3108,7 +3123,7 @@ func (s *Store) reapTombstoneBatch(ctx context.Context, ids []string, at int64) 
 	defer done()
 	defer rollbackTx(tx)
 	for _, id := range ids {
-		if err := reapSessionTx(ctx, tx, id, at); err != nil {
+		if err := reapExpiredTx(ctx, tx, id, cutoff, at); err != nil {
 			return err
 		}
 	}
@@ -3116,6 +3131,20 @@ func (s *Store) reapTombstoneBatch(ctx context.Context, ids []string, at int64) 
 		return fmt.Errorf("commit tombstone sweep batch: %w", err)
 	}
 	return nil
+}
+
+// reapExpiredTx reaps sessionID when it is, in this transaction, a tombstone
+// older than cutoff.
+func reapExpiredTx(ctx context.Context, tx *sql.Tx, sessionID string, cutoff, at int64) error {
+	var expired int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE id = ? AND deleted_at != 0 AND deleted_at < ?`,
+		sessionID, cutoff).Scan(&expired); err != nil {
+		return fmt.Errorf("check session %q is still expired: %w", sessionID, err)
+	}
+	if expired == 0 {
+		return nil
+	}
+	return reapSessionTx(ctx, tx, sessionID, at)
 }
 
 // reapSessionTx performs the actual tombstone removal -- the orphan
@@ -3345,7 +3374,7 @@ func (s *Store) migrateWithin(ctx context.Context, version int) error {
 // the schemaVN variables at call time (tests substitute them); a version
 // outside 0..SchemaVersion-1 has no migration path.
 func applySchemaLadder(tx *sql.Tx, version int) error {
-	rungs := [][]string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17, schemaV18, schemaV19, schemaV20, schemaV21, schemaV22}
+	rungs := [][]string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17, schemaV18, schemaV19, schemaV20, schemaV21, schemaV22, schemaV23}
 	if version < 0 || version >= len(rungs) {
 		return fmt.Errorf("no migration path from schema version %d", version)
 	}
@@ -3711,6 +3740,21 @@ var schemaV22 = []string{
 		resume_pin_used = (COALESCE(resume_pin, '') <> '')
 		WHERE COALESCE(last_message, '') <> '' OR EXISTS (SELECT 1 FROM events
 			WHERE events.session_id = sessions.id AND events.kind = 'user_prompt_submitted')`,
+}
+
+// schemaV23 serves a session's move to another profile (R573): the mark of an
+// unfinished row, naming the profile it comes from; the source's records of
+// moves, which neither the tombstone sweep nor event retention touches; and a
+// trigger that refuses a launch lease for an unfinished or tombstoned row. The
+// trigger also binds a deck of an earlier release that has the database open.
+var schemaV23 = []string{
+	`ALTER TABLE sessions ADD COLUMN unfinished_from TEXT`,
+	`CREATE TABLE IF NOT EXISTS moved_sessions (
+		session_id TEXT PRIMARY KEY, to_profile TEXT NOT NULL, name TEXT NOT NULL, moved_at INTEGER NOT NULL
+	)`,
+	`CREATE TRIGGER IF NOT EXISTS sessions_refuse_launch_lease BEFORE UPDATE OF launch_lease_owner, launch_lease_until ON sessions
+		WHEN NEW.launch_lease_until != 0 AND (NEW.deleted_at != 0 OR NEW.unfinished_from IS NOT NULL)
+		BEGIN SELECT RAISE(ABORT, 'deck: this session is deleted, or its move between profiles is unfinished'); END`,
 }
 
 // StatusEpisode names one status episode of a row: the status_at stamp and the

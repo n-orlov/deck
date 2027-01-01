@@ -148,8 +148,8 @@ func TestSchemaV22MigratesAV21Database(t *testing.T) {
 	defer st.Close()
 
 	var version int
-	if err := st.DB().QueryRow(`SELECT version FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil || version != 22 {
-		t.Fatalf("migrated version = %d, %v; want 22", version, err)
+	if err := st.DB().QueryRow(`SELECT version FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil || version != SchemaVersion {
+		t.Fatalf("migrated version = %d, %v; want %d", version, err, SchemaVersion)
 	}
 	after := v22TableColumns(t, st.DB())
 	for name, column := range schemaV22Columns() {
@@ -157,8 +157,9 @@ func TestSchemaV22MigratesAV21Database(t *testing.T) {
 			t.Errorf("sessions.%s = %+v (present %v), want %+v", name, got, ok, column)
 		}
 	}
-	if len(after) != len(before)+len(schemaV22Columns()) {
-		t.Errorf("sessions has %d columns, want the %d of v21 and %d new", len(after), len(before), len(schemaV22Columns()))
+	// unfinished_from is the one column a later rung (v23) adds.
+	if len(after) != len(before)+len(schemaV22Columns())+1 {
+		t.Errorf("sessions has %d columns, want the %d of v21, %d of v22 and one of v23", len(after), len(before), len(schemaV22Columns()))
 	}
 
 	var unread, total int

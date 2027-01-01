@@ -467,11 +467,22 @@ func (s Service) acquireResumeLease(ctx context.Context, session store.Session, 
 			return lease, &resumeVerdict{session, ResumeNotLeasable, fmt.Errorf("refresh non-leasable session %q: %w", session.Name, getErr)}
 		}
 		return lease, &resumeVerdict{current, ResumeNotLeasable, nil}
+	case store.LaunchLeaseTombstoned, store.LaunchLeaseUnfinished:
+		return lease, &resumeVerdict{session, ResumeNotLeasable, barredLaunch(session, lease)}
 	default:
 		// Another live, in-TTL owner holds the lease: no tmux session is
 		// created for this loser.
 		return lease, &resumeVerdict{session, ResumeStartingElsewhere, nil}
 	}
+}
+
+// barredLaunch says why a row that may not be launched at all was refused
+// (R573): no other client is starting it.
+func barredLaunch(session store.Session, lease store.LaunchLeaseResult) error {
+	if lease.Outcome == store.LaunchLeaseUnfinished {
+		return fmt.Errorf("cannot start session %q: its move from profile %q is unfinished, repeat that move to finish it", session.Name, lease.UnfinishedFrom)
+	}
+	return fmt.Errorf("cannot start session %q: it has been deleted or moved to another profile", session.Name)
 }
 
 // releaseResumeLease ends the hold taken by acquireResumeLease.

@@ -39,6 +39,12 @@ const (
 	// that is no longer the one the relaunch was decided on; the row was not
 	// modified.
 	LaunchLeaseRowChanged
+	// LaunchLeaseTombstoned means the row is deleted (a move leaves such a
+	// row too): it cannot be launched (R573).
+	LaunchLeaseTombstoned
+	// LaunchLeaseUnfinished means the row's move from the profile
+	// UnfinishedFrom is not finished: it cannot be launched (R573).
+	LaunchLeaseUnfinished
 )
 
 // LaunchLeaseResult reports the outcome of AcquireLaunchLease and, when the
@@ -54,6 +60,8 @@ type LaunchLeaseResult struct {
 	// current, and the launcher passes it into the agent's environment so a
 	// hook can say which launch it came from.
 	LaunchGeneration string
+	// UnfinishedFrom is the profile a LaunchLeaseUnfinished row comes from.
+	UnfinishedFrom string
 }
 
 // launchGenerationSep separates the "pid@boot_id" launcher identity SPEC
@@ -363,6 +371,8 @@ type leaseRow struct {
 	resumePin      sql.NullString
 	resumeState    string
 	used, pinUsed  int
+	deletedAt      int64
+	unfinishedFrom string
 }
 
 // is reports whether the row still holds what a relaunch of checked was
@@ -381,8 +391,10 @@ func readLeaseRowTx(ctx context.Context, tx *sql.Tx, sessionID string) (leaseRow
 	var row leaseRow
 	err := tx.QueryRowContext(ctx,
 		`SELECT status, conversation_id, launch_lease_owner, launch_lease_until,
-			resume_pin, resume_state, conversation_used, resume_pin_used FROM sessions WHERE id = ?`, sessionID).
-		Scan(&row.status, &row.conversationID, &row.owner, &row.until, &row.resumePin, &row.resumeState, &row.used, &row.pinUsed)
+			resume_pin, resume_state, conversation_used, resume_pin_used,
+			deleted_at, COALESCE(unfinished_from, '') FROM sessions WHERE id = ?`, sessionID).
+		Scan(&row.status, &row.conversationID, &row.owner, &row.until, &row.resumePin, &row.resumeState, &row.used, &row.pinUsed,
+			&row.deletedAt, &row.unfinishedFrom)
 	if errors.Is(err, sql.ErrNoRows) {
 		return leaseRow{}, fmt.Errorf("session %q not found", sessionID)
 	}
@@ -392,10 +404,25 @@ func readLeaseRowTx(ctx context.Context, tx *sql.Tx, sessionID string) (leaseRow
 	return row, nil
 }
 
+// barred reports the outcome of a row that may not be launched at all, whoever
+// holds its lease: schemaV23's trigger would refuse the write.
+func (r leaseRow) barred() (LaunchLeaseResult, bool) {
+	switch {
+	case r.deletedAt != 0:
+		return LaunchLeaseResult{Outcome: LaunchLeaseTombstoned, HeldStatus: r.status}, true
+	case r.unfinishedFrom != "":
+		return LaunchLeaseResult{Outcome: LaunchLeaseUnfinished, HeldStatus: r.status, UnfinishedFrom: r.unfinishedFrom}, true
+	}
+	return LaunchLeaseResult{}, false
+}
+
 // leaseRefusal reports the non-acquired outcome an observed row forces (a
 // live lease held elsewhere, a row whose status is not leasable, or one that is
 // not the row checked any more), if any.
 func leaseRefusal(row leaseRow, at int64, idlessError bool, checked *Session) (LaunchLeaseResult, bool) {
+	if refusal, barred := row.barred(); barred {
+		return refusal, true
+	}
 	leaseHeld := row.owner.Valid && row.owner.String != "" &&
 		row.until > at && leaseOwnerAlive(row.owner.String)
 	if leaseHeld {
