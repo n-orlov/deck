@@ -944,9 +944,9 @@ repository beyond this section.
   `DECK_HOME`, env and secret handling, the Jenkinsfile and the build
   agent's trust boundary, and dependencies. Each finding is adversarially
   verified before it is reported.
-- **Output:** each confirmed finding becomes a GitHub issue, a short summary
-  goes to Telegram, and the release's tag message or notes carry "security
-  review: <range>, N findings, all resolved/filed".
+- **Output:** each confirmed finding goes to the maintainer's backlog, a
+  short summary goes to Telegram, and the release's tag message or notes
+  carry "security review: <range>, N findings, all resolved/filed".
 - **Blocking:** a confirmed HIGH or CRITICAL finding blocks the release. Lower
   findings are filed and do not block.
 - **Rejected alternatives:** the scheduled `claude-code-security-review` Action
