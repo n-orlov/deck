@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,16 +20,19 @@ func init() {
 		name:         "read",
 		valueOptions: []string{"--lines"},
 		summary:      "print a session's last assistant message, or its pane's text",
-		usage: `usage: deck [<profile>] -ctl read <session> [--pane [--lines <n>]] [--json]
+		usage: `usage: deck [<profile>] -ctl read <session> [--pane [--lines <n>] [--ansi]] [--json]
 Prints the last assistant message of the session's conversation, taken from the
 agent's own transcript through its adapter. A session whose transcript cannot be
 located, or holds no assistant message yet, is exit 1 with the reason, never an
 empty success. --pane prints the text of the session's pane instead: the visible
 screen, or with --lines <n> the last n rows of its content, scrollback included.
+--ansi keeps the pane's colour and style (SGR) sequences in that text, in --json
+too, and no other escape sequence.
 A shell session has no transcript, so its read is always the pane. --json prints
 one JSON object {"session","source","text"}, source being "transcript" or "pane".
   exit 3  no such session
-  exit 2  --lines without --pane on an agent session, or n not a positive number
+  exit 2  --lines or --ansi without --pane on an agent session, or n not a
+          positive number
   exit 1  no transcript, no assistant message yet, an agent whose adapter
           cannot read a transcript, or no live pane to capture`,
 		run: runCtlRead,
@@ -42,12 +46,22 @@ type ctlReadView struct {
 	Text    string `json:"text"`
 }
 
+// ctlReadWanted is what read's options ask for.
+type ctlReadWanted struct {
+	pane, ansi, json bool
+	lines            int
+}
+
 func runCtlRead(inv ctlInvocation) int {
-	pane, lines, inv, ok := parseCtlReadPane(inv)
+	var wanted ctlReadWanted
+	var ok bool
+	wanted.ansi = slices.Contains(inv.args, "--ansi")
+	wanted.pane, wanted.lines, inv, ok = parseCtlReadPane(inv)
 	if !ok {
 		return ctlExitUsage
 	}
-	asJSON, positional, ok := ctlParseArgs(inv)
+	var positional []string
+	wanted.json, positional, ok = ctlParseArgs(inv)
 	if !ok {
 		return ctlExitUsage
 	}
@@ -58,25 +72,43 @@ func runCtlRead(inv ctlInvocation) int {
 	if code != 0 {
 		return code
 	}
-	return readCtlSession(inv, settings, session, pane, lines, asJSON)
+	return readCtlSession(inv, settings, session, wanted)
 }
 
 // readCtlSession prints the session's pane (always, for a shell session) or its
 // last transcript message.
-func readCtlSession(inv ctlInvocation, settings config.Settings, session store.Session, pane bool, lines int, asJSON bool) int {
-	pane = pane || ctlReadsPane(session)
-	if lines > 0 && !pane {
-		return ctlFail(inv, ctlExitUsage, "--lines needs --pane")
-	}
+func readCtlSession(inv ctlInvocation, settings config.Settings, session store.Session, wanted ctlReadWanted) int {
 	source, read := "transcript", func() (string, error) { return readCtlTranscript(settings, session) }
-	if pane {
-		source, read = "pane", func() (string, error) { return readCtlPane(settings, session, lines) }
+	if wanted.pane || ctlReadsPane(session) {
+		source, read = "pane", func() (string, error) { return readCtlPane(settings, session, wanted.lines) }
+		if wanted.ansi {
+			read = func() (string, error) { return readCtlStyledPane(settings, session, wanted.lines) }
+		}
+	} else if option := ctlPaneOnlyOption(wanted); option != "" {
+		return ctlFail(inv, ctlExitUsage, "%s needs --pane", option)
 	}
 	text, err := read()
 	if err != nil {
 		return ctlFail(inv, ctlExitFailure, "session %q: %s", session.Name, ctlReadReason(err))
 	}
-	return printCtlRead(inv, session, source, text, asJSON)
+	if wanted.ansi && !wanted.json {
+		// Already cut down to text and SGR, which printCtlRead would strip.
+		sayln(inv.stdout, text)
+		return 0
+	}
+	return printCtlRead(inv, session, source, text, wanted.json)
+}
+
+// ctlPaneOnlyOption names the option given that means something only for a
+// read of the pane, or is "".
+func ctlPaneOnlyOption(wanted ctlReadWanted) string {
+	switch {
+	case wanted.lines > 0:
+		return "--lines"
+	case wanted.ansi:
+		return "--ansi"
+	}
+	return ""
 }
 
 // ctlReadsPane says a plain read of the session is its pane: a shell has no
@@ -94,11 +126,12 @@ func readCtlDefault(settings config.Settings, session store.Session) (string, er
 	return readCtlTranscript(settings, session)
 }
 
-// parseCtlReadPane takes --pane and --lines <n> (or --lines=<n>) out of the
-// arguments and returns the invocation holding the rest. ok is false once a
-// usage error has been reported.
+// parseCtlReadPane takes --pane, --lines <n> (or --lines=<n>) and --ansi, which
+// runCtlRead looks for itself, out of the arguments and returns the invocation
+// holding the rest. ok is false once a usage error has been reported.
 func parseCtlReadPane(inv ctlInvocation) (pane bool, lines int, rest ctlInvocation, ok bool) {
 	var kept []string
+	inv.args = slices.DeleteFunc(slices.Clone(inv.args), func(arg string) bool { return arg == "--ansi" })
 	for i := 0; i < len(inv.args); i++ {
 		arg := inv.args[i]
 		value, isLines := strings.CutPrefix(arg, "--lines=")
@@ -177,6 +210,12 @@ func readCtlTranscript(settings config.Settings, session store.Session) (string,
 func readCtlPane(settings config.Settings, session store.Session, lines int) (string, error) {
 	reads := service.Service{TMux: tmux.ClientFor(settings.Socket, settings.TmuxMouse)}
 	return reads.ReadPane(context.Background(), session, lines)
+}
+
+// readCtlStyledPane is readCtlPane with the pane's SGR sequences kept.
+func readCtlStyledPane(settings config.Settings, session store.Session, lines int) (string, error) {
+	reads := service.Service{TMux: tmux.ClientFor(settings.Socket, settings.TmuxMouse)}
+	return reads.ReadStyledPane(context.Background(), session, lines)
 }
 
 // ctlReadReason words why a read gave nothing.

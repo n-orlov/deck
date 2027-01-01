@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -100,6 +101,30 @@ func skipString(s string, i int) int {
 		i++
 	}
 	return i
+}
+
+// sgrSequence is a CSI sequence that sets colour or style (SGR): parameters of
+// digits, ";" and ":" ended by "m", with no private marker or intermediate byte.
+var sgrSequence = regexp.MustCompile("^\x1b\\[[0-9;:]*m$")
+
+// StripTerminalTextKeepSGR is StripTerminalText with the SGR sequences of s
+// kept, for `read --pane --ansi` (SPEC §3.4): every other escape sequence and
+// control character goes as it does there.
+func StripTerminalTextKeepSGR(s string) string {
+	var out strings.Builder
+	for {
+		start := strings.IndexByte(s, 0x1b)
+		if start < 0 {
+			out.WriteString(StripTerminalText(s))
+			return out.String()
+		}
+		out.WriteString(StripTerminalText(s[:start]))
+		end := skipEscape(s, start)
+		if sgrSequence.MatchString(s[start:end]) {
+			out.WriteString(s[start:end])
+		}
+		s = s[end:]
+	}
 }
 
 // stripControl drops C0, DEL and C1 controls and invalid UTF-8, turning the

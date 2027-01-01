@@ -624,7 +624,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   `new --wait` above, so Claude's SessionStart does not end it before that message has run. A later plain
   `-ctl wait` does not have this rule: use `answer --wait`.
 - **`-ctl read` prints a session's last assistant message from its agent's transcript.**
-  `deck [<profile>] -ctl read <session> [--pane [--lines <n>]] [--json]` prints the text of the last assistant message of
+  `deck [<profile>] -ctl read <session> [--pane [--lines <n>] [--ansi]] [--json]` prints the text of the last assistant message of
   the session's conversation, read from the agent's own transcript through its adapter, with no TUI,
   and writes no row, event or log line. Claude's adapter reads the conversation's transcript
   (`<CLAUDE_CONFIG_DIR, else $HOME/.claude>/projects/<folder>/<conversation id>.jsonl`, where
@@ -654,20 +654,29 @@ so that work and home, or two organisations, never share a session list. (It is 
   stderr and nothing on stdout, never an empty success. `--json` prints exactly one object
   `{"session","source","text"}`, `session` being the session's name and `source` `"transcript"`.
   `--pane` reads the session's tmux pane instead of its transcript: the visible screen as plain
-  text (no escape sequences), or with `--lines <n>` the last `n` rows of the pane's content,
+  text (no escape sequences; `--ansi`, below, keeps some), or with `--lines <n>` the last `n` rows of the pane's content,
   scrollback included, with trailing blank rows dropped; with `--json`, `source` is `"pane"` and
   `text` is that capture. A shell session has no transcript, so its `read` is always the pane,
   with or without `--pane`. `--lines` takes a positive number and, on an agent session, needs
   `--pane` (exit 2 otherwise). A session with no live pane is exit 1 with the reason. The capture
   touches no row, event or log line.
+  **`--ansi` keeps the colour and style of the pane's text (R557).** The text then holds the pane's
+  SGR sequences (`ESC [`, digits, `;` and `:`, then `m`) and no other escape sequence: no hyperlink
+  (OSC 8), no other OSC, CSI or two-byte escape, and no control character but newline and tab. It is
+  the same in the human output and in `--json`. The rows are chosen as without the option, a row
+  that holds no text being blank whatever its style; with `--lines`, the style open where the earlier
+  rows are cut off is set again at the start, and a style still open at the end is reset with
+  `ESC [0m`. `--ansi` takes a pane read, as `--lines` does: on an agent session without `--pane` it
+  is exit 2 with nothing on stdout.
   **Human output is made safe for a terminal (R458, #140).** An agent's reply is untrusted text, so
   `read` and `new --wait --print` print it through `agent.StripTerminalText`: every escape sequence
   (CSI, OSC including OSC 52 and OSC 8, DCS and the other string forms, two-byte escapes) and every
   control character except newline and tab (C0, DEL, C1, CR, invalid UTF-8) is removed, and nothing
-  else is changed. The same applies to the pane text `read --pane` prints, to the `list` and `show`
+  else is changed. The same applies to the pane text `read --pane` prints (with `--ansi`, above, the
+  SGR sequences are the one thing kept), to the `list` and `show`
   tables (name, cwd, group and every other field, through `agent.CleanName`, which also keeps a name stored
   before names were sanitised, §3.2, from reaching the terminal), and to the one-line results of the
-  lifecycle and `group` verbs. `--json` is never altered: `read --json` and `new --wait --print --json`
+  lifecycle and `group` verbs. Printing never alters `--json` (`--ansi` chooses what its `text` holds): `read --json` and `new --wait --print --json`
   carry the reply byte-exact (JSON escapes the control bytes) and `list --json` and `show --json` carry the
   stored values.
 - **`-ctl send` types a message into an existing session, by the session's state.**
