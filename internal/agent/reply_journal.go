@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -14,89 +17,94 @@ import (
 type ReplyJournal interface {
 	// ReplyFile locates the conversation's transcript.
 	ReplyFile(in TranscriptInput) (path string, ok bool)
+	// ReplyPlaces is where ReplyFile finds the transcript of any conversation
+	// the session can have: it does not ask for in.ConversationID.
+	ReplyPlaces(in TranscriptInput) []TranscriptPlace
 	// ReplyText is the text of one line when it is an assistant record of the
 	// conversation that has any.
 	ReplyText(line string) (string, bool)
 }
 
-// ReplyMark is how far a conversation's transcript went at one moment.
+// ReplyMark is how far the transcripts of a session went at one moment: all of
+// those its conversation can have, because deck can learn only later which
+// conversation that is.
 type ReplyMark struct {
-	// Conversation is the one that was marked, "" when none was known or its
-	// transcript could not be read.
-	Conversation string
-	// Path is its transcript, "" when it had none.
-	Path string
-	// End is the offset just after the last complete record.
-	End int64
+	held transcriptCensus
 	// At is that moment, in milliseconds. It alone tells the old records from
 	// the new in a transcript that was not marked.
 	At int64
 }
 
-// MarkReplies reads the records the conversation's transcript holds now; the
-// caller sets At. With an error the mark is zero: nothing was marked.
+// MarkReplies marks the transcripts the session can have; the caller sets At.
+// With an error the mark is zero: nothing was marked.
 func MarkReplies(j ReplyJournal, in TranscriptInput) (ReplyMark, error) {
-	path, ok := j.ReplyFile(in)
-	if readStopped(in.Done) {
-		return ReplyMark{}, ErrTranscriptReadStopped
-	}
-	if !ok {
-		return ReplyMark{Conversation: in.ConversationID}, nil
-	}
-	end, err := recordsEnd(path, in.Done)
+	held, err := takeCensus(j.ReplyPlaces(in), in.Done)
 	if err != nil {
 		return ReplyMark{}, err
 	}
-	return ReplyMark{Conversation: in.ConversationID, Path: path, End: end}, nil
-}
-
-// covers reports whether the mark tells what the transcript at path held: it
-// is the one marked, or the marked conversation had none yet.
-func (m ReplyMark) covers(conversation, path string) bool {
-	return path == m.Path || (m.Path == "" && conversation == m.Conversation)
+	// Also when the folder it is in cannot be listed.
+	if path, ok := j.ReplyFile(in); ok {
+		held.add(path)
+	}
+	if readStopped(in.Done) {
+		return ReplyMark{}, ErrTranscriptReadStopped
+	}
+	return ReplyMark{held: held}, nil
 }
 
 // RepliedSince reports whether the transcript holds an assistant record that
 // it did not hold at mark, whatever that record's text. Records of any other
-// kind are none.
+// kind are none. Of a transcript that came after the mark every record is new,
+// except one that says it is older: the agent copied that one from another.
 //
-// A transcript the mark says nothing of (it could not be read then, or its
-// conversation became known or was changed after) is marked now, and the mark
-// to ask with next is returned: of what it holds already, only a record dated
-// after the mark's moment is new.
+// A transcript the mark says nothing of (its place could not be listed then, or
+// is another now) is marked now, and the mark to ask with next is returned: of
+// what it holds already, only a record dated after the mark's moment is new.
 func RepliedSince(j ReplyJournal, in TranscriptInput, mark ReplyMark) (bool, ReplyMark, error) {
 	path, ok := j.ReplyFile(in)
-	switch {
-	case readStopped(in.Done):
+	if readStopped(in.Done) {
 		return false, mark, ErrTranscriptReadStopped
-	case !ok && mark.Conversation == in.ConversationID:
+	}
+	if !ok {
 		return false, mark, nil
-	case !ok || !mark.covers(in.ConversationID, path):
-		return repliedUnmarked(j, in, mark)
 	}
-	from := int64(0)
-	if path == mark.Path {
-		from = mark.End
+	if size, marked := mark.held.sizes[path]; marked {
+		replied, err := repliedAfter(j, path, size, in.Done)
+		return replied, mark, err
 	}
-	replied, err := repliedFrom(j, path, from, in.Done, func(string) bool { return true })
-	return replied, mark, err
+	if mark.held.lacked(path) {
+		replied, err := repliedFrom(j, path, 0, in.Done, func(line string) bool { return !recordedBefore(line, mark.At) })
+		return replied, mark, err
+	}
+	return repliedUnmarked(j, path, in.Done, mark)
+}
+
+// repliedAfter is RepliedSince for a transcript that had size bytes at the mark.
+func repliedAfter(j ReplyJournal, path string, size int64, done <-chan struct{}) (bool, error) {
+	from, err := recordsEnd(path, size, done)
+	if err != nil {
+		return false, err
+	}
+	return repliedFrom(j, path, from, done, func(string) bool { return true })
 }
 
 // repliedUnmarked is RepliedSince for a transcript that mark says nothing of.
-func repliedUnmarked(j ReplyJournal, in TranscriptInput, mark ReplyMark) (bool, ReplyMark, error) {
+func repliedUnmarked(j ReplyJournal, path string, done <-chan struct{}, mark ReplyMark) (bool, ReplyMark, error) {
 	// Marked before it is read: a record written in between is still after it.
-	next, err := MarkReplies(j, in)
+	info, err := os.Stat(path)
+	if err != nil {
+		return false, mark, ErrNoTranscript
+	}
+	replied, err := repliedFrom(j, path, 0, done, func(line string) bool { return recordedAfter(line, mark.At) })
 	if err != nil {
 		return false, mark, err
 	}
-	next.At = mark.At
-	if next.Path == "" {
-		return false, next, nil
+	next := mark
+	next.held.sizes = maps.Clone(mark.held.sizes)
+	if next.held.sizes == nil {
+		next.held.sizes = map[string]int64{}
 	}
-	replied, err := repliedFrom(j, next.Path, 0, in.Done, func(line string) bool { return recordedAfter(line, mark.At) })
-	if err != nil {
-		return false, mark, err
-	}
+	next.held.sizes[path] = info.Size()
 	return replied, next, nil
 }
 
@@ -118,30 +126,47 @@ func repliedFrom(j ReplyJournal, path string, from int64, done <-chan struct{}, 
 // recordedAfter reports whether the record says it was made after the
 // millisecond at. One that carries no time does not.
 func recordedAfter(line string, at int64) bool {
+	made, ok := recordedAt(line)
+	return ok && made.UnixMilli() > at
+}
+
+// recordedBefore reports whether the record says it was made before the second
+// the millisecond at is in (some agents date a record to the second). One that
+// carries no time does not.
+func recordedBefore(line string, at int64) bool {
+	made, ok := recordedAt(line)
+	return ok && made.Unix() < at/1000
+}
+
+// recordedAt is the time a record says it was made, when it says one.
+func recordedAt(line string) (time.Time, bool) {
 	var record struct {
 		Timestamp string `json:"timestamp"`
 		CreatedAt string `json:"created_at"` // agy
 	}
 	if json.Unmarshal([]byte(line), &record) != nil {
-		return false
+		return time.Time{}, false
 	}
 	made, err := time.Parse(time.RFC3339, record.Timestamp+record.CreatedAt)
-	return err == nil && made.UnixMilli() > at
+	return made, err == nil
 }
 
-// recordsEnd is the offset just after the last complete record of the file at
-// path: a last line the agent has only partly written is not one.
-func recordsEnd(path string, done <-chan struct{}) (int64, error) {
-	f, size, err := claudeOpen(path)
+// recordsEnd is the offset just after the last complete record in the first
+// size bytes of the file at path: a last line the agent had only partly written
+// is not one.
+func recordsEnd(path string, size int64, done <-chan struct{}) (int64, error) {
+	f, now, err := claudeOpen(path)
 	if err != nil {
 		return 0, ErrNoTranscript
 	}
 	defer func() { _ = f.Close() }()
+	size = min(size, now)
 	for _, window := range claudeReadWindows {
 		data, start, ok := claudeWindow(f, size, window, done)
 		if !ok {
 			return 0, ErrNoTranscript
 		}
+		data = data[:min(int64(len(data)), size-start)] // without what was added since
 		if start == 0 || len(data) > 0 {
 			return start + completeRecords(data), nil
 		}
@@ -184,11 +209,27 @@ func (Claude) ReplyFile(in TranscriptInput) (string, bool) {
 	return path, ok && transcriptStateAt(path) != transcriptAbsent
 }
 
+// ReplyPlaces is the project folders of the working directory.
+func (Claude) ReplyPlaces(in TranscriptInput) []TranscriptPlace {
+	root := claudeConfigRoot(NameProbeInput{Home: in.Home, Env: in.Env})
+	if root == "" || in.CWD == "" {
+		return nil
+	}
+	return foldersOf(claudeTranscriptCandidates(root, in.CWD, placeholderID))
+}
+
 // ReplyText is the reply of one transcript line.
 func (Claude) ReplyText(line string) (string, bool) { return claudeEntryText(line) }
 
 // ReplyFile is the conversation's rollout.
 func (c Codex) ReplyFile(in TranscriptInput) (string, bool) { return c.TranscriptPaths(in) }
+
+// ReplyPlaces is the rollouts of every day.
+func (Codex) ReplyPlaces(in TranscriptInput) []TranscriptPlace {
+	return transcriptPlace(codexSessionsDir(in), anyName, anyName, anyName, func(name string) bool {
+		return strings.HasPrefix(name, "rollout-") && jsonlName(name)
+	})
+}
 
 // ReplyText is the reply of one rollout line.
 func (Codex) ReplyText(line string) (string, bool) { return codexLineText(line) }
@@ -196,11 +237,25 @@ func (Codex) ReplyText(line string) (string, bool) { return codexLineText(line) 
 // ReplyFile is the conversation's events.jsonl.
 func (c Copilot) ReplyFile(in TranscriptInput) (string, bool) { return c.TranscriptPaths(in) }
 
+// ReplyPlaces is the events.jsonl of every conversation.
+func (Copilot) ReplyPlaces(in TranscriptInput) []TranscriptPlace {
+	root := copilotRoot(in.Env, in.Home)
+	if root == "" {
+		return nil
+	}
+	return transcriptPlace(filepath.Join(root, "session-state"), anyName, named("events.jsonl"))
+}
+
 // ReplyText is the reply of one event line.
 func (Copilot) ReplyText(line string) (string, bool) { return copilotLineText(line) }
 
 // ReplyFile is the conversation's session jsonl.
 func (p Pi) ReplyFile(in TranscriptInput) (string, bool) { return p.TranscriptPaths(in) }
+
+// ReplyPlaces is the session folder of the working directory.
+func (Pi) ReplyPlaces(in TranscriptInput) []TranscriptPlace {
+	return transcriptPlace(piSessionsDir(in), jsonlName)
+}
 
 // ReplyText is the reply of one entry line.
 func (Pi) ReplyText(line string) (string, bool) { return piLineText(line) }
@@ -208,11 +263,22 @@ func (Pi) ReplyText(line string) (string, bool) { return piLineText(line) }
 // ReplyFile is the conversation's transcript.
 func (q Qwen) ReplyFile(in TranscriptInput) (string, bool) { return q.TranscriptPaths(in) }
 
+// ReplyPlaces is the chats folders of the working directory.
+func (Qwen) ReplyPlaces(in TranscriptInput) []TranscriptPlace {
+	in.ConversationID = placeholderID
+	return foldersOf(qwenTranscriptCandidates(in))
+}
+
 // ReplyText is the reply of one transcript line.
 func (Qwen) ReplyText(line string) (string, bool) { return qwenLineText(line) }
 
 // ReplyFile is the conversation's transcript.
 func (a Agy) ReplyFile(in TranscriptInput) (string, bool) { return a.TranscriptPaths(in) }
+
+// ReplyPlaces is the transcript of every conversation in the brain folder.
+func (Agy) ReplyPlaces(in TranscriptInput) []TranscriptPlace {
+	return transcriptPlace(agyBrainDir(in), anyName, named(".system_generated"), named("logs"), named("transcript_full.jsonl"))
+}
 
 // ReplyText is the reply of one transcript line.
 func (Agy) ReplyText(line string) (string, bool) { return agyLineText(line) }

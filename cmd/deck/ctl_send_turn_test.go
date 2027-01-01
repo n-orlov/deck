@@ -236,9 +236,23 @@ func TestSendWaitTurnWithAConversationLearnedAfterTheSubmission(t *testing.T) {
 		r.script(step{"idle", r.learn}, step{"idle", func() { r.write(turnReply) }})
 		r.ends(r.send("--wait", "--timeout", "30s"), 0, "")
 	})
-	t.Run("a new reply before it is known", func(t *testing.T) {
+	for name, reply := range map[string]func() string{"dated": datedReply, "undated": func() string { return turnReply }} {
+		t.Run("a new reply before it is known/"+name, func(t *testing.T) {
+			r := start(t)
+			r.script(step{"idle", func() { r.write(reply()); r.learn() }})
+			r.ends(r.send("--wait", "--timeout", "30s"), 0, "")
+		})
+		t.Run("a new reply before it is known, on a fresh running row/"+name, func(t *testing.T) {
+			r := start(t)
+			ctlSendBeforeRecord = func() { r.hook("running", "user_prompt_submitted") }
+			r.script(step{"idle", func() { r.write(reply()); r.learn() }})
+			r.ends(r.send("--wait", "--timeout", "30s"), 0, "")
+		})
+	}
+	t.Run("the first reply of its transcript", func(t *testing.T) {
 		r := start(t)
-		r.script(step{"idle", func() { r.write(datedReply()); r.learn() }})
+		ctlSendAfterWait = func() {}
+		r.script(step{"idle", func() { r.write(turnPrompt + turnReply); r.learn() }})
 		r.ends(r.send("--wait", "--timeout", "30s"), 0, "")
 	})
 }

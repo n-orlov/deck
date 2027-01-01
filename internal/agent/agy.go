@@ -152,13 +152,22 @@ func (Agy) TranscriptPaths(in TranscriptInput) (string, bool) {
 // that cannot be worked out: no id that is one path component, or no absolute
 // home.
 func agyTranscriptPath(in TranscriptInput) string {
+	brain := agyBrainDir(in)
+	if !safeConversationID(in.ConversationID) || brain == "" {
+		return ""
+	}
+	return filepath.Join(brain, in.ConversationID, ".system_generated", "logs", "transcript_full.jsonl")
+}
+
+// agyBrainDir is the folder that has one folder for each conversation, "" with
+// no absolute home.
+func agyBrainDir(in TranscriptInput) string {
 	home := in.Env[agyUserHomeKey]
 	if home == "" {
 		home = in.Home
 	}
-	if !safeConversationID(in.ConversationID) || !filepath.IsAbs(home) {
+	if !filepath.IsAbs(home) {
 		return ""
 	}
-	return filepath.Join(home, ".gemini", "antigravity-cli", "brain", in.ConversationID,
-		".system_generated", "logs", "transcript_full.jsonl")
+	return filepath.Join(home, ".gemini", "antigravity-cli", "brain")
 }

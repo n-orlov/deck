@@ -243,22 +243,32 @@ func (Codex) TranscriptPaths(in TranscriptInput) (string, bool) {
 	if !safeConversationID(in.ConversationID) {
 		return "", false
 	}
-	codexHome := in.Env["CODEX_HOME"]
-	if codexHome == "" {
-		if in.Home == "" {
-			return "", false
-		}
-		codexHome = filepath.Join(in.Home, ".codex")
+	sessions := codexSessionsDir(in)
+	if sessions == "" {
+		return "", false
 	}
 	suffix := "-" + in.ConversationID + ".jsonl"
 	matchers := []func(string) bool{anyName, anyName, anyName, func(name string) bool {
 		return strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, suffix)
 	}}
-	path, err := firstMatchUntil(codexReadDir, filepath.Join(codexHome, "sessions"), matchers, in.Done)
+	path, err := firstMatchUntil(codexReadDir, sessions, matchers, in.Done)
 	if err != nil {
 		return "", false
 	}
 	return path, true
+}
+
+// codexSessionsDir is the folder the date directories are in, "" when neither a
+// codex home nor Home is known.
+func codexSessionsDir(in TranscriptInput) string {
+	codexHome := in.Env["CODEX_HOME"]
+	if codexHome == "" {
+		if in.Home == "" {
+			return ""
+		}
+		codexHome = filepath.Join(in.Home, ".codex")
+	}
+	return filepath.Join(codexHome, "sessions")
 }
 
 // anyName matches every directory entry name, as the "*" glob level did.

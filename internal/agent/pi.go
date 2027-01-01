@@ -147,14 +147,7 @@ func (Pi) TranscriptPaths(in TranscriptInput) (string, bool) {
 	if in.Home == "" || !safeConversationID(in.ConversationID) {
 		return "", false
 	}
-	// Clean the cwd first so a trailing slash, a doubled slash or a "."/".."
-	// element encodes to the same directory pi recorded the transcript
-	// under (an empty cwd stays empty, not ".").
-	cwd := in.CWD
-	if cwd != "" {
-		cwd = filepath.Clean(cwd)
-	}
-	dir := filepath.Join(in.Home, ".pi", "agent", "sessions", piEncodeCwd(cwd))
+	dir := piSessionsDir(in)
 	entries, err := piReadDir(dir, in.Done)
 	if err != nil {
 		return "", false
@@ -169,6 +162,22 @@ func (Pi) TranscriptPaths(in TranscriptInput) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// piSessionsDir is the folder pi keeps the conversations of the working
+// directory in, "" without a Home.
+func piSessionsDir(in TranscriptInput) string {
+	if in.Home == "" {
+		return ""
+	}
+	// Clean the cwd first so a trailing slash, a doubled slash or a "."/".."
+	// element encodes to the same directory pi recorded the transcript
+	// under (an empty cwd stays empty, not ".").
+	cwd := in.CWD
+	if cwd != "" {
+		cwd = filepath.Clean(cwd)
+	}
+	return filepath.Join(in.Home, ".pi", "agent", "sessions", piEncodeCwd(cwd))
 }
 
 // piReadDir is the directory read Pi's TranscriptPaths performs; a package

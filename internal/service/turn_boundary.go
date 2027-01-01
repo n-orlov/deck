@@ -16,8 +16,8 @@ type TurnBoundary struct {
 	EventSeq, At int64
 	// LaunchGeneration names the launch the message was typed into.
 	LaunchGeneration string
-	// Replies marks the assistant records the transcript held then, or as soon
-	// after as it was known and could be read (agent.RepliedSince).
+	// Replies marks the assistant records held then by the transcript of every
+	// conversation the session can have: deck may learn only later which it has.
 	Replies agent.ReplyMark
 	// PaneError is the probe's reason for an error the pane showed then, "" for
 	// none.
@@ -68,18 +68,11 @@ func (s Service) paneError(ctx context.Context, adapter agent.Adapter, session s
 	return "", nil
 }
 
-// replyJournal is the session's adapter as one whose transcript can be marked,
-// for a session that has a conversation.
-func replyJournal(adapter agent.Adapter, session store.Session) (agent.ReplyJournal, bool) {
-	journal, ok := adapter.(agent.ReplyJournal)
-	return journal, ok && session.ConversationID != ""
-}
-
-// markReplies marks the assistant records the session's transcript holds. The
-// mark is zero when there is no conversation yet, or its transcript could not
-// be read: RepliedSince then marks it once it can.
+// markReplies marks the assistant records the transcripts hold that the session
+// can have. The mark is zero when they could not be listed: RepliedSince then
+// marks the session's own once it can.
 func (s Service) markReplies(ctx context.Context, adapter agent.Adapter, session store.Session) agent.ReplyMark {
-	journal, ok := replyJournal(adapter, session)
+	journal, ok := adapter.(agent.ReplyJournal)
 	if !ok {
 		return agent.ReplyMark{}
 	}
@@ -105,8 +98,8 @@ func (s Service) RepliedSince(ctx context.Context, session store.Session, bounda
 	if !ok {
 		return false
 	}
-	journal, ok := replyJournal(adapter, session)
-	if !ok {
+	journal, ok := adapter.(agent.ReplyJournal)
+	if !ok || session.ConversationID == "" {
 		return false
 	}
 	in, mark := s.sessionTranscriptInput(ctx, adapter, session), boundary.Replies

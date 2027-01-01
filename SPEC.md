@@ -753,9 +753,12 @@ so that work and home, or two organisations, never share a session list. (It is 
     on a new reply and then an idle sample. An idle row or pane alone ends nothing: the turn may not
     have begun. A new reply is an assistant record with text that the transcript did not hold at the
     submission, also when its text equals the reply before it; a new user prompt or title record is
-    none. When deck learns only after the submission which conversation the session has (or that it has
-    another), the transcript can hold replies from before: of those it holds when deck first reads it,
-    only a record dated after the submission is new.
+    none. Deck may learn only after the submission which conversation the session has (or that it has
+    another), so the submission notes how long the transcript of every conversation the session can have
+    is: of each, the records after that are new. In a transcript that came after the submission every
+    record is new, except one dated before it, which the agent copied there. Only of a transcript whose
+    folder could not be listed at the submission is a record new by its date alone, until deck has read
+    it once.
   - A `waiting` or `error` verdict sampled after the submission ends the wait, with or without an
     event; each sample also asks the adapter's dialog detector, so a dialog that has the keyboard is
     `waiting` (which is how a Pi dialog is seen; the ordinary probe is unchanged). So does a session
