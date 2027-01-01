@@ -4160,6 +4160,18 @@ argv[1]: the configured fixed arguments follow it (`script <event> <fixed>...`).
   text as that masking leaves it. Occurrences of values that overlap one another, or overlap a
   shape match, are merged into one span, and each merged span is masked once. The work stays
   linear in the text (§10.3).
+  **The captured output tail gets more**, because a script prints what it likes. A value is
+  also masked in the form JSON gives it inside a string: `\n`, `\r`, `\t`, `\b`, `\f`, `\"`, `\\`
+  and `\uXXXX` (the other control characters; `<`, `>` and `&`; U+2028 and U+2029; every
+  character beyond ASCII, as a surrogate pair beyond the BMP), each of the last four written
+  literally or escaped as encoders choose, hex digits in either case. A value of more than one
+  line is also masked with LF and with CRLF line endings, and line by line: a line of 8 or more
+  bytes without its indent (leading spaces and tabs) is masked on its own wherever it appears,
+  in either form, whatever indent and line ending the script printed it with; a shorter line is
+  not masked on its own. A whole value is still masked at every length. And when the start of
+  the output was dropped (only its tail is kept, §10.3), nothing of a value or line cut at that
+  place is kept, in any of these forms: the longest text at the start of what is left that ends
+  one of them is masked, even when it is there by coincidence.
   `deck _hook` runs inside the agent and so inherits the session env, under its own keys and
   under any other name that copied a value; the inherited environment is therefore filtered by
   value, not only by key: an inherited variable whose name is one of the session's env keys, or

@@ -94,8 +94,10 @@ func Spawn(ctx context.Context, req Request) (Result, error) {
 	if outCap <= 0 {
 		outCap = DefaultOutputCap
 	}
-	margin := longest(scrubValues(req.sessionEnvs()...))
-	out := newTailBuffer(outCap + margin)
+	// The margin keeps whole, ahead of the cap, any form of a value that
+	// reaches into it, and shows what is left of one the buffer cut.
+	forms := outputForms(req.sessionEnvs()...)
+	out := newTailBuffer(outCap + longest(forms))
 	timeout := req.Timeout
 	if timeout <= 0 {
 		timeout = config.DefaultEventHookTimeout
@@ -108,7 +110,7 @@ func Spawn(ctx context.Context, req Request) (Result, error) {
 		return notStarted, redactError(fmt.Errorf("event hook: start %s: %w", req.Command[0], unwrapPathError(err)), req.sessionEnvs()...)
 	}
 	waitErr := cmd.Wait()
-	return finish(req, outCap, out, errors.Is(runCtx.Err(), context.DeadlineExceeded), waitErr, time.Since(start)), nil
+	return finish(forms, outCap, out, errors.Is(runCtx.Err(), context.DeadlineExceeded), waitErr, time.Since(start)), nil
 }
 
 // argv is the script's argument list after the executable: the event kind
@@ -134,14 +136,14 @@ func command(ctx context.Context, req Request, body []byte, env []string, out *t
 }
 
 // finish turns the wait outcome into the recordable Result.
-func finish(req Request, outCap int, out *tailBuffer, timedOut bool, waitErr error, took time.Duration) Result {
+func finish(forms []string, outCap int, out *tailBuffer, timedOut bool, waitErr error, took time.Duration) Result {
 	res := Result{ExitCode: exitCode(waitErr), Duration: took}
 	res.TimedOut = timedOut
 	if res.TimedOut {
 		res.ExitCode = -1
 	}
 	raw, dropped := out.tail()
-	res.Output, res.Truncated = capTail(Redact(raw, req.sessionEnvs()...), outCap, dropped)
+	res.Output, res.Truncated = capTail(redactOutput(raw, forms, dropped), outCap, dropped)
 	return res
 }
 

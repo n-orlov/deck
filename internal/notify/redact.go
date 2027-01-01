@@ -21,13 +21,21 @@ import (
 // masking leaves it, and what is found there is carried back to text. All
 // spans are then merged and each merged span is masked once.
 func Redact(text string, sessionEnvs ...map[string]string) string {
-	values := scrubValues(sessionEnvs...)
+	return redact(text, scrubValues(sessionEnvs...), 0)
+}
+
+// redact is Redact over a list of values, and it also masks the first head
+// bytes of text, merged with whatever span starts inside them.
+func redact(text string, values []string, head int) string {
 	if len(values) == 0 {
 		return maskSecretAssignments(text)
 	}
 	shapes := collectSpans(text, secretShapes().find)
 	after := valueSpansAfterMasking(text, shapes, values)
 	finders := append(valueFinders(values), listFinder(shapes), listFinder(after))
+	if head > 0 {
+		finders = append(finders, listFinder([]span{{0, head}}))
+	}
 	return maskSpans(text, mergeFinders(finders).find)
 }
 

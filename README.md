@@ -84,7 +84,9 @@ The script path must be absolute (settings refuses to save a relative one, and a
 stripped.
 Values of a session's `env` and of `config.toml`'s `[env]` never reach the script: they are masked in
 what it is given and printed back, and an inherited variable holding one is not passed on, so set what
-the script needs outside those two.
+the script needs outside those two. In what the script prints back, a value is also masked in its JSON
+string form, line by line when it has several lines (lines of 8 bytes or more, whatever the indent or
+line ending), and where only its end is left because the start of the output was dropped.
 A session's own `event_hook_events` replaces the global list. Two notes apply to every script:
 
 - **No retry.** deck keeps no outbox: a script that fails, or is killed after `event_hook_timeout`
