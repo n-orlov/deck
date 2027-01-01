@@ -113,3 +113,80 @@ func TestALineThatHasBegunIsTypedToItsEnd(t *testing.T) {
 		})
 	}
 }
+
+// keysSent is the key commands the fake tmux was sent, in order, joined by
+// spaces: none when it was never run at all.
+func keysSent(t *testing.T, client Client) string {
+	t.Helper()
+	data, err := os.ReadFile(client.Binary + ".sent")
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, command := range strings.Fields(string(data)) {
+		switch command {
+		case "enter", "send-keys", "paste-buffer", "load-buffer":
+			keys = append(keys, command)
+		}
+	}
+	return strings.Join(keys, " ")
+}
+
+// R556, the rule of the first key: a line whose context has already ended is
+// not typed, whether it is sent as keys or as a paste, short or long. No tmux
+// call is slowed for this: the context is over before the line starts.
+func TestALineWhoseContextHasEndedIsNotTypedWhateverItsSend(t *testing.T) {
+	long := strings.Repeat("x", literalChunkBytes+1)
+	for _, tc := range []struct {
+		name string
+		send func(client Client, ctx context.Context) error
+		text string
+	}{
+		{"keys, short", func(c Client, ctx context.Context) error { return c.SendKeys(ctx, "a", "x") }, "x"},
+		{"keys, long", func(c Client, ctx context.Context) error { return c.SendKeys(ctx, "a", long) }, long},
+		{"paste, short", func(c Client, ctx context.Context) error { return c.SendPasted(ctx, "a", "x") }, "x"},
+		{"paste, long", func(c Client, ctx context.Context) error { return c.SendPasted(ctx, "a", long) }, long},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := lineTmux(t, "no such call 0", "exit 0")
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			if err := tc.send(client, ctx); !errors.Is(err, ErrLineNotBegun) {
+				t.Errorf("err = %v, want ErrLineNotBegun", err)
+			}
+			if got := keysSent(t, client); got != "" {
+				t.Errorf("keys were sent: %q", got)
+			}
+		})
+	}
+}
+
+// R556, the rule of a line that has begun: a context that ends once the first
+// key is sent, and here even before the line's Enter, still gets the Enter and
+// one submit. The Enter's own checks are not bounded by the context, so the
+// line is never left typed without its submit.
+func TestALineThatHasBegunIsSubmittedWhenItsContextEndsBeforeTheEnter(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		send func(client Client, ctx context.Context) error
+	}{
+		{"keys", func(c Client, ctx context.Context) error { return c.SendKeys(ctx, "a", "x") }},
+		{"paste", func(c Client, ctx context.Context) error { return c.SendPasted(ctx, "a", "x") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// display-message 3 is the verify straight before the Enter: the
+			// first two are the identity capture and the verify before the key.
+			client := lineTmux(t, "no such call 0", "exit 0")
+			ctx := endsAfter(t, client, "display-message", 3)
+			if err := tc.send(client, ctx); err != nil {
+				t.Fatalf("send = %v, want the line typed and submitted", err)
+			}
+			if got, want := keysSent(t, client), "send-keys enter"; got != want {
+				t.Errorf("sent %q, want %q", got, want)
+			}
+		})
+	}
+}
