@@ -42,7 +42,7 @@ func (t *sentTurn) recorded(row store.Session, events store.TurnSince) string {
 		return outcome
 	}
 	switch {
-	case events.Outcome != "" && row.StatusAt <= events.At:
+	case events.Outcome != "" && !t.movedOn(row, events):
 		return events.Outcome
 	case events.Ended && row.Status == "idle":
 		return "idle"
@@ -70,6 +70,14 @@ func (t *sentTurn) sessionEnded(row store.Session, events store.TurnSince) strin
 // before.
 func (t *sentTurn) tookStatus(row store.Session) bool {
 	return row.StatusSeq != t.boundary.StatusSeq && row.StatusAt >= t.boundary.At
+}
+
+// movedOn reports that the row took a later status than the event that gives
+// the turn an outcome, so that event does not end it: the question was
+// answered, say. The status of the boundary is no later one, whatever its
+// millisecond: a clock set back since leaves it dated after the event.
+func (t *sentTurn) movedOn(row store.Session, events store.TurnSince) bool {
+	return row.StatusSeq != t.boundary.StatusSeq && row.StatusAt > events.At
 }
 
 // verdictOfRow is a `waiting` or `error` the row took after the boundary,

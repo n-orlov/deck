@@ -746,8 +746,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   the number of the status the row holds, the clock, and the assistant records the transcript holds,
   read while the pane is held, after every wait and straight before the message is typed. Nothing from
   before it is evidence: not the stop of the turn `--wait` waited for, not the status or `error` the row
-  had (also one dated with the submission's own millisecond), not a reply the transcript held then. A
-  turn that ends before the send's audit record is written counts.
+  had (also one dated with the submission's own millisecond, or later by a clock set back since), not a
+  reply the transcript held then. Nor does that status hide an event that comes after the submission,
+  whichever of the two is dated later. A turn that ends before the send's audit record is written counts.
   - From the submission on, the wait samples the live pane every `capture_min_interval`, whatever
     status is stored and however fresh it is, and looks for a new reply also while the row says
     `running` or `error`. The turn has ended on a stop event, on a working and then an idle sample, or

@@ -40,6 +40,7 @@ func TestSendWaitTurnIgnoresTheVerdictStoredAtSubmission(t *testing.T) {
 		"an error with no event":   {"error", "tmux", ""},
 		"a question of a hook":     {"waiting", "hook", "permission_request"},
 		"a question with no event": {"waiting", "hook", ""},
+		"a stop of a hook":         {"stopped", "hook", "session_end"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, moment := frozenRig(t)
@@ -48,6 +49,23 @@ func TestSendWaitTurnIgnoresTheVerdictStoredAtSubmission(t *testing.T) {
 			r.goesOn(r.send("--timeout", "3s"))
 		})
 	}
+}
+
+// R558: a crash the row still tells of at the submission, in a pane that lives,
+// is none of the turn's.
+func TestSendWaitTurnIgnoresTheCrashStoredAtSubmission(t *testing.T) {
+	r, moment := frozenRig(t)
+	r.script()
+	ctlSendAfterWait = func() {
+		exit := 3
+		if err := r.db.UpdateSessionStatus(context.Background(), store.StatusUpdateInput{
+			SessionID: "id-one", Status: "error", Reason: "made up", Source: "tmux",
+			At: moment, EventKind: "pane.crashed", PaneExitStatus: &exit,
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	r.goesOn(r.send("--timeout", "3s"))
 }
 
 // R558: a verdict the row takes after the submission ends the wait, with or
@@ -91,4 +109,46 @@ func TestSendWaitTurnIgnoresErrorAlreadyStoredAtSubmission(t *testing.T) {
 	code := rig.send("--timeout", "2s")
 	rig.pane.awaitTyped("made-up message")
 	rig.ends(code, 5, "message was sent")
+}
+
+// R558: a clock set back before the submission leaves the row's earlier status
+// dated after it. That status is none of the turn's, and it hides no hook that
+// comes after the submission, also one that repeats it.
+func TestSendWaitTurnAfterTheClockWasSetBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		before, after, kind string
+		code                int
+		cause               string
+	}{
+		"an error and nothing new":       {"error", "", "", 5, "timed out waiting for the turn"},
+		"a question and nothing new":     {"waiting", "", "", 5, "timed out waiting for the turn"},
+		"running and nothing new":        {"running", "", "", 5, "timed out waiting for the turn"},
+		"an error and a new failure":     {"error", "error", "stop_failure", 7, "errored"},
+		"a question and a new question":  {"waiting", "waiting", "permission_request", 6, "waiting for an answer"},
+		"an idle row and a new stop":     {"idle", "idle", "stop", 0, ""},
+		"an error and a new stop":        {"error", "idle", "stop", 0, ""},
+		"an idle row and a new failure":  {"idle", "error", "stop_failure", 7, "errored"},
+		"an error and a later question":  {"error", "waiting", "", 6, "waiting for an answer"},
+		"an idle row and a later prompt": {"idle", "running", "user_prompt_submitted", 5, "timed out waiting for the turn"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, moment := frozenRig(t)
+			ctlSendAfterWait = func() {
+				if c.before == "idle" { // the rig's own idle row is older
+					r.verdict("running", "hook", "", moment+1)
+				}
+				r.verdict(c.before, "hook", "", moment+1)
+			}
+			if c.after != "" {
+				ctlSendBeforeRecord = func() { r.verdict(c.after, "hook", c.kind, moment) }
+			}
+			timeout := "30s"
+			if c.code == 5 { // the time nothing may end the wait in
+				timeout = "3s"
+			}
+			code := r.send("--timeout", timeout)
+			r.pane.awaitTyped("made-up message")
+			r.ends(code, c.code, c.cause)
+		})
+	}
 }

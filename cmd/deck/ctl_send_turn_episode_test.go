@@ -26,3 +26,26 @@ func TestSentTurnTakesNoSignFromTheStatusOfTheSubmission(t *testing.T) {
 		t.Errorf("a later status: begun %v, the idle sample after it gave %q", turn.begun, outcome)
 	}
 }
+
+// R558: an event after the submission gives the turn its outcome unless the row
+// took a later status after it. The status of the submission is none, also when
+// a clock set back has left it dated after the event.
+func TestSentTurnEventAgainstTheStatusOfTheRow(t *testing.T) {
+	const at = 1000
+	boundary := service.TurnBoundary{At: at, StatusSeq: 4}
+	question := store.TurnSince{Outcome: "waiting", At: at}
+	for name, c := range map[string]struct {
+		row  store.Session
+		want string
+	}{
+		"the status of the submission, dated later": {store.Session{Status: "waiting", StatusAt: at + 1, StatusSeq: 4}, "waiting"},
+		"the event's own status":                    {store.Session{Status: "waiting", StatusAt: at, StatusSeq: 5}, "waiting"},
+		"a later status: the question was answered": {store.Session{Status: "running", StatusAt: at + 1, StatusSeq: 6}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if outcome := (&sentTurn{boundary: boundary}).recorded(c.row, question); outcome != c.want {
+				t.Errorf("outcome %q, want %q", outcome, c.want)
+			}
+		})
+	}
+}
