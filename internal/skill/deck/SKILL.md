@@ -124,7 +124,9 @@ has begun and ended, with the `outcome` values above. Do not run `send` and then
 `idle` from before your message and end too early. `send --wait` alone waits only until the message can be typed,
 not for the answer.
 
-- No JSON object on stdout means nothing was sent: stderr and the exit code say why.
+- No JSON object on stdout: the exit code and stderr say why. Exit 2 to 7 then means that nothing was sent. After
+  exit 1, or when the command was killed, the message may have been sent: do not send it again before
+  `deck "$DECK_PROFILE" -ctl read "docs-audit" --pane` shows that the child did not get it.
 - `outcome` `timeout` in the object means the message was sent: do not send it again.
 - A `shell` child has no turns (`--wait-turn` is exit 4, nothing typed): use `send`, then `read --pane`.
 - A message that starts no turn, such as `/clear`, is sent without `--wait-turn`.

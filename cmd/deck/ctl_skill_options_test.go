@@ -145,6 +145,7 @@ func TestBodyTeachesWaitTurnAndTheInputLine(t *testing.T) {
 		"`idle` does not mean the input line is empty",
 		"Text after the prompt sign on a pane may be the agent's own suggestion",
 		"`input` in `show --json` tells which it is",
+		"After exit 1, or when the command was killed, the message may have been sent",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the bundled skill does not say %q", want)

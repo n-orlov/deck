@@ -767,9 +767,11 @@ so that work and home, or two organisations, never share a session list. (It is 
     a sample without it. A failure hook counts at once.
   - One `--timeout` covers the wait before the message and the wait for the turn. The line of exit 5
     says whether the message was sent. `<name>: sent` is printed when the message is sent; with
-    `--json` the one object is printed at the end, whatever the exit code, with the added key
+    `--json` the one object is printed at the end of that wait, whatever its exit code, with the added key
     `outcome` (`idle`, `waiting`, `stopped`, `error` or `timeout`), and `status` still the row's status
-    when the message was sent.
+    when the message was sent. A failure of deck's own after the message was typed (its audit record, the
+    wait for the turn) is exit 1 with the cause on stderr and no object, so a missing object does not
+    say that nothing was sent; with exit 2 to 7 it does.
   - The promise is for a session to which **nobody else submits before the turn ends**: what a second
     message in between does to the wait is not defined. A message that starts no turn (`/clear`) gives
     no evidence, so the wait lasts until `--timeout`. A shell session has no turns: exit 4, nothing

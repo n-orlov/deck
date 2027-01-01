@@ -75,8 +75,11 @@ session has no turns: exit 4, nothing typed. It does not imply --wait.
 On success stdout holds "<name>: sent", printed as soon as the message is sent;
 with --json one object with the keys session, id, status (the row's status when
 the message was sent) and bytes. With --wait-turn the object is printed at the
-end, whatever the exit code, with the added key outcome (idle, waiting, stopped,
-error or timeout). Nothing is written to stdout when nothing was sent.`,
+end of that wait, whatever its exit code, with the added key outcome (idle,
+waiting, stopped, error or timeout). Nothing is written to stdout when nothing
+was sent. The reverse does not hold: after exit 1 (deck itself failed, also in
+its record of the message or in the wait for the turn) the message may have been
+sent with no object printed.`,
 		run: runCtlSend,
 	})
 }
