@@ -298,3 +298,30 @@ func TestShellCreateStepWaitsForTheCreatedRowsSelection(t *testing.T) {
 	// Let the scheduled selection move land before the cleanup closes the pipe.
 	time.Sleep(450 * time.Millisecond)
 }
+
+// TestClientCyclesCreateModalAgentFieldPressesAgainOnlyOnAChangedRow is the
+// regression test for permission_modes.feature's unsupported codex profile
+// scenario (#234). The step pressed right, slept 25 ms and read the Agent row;
+// against a client that draws the changed row later than that it pressed
+// again, returned on the first frame naming codex and left the later presses
+// to move the field past it.
+func TestClientCyclesCreateModalAgentFieldPressesAgainOnlyOnAChangedRow(t *testing.T) {
+	modal, d := startLaggyCreateTUI(t, 200*time.Millisecond, 0, nil)
+	modal.mu.Lock()
+	modal.agents = []string{"claude", "codex", "shell", "pi"}
+	modal.mu.Unlock()
+	ctx := context.WithValue(context.Background(), scenarioHarnessKey{}, &ScenarioHarness{namedClients: map[string]*ScreenDriver{"A": d}})
+	// The preceding step leaves the modal on the Permission profile field.
+	if err := d.Send("n\x1b[B\x1b[B\x1b[B"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.WaitForFrame(ctx, false, "> Permission profile:"); err != nil {
+		t.Fatal(err)
+	}
+	if err := clientCyclesCreateModalAgentField(ctx, "A", "codex"); err != nil {
+		t.Fatalf("cycle against a client painting 200 ms late: %v\nframe:\n%s", err, d.Frame(false))
+	}
+	if _, field, agent, _ := modal.state(); field != 2 || agent != "codex" {
+		t.Fatalf("modal after the cycle: focus on field %d, Agent %q; want field 2, Agent \"codex\"", field, agent)
+	}
+}

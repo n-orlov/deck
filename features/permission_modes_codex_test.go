@@ -3,8 +3,6 @@ package features
 import (
 	"context"
 	"fmt"
-	"strings"
-	"time"
 
 	"github.com/cucumber/godog"
 )
@@ -38,10 +36,8 @@ func clientOpensCreateModalWithProfileUnsubmitted(ctx context.Context, clientNam
 
 // clientCyclesCreateModalAgentField moves up from the Permission profile
 // field onto Agent (↑/↓ move between fields, task 025) and cycles it right
-// until it reads want, then returns with the cursor left on Agent. It reads
-// the Agent row through dewrapCreateModalAgentRow for the same reason
-// ensureCreateModalAgent does: the dialog box's own word-wrap can split that
-// row's "(left/right cycles: ...)" hint at any column.
+// until it reads want, then returns with the cursor left on Agent. It presses
+// again only once the row shows another value (cycleFocusedCreateFieldTo).
 //
 // Unlike ensureCreateModalAgent this never returns to the Name field and
 // never re-types anything: the modal's other fields are already filled by
@@ -59,24 +55,9 @@ func clientCyclesCreateModalAgentField(ctx context.Context, clientName, want str
 	if err := client.Send("\x1b[A"); err != nil { // Permission profile -> Agent
 		return err
 	}
-	time.Sleep(50 * time.Millisecond)
-	if err := client.WaitForFrame(ctx, false, "> Agent:"); err != nil {
-		return fmt.Errorf("move onto the create modal's Agent field: %w", err)
-	}
-	marker := "Agent: " + want + " (left/right cycles"
-	matchesMarker := func(frame string) bool {
-		return strings.Contains(dewrapCreateModalAgentRow(frame), marker)
-	}
-	for attempt := 0; attempt <= len(createAgentOptionsOrder); attempt++ {
-		if matchesMarker(client.Frame(false)) {
-			break
-		}
-		if err := client.Send("\x1b[C"); err != nil { // right arrow
-			return err
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if _, err := client.WaitForFrameFunc(ctx, false, matchesMarker); err != nil {
+	// One press per drawn change: a press on a timer overshoots want when the
+	// render is late (#234).
+	if err := cycleFocusedCreateFieldTo(ctx, client, "Agent", want); err != nil {
 		return fmt.Errorf("cycle the create modal's Agent field to %q: %w", want, err)
 	}
 	return nil
