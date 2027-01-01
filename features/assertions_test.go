@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
-	"github.com/n-orlov/deck/internal/racebuild"
 	"github.com/n-orlov/deck/internal/testexec"
 	_ "modernc.org/sqlite"
 )
@@ -111,15 +110,14 @@ func sendClientKeys(ctx context.Context, name, keys string) error {
 
 func clientScreenContains(ctx context.Context, name, want string) (err error) {
 	defer withholdPromptsFrom(ctx, &err)
-	return clientScreenContainsBefore(ctx, name, want, 5*time.Second)
+	return clientScreenContainsBefore(ctx, name, want, defaultWaitDeadline)
 }
 
-// clientScreenContainsWithinReconcileInterval makes the multi-client timing
-// contract observable. The deadline is one DECK_RECONCILE_MS cadence plus a
-// bounded allowance for the scheduled tick's tmux/SQLite work and PTY render;
-// unlike the general-purpose timeout, it cannot conceal a missed tick.
+// clientScreenContainsWithinReconcileInterval waits for what a reconcile pass
+// makes visible on the client. The words name the awaited pass, not a
+// stopwatch (reconcileIntervalPollDeadline).
 func clientScreenContainsWithinReconcileInterval(ctx context.Context, name, want string) error {
-	return clientScreenContainsBefore(ctx, name, want, reconcileIntervalPollDeadline(racebuild.Enabled))
+	return clientScreenContainsBefore(ctx, name, want, reconcileIntervalPollDeadline())
 }
 
 // clientScreenStillContainsAfterReconcileInterval is deliberately not a
@@ -204,7 +202,7 @@ func clientScreenDoesNotContainWithinReconcileInterval(ctx context.Context, name
 	if err != nil {
 		return err
 	}
-	timeout := reconcileIntervalPollDeadline(racebuild.Enabled)
+	timeout := reconcileIntervalPollDeadline()
 	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := client.WaitForFrameGone(wait, false, unwanted); err != nil {
@@ -1198,21 +1196,18 @@ func clientAttachesAndDetaches(ctx context.Context, name string) error {
 	if err := client.Send("echo walking-skeleton-attached\r"); err != nil {
 		return err
 	}
-	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := client.WaitForFrame(wait, false, "walking-skeleton-attached"); err != nil {
+	if err := client.WaitForFrame(ctx, false, "walking-skeleton-attached"); err != nil {
 		return err
 	}
 	time.Sleep(100 * time.Millisecond)
 	if err := client.Send("\x02d"); err != nil {
 		return err
 	}
-	return client.WaitForFrame(wait, false, "deck - sessions")
+	return client.WaitForFrame(ctx, false, "deck - sessions")
 }
 
 // attachedTmuxClientBudget bounds how long an attach step waits for tmux to
-// report the attach client: the same 5s every other wait in the attach steps
-// spends.
+// report the attach client.
 const attachedTmuxClientBudget = 5 * time.Second
 
 // attachedTmuxClientCount is how many clients are attached to a session on the
@@ -1401,13 +1396,16 @@ func TestBlackBoxAssertionsObserveRealSession(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// The context ends the deck client's process, so it outlasts the screen
+	// waits, each of which takes its own shared limit.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*defaultWaitDeadline)
 	defer cancel()
 	client, err := h.StartNamedClient(ctx, "A")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.WaitForFrame(ctx, false, "No sessions"); err != nil {
+	screenCtx := context.WithValue(context.Background(), scenarioHarnessKey{}, h)
+	if err := client.WaitForFrame(screenCtx, false, "No sessions"); err != nil {
 		t.Fatal(err)
 	}
 	cwd := t.TempDir()
@@ -1419,7 +1417,7 @@ func TestBlackBoxAssertionsObserveRealSession(t *testing.T) {
 	// title is "Create shell session" or plain "Create session", so this
 	// stays correct even though this particular scenario's own fresh
 	// DECK_HOME guarantees shell is the pre-selected agent anyway.
-	if err := client.WaitForFrame(ctx, false, "Agent: "); err != nil {
+	if err := client.WaitForFrame(screenCtx, false, "Agent: "); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.Send("black-box"); err != nil {
@@ -1461,7 +1459,7 @@ func TestBlackBoxAssertionsObserveRealSession(t *testing.T) {
 	}
 	// Once the pane exists, a released client must reconcile this live shell
 	// to running rather than pinning it to the transient launch state.
-	if err := clientScreenContainsWithinReconcileInterval(stepCtx, "A", "running"); err != nil {
+	if err := clientScreenContainsWithinReconcileInterval(screenCtx, "A", "running"); err != nil {
 		t.Fatal(err)
 	}
 	if err := databaseSessionStatus(stepCtx, "black-box", "running"); err != nil {

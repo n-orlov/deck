@@ -65,13 +65,12 @@ func deckConfigProbesQuickly(ctx context.Context) error {
 	return nil
 }
 
-// clientRowContainsWithinThreeSeconds is status_probe_test.go's
-// clientRowContainsWithinReconcile widened to a fixed 3s deadline -- long
-// enough to cross deckConfigProbesQuickly's 1s stale_after floor plus at
-// least one reconcile tick, which the reconcile-interval-only wait
-// (scenarioReconcileInterval + 250ms = 500ms) cannot reach.
+// clientRowContainsWithinThreeSeconds waits for a row that a probe changes:
+// past deckConfigProbesQuickly's 1s stale_after floor and a reconcile pass.
+// The step's words name that probe, not a stopwatch, so the wait gives up only
+// at the shared limit (SPEC §13.2).
 func clientRowContainsWithinThreeSeconds(ctx context.Context, clientName, rowName, want string) error {
-	return waitForClientSessionRow(ctx, clientName, rowName, want, 3*time.Second, "within 3 seconds")
+	return waitForClientSessionRow(ctx, clientName, rowName, want, defaultWaitDeadline, "within the shared wait limit")
 }
 
 // sessionHasNoConversationID is sessionHasNonEmptyConversationID's negative

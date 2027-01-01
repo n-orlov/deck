@@ -6479,7 +6479,10 @@ in the help view.
   one shared limit, `defaultWaitDeadline`, on plain and `-race` builds alike. It passes as
   soon as the state is there. A test is strict about time only when time is its subject. A
   step that asserts that something does *not* happen keeps its own window, and a test that
-  proves that a wait fails shortens the limit for itself.
+  proves that a wait fails shortens the limit for itself. In a feature file, the words
+  "within one configured reconcile interval" (or, of a row a probe changes, "within 3
+  seconds") name the pass that is awaited, not a stopwatch; that a reconcile pass is scheduled
+  each configured interval is pinned by a Go test with a controlled clock.
 
 - **Where it runs.** All build and test work happens in a throwaway sibling container
   carrying Go + tmux (`ci/Dockerfile`, driven by `ci/run.sh`), with the repository

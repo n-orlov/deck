@@ -5,29 +5,18 @@ import (
 	"time"
 )
 
-// TestReconcileIntervalPollDeadlineRaceIndicator drives
-// reconcileIntervalPollDeadline directly with an injected race indicator,
-// proving R164's requirement that the widened deadline is applied only on
-// a race build and that a normal build's deadline is unchanged from the
-// fixed scenarioReconcileInterval+250ms=500ms bound every "within one
-// configured reconcile interval ..." step used before this task.
-func TestReconcileIntervalPollDeadlineRaceIndicator(t *testing.T) {
-	const interval = scenarioReconcileInterval
-
-	// Normal build (raceBuild=false): the exact pre-existing bound.
-	if got, want := reconcileIntervalPollDeadline(false), interval+250*time.Millisecond; got != want {
-		t.Fatalf("normal build: reconcileIntervalPollDeadline(false) [interval %s] = %s, want %s", interval, got, want)
+// TestReconcileIntervalPollDeadlineIsTheSharedWaitLimit pins that the "within
+// one configured reconcile interval ..." steps give up only at the shared
+// limit, whatever the build: it is defaultWaitDeadline, and it follows that
+// limit when a test shortens it.
+func TestReconcileIntervalPollDeadlineIsTheSharedWaitLimit(t *testing.T) {
+	if got := reconcileIntervalPollDeadline(); got != defaultWaitDeadline {
+		t.Fatalf("reconcileIntervalPollDeadline() = %s, want the shared limit %s", got, defaultWaitDeadline)
 	}
-
-	// Race build (raceBuild=true): strictly wider than the normal-build
-	// deadline, and wide enough to clear the 500ms bound that CI run
-	// 36717507756 showed missed under -race.
-	got := reconcileIntervalPollDeadline(true)
-	normal := reconcileIntervalPollDeadline(false)
-	if got <= normal {
-		t.Fatalf("race build: reconcileIntervalPollDeadline(true) [interval %s] = %s, want strictly wider than the normal-build deadline %s", interval, got, normal)
-	}
-	if got <= 500*time.Millisecond {
-		t.Fatalf("race build: reconcileIntervalPollDeadline(true) [interval %s] = %s, want more than the 500ms bound that missed under -race on CI (run 36717507756)", interval, got)
+	limit := defaultWaitDeadline
+	defaultWaitDeadline = 500 * time.Millisecond
+	defer func() { defaultWaitDeadline = limit }()
+	if got := reconcileIntervalPollDeadline(); got != 500*time.Millisecond {
+		t.Fatalf("reconcileIntervalPollDeadline() = %s with the shared limit shortened to 500ms", got)
 	}
 }

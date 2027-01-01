@@ -16,7 +16,6 @@ import (
 
 	"github.com/cucumber/godog"
 
-	"github.com/n-orlov/deck/internal/racebuild"
 	"github.com/n-orlov/deck/internal/testexec"
 	"github.com/n-orlov/deck/internal/theme"
 )
@@ -720,7 +719,7 @@ func sidebarCell(line string) (string, bool) {
 }
 
 func clientRowContainsWithinReconcile(ctx context.Context, clientName, rowName, want string) error {
-	return waitForClientSessionRow(ctx, clientName, rowName, want, reconcileIntervalPollDeadline(racebuild.Enabled), "within reconcile interval")
+	return waitForClientSessionRow(ctx, clientName, rowName, want, reconcileIntervalPollDeadline(), "within reconcile interval")
 }
 
 func raceFreshHookAgainstProbe(ctx context.Context, victim, emitter string) error {

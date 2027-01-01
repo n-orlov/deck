@@ -65,8 +65,8 @@ func clientStartedReconcilingEveryTwoSeconds(ctx context.Context, name string) e
 }
 
 // sessionWaitsWithinTwoPasses runs once the pane shows the dialog: the row
-// must be waiting by a probe before two passes have gone by. A race build
-// only waits longer (reconcileIntervalPollDeadline).
+// must be waiting by a probe before two passes have gone by. Time is this
+// step's subject; a race build only waits 20s longer.
 func sessionWaitsWithinTwoPasses(ctx context.Context, name, reason string) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {

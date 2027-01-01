@@ -6,28 +6,25 @@ import "time"
 // R150 tests burn in sequence (the base and rename_only_control cases).
 const r150FailingReconcileWaits = 2
 
-// r150LiveOuterDeadline (R164 cure, cure-01-01) computes the outer
-// context.WithTimeout budget for an R150 live scenario test that drives
-// r150FailingReconcileWaits sequential calls to clientRowContainsWithinReconcile
-// that are EXPECTED TO REJECT (a negative/rename-only control): each such
-// call burns its own full reconcileIntervalPollDeadline before returning,
-// because the awaited condition never becomes true. On a normal build that
-// per-call deadline is the historical fixed 500ms bound, already inside
-// `base`, so this returns `base` unchanged -- product behavior and
-// normal-build timing are untouched. On a race build, task 016
-// (reconcileIntervalPollDeadline) widened that per-call deadline to
-// interval+20s so the awaited reconcile tick still has time to actually
-// happen under -race's slowdown; this function widens the OUTER context by
-// the same per-call amount, once per expected-failing call, so the outer
-// context does not expire out from under those still-legitimate inner
-// waits (the R150 review finding cure-01-01 fixes: commit 1b37ad6116 widened
-// the inner deadline but left these two live tests' outer contexts fixed at
-// 15s/30s, so two sequential 20.25s rejections under -race blew straight
-// through them with "context deadline exceeded"/"signal: killed").
-func r150LiveOuterDeadline(base time.Duration, raceBuild bool) time.Duration {
-	if !raceBuild {
-		return base
-	}
-	perFailingWait := reconcileIntervalPollDeadline(true)
-	return base + time.Duration(r150FailingReconcileWaits)*perFailingWait
+// r150RejectedWaitLimit is what those tests, and the synthetic-frame ones,
+// shorten the shared wait limit to for a wait they expect to fail. The frame
+// already shows what must not settle the wait, and the limit spans a whole
+// reconcile interval.
+const r150RejectedWaitLimit = scenarioReconcileInterval + 250*time.Millisecond
+
+// r150RejectedWait runs a wait the test expects to fail, with the shared limit
+// shortened for this one call.
+func r150RejectedWait(wait func() error) error {
+	limit := defaultWaitDeadline
+	defaultWaitDeadline = r150RejectedWaitLimit
+	defer func() { defaultWaitDeadline = limit }()
+	return wait()
+}
+
+// r150LiveOuterDeadline is the outer context budget of a live R150 test: base
+// for starting deck and creating sessions, the rejected waits, and one whole
+// shared limit for the wait that must pass, so the outer context never ends a
+// wait before its own limit does. It is the same on every build.
+func r150LiveOuterDeadline(base time.Duration) time.Duration {
+	return base + r150FailingReconcileWaits*r150RejectedWaitLimit + defaultWaitDeadline
 }

@@ -115,3 +115,169 @@ func TestClientExitWaitGivesUpOnlyAtTheSharedDeadline(t *testing.T) {
 		t.Fatalf("the failure does not quote the frame: %v", err)
 	}
 }
+
+// standInClient starts a stand-in deck client that shows banner and then runs
+// the shell text then.
+func standInClient(t *testing.T, banner, then string) *ScreenDriver {
+	t.Helper()
+	script := "stty raw -echo; printf '" + banner + "\\r\\n'; " + then
+	client, err := StartScreenDriverWithArgs(context.Background(), "sh", nil, []string{"-c", script}, terminalColumns, terminalRows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Stop(0) })
+	if err := client.WaitForFrame(context.Background(), false, banner); err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// afterLateStateDelay is shell text that runs then once the late state is due,
+// and leaves the stand-in client running.
+func afterLateStateDelay(then string) string {
+	return fmt.Sprintf("sleep %d; %s; exec sleep 600", int(lateStateDelay.Seconds()), then)
+}
+
+// drawSidebarRow is shell text that draws one sidebar row, and redrawSidebarRow
+// is the same on a cleared screen.
+func drawSidebarRow(row string) string {
+	return "printf '| " + row + " | pane |\\r\\n'"
+}
+
+func redrawSidebarRow(row string) string {
+	return "printf '\\033[2J\\033[H'; " + drawSidebarRow(row)
+}
+
+// requireFrameInFailures checks that each wait failed and quoted its frame,
+// not only the raw terminal bytes after it.
+func requireFrameInFailures(t *testing.T, failures map[string]error, shown map[string]string) {
+	t.Helper()
+	for name, err := range failures {
+		if err == nil {
+			t.Errorf("%s: the wait passed although its state never comes", name)
+			continue
+		}
+		frame, _, _ := strings.Cut(err.Error(), "\nraw")
+		if !strings.Contains(frame, "frame:") || !strings.Contains(frame, shown[name]) {
+			t.Errorf("%s: the failure does not quote the frame: %v", name, err)
+		}
+	}
+}
+
+// runLateWaits runs the waits side by side, each on its own stand-in client,
+// and fails the test for each that gave up before its state came.
+func runLateWaits(t *testing.T, waits map[string]func() error) {
+	t.Helper()
+	type outcome struct {
+		name string
+		err  error
+	}
+	done := make(chan outcome, len(waits))
+	for name, wait := range waits {
+		go func() { done <- outcome{name, wait()} }()
+	}
+	for range waits {
+		if o := <-done; o.err != nil {
+			t.Errorf("%s: a state that comes after %s was not waited for: %v", o.name, lateStateDelay, o.err)
+		}
+	}
+}
+
+// TestScreenAndRowWaitsGiveUpOnlyAtTheSharedDeadline drives the screen step of
+// assertions_test.go and the row step of codex_hooks_test.go: text and a row
+// status drawn late pass, and ones never drawn fail at the shared limit,
+// quoting the frame.
+func TestScreenAndRowWaitsGiveUpOnlyAtTheSharedDeadline(t *testing.T) {
+	home := t.TempDir()
+	writeSyntheticSessionNames(t, home, "alpha")
+	h := &ScenarioHarness{Home: home, namedClients: map[string]*ScreenDriver{
+		"screen": standInClient(t, "screen-client", afterLateStateDelay("echo late-screen-text")),
+		"row":    standInClient(t, "row-client", drawSidebarRow("> alpha starting")+"; "+afterLateStateDelay(redrawSidebarRow("> alpha waiting"))),
+	}}
+	ctx := context.WithValue(context.Background(), scenarioHarnessKey{}, h)
+
+	runLateWaits(t, map[string]func() error{
+		"screen": func() error { return clientScreenContains(ctx, "screen", "late-screen-text") },
+		"row": func() error {
+			return clientRowContainsWithinThreeSeconds(ctx, "row", "alpha", "waiting")
+		},
+	})
+	if t.Failed() {
+		return
+	}
+
+	limit := defaultWaitDeadline
+	defaultWaitDeadline = 500 * time.Millisecond
+	defer func() { defaultWaitDeadline = limit }()
+	requireFrameInFailures(t, map[string]error{
+		"screen": clientScreenContains(ctx, "screen", "never-drawn-text"),
+		"row":    clientRowContainsWithinThreeSeconds(ctx, "row", "alpha", "error"),
+	}, map[string]string{"screen": "late-screen-text", "row": "alpha waiting"})
+}
+
+// TestReconcileIntervalStepWaitsGiveUpOnlyAtTheSharedDeadline drives the steps
+// that say "within one configured reconcile interval": text drawn late, text
+// gone late, a row status drawn late and a launch record written late pass,
+// and ones that never come fail at the shared limit, quoting the frame.
+func TestReconcileIntervalStepWaitsGiveUpOnlyAtTheSharedDeadline(t *testing.T) {
+	home := t.TempDir()
+	ctx := context.Background()
+	db, err := store.OpenPath(home, filepath.Join(home, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.CreateSession(ctx, store.CreateSessionInput{
+		ID: "alpha-id", Name: "alpha", CWD: home, Agent: "shell", CapturedPath: "/bin",
+		Status: "running", StatusSource: "tmux", StatusAt: 10, CreatedAt: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := &ScenarioHarness{Home: home, namedClients: map[string]*ScreenDriver{
+		"appear": standInClient(t, "appear-client", afterLateStateDelay("echo late-screen-text")),
+		"leave":  standInClient(t, "leaving-text", afterLateStateDelay("printf '\\033[2J\\033[Hgone-now\\r\\n'")),
+		"row":    standInClient(t, "row-client", drawSidebarRow("> alpha starting")+"; "+afterLateStateDelay(redrawSidebarRow("> alpha running"))),
+	}}
+	ctx = context.WithValue(ctx, scenarioHarnessKey{}, h)
+
+	written := make(chan error, 1)
+	go func() {
+		time.Sleep(lateStateDelay)
+		path := filepath.Join(home, "log", "deck.jsonl")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			written <- err
+			return
+		}
+		written <- os.WriteFile(path, []byte(`{"event":"launch","session_id":"alpha-id","argv":["sh"]}`+"\n"), 0o600)
+	}()
+	runLateWaits(t, map[string]func() error{
+		"appear": func() error {
+			return clientScreenContainsWithinReconcileInterval(ctx, "appear", "late-screen-text")
+		},
+		"leave": func() error {
+			return clientScreenDoesNotContainWithinReconcileInterval(ctx, "leave", "leaving-text")
+		},
+		"row": func() error { return clientRowContainsWithinReconcile(ctx, "row", "alpha", "running") },
+		"audit": func() error {
+			return auditHasLaunchRecordCountForSessionWithinReconcileInterval(ctx, 1, "alpha")
+		},
+	})
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	if t.Failed() {
+		return
+	}
+
+	limit := defaultWaitDeadline
+	defaultWaitDeadline = 500 * time.Millisecond
+	defer func() { defaultWaitDeadline = limit }()
+	requireFrameInFailures(t, map[string]error{
+		"appear": clientScreenContainsWithinReconcileInterval(ctx, "appear", "never-drawn-text"),
+		"leave":  clientScreenDoesNotContainWithinReconcileInterval(ctx, "leave", "gone-now"),
+		"row":    clientRowContainsWithinReconcile(ctx, "row", "alpha", "error"),
+	}, map[string]string{"appear": "late-screen-text", "leave": "gone-now", "row": "alpha running"})
+	if err := auditHasLaunchRecordCountForSessionWithinReconcileInterval(ctx, 2, "alpha"); err == nil {
+		t.Error("the audit wait passed although no second launch record is written")
+	}
+}

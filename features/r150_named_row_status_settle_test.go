@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/vt"
-	"github.com/n-orlov/deck/internal/racebuild"
 )
 
 // r150NamedStatusCallbacks is every registered named status callback -- the
@@ -153,6 +152,13 @@ func TestR150NamedCallbacksVerifyTheRequestedSessionsOwnStatus(t *testing.T) {
 		},
 	}
 
+	// The rejected cases expect their wait to fail, and an accepted one
+	// settles on its first look at the static frame. The parent sets the limit:
+	// the parallel subtests all end before it puts it back.
+	limit := defaultWaitDeadline
+	defaultWaitDeadline = r150RejectedWaitLimit
+	t.Cleanup(func() { defaultWaitDeadline = limit })
+
 	for _, cb := range r150NamedStatusCallbacks {
 		t.Run(cb.name, func(t *testing.T) {
 			t.Parallel()
@@ -249,12 +255,7 @@ func TestR150LiveNamedRowSettleIgnoresAnotherSessionsName(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	// R164 cure (cure-01-01): under -race, the base and rename_only_control
-	// calls to clientRowContainsWithinReconcile below are each expected to
-	// REJECT, burning the full race-widened reconcileIntervalPollDeadline
-	// (task 016) before returning; widen this outer context to accommodate
-	// both, on top of the unchanged 30s normal-build budget.
-	ctx, cancel := context.WithTimeout(context.Background(), r150LiveOuterDeadline(30*time.Second, racebuild.Enabled))
+	ctx, cancel := context.WithTimeout(context.Background(), r150LiveOuterDeadline(30*time.Second))
 	defer cancel()
 	ctx = context.WithValue(ctx, scenarioHarnessKey{}, h)
 	must := func(err error) {
@@ -294,7 +295,7 @@ func TestR150LiveNamedRowSettleIgnoresAnotherSessionsName(t *testing.T) {
 		t.Fatalf("probe needs alpha durably starting, store says %q; frame:\n%s", s, client.Frame(false))
 	}
 
-	err = clientRowContainsWithinReconcile(ctx, "A", "alpha", "running")
+	err = r150RejectedWait(func() error { return clientRowContainsWithinReconcile(ctx, "A", "alpha", "running") })
 	t.Logf("real frame:\n%s\nbase callback err=%v", client.Frame(false), err)
 	if err == nil {
 		t.Fatalf("FALSE SETTLE: named running wait on alpha passed on alpha-helper's row while alpha's own status is %q", status())
@@ -306,7 +307,7 @@ func TestR150LiveNamedRowSettleIgnoresAnotherSessionsName(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE sessions SET name='neutral-helper' WHERE name='alpha-helper'`)
 	must(err)
 	must(client.WaitForFrame(ctx, false, "neutral-helper running"))
-	if e := clientRowContainsWithinReconcile(ctx, "A", "alpha", "running"); e == nil {
+	if e := r150RejectedWait(func() error { return clientRowContainsWithinReconcile(ctx, "A", "alpha", "running") }); e == nil {
 		t.Fatal("rename_only_control: named wait must still fail while alpha's own row is starting")
 	}
 

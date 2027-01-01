@@ -18,7 +18,6 @@ import (
 
 	"github.com/cucumber/godog"
 	"github.com/n-orlov/deck/internal/agent"
-	"github.com/n-orlov/deck/internal/racebuild"
 	"github.com/n-orlov/deck/internal/testexec"
 )
 
@@ -1470,7 +1469,8 @@ func auditHasLaunchRecordCountForSessionWithinReconcileInterval(ctx context.Cont
 	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(reconcileIntervalPollDeadline(racebuild.Enabled))
+	limit := reconcileIntervalPollDeadline()
+	deadline := time.Now().Add(limit)
 	var lastLen int
 	var lastErr error
 	for {
@@ -1485,9 +1485,9 @@ func auditHasLaunchRecordCountForSessionWithinReconcileInterval(ctx context.Cont
 		time.Sleep(20 * time.Millisecond)
 	}
 	if lastErr != nil {
-		return fmt.Errorf("audit log never reached %d launch records for session %q within one reconcile interval: %w", want, name, lastErr)
+		return fmt.Errorf("audit log never reached %d launch records for session %q within %s: %w", want, name, limit, lastErr)
 	}
-	return fmt.Errorf("audit log has %d launch records for session %q, want %d, even after waiting one reconcile interval", lastLen, name, want)
+	return fmt.Errorf("audit log has %d launch records for session %q, want %d, even after waiting %s", lastLen, name, want, limit)
 }
 
 // launchRecordEnvKeysForSession returns the MOST RECENT launch record's

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cucumber/godog"
 )
@@ -57,6 +58,7 @@ func runReplayFeatureThroughCIFormatters(t *testing.T, name, feature string) rep
 			initializeScenario(sc)
 			registerAuditInjectionSteps(sc)
 			registerPaneSecretSteps(sc)
+			shortenTheWaitForTextNoScreenShows(sc)
 		},
 		Options: &godog.Options{
 			Format:          godogFormat(),
@@ -126,6 +128,25 @@ func readFeatureFile(t *testing.T, name string) string {
 	return string(data)
 }
 
+// textNoScreenShows is the text the failing-frame variants ask a screen for.
+const textNoScreenShows = "text-no-screen-ever-shows"
+
+// shortenTheWaitForTextNoScreenShows shortens the shared wait limit for the one
+// step that is meant to time out, and puts it back after it.
+func shortenTheWaitForTextNoScreenShows(sc *godog.ScenarioContext) {
+	limit := defaultWaitDeadline
+	sc.StepContext().Before(func(ctx context.Context, step *godog.Step) (context.Context, error) {
+		if strings.Contains(step.Text, textNoScreenShows) {
+			defaultWaitDeadline = 5 * time.Second
+		}
+		return ctx, nil
+	})
+	sc.StepContext().After(func(ctx context.Context, _ *godog.Step, _ godog.StepResultStatus, _ error) (context.Context, error) {
+		defaultWaitDeadline = limit
+		return ctx, nil
+	})
+}
+
 // A passing and a deliberately failing S10 run both go through the CI
 // formatters, and neither the feature log, the JUnit result nor any Allure
 // result holds a prompt the pane rendered: the scenario file names only
@@ -151,7 +172,7 @@ func TestReplayScenariosDiscloseNoPromptToTheCIFormatters(t *testing.T) {
 	// After beta's resume, deck client B's screen is asked for text it never
 	// shows, so the wait fails with a frame dump while beta's preview renders
 	// the replayed turn.
-	failingFrame := strings.Replace(durable, replayStep, `And deck client "B" screen contains "text-no-screen-ever-shows"`, 1)
+	failingFrame := strings.Replace(durable, replayStep, `And deck client "B" screen contains "`+textNoScreenShows+`"`, 1)
 
 	// Audit content that holds a prompt, put where a step after the resume
 	// reads it, so that step's failure message is built from it.
@@ -229,7 +250,7 @@ func TestReplayScenariosDiscloseNoPromptToTheCIFormatters(t *testing.T) {
 		// which kills the still-running B, quotes its screen.
 		{"failing durable_identity secret turn teardown", secretTurn(`And the scenario fails here on purpose`), true, "deliberate neutral failure", 3},
 		// B's frame wait times out with the preview having shown the turn.
-		{"failing durable_identity secret turn frame wait", secretTurn(`And deck client "B" screen contains "text-no-screen-ever-shows"`), true, "timed out waiting for frame", 3},
+		{"failing durable_identity secret turn frame wait", secretTurn(`And deck client "B" screen contains "` + textNoScreenShows + `"`), true, "timed out waiting for frame", 3},
 		// A step quotes a frame it read earlier, the one showing the turn.
 		{"failing durable_identity secret turn quoted frame", secretTurn(`And a step fails quoting the deck frame that showed session "beta"'s secret turn`), true, "deliberate failure quoting the frame", 3},
 		// A step quotes B's whole raw stream, %q-escaped, which holds it.

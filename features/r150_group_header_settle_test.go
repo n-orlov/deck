@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/vt"
-	"github.com/n-orlov/deck/internal/racebuild"
 )
 
 // TestR150RowCallbackIgnoresGroupHeaderText (R150, cure-01-01-3) pins the
@@ -58,6 +57,12 @@ func TestR150RowCallbackIgnoresGroupHeaderText(t *testing.T) {
 		},
 	}
 
+	// The rejected cases below expect their wait to fail, and an accepted one
+	// settles on its first look at the static frame.
+	limit := defaultWaitDeadline
+	defaultWaitDeadline = r150RejectedWaitLimit
+	defer func() { defaultWaitDeadline = limit }()
+
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			frame := "| " + tc.header + " | preview |\r\n| " + tc.row + " | pane |"
@@ -106,12 +111,7 @@ func TestR150LiveGroupedSidebarRowSettleProvesActualStatus(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	// R164 cure (cure-01-01): under -race, the base and rename_only_control
-	// calls to clientRowContainsWithinReconcile below are each expected to
-	// REJECT, burning the full race-widened reconcileIntervalPollDeadline
-	// (task 016) before returning; widen this outer context to accommodate
-	// both, on top of the unchanged 15s normal-build budget.
-	ctx, cancel := context.WithTimeout(context.Background(), r150LiveOuterDeadline(15*time.Second, racebuild.Enabled))
+	ctx, cancel := context.WithTimeout(context.Background(), r150LiveOuterDeadline(15*time.Second))
 	defer cancel()
 	ctx = context.WithValue(ctx, scenarioHarnessKey{}, h)
 	must := func(err error) {
@@ -152,7 +152,7 @@ func TestR150LiveGroupedSidebarRowSettleProvesActualStatus(t *testing.T) {
 
 	// Base case: the misleading group header must not settle the wait
 	// while alpha's own row still reads "starting".
-	err = clientRowContainsWithinReconcile(ctx, "A", "alpha", "running")
+	err = r150RejectedWait(func() error { return clientRowContainsWithinReconcile(ctx, "A", "alpha", "running") })
 	var status string
 	must(db.QueryRowContext(ctx, `SELECT status FROM sessions WHERE name = 'alpha'`).Scan(&status))
 	t.Logf("real grouped TUI frame before wait:\n%s\ncallback err=%v actual store status=%s", frame, err, status)
@@ -171,7 +171,7 @@ func TestR150LiveGroupedSidebarRowSettleProvesActualStatus(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE groups SET name='neutral' WHERE name='alpha-running'`)
 	must(err)
 	must(client.WaitForFrameGone(ctx, false, "alpha-running"))
-	if e := clientRowContainsWithinReconcile(ctx, "A", "alpha", "running"); e == nil {
+	if e := r150RejectedWait(func() error { return clientRowContainsWithinReconcile(ctx, "A", "alpha", "running") }); e == nil {
 		t.Fatal("rename_only_control: named wait must still fail with a neutral header and alpha's row still starting")
 	}
 	t.Log("rename_only_control: renaming the group to neutral leaves the named-running wait failing, exactly like the misleading name did")
