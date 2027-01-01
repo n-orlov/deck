@@ -23,8 +23,8 @@ func readsInput(t *testing.T, a Adapter, name, screen string, want InputState) {
 	}
 }
 
-// R555: Claude's input read from its goldens, both captures of a dimmed
-// suggestion and a typed line included.
+// R555: Claude's input read from its goldens, the captured bytes of a
+// dimmed suggestion and of a typed line included.
 func TestReadInputClaudeGoldens(t *testing.T) {
 	for file, want := range map[string]InputState{
 		"empty":             InputEmpty,
@@ -93,7 +93,7 @@ func TestReadInputDialogWordsCountOnlyInTheLiveRegion(t *testing.T) {
 			adapter: NewClaude(),
 			words:   claudeDialogMarkers,
 			history: func(w string) string {
-				return above(claudeScreen("empty"), "Update installed", "● You can answer it:\n "+w+"\n ❯ 1. Yes\n   2. No\n\n")
+				return above(claudeScreen("empty"), "Worked for 1s", "● You can answer it:\n "+w+"\n ❯ 1. Yes\n   2. No\n\n")
 			},
 			draft: func(w string) string { return strings.Replace(claudeScreen("draft"), "half a sentence", w, 1) },
 			live: func(w string) string {

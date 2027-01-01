@@ -1,30 +1,13 @@
-  people who work over SSH.
+● First made-up answer.
 
-  tmux is also highly scriptable and configurable. A plain text file, usually
-  ~/.tmux.conf, controls key bindings, colors, status bar contents, and default
-  behavior. Users can write scripts that create preset layouts automatically,
-  and plugins extend it further with features like session saving and clipboard
-  integration.
+❯ made-up request
 
-  Learning tmux has a modest initial cost. The commands and shortcuts feel
-  unusual at first, and the vocabulary of sessions, windows, and panes takes
-  time to internalize. Yet once it becomes muscle memory, many people find they
-  cannot work comfortably without it. In an era of graphical IDEs, tmux remains
-  a quiet, powerful reminder that the terminal, when combined with the right
-  tools, is still one of the most efficient places to get work done.
+● Second made-up answer.
+  ⎿  made-up tool output
 
-✻ Crunched for 4s · done 0:02
+✻ Worked for 1s
 
-❯ Use AskUserQuestion to ask me: red or blue?
-
-● Answered Claude's questions:
-  ⎿  · Red or blue? → Red
-
-● You chose red.
-
-✻ Sautéed for 1s · done 0:03 · 1 shell still running
-                                        ✔ Update installed · /restart to apply
 ────────────────────────────────────────────────────────────────────────────────
 [39m❯ [2mtick 09:00[0m
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on · 1 shell · ↓ to manage
+  ⏸ manual mode on
