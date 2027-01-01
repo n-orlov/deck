@@ -123,8 +123,14 @@ var copilotDialogReasons = map[string]bool{"folder trust": true, "permission pro
 
 // DialogFocused reports whether the folder-trust prompt, a permission dialog
 // or a question dialog is on the screen, read with the same rules the pane
-// probe uses (copilotProbeRules), so a push is refused while one is up.
+// probe uses (copilotProbeRules), so a push is refused while one is up. Only the
+// live region is judged: a dialog takes the composer's place, so while the
+// composer is drawn a dialog's words on the screen are history or a draft.
 func (Copilot) DialogFocused(screen string) bool {
+	lines := plainLines(styledLines(screen))
+	if _, _, ok := copilotComposerSpan(lines); ok || copilotShellMode(lines) {
+		return false
+	}
 	status, reason := probe("copilot", unstyled(screen))
 	return status == "waiting" && copilotDialogReasons[reason]
 }

@@ -4,7 +4,8 @@ Feature: `deck -ctl list` and `deck -ctl show` (SPEC §3.4)
   status source (`live` for a verdict the agent's hook reported, `sampled` for
   every other one) and cwd. `show <session>` prints the same fields for one
   session, addressed by its exact name or by `#<id>` as `list --json` reports
-  it. `--json` prints exactly one JSON document, an array for `list` and an
+  it. `show` adds `input`, what the agent's input line holds (`unknown` here: no
+  session has a live pane). `--json` prints exactly one JSON document, an array for `list` and an
   object for `show`. A deleted (tombstoned) session is in neither.
 
   Background:
@@ -62,13 +63,15 @@ Feature: `deck -ctl list` and `deck -ctl show` (SPEC §3.4)
     And a deck stdout line has the fields "group:"
     And a deck stdout line has the fields "conversation_id:,-"
     And a deck stdout line has the fields "created_at:,1970-01-01T00:33:20.000Z"
-    And deck stdout has 11 lines
+    And a deck stdout line has the fields "input:,unknown"
+    And deck stdout has 12 lines
 
   Scenario: show --json is one object with the same keys, addressed by name or by #id
     When I run deck with the arguments "-ctl show alpha --json" and a pipe on stdin
     Then deck exits with code 0
     And deck stdout is one JSON object
-    And every JSON object in deck stdout has exactly the keys "id,name,name_source,agent,status,status_source,cwd,permission,group,conversation_id,created_at"
+    And every JSON object in deck stdout has exactly the keys "id,name,name_source,agent,status,status_source,cwd,permission,group,conversation_id,created_at,input"
+    And the JSON object for session "alpha" has "input" equal to "unknown"
     And the JSON object for session "alpha" has "status_source" equal to "live"
     And the JSON object for session "alpha" has "conversation_id" equal to "conv-alpha"
     When I run deck with the arguments "-ctl show #id-c3 --json" and a pipe on stdin

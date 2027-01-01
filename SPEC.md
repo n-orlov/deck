@@ -377,7 +377,13 @@ so that work and home, or two organisations, never share a session list. (It is 
   `group` (the manual group's name, §11; `""` for the default group), `conversation_id` (JSON `null` when the row has none) and `created_at` (UTC, RFC 3339 with
   milliseconds). `deck -ctl show <session> [--json]` prints the same fields for one session as
   `field: value` lines (an absent conversation id is `-`, the default group an empty value), or with `--json` one JSON object with
-  those keys. `<session>` is the session's exact name, or `#<id>` with the id exactly as
+  those keys. `show`, and not `list`, adds the key `input` after them: what the agent's input line holds, read once from
+  the session's live pane through its adapter, changing nothing. It is `typed` (the composer holds text a person or a
+  script typed, or is in shell mode, `!`), `empty` (it holds nothing, or only what the agent draws there itself: a
+  placeholder or a dimmed suggestion, also with the cursor on its first letter) or `unknown` (no live pane, a dialog
+  that has the keyboard, no composer on the screen, or an agent deck has no composer reader for: Pi, Qwen,
+  Antigravity and shell). Claude, Codex and Copilot have a reader, and their dialogs count only in the live region
+  (§8 "Pushing a rename"). `<session>` is the session's exact name, or `#<id>` with the id exactly as
   `list --json` reports it; one that matches no session that is not deleted is exit 3
   (`deck -ctl show: no session "<ref>"` on stderr), a missing or extra `<session>` or an unknown
   option is exit 2, and nothing is written to stdout on an error. A `--json` call writes exactly
@@ -553,7 +559,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   on both stdin and stdout, so a pipe on either is exit 2 with nothing created (and a message from
   stdin therefore cannot be combined with it), and it cannot be combined with `--json` (exit 2). The name is
   printed before the attach. **`--json`** replaces the name with exactly one JSON object followed by a
-  newline: the created session's fields as `show --json` prints them (`id`, `name`, `name_source`,
+  newline: the created session's fields as `show --json` prints them, `input` left out (`id`, `name`, `name_source`,
   `agent`, `status`, `status_source`, `cwd`, `permission`, `group`, `conversation_id`, `created_at`, the row as
   read after any wait), plus `outcome` (`idle`, `waiting`, `stopped`, `error` or `timeout`) when `--wait` was given.
   An agent that takes
@@ -2623,7 +2629,10 @@ never passed to a harness. The echo check compares the cleaned name.
 
 The plan is sent only when the row's status is `idle` or `running` and no harness dialog is focused.
 An adapter that can recognise its own dialogs (a permission prompt, a trust screen, a picker)
-implements `agent.DialogDetector`, and deck reads the pane's visible screen to ask it. Any other
+implements `agent.DialogDetector`, and deck reads the pane's visible screen to ask it. A dialog is
+focused only while it has the keyboard: Claude's, Codex's and Copilot's detectors judge the live
+region, so a question that was answered and still stands above a live composer, and an answer or a
+draft that quotes a dialog's words, are no dialog. Any other
 status, or a focused dialog, is refused: deck sends no keystroke, records a `harness_rename_refused`
 event whose reason names why, and shows a footer note with the same reason while the row stays
 selected, until the next list key.
@@ -2880,13 +2889,15 @@ check and the 30-second confirmation) is the one in "Pushing a rename" above.
 **Claude's push gate (R267).** Claude implements `agent.DialogDetector` and `agent.PromptGate`, so the
 push reads the pane's visible screen and sends the plan only when the composer is ready and no dialog
 is focused, whatever status the row stores (a stored `running` or `idle` can be stale while a
-permission prompt is up). A dialog is focused when the screen shows a permission or trust prompt
+permission prompt is up). A dialog takes the place of the composer and its footer, so none is focused
+while either is drawn. Without them a dialog is focused when the live region, from the last transcript
+line down (under a composer drawn in a box, only what is below the box), shows a permission or trust prompt
 (`Do you want to proceed?`, `Do you trust the files in this folder`, `Esc to cancel`), a numbered option
 under the selection cursor, or a pane the probe classifies as waiting (which is how the `Trust this …?` folder
 dialog below is focused while it is up, and not when a transcript only quotes it above a composer or footer). The composer is the input area between Claude's two rules (or, on a screen without them, the last line
 that starts with the prompt glyph `❯` or `>`, after any box border, with what is under it): earlier
-glyph lines are echoed turns, a `!` composer is shell mode, and a screen with no composer (startup) is
-not ready. The composer is read with its styles (`capture-pane -e`): what Claude draws faint or in
+glyph lines are echoed turns, as is one that newer output follows, a `!` composer is shell mode, and a
+screen with no composer (startup) is not ready. The composer is read with its styles (`capture-pane -e`): what Claude draws faint or in
 bright black, its `Try "..."` placeholder and its suggestions, is a hint and not typed text, the cursor
 cell on a hint's first character included. It is ready when it holds no typed text, so a draft that
 reads like the placeholder is not an empty composer. Because the plan opens with `Ctrl-U`, this keeps
@@ -3051,7 +3062,8 @@ never carries a name. The plan is `/rename <name>` typed as literal text, a paus
 composer reads text and Enter arriving together as a paste and keeps the Enter as a newline.
 The text is sent only when the prompt is ready (`agent.PromptGate`): Codex's own composer (the last
 `›` line, never an old turn) holds no typed text, on a fresh or an idle session, with no update,
-trust or approval modal over it. The placeholder is faint, so a draft that reads the same is a
+trust or approval modal over it. A modal takes the composer's place: its words on a screen that draws
+the composer are history or a draft, not a modal. The placeholder is faint, so a draft that reads the same is a
 draft. The plan does not begin with `Ctrl-U`, so what a person types in the instant after deck read the
 empty composer is not wiped: it is other text beside the command, and no `Enter` follows. `Ctrl-U`
 goes only over a command deck typed itself (§8 "Pushing a rename").
@@ -3314,7 +3326,8 @@ once the composer holds exactly the command, and a command deck typed itself is 
 nothing). Copilot implements `agent.DialogDetector`: the folder-trust prompt, a
 permission dialog and a question dialog on the visible screen, recognised by the same rules the
 pane probe uses, are a focused dialog, so a rename is refused while one is up even when the hook
-status still reads `running`. It also implements `agent.PromptGate`, which gates the first push as
+status still reads `running`. Such a dialog takes the composer's place: its words on a screen that
+draws the composer are history or a draft, not a dialog. It also implements `agent.PromptGate`, which gates the first push as
 it does every retry: the prompt is ready when the composer is empty on a screen the pane probe
 gives a verdict for (below), so a draft, a dialog, shell mode and a screen deck does not know are
 not ready. The composer is fitted to real 1.0.93 captures with their styles in

@@ -44,6 +44,17 @@ func copilotComposerSpan(lines []string) (first, end int, ok bool) {
 	return top + 1, end, true
 }
 
+// ShellMode reports Copilot's composer in shell mode (`!`).
+func (Copilot) ShellMode(screen string) bool {
+	return copilotShellMode(plainLines(styledLines(screen)))
+}
+
+// copilotShellMode is ShellMode for the lines of a screen without their styles.
+func copilotShellMode(lines []string) bool {
+	top := copilotRuleBefore(lines, copilotRuleBefore(lines, len(lines)))
+	return top >= 0 && strings.HasPrefix(lines[top+1], "!")
+}
+
 // copilotRuleBefore is the index of the last rule in column 0 above line
 // before, -1 if there is none.
 func copilotRuleBefore(lines []string, before int) int {

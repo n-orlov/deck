@@ -59,7 +59,8 @@ func mustLaunch(t *testing.T, a Adapter, name string) []string {
 }
 
 // TestCodexRenamePromptReady: ready is the probe seeing the empty composer;
-// a working turn, an error, an approval, a draft and a modal are not.
+// a working turn, an error, an approval, a draft and a modal are not. A modal's
+// words above a drawn composer are history (R555).
 func TestCodexRenamePromptReady(t *testing.T) {
 	update := "✨ Update available! 0.154.0 -> 0.156.1\n 1. Update now\n 3. Skip until next version\n"
 	trust := "Do you trust the contents of this directory?\n 1. Yes, continue\n 2. No, quit\n"
@@ -73,7 +74,8 @@ func TestCodexRenamePromptReady(t *testing.T) {
 		{"running", codexScreen(t, "running"), false},
 		{"error", codexScreen(t, "error"), false},
 		{"approval", codexScreen(t, "waiting"), false},
-		{"update modal over the composer", update + codexScreen(t, "starting"), false},
+		{"update modal", update, false},
+		{"update modal words above a live composer", update + codexScreen(t, "starting"), true},
 		{"trust modal", trust, false},
 		{"blank screen", "", false},
 		{"draft typed (placeholder gone)", strings.ReplaceAll(codexScreen(t, "idle"), "Ask Codex to do anything", "my half typed prompt"), false},

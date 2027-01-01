@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
 )
@@ -30,7 +31,7 @@ func ctlPromptPane(t *testing.T, slug, screen string) {
 	}
 	t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }) //nolint:gosec // a test's own private tmux socket
 	rows := strings.Split(strings.TrimRight(screen, " \n"), "\n")
-	last := strings.TrimSpace(rows[len(rows)-1])
+	last := strings.TrimSpace(ansi.Strip(rows[len(rows)-1]))
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		out, err := exec.Command("tmux", "-L", socket, "capture-pane", "-p", "-t", "deck_"+slug).Output() //nolint:gosec // a test's own private tmux socket
 		if err == nil && strings.Contains(string(out), last) {

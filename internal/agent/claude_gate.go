@@ -34,7 +34,14 @@ func (c Claude) DialogFocused(screen string) bool {
 }
 
 // dialogOn is DialogFocused for the lines of a screen without their styles.
+// Only the live region is judged, as the probe does: a dialog takes the place
+// of the composer and its footer (R484), so while those are drawn a dialog's
+// words on the screen are history, an answer or a draft.
 func (c Claude) dialogOn(lines []string) bool {
+	if !claudeInputReplaced(strings.Join(lines, "\n")) {
+		return false
+	}
+	lines = claudeDialogRegion(lines)
 	screen := strings.Join(lines, "\n")
 	for _, marker := range claudeDialogMarkers {
 		if strings.Contains(screen, marker) {
@@ -48,6 +55,37 @@ func (c Claude) dialogOn(lines []string) bool {
 	}
 	status, _ := c.Probe(screen)
 	return status == "waiting"
+}
+
+// claudeDialogRegion is the part of a pane without a ruled composer where a
+// dialog can still be live: what stands under a composer drawn in a box,
+// nothing when a bare prompt line ends the screen (that is the composer), else
+// everything from the last transcript line down. A dialog's own indented cursor
+// line is not a transcript line.
+func claudeDialogRegion(lines []string) []string {
+	if span, found := claudeBoxedComposer(lines); found && !claudeOptionCursor.MatchString(lines[span.first]) {
+		return lines[span.end+1:]
+	}
+	end := trimTrailingBlank(lines, len(lines))
+	if end > 0 && hasAnyPrefix(lines[end-1], "❯", ">") && isClaudePromptLine(lines[end-1]) {
+		return nil
+	}
+	for i := end - 1; i >= 0; i-- {
+		if isClaudeTranscriptLine(lines[i]) && !isIndentedPromptLine(lines[i]) {
+			return lines[i:]
+		}
+	}
+	return lines
+}
+
+// ShellMode reports Claude's composer in shell mode (`!`).
+func (Claude) ShellMode(screen string) bool {
+	lines := plainLines(styledLines(screen))
+	if span, found := claudeRuledComposer(lines); found {
+		return strings.HasPrefix(lines[span.first], "!")
+	}
+	span, found := claudeBoxedComposer(lines)
+	return found && strings.HasPrefix(claudeInBox(lines[span.first]), "!")
 }
 
 // PromptReady reports whether Claude's composer is on the screen, empty, with
@@ -104,8 +142,8 @@ type claudeSpan struct {
 
 // claudeComposerSpan finds the composer: between its two rules, or in its box,
 // or, drawn with neither, from the last line that starts with the prompt glyph.
-// Earlier glyph lines are echoed turns. A composer in shell mode (`!`) is not a
-// prompt.
+// Earlier glyph lines are echoed turns, and so is one that newer output follows.
+// A composer in shell mode (`!`) is not a prompt.
 func claudeComposerSpan(lines []string) (claudeSpan, bool) {
 	if span, found := claudeRuledComposer(lines); found {
 		return span, !strings.HasPrefix(lines[span.first], "!")
@@ -115,7 +153,7 @@ func claudeComposerSpan(lines []string) (claudeSpan, bool) {
 	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		if hasAnyPrefix(lines[i], "❯", ">") {
-			return claudeSpan{first: i, end: claudeUnframedEnd(lines, i)}, true
+			return claudeSpan{first: i, end: claudeUnframedEnd(lines, i)}, !newerOutput(lines[i+1:])
 		}
 	}
 	return claudeSpan{}, false

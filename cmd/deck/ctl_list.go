@@ -43,7 +43,13 @@ the default group), conversation_id (null when the row has none) and created_at.
 		usage: `usage: deck [<profile>] -ctl show <session> [--json]
 <session> is the session's exact name, or #<id> with the id exactly as
 "list --json" reports it. Prints the same fields as list, group included (an
-empty value for the default group); --json prints one JSON object. A session that matches nothing is exit 3.`,
+empty value for the default group), and then input: what the agent's input line
+holds, read once from the live pane without changing anything. It is "typed"
+(text a person or a script typed, or shell mode), "empty" (nothing, or only a
+placeholder or suggestion the agent drew) or "unknown" (no live pane, a dialog,
+no composer on the screen, or an agent whose composer deck cannot read: Pi, Qwen,
+Antigravity, shell). --json prints one JSON object with the same keys. A session
+that matches nothing is exit 3.`,
 		run: runCtlShow,
 	})
 }
@@ -63,6 +69,13 @@ type ctlSessionView struct {
 	Group          string  `json:"group"`
 	ConversationID *string `json:"conversation_id"`
 	CreatedAt      string  `json:"created_at"`
+}
+
+// ctlShowView is what `show` prints: the fields of ctlSessionView and what the
+// input line of the session's pane holds, which `list` does not read.
+type ctlShowView struct {
+	ctlSessionView
+	Input agent.InputState `json:"input"`
 }
 
 // ctlStatusSource names where a status verdict came from in the two terms a
@@ -238,12 +251,26 @@ func runCtlShow(inv ctlInvocation) int {
 	if !found {
 		return ctlFail(inv, ctlExitNotFound, "no session %q", positional[0])
 	}
-	return printCtlShow(inv, newCtlSessionView(session), asJSON)
+	input, code := readCtlInput(inv, session)
+	if code != 0 {
+		return code
+	}
+	return printCtlShow(inv, ctlShowView{ctlSessionView: newCtlSessionView(session), Input: input}, asJSON)
+}
+
+// readCtlInput reads the input line of the session's pane through the service.
+func readCtlInput(inv ctlInvocation, session store.Session) (agent.InputState, int) {
+	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, inv.profile)
+	if err != nil {
+		return "", ctlFail(inv, ctlExitFailure, "configuration: %v", err)
+	}
+	reads := service.Service{TMux: tmux.ClientFor(settings.Socket, settings.TmuxMouse), Agents: newAgentRegistry()}
+	return reads.ReadInput(context.Background(), session), 0
 }
 
 // printCtlShow writes show's output: one JSON object, or one `key: value`
 // line per field.
-func printCtlShow(inv ctlInvocation, v ctlSessionView, asJSON bool) int {
+func printCtlShow(inv ctlInvocation, v ctlShowView, asJSON bool) int {
 	if asJSON {
 		if err := writeCtlJSON(inv.stdout, v); err != nil {
 			return ctlFail(inv, ctlExitFailure, "%v", err)
@@ -258,6 +285,7 @@ func printCtlShow(inv ctlInvocation, v ctlSessionView, asJSON bool) int {
 		{"id", v.ID}, {"name", v.Name}, {"name_source", v.NameSource}, {"agent", v.Agent},
 		{"status", v.Status}, {"status_source", v.StatusSource}, {"cwd", v.CWD},
 		{"permission", v.Permission}, {"group", v.Group}, {"conversation_id", conversation}, {"created_at", v.CreatedAt},
+		{"input", string(v.Input)},
 	} {
 		sayf(inv.stdout, "%-16s %s\n", f[0]+":", agent.CleanName(f[1]))
 	}

@@ -179,9 +179,10 @@ func TestCodexRenameLaunchWaitsForReady(t *testing.T) {
 }
 
 // TestCodexRenameNoSendWhileModalUp: an update or trust modal swallows the
-// keys, so nothing is sent on the launch path or the push path.
+// keys, so nothing is sent on the launch path or the push path. The update
+// modal has the composer's place, whatever stands above it (R555).
 func TestCodexRenameNoSendWhileModalUp(t *testing.T) {
-	update := "✨ Update available! 0.154.0 -> 0.156.1\n 1. Update now\n 3. Skip until next version\n" + codexFixture(t, "starting")
+	update := codexFixture(t, "starting") + "\n✨ Update available! 0.154.0 -> 0.156.1\n\n› 1. Update now\n  2. Skip\n  3. Skip until next version\n\n  Press enter to continue\n"
 	trust := "Do you trust the contents of this directory?\n 1. Yes, continue\n 2. No, quit\n"
 	for name, screen := range map[string]string{"update": update, "trust": trust} {
 		t.Run(name, func(t *testing.T) {

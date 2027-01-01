@@ -49,7 +49,13 @@ func (Codex) DialogFocused(screen string) bool {
 }
 
 // codexDialogOn is DialogFocused for the lines of a screen without their styles.
+// Only the live region is judged: a modal takes the composer's place, so while
+// the composer is drawn a modal's words on the screen are history or a draft.
 func codexDialogOn(lines []string) bool {
+	end := trimTrailingBlank(lines, len(lines))
+	if codexComposerStart(lines, end) < end || codexShellMode(lines) {
+		return false
+	}
 	screen := strings.Join(lines, "\n")
 	for _, marker := range codexModalMarkers {
 		if strings.Contains(screen, marker) {
@@ -57,6 +63,22 @@ func codexDialogOn(lines []string) bool {
 		}
 	}
 	return false
+}
+
+// ShellMode reports Codex's composer in shell mode (`!`).
+func (Codex) ShellMode(screen string) bool {
+	return codexShellMode(plainLines(styledLines(screen)))
+}
+
+// codexShellMode is ShellMode for the lines of a screen without their styles: a
+// composer in shell mode is led by "!" in place of "›".
+func codexShellMode(lines []string) bool {
+	end := trimTrailingBlank(lines, len(lines))
+	if end == 0 || strings.HasPrefix(strings.TrimSpace(lines[end-1]), codexDialogMarker) {
+		return false
+	}
+	i := lastCellHead(lines[:end])
+	return i >= 0 && strings.HasPrefix(lines[i], "!")
 }
 
 // PromptReady reports whether Codex's own composer is on the screen, empty,
