@@ -856,16 +856,22 @@ so that work and home, or two organisations, never share a session list. (It is 
   record, never from the launch-time `DECK_SESSION_*` values a later move or rename leaves stale (a test follows the
   skill's recipe after `group move` and finds the child in the parent's current group); name a child in its
   siblings' style; pick one of three modes (chat only, a task with a first message, a task plus its result) and write a self-contained
-  first message; wait in the background with `-ctl wait --json` and act on each outcome (`idle`: `read` and relay,
+  first message; wait in the background (`new --wait` for a first message, `-ctl wait --json` for a turn already
+  under way) and act on each outcome (`idle`: `read` and relay,
   flagging a reply that ends in a question; `waiting`: `prompt --json`, then answer a folder-trust dialog with
   `-ctl answer` and tell the user to attach for any other; `stopped` or `error`: report); and never `stop` or `delete` a child unasked. It uses `group list` and the lazy `--group`.
+  It follows up with `send --wait-turn` run as a background job, since `send` and then `wait` can end too early,
+  and it says that `idle` does not mean the input line is empty and that text after the prompt sign may be the
+  agent's own suggestion, which `input` in `show --json` tells.
   On a folder-trust dialog it says that trust lets the folder's own settings, hooks and MCP servers run, so for a
   repository the user did not write (a fresh clone, a download) the agent asks the user first, and it shows the
   `No, exit` answer as a command beside the `Yes, I trust this folder` one (a test reads both).
   It says plainly that `-ctl` does more and that `deck -ctl help` and `deck -ctl <verb> --help` are
   authoritative, and its list of flags is marked a snapshot. **Truthful by test:** a test parses every
   `deck -ctl …` invocation and every `--flag` in the skill and runs them through the real ctl parsers, failing on
-  an unknown verb, group subcommand or option (with a negative-control fixture naming `--no-such-flag`).
+  an unknown verb, group subcommand or option (with a negative-control fixture naming `--no-such-flag`). The
+  options the skill names for a verb, in its list and in spans such as `send --wait-turn`, are checked against
+  that verb's own parser (`cmd/deck/ctl_skill_options_test.go`).
   **`deck [<profile>] -ctl install-skill --print`** writes the stamped SKILL.md to stdout and installs nothing.
   It starts with frontmatter naming `deck` whose `metadata:` block holds `deck_version: <binary version>`,
   `deck_hash: sha256:<hex of the bundled body>`, the body being everything after the frontmatter, and

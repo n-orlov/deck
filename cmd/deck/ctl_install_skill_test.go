@@ -169,10 +169,11 @@ func shellFields(text string) []string {
 	return words
 }
 
-// skillCtlFindings checks every `deck -ctl ...` invocation and every --flag in
-// text against the real ctl parsers and returns one finding per problem.
+// skillCtlFindings checks every `deck -ctl ...` invocation, every option named
+// for a verb (ctl_skill_options_test.go) and every --flag in text against the
+// real ctl parsers and returns one finding per problem.
 func skillCtlFindings(text string) []string {
-	var findings []string
+	findings := skillVerbOptionFindings(text)
 	for _, m := range ctlInvocationRE.FindAllStringSubmatch(text, -1) {
 		words := shellFields(m[1])
 		if len(words) == 0 || strings.HasPrefix(words[0], "<") {
@@ -261,6 +262,11 @@ func TestSkillTruthfulnessCheckRejectsWhatDoesNotExist(t *testing.T) {
 		{"flag only in prose", "The option --no-such-flag does it.", "no ctl parser accepts --no-such-flag"},
 		{"unknown verb", "deck -ctl frobnicate --json", "unknown verb frobnicate"},
 		{"unknown group subcommand", "deck -ctl group frob", "unknown group subcommand frob"},
+		{"another verb's flag in the list", "- `send`: `--wait`,\n  `--pane`", "send does not accept --pane"},
+		{"another verb's flag in a span", "Use `wait --wait-turn` here.", "wait does not accept --wait-turn"},
+		{"unknown short option in the list", "- `wait`: `-m`, `--json`", "wait does not accept -m"},
+		{"a group subcommand's list", "- `group list`, `group rename`: `--strict`", "group list does not accept --strict"},
+		{"an option for group without a subcommand", "- `group`: `--json`", "group does not accept --json"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

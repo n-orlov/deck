@@ -89,13 +89,19 @@ Never write `-m -`: it is rejected (exit 2), because `-m` takes the message text
 
 ## 5. Wait in the background and act on the outcome
 
-Never block your own turn on a child. Start the wait as a background job in your shell, so you are told when it ends:
+Never block your own turn on a child. Start every command that waits as a background job in your shell, so you are
+told when it ends.
+
+- For a new child's first message, put `--wait` on `new` itself: it counts `idle` only once that message's turn has
+  ended.
+- For a follow-up, use `send --wait-turn` (below).
+- To watch a turn that is already under way, use `wait`:
 
 ```
 deck "$DECK_PROFILE" -ctl wait "docs-audit" --json
 ```
 
-Add `--timeout 30m` (a Go duration) to bound it. The JSON `outcome` decides what you do next:
+Add `--timeout 30m` (a Go duration) to bound a wait. The JSON `outcome` decides what you do next:
 
 - `idle`: the turn ended. Fetch the reply with `deck "$DECK_PROFILE" -ctl read "docs-audit"` and relay it to the
   user. If the reply ends in a question, say so: it is a clarification, not a result.
@@ -104,6 +110,38 @@ Add `--timeout 30m` (a Go duration) to bound it. The JSON `outcome` decides what
   (`options` is `[]`: a permission prompt, a question) tell the user to attach and answer.
 - `stopped` or `error`: report that to the user with the last text you can read. Do not retry silently.
 - `timeout`: the turn had not ended. Say so and offer to keep waiting.
+
+### Follow-ups
+
+Follow up with `send --wait-turn`, started as a background job:
+
+```
+deck "$DECK_PROFILE" -ctl send "docs-audit" --wait --wait-turn --timeout 30m --json -m "Next step"
+```
+
+`--wait` first waits until the child can take the message; `--wait-turn` then waits until the turn of that message
+has begun and ended, with the `outcome` values above. Do not run `send` and then `wait` instead: `wait` can see the
+`idle` from before your message and end too early. `send --wait` alone waits only until the message can be typed,
+not for the answer.
+
+- No JSON object on stdout means nothing was sent: stderr and the exit code say why.
+- `outcome` `timeout` in the object means the message was sent: do not send it again.
+- A `shell` child has no turns (`--wait-turn` is exit 4, nothing typed): use `send`, then `read --pane`.
+- A message that starts no turn, such as `/clear`, is sent without `--wait-turn`.
+
+`idle` does not mean the input line is empty: a person or a script may have left text there. `send` does not type
+into it (exit 4), and with `--wait` it waits until the text is gone. `--ignore-input` types anyway, into the same
+line as that text, so use it only when the user asks for that. Text after the prompt sign on a pane may be the
+agent's own suggestion, which nobody typed. `input` in `show --json` tells which it is:
+
+```
+deck "$DECK_PROFILE" -ctl show "docs-audit" --json
+```
+
+It is `typed` (somebody's text), `empty` (nothing, or only a suggestion or placeholder) or `unknown` (deck cannot
+read it).
+
+### Folder trust
 
 A folder-trust dialog asks whether the agent may run in a directory. Trusting a folder lets the folder's own
 settings, hooks and MCP servers run, so for a repository the user did not write (a fresh clone, a download) ask the
@@ -118,12 +156,10 @@ deck "$DECK_PROFILE" -ctl answer "docs-audit" --wait --json -- "Yes, I trust thi
 deck "$DECK_PROFILE" -ctl answer "docs-audit" --json -- "No, exit"
 ```
 
-A child that is `stopped` takes a follow-up with `send --resume`. If that, or `resume`, exits 4 because the agent no
-longer has the conversation, tell the user: only when they agree run `deck "$DECK_PROFILE" -ctl resume "docs-audit"
---fresh`, which starts a blank conversation that knows nothing of the old one, then send the whole brief again.
-
-A follow-up is `send`, then `wait` again: `deck "$DECK_PROFILE" -ctl send "docs-audit" -m "Next step"`. `send --wait`
-waits until the child is ready to take the message, not until it has answered; follow it with your own `wait`.
+A child that is `stopped` takes a follow-up with `send --resume --wait-turn`. If that, or `resume`, exits 4 because
+the agent no longer has the conversation, tell the user: only when they agree run
+`deck "$DECK_PROFILE" -ctl resume "docs-audit" --fresh`, which starts a blank conversation that knows nothing of the
+old one, then send the whole brief again.
 
 ## 6. Never stop or delete a child unasked
 
@@ -136,14 +172,18 @@ This is a snapshot taken when the skill was written, not the contract. Check `de
 current list.
 
 - `new`: `--agent`, `--name`, `--cwd`, `--permission`, `--group`, `--group-strict`, `-m`, `--wait`, `--print`,
-  `--timeout`, `--json`
+  `--timeout`, `--attach` (needs a terminal), `--json`
 - `wait`: `--timeout`, `--json`
-- `send`: `-m`, `--wait`, `--resume`, `--timeout`, `--json`
+- `send`: `-m`, `--wait`, `--wait-turn`, `--resume`, `--ignore-input`, `--timeout`, `--json`
 - `resume`: `--fresh`, `--json`
+- `stop`, `rename`: `--json`
+- `delete`: `--yes`, `--json`
 - `prompt`: `--json`
 - `answer`: `--wait`, `--timeout`, `--json`
-- `read`: `--pane`, `--lines`, `--json`
+- `read`: `--pane`, `--lines`, `--ansi` (both with `--pane`), `--json`
 - `list`, `show`: `--json`
-- `group`: subcommands `list`, `new`, `rename`, `delete`, `move`
+- `group list`, `group rename`: `--json`
+- `group new`, `group move`: `--strict`, `--json`
+- `group delete`: `--move-to-default`, `--delete-sessions`, `--yes`, `--json`
 
 Exit codes shared by the verbs: 0 success, 1 failure, 2 usage, 3 no such session, 4 refused by the session's state.
