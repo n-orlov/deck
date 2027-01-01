@@ -729,7 +729,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   whose `Caps.BracketedPaste` is set (claude, codex, copilot, pi, qwen, agy) gets the message as one
   bracketed paste, `send-keys -l` of the text between the paste markers (`ESC[200~`, `ESC[201~`),
   so a newline in it stays part of the one prompt; an agent without it (shell) gets the text as it
-  is. A message read from stdin loses one trailing newline. Exactly one Enter follows, as its own
+  is. A long message goes through a tmux buffer, but its paste markers are still sent as keys: tmux
+  3.8 writes an ESC in a pasted buffer as the text `^[`, and each line would then be submitted. A message read from stdin loses one trailing newline. Exactly one Enter follows, as its own
   `send-keys` call, and it is the only submit. A message waits while a rename is being typed into
   the same pane, also from another process, and no rename starts while the message is typed (§8
   "Pushing a rename"). A rename command that an ended attempt left unsent in the input is cleared first,

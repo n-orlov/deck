@@ -176,21 +176,39 @@ func (d *Dispatcher) sendLiteralBody(ctx context.Context, body string) error {
 // there is nothing for Send's identity re-verification to protect against
 // yet -- that happens at the paste-buffer step, which does go through
 // Send like every other actual delivery in this package.
+//
+// Paste markers around body (Client.SendPasted) never go through the buffer:
+// tmux 3.8's paste-buffer writes an ESC as the two characters "^[", so the
+// agent would see no paste and take every line of the text as submitted. They
+// are sent as keys, before and after the buffer, in the same tmux invocation.
 func (d *Dispatcher) streamLiteralViaLoadBuffer(ctx context.Context, body string) error {
 	name := nextLiteralBufferName()
+	commands := [][]string{{"paste-buffer", "-d", "-b", name}}
+	if text, ok := pastedText(body); ok {
+		body = text
+		commands = [][]string{{"send-keys", "-l", "--", pasteStart}, commands[0], {"send-keys", "-l", "--", pasteEnd}}
+	}
 	if err := d.client.runWithStdin(ctx, strings.NewReader(body), "load-buffer", "-b", name, "-"); err != nil {
 		if ctx.Err() != nil { // the server may have taken the text all the same
 			_, _ = d.client.run(context.WithoutCancel(ctx), "delete-buffer", "-b", name)
 		}
 		return fmt.Errorf("stream oversized literal payload (%d bytes) to %q via load-buffer: %w", len(body), d.target, err)
 	}
-	if err := d.Send(ctx, "paste-buffer", "-d", "-b", name); err != nil {
+	if _, err := d.dispatch(ctx, commands...); err != nil {
 		if _, delErr := d.client.run(context.WithoutCancel(ctx), "delete-buffer", "-b", name); delErr != nil {
 			return fmt.Errorf("paste streamed literal payload (%d bytes) to %q: %w (buffer %q also left behind: delete-buffer failed: %w)", len(body), d.target, err, name, delErr)
 		}
 		return fmt.Errorf("paste streamed literal payload (%d bytes) to %q: %w", len(body), d.target, err)
 	}
 	return nil
+}
+
+// pastedText is the text between the paste markers body starts and ends with,
+// and whether it has both.
+func pastedText(body string) (string, bool) {
+	text, started := strings.CutPrefix(body, pasteStart)
+	text, ended := strings.CutSuffix(text, pasteEnd)
+	return text, started && ended
 }
 
 // SendMultiline delivers a payload containing at least one embedded
