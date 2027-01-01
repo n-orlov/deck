@@ -1396,16 +1396,13 @@ func TestBlackBoxAssertionsObserveRealSession(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	// The context ends the deck client's process, so it outlasts the screen
-	// waits, each of which takes its own shared limit.
-	ctx, cancel := context.WithTimeout(context.Background(), 3*defaultWaitDeadline)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	client, err := h.StartNamedClient(ctx, "A")
 	if err != nil {
 		t.Fatal(err)
 	}
-	screenCtx := context.WithValue(context.Background(), scenarioHarnessKey{}, h)
-	if err := client.WaitForFrame(screenCtx, false, "No sessions"); err != nil {
+	if err := client.WaitForFrame(ctx, false, "No sessions"); err != nil {
 		t.Fatal(err)
 	}
 	cwd := t.TempDir()
@@ -1417,7 +1414,7 @@ func TestBlackBoxAssertionsObserveRealSession(t *testing.T) {
 	// title is "Create shell session" or plain "Create session", so this
 	// stays correct even though this particular scenario's own fresh
 	// DECK_HOME guarantees shell is the pre-selected agent anyway.
-	if err := client.WaitForFrame(screenCtx, false, "Agent: "); err != nil {
+	if err := client.WaitForFrame(ctx, false, "Agent: "); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.Send("black-box"); err != nil {
@@ -1459,7 +1456,7 @@ func TestBlackBoxAssertionsObserveRealSession(t *testing.T) {
 	}
 	// Once the pane exists, a released client must reconcile this live shell
 	// to running rather than pinning it to the transient launch state.
-	if err := clientScreenContainsWithinReconcileInterval(screenCtx, "A", "running"); err != nil {
+	if err := clientScreenContainsWithinReconcileInterval(stepCtx, "A", "running"); err != nil {
 		t.Fatal(err)
 	}
 	if err := databaseSessionStatus(stepCtx, "black-box", "running"); err != nil {

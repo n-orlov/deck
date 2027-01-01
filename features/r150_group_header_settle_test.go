@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/vt"
+	"github.com/n-orlov/deck/internal/racebuild"
 )
 
 // TestR150RowCallbackIgnoresGroupHeaderText (R150, cure-01-01-3) pins the
@@ -111,7 +112,7 @@ func TestR150LiveGroupedSidebarRowSettleProvesActualStatus(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), r150LiveOuterDeadline(15*time.Second))
+	ctx, cancel := context.WithTimeout(context.Background(), r150LiveOuterDeadline(15*time.Second, racebuild.Enabled))
 	defer cancel()
 	ctx = context.WithValue(ctx, scenarioHarnessKey{}, h)
 	must := func(err error) {

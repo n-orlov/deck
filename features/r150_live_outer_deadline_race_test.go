@@ -5,32 +5,37 @@ import (
 	"time"
 )
 
-// TestR150LiveOuterDeadlineLeavesRoomForTheSharedWaitLimit pins the live R150
-// tests' outer budget: base, their two shortened rejected waits and one whole
-// shared limit, which it follows. It also pins that a rejected wait gives the
-// shared limit back.
-func TestR150LiveOuterDeadlineLeavesRoomForTheSharedWaitLimit(t *testing.T) {
+// TestR150LiveOuterDeadlineIsFixedWhateverTheSharedWaitLimit pins the live R150
+// tests' outer budget, with an injected race indicator: base on a plain build,
+// 40.5s more on a race build, and neither follows the shared wait limit. It
+// also pins that the rejected waits take a small part of it and give the shared
+// limit back.
+func TestR150LiveOuterDeadlineIsFixedWhateverTheSharedWaitLimit(t *testing.T) {
 	const base = 15 * time.Second
-	rejected := r150FailingReconcileWaits * r150RejectedWaitLimit
-	if got, want := r150LiveOuterDeadline(base), base+rejected+defaultWaitDeadline; got != want {
-		t.Fatalf("r150LiveOuterDeadline(%s) = %s, want %s", base, got, want)
-	}
-	if r150RejectedWaitLimit <= scenarioReconcileInterval {
-		t.Fatalf("rejected waits are bounded at %s, not past one reconcile interval %s", r150RejectedWaitLimit, scenarioReconcileInterval)
+	limit := defaultWaitDeadline
+	defer func() { defaultWaitDeadline = limit }()
+	for _, shared := range []time.Duration{limit, 2 * time.Minute} {
+		defaultWaitDeadline = shared
+		if got := r150LiveOuterDeadline(base, false); got != base {
+			t.Errorf("plain build, shared limit %s: r150LiveOuterDeadline(%s) = %s, want %s", shared, base, got, base)
+		}
+		if got, want := r150LiveOuterDeadline(base, true), base+40500*time.Millisecond; got != want {
+			t.Errorf("race build, shared limit %s: r150LiveOuterDeadline(%s) = %s, want %s", shared, base, got, want)
+		}
 	}
 
-	limit := defaultWaitDeadline
-	defaultWaitDeadline = 2 * time.Minute
-	defer func() { defaultWaitDeadline = limit }()
-	if got, want := r150LiveOuterDeadline(base), base+rejected+2*time.Minute; got != want {
-		t.Fatalf("r150LiveOuterDeadline(%s) = %s with a 2m shared limit, want %s", base, got, want)
+	if r150RejectedWaitLimit <= scenarioReconcileInterval {
+		t.Errorf("a rejected wait is bounded at %s, not past one reconcile interval %s", r150RejectedWaitLimit, scenarioReconcileInterval)
+	}
+	if rejected := r150FailingReconcileWaits * r150RejectedWaitLimit; rejected > base/10 {
+		t.Errorf("the rejected waits take %s of a %s budget", rejected, base)
 	}
 	var during time.Duration
 	_ = r150RejectedWait(func() error { during = defaultWaitDeadline; return nil })
 	if during != r150RejectedWaitLimit {
-		t.Fatalf("a rejected wait ran under a %s limit, want %s", during, r150RejectedWaitLimit)
+		t.Errorf("a rejected wait ran under a %s limit, want %s", during, r150RejectedWaitLimit)
 	}
 	if defaultWaitDeadline != 2*time.Minute {
-		t.Fatalf("a rejected wait left the shared limit at %s", defaultWaitDeadline)
+		t.Errorf("a rejected wait left the shared limit at %s", defaultWaitDeadline)
 	}
 }

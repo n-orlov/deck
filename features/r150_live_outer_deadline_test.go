@@ -21,10 +21,15 @@ func r150RejectedWait(wait func() error) error {
 	return wait()
 }
 
-// r150LiveOuterDeadline is the outer context budget of a live R150 test: base
-// for starting deck and creating sessions, the rejected waits, and one whole
-// shared limit for the wait that must pass, so the outer context never ends a
-// wait before its own limit does. It is the same on every build.
-func r150LiveOuterDeadline(base time.Duration) time.Duration {
-	return base + r150FailingReconcileWaits*r150RejectedWaitLimit + defaultWaitDeadline
+// r150LiveOuterDeadline is the outer context budget of a live R150 test, which
+// bounds the deck client's life and everything the test does with it: base on a
+// plain build, and on a race build 20s and one reconcile interval more for each
+// rejected wait. It is a budget for the whole test, not a wait for a state, so
+// it does not follow defaultWaitDeadline (SPEC §13.2); the rejected waits fit in
+// it because r150RejectedWait shortens them.
+func r150LiveOuterDeadline(base time.Duration, raceBuild bool) time.Duration {
+	if !raceBuild {
+		return base
+	}
+	return base + r150FailingReconcileWaits*(scenarioReconcileInterval+20*time.Second)
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/vt"
+	"github.com/n-orlov/deck/internal/racebuild"
 )
 
 // r150NamedStatusCallbacks is every registered named status callback -- the
@@ -255,7 +256,7 @@ func TestR150LiveNamedRowSettleIgnoresAnotherSessionsName(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), r150LiveOuterDeadline(30*time.Second))
+	ctx, cancel := context.WithTimeout(context.Background(), r150LiveOuterDeadline(30*time.Second, racebuild.Enabled))
 	defer cancel()
 	ctx = context.WithValue(ctx, scenarioHarnessKey{}, h)
 	must := func(err error) {
