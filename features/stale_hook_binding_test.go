@@ -166,7 +166,7 @@ func sessionBoundToBinaryB(ctx context.Context, name string) error {
 	}
 	// The binding is recorded once the relaunched pane is up, a moment after
 	// the launch record the scenario waited on.
-	deadline := time.Now().Add(defaultWaitDeadline)
+	deadline := time.Now().Add(5 * time.Second)
 	for {
 		got, err := sessionHookExecutable(ctx, h, name)
 		if err != nil {
@@ -257,7 +257,7 @@ func fakePiFiresThroughInstalledExtension(ctx context.Context, name, event strin
 	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", target, "Enter"); err != nil {
 		return fmt.Errorf("submit hook command to fake pi pane %q: %w", target, err)
 	}
-	deadline := time.Now().Add(defaultWaitDeadline)
+	deadline := time.Now().Add(15 * time.Second)
 	for {
 		output, err := capture()
 		if done, notice, hookFailed := fakePiHookOutcome(before, output, fired, failed); err == nil && done {

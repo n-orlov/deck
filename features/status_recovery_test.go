@@ -106,7 +106,7 @@ func sessionConversationIDChangedSinceResume(ctx context.Context, name string) e
 	if !ok {
 		return fmt.Errorf("session %q's conversation id was never captured before a resume", name)
 	}
-	deadline := time.Now().Add(defaultWaitDeadline)
+	deadline := time.Now().Add(3 * time.Second)
 	for {
 		newID, err := sessionConversationID(h, name)
 		if err != nil {

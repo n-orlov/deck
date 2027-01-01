@@ -70,6 +70,11 @@ func TestFakeCodexApprovalWaitsForThePermissionRequestEvent(t *testing.T) {
 		return err
 	}
 
+	// The two waits that must fail get a short limit of their own: long enough
+	// for the written event to land inside it, far below the shared one.
+	limit := defaultWaitDeadline
+	defaultWaitDeadline = 2 * time.Second
+	defer func() { defaultWaitDeadline = limit }()
 	writeEvent("asker-id", "permission_request") // from before the step began
 	if err := step("asker-id", "probe.running"); err == nil {
 		t.Fatal(`the step returned although only a "probe.running" event was stored after it began`)
@@ -77,6 +82,7 @@ func TestFakeCodexApprovalWaitsForThePermissionRequestEvent(t *testing.T) {
 	if err := step("other-id", "permission_request"); err == nil {
 		t.Fatal(`the step returned on another session's "permission_request" event`)
 	}
+	defaultWaitDeadline = limit
 	if err := step("asker-id", "permission_request"); err != nil {
 		t.Fatalf("the step did not see the session's own permission_request event: %v", err)
 	}

@@ -172,7 +172,7 @@ func fakeCodexIsPromptedWith(ctx context.Context, name, text string) error {
 	if _, err := tmuxOutput(ctx, h, "send-keys", "-t", target, "Enter"); err != nil {
 		return fmt.Errorf("submit prompt command to fake Codex pane %q: %w", target, err)
 	}
-	deadline := time.Now().Add(defaultWaitDeadline)
+	deadline := time.Now().Add(3 * time.Second)
 	for {
 		// -J joins tmux's own soft-wrapped physical rows back into one
 		// logical line (status_probe_test.go's own convention) -- without
