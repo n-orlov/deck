@@ -71,3 +71,26 @@ Feature: a running TUI shows what `deck -ctl` changes, through its normal reconc
     When deck client "A" opens the create modal and its Group field shows "default"
     And deck client "A" closes the create modal
     And deck client "A" exits cleanly
+
+  # R575: `-ctl move` takes the row out of one profile's state.db and puts it
+  # into another's. The TUI of each profile shows that on its own next reload;
+  # neither one reads the other's database. Both screens are asserted the other
+  # way round before the move, so a move that reaches only one of them fails.
+  @requirement-575-ctl-move-tui-sync
+  Scenario: a session moved by -ctl leaves the open TUI of one profile and arrives in the open TUI of the other
+    Given deck client "B" is started for the existing profile "work" on its own private socket
+    And a claude session "keeper" is created and set to the status "idle"
+    When I run deck -ctl new for a "claude" session named "traveller" with the message "first-move-prompt"
+    Then deck exits with code 0
+    When I run deck with the arguments "-ctl stop traveller" and a pipe on stdin
+    Then deck exits with code 0
+    And within one configured reconcile interval deck client "A" row "traveller" contains "stopped"
+    And deck client "B" screen does not contain "traveller"
+    When I run deck with the arguments "-ctl move traveller --to-profile work" and a pipe on stdin
+    Then deck exits with code 0
+    And within one configured reconcile interval deck client "B" row "traveller" contains "stopped"
+    And within one configured reconcile interval deck client "A" screen does not contain "traveller"
+    And deck client "A" screen contains "keeper"
+    And deck client "B" screen does not contain "keeper"
+    When deck client "B" exits cleanly
+    And deck client "A" exits cleanly

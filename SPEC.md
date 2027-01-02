@@ -1081,7 +1081,9 @@ so that work and home, or two organisations, never share a session list. (It is 
   removed and a session `group move` moved appear in the open sidebar (headers and counts) on its next reload with no
   restart, and the create dialog's remembered last group, once `-ctl group delete` removed it, is not offered: the
   dialog opens on `default` (§11.5), whether the remembered id was read at start-up or is still held by the open
-  client.
+  client. The same holds for `move`, on both profiles at once: an open TUI of the profile a session leaves drops
+  its row, and an open TUI of the profile it arrives in shows it `stopped`, each on its own next reload and from
+  its own `state.db` only.
 - **`deck new` is the profile `new`; `deck new <option>…` creates a session.** Bare `deck new`
   is exactly what the first bullet says -- the profile named `new` is a valid profile name, so
   it stays reachable. `new` followed by options is instead the creation form, which opens no
