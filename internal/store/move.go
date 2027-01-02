@@ -348,11 +348,28 @@ func recordMoveTx(ctx context.Context, tx *sql.Tx, sessionID, field, profile str
 	return nil
 }
 
+// tombstone marks the source row deleted and leaves its bookmarks behind with
+// it (R572). schemaV14's trigger clears those of any tombstoned row, which is
+// right for a deletion, so they are read first and written back.
+func (m *sourceMove) tombstone(ctx context.Context) error {
+	var slots string
+	if err := m.tx.QueryRowContext(ctx, `SELECT json_group_array(slot) FROM bookmarks WHERE session_id = ?`, m.row.ID).Scan(&slots); err != nil {
+		return fmt.Errorf("read the moved session's bookmarks: %w", err)
+	}
+	if _, err := m.tx.ExecContext(ctx, `UPDATE sessions SET deleted_at = ? WHERE id = ?`, m.in.At, m.row.ID); err != nil {
+		return fmt.Errorf("tombstone the moved session: %w", err)
+	}
+	if _, err := m.tx.ExecContext(ctx, `INSERT INTO bookmarks (slot, session_id) SELECT value, ? FROM json_each(?)`, m.row.ID, slots); err != nil {
+		return fmt.Errorf("keep the moved session's bookmarks: %w", err)
+	}
+	return nil
+}
+
 // commitTombstone is step 3: the source row is tombstoned and the move
 // recorded, in the transaction that has held the lock since step 1.
 func (m *sourceMove) commitTombstone(ctx context.Context) error {
-	if _, err := m.tx.ExecContext(ctx, `UPDATE sessions SET deleted_at = ? WHERE id = ?`, m.in.At, m.row.ID); err != nil {
-		return fmt.Errorf("tombstone the moved session: %w", err)
+	if err := m.tombstone(ctx); err != nil {
+		return err
 	}
 	if _, err := m.tx.ExecContext(ctx, `INSERT OR REPLACE INTO moved_sessions (session_id, to_profile, name, moved_at)
 		VALUES (?, ?, ?, ?)`, m.row.ID, m.in.To, m.row.Name, m.in.At); err != nil {

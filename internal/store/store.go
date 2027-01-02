@@ -3629,8 +3629,10 @@ var schemaV13 = []string{
 // names one session; a session may hold several slots. Deleting a session
 // removes its slots: the foreign key cascades when the row is reaped, and the
 // trigger clears them when the row is tombstoned (deleted_at set), so a
-// tombstoned session is never a jump target. Neither statement touches the
-// sessions table's rows, so an upgrade from v13 recreates no session.
+// deleted session holds no slot. A move writes them back (sourceMove.tombstone):
+// the tombstone it leaves is in no list, so no jump reaches it either. Neither
+// statement touches the sessions table's rows, so an upgrade from v13 recreates
+// no session.
 var schemaV14 = []string{
 	`CREATE TABLE IF NOT EXISTS bookmarks (
 		slot INTEGER PRIMARY KEY CHECK (slot BETWEEN 0 AND 9),

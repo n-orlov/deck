@@ -1418,10 +1418,12 @@ Invariants:
   key, so a slot names one session and assigning a taken slot moves it rather than duplicating it,
   while a session may hold several slots. Deleting a session removes its slots: tombstoning it
   (`deleted_at` set) clears them in the same write, and reaping the row cascades. A bookmark of a
-  deleted session is therefore never restored by `u`. Archiving a session (`A`, §4) clears its slots
-  the same way: `ArchiveSession` deletes the session's `bookmarks` rows in the transaction that sets
-  `archived_at`, so a failed archive leaves the slots in place. Un-archiving (`U`) and undoing an
-  archive (`u`) do not restore them; the slots stay empty until assigned again. Clearing an empty
+  deleted session is therefore never restored by `u`. The tombstone a move to another profile leaves
+  is not a deletion of the session and keeps its slots until it is reaped (§9.3). Archiving a session
+  (`A`, §4) clears its slots the same way: `ArchiveSession` deletes the session's `bookmarks` rows in
+  the transaction that sets `archived_at`, so a failed archive leaves the slots in place. Un-archiving
+  (`U`) and undoing an archive (`u`) do not restore them; the slots stay empty until assigned again.
+  Clearing an empty
   slot is not an error. The table is machine-local, survives a restart,
   and is not load-bearing: a missing slot is an empty slot, and a jump to an empty slot is a no-op
   with a one-line status message. A migrated database starts with no slot assigned.
@@ -4251,8 +4253,10 @@ the schema 23 migration. Tombstoning a row and releasing a lease are not refused
 R573).** A stopped session moves from its profile's `state.db` to another's as the same row with
 the same id. Every column is carried except `group_id` (the target's group), the pane lock and push
 claim columns, the launch lease columns, `deleted_at` and `unfinished_from`, which take their fresh
-defaults; events and bookmarks stay behind. The two databases share no transaction, so each move is
-four committed steps:
+defaults; events and bookmarks stay behind. They are not copied: the source's stay with its
+tombstoned row and go when that row is reaped (§9.2), and until then a jump to such a bookmark slot
+finds no session in the list. The two databases share no transaction, so each move is four committed
+steps:
 
 1. take the source database's write lock, read the row again and repeat the checks: the row is
    there and stopped, not itself unfinished, its pane not live, and no row of the target holds its
