@@ -334,7 +334,7 @@ func TestCtlMoveRefusalCreatesNoDatabase(t *testing.T) {
 	e.exec("default", `UPDATE sessions SET status = 'idle' WHERE name = 'busy'`)
 	e.exec("default", `UPDATE sessions SET unfinished_from = 'work' WHERE name = 'unfinished'`)
 	startPane(t, "paned")
-	before, files := e.dump("default"), e.files("work")
+	before, files := e.dump("default"), e.workFiles()
 	if slices.Contains(files, "state.db") {
 		t.Fatalf("work starts with a database: %v", files)
 	}
@@ -354,7 +354,7 @@ func TestCtlMoveRefusalCreatesNoDatabase(t *testing.T) {
 		if code != tc.code || stdout != "" || !strings.Contains(stderr, tc.says) || strings.Count(stderr, "\n") != 1 {
 			t.Errorf("deck %q = %d, %q, %q; want %d and one line saying %q", tc.args, code, stdout, stderr, tc.code, tc.says)
 		}
-		if after := e.files("work"); !slices.Equal(after, files) {
+		if after := e.workFiles(); !slices.Equal(after, files) {
 			t.Fatalf("deck %q left %v in work, want %v", tc.args, after, files)
 		}
 		if after := e.dump("default"); after != before {
@@ -368,10 +368,10 @@ func TestCtlMoveRefusalCreatesNoDatabase(t *testing.T) {
 	}
 }
 
-// files lists what profile's data and log directories hold.
-func (e moveEnv) files(profile string) (names []string) {
+// workFiles lists what the data and log directories of "work" hold.
+func (e moveEnv) workFiles() (names []string) {
 	e.t.Helper()
-	paths := e.settings(profile).Paths
+	paths := e.settings("work").Paths
 	for _, dir := range []string{paths.DataDir, paths.LogDir} {
 		entries, err := os.ReadDir(dir)
 		if err != nil && !os.IsNotExist(err) {
@@ -605,7 +605,7 @@ func TestCtlMoveOfAConversationBothProfilesFind(t *testing.T) {
 func TestCtlMoveHelp(t *testing.T) {
 	e := newMoveEnv(t)
 	code, stdout, _ := e.run("-ctl", "move", "--help")
-	for _, want := range []string{"--to-profile <p>", "--group NAME", "--json", "exit 4"} {
+	for _, want := range []string{"--to-profile <p>", "--group NAME", "--from-group NAME", "--json", "exit 4"} {
 		if code != 0 || !strings.Contains(stdout, want) {
 			t.Errorf("move --help = %d, missing %q", code, want)
 		}

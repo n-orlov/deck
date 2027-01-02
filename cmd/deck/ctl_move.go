@@ -15,12 +15,17 @@ import (
 )
 
 const ctlMoveUsage = `usage: deck [<profile>] -ctl move <session>... --to-profile <p> [--group NAME] [--json]
+       deck [<profile>] -ctl move --from-group NAME --to-profile <p> [--group NAME] [--json]
 Moves stopped sessions of this profile to profile <p> (which must exist): the
 same session with the same id, conversation, cwd, permission, environment and
 launch inputs. Events and bookmarks stay behind. A <session> is an exact name or
 #<id> of this profile; one named twice is moved once. The group in <p> is
 --group NAME, else the one with the name of the session's present group, created
 when it does not exist; --group default, or no group, is the default group.
+--from-group NAME moves every session of that group of this profile instead,
+archived ones included and deleted ones not; default is the default group. One
+that cannot move refuses the whole call. The group itself stays here, and an
+empty one is exit 0 with no line ([] with --json).
 Here the row is deleted as a deleted one is, a dead pane of it is closed, no
 post_destroy and no event_hook runs and the transcript is not touched.
 Every session is checked before the first one moves. Stdout holds one line per
@@ -28,9 +33,9 @@ session: <session>: moved to profile "<p>", and the group when it is not the
 default one. --json prints one array of {"id","name","from_profile",
 "to_profile","group","group_created"}. Repeating a call that was cut short
 finishes it (stderr says finished the move of "<name>").
-  exit 2  no session, no --to-profile, an invalid profile or group name, or
-          <p> is this profile
-  exit 3  a session or the profile <p> does not exist
+  exit 2  no session and no --from-group, or both; no --to-profile, an invalid
+          profile or group name, or <p> is this profile
+  exit 3  a session, the group of --from-group or the profile <p> does not exist
   exit 4  a session is not stopped, has a live pane or is an unfinished move, or
           a session of <p> holds its name, slug or id
   exit 1  a failure; the sessions printed have moved, the ones after the one
@@ -41,18 +46,20 @@ func init() {
 		name:         "move",
 		summary:      "move stopped sessions to another profile, with their conversation and settings",
 		usage:        ctlMoveUsage,
-		valueOptions: []string{"--to-profile", "--group"},
+		valueOptions: []string{"--to-profile", "--group", "--from-group"},
 		run:          runCtlMove,
 	})
 }
 
 // ctlMoveCall is a parsed `-ctl move`. group is nil without --group, and ""
-// for --group default.
+// for --group default. fromGroup is nil without --from-group, and else the name
+// as given.
 type ctlMoveCall struct {
-	refs   []string
-	to     string
-	group  *string
-	asJSON bool
+	refs      []string
+	fromGroup *string
+	to        string
+	group     *string
+	asJSON    bool
 }
 
 // ctlMoveEntry is one element of `move --json`.
@@ -102,8 +109,8 @@ func parseCtlMove(inv ctlInvocation) (ctlMoveCall, int) {
 	if err != nil {
 		return call, ctlFail(inv, ctlExitUsage, "%v", err)
 	}
-	if len(call.refs) == 0 || to == nil {
-		return call, ctlFail(inv, ctlExitUsage, "move takes one or more sessions and --to-profile <p>")
+	if err := checkCtlMoveSubject(call, to); err != nil {
+		return call, ctlFail(inv, ctlExitUsage, "%v", err)
 	}
 	if group != nil {
 		name, code := ctlGroupMoveName(inv, *group)
@@ -116,9 +123,24 @@ func parseCtlMove(inv ctlInvocation) (ctlMoveCall, int) {
 	return call, checkCtlMoveProfile(inv, call.to)
 }
 
+// checkCtlMoveSubject checks that a call names what to move, in one of its two
+// ways, and where to. A --from-group value with a control character is refused
+// before anything trims it (§11).
+func checkCtlMoveSubject(call ctlMoveCall, to *string) error {
+	switch {
+	case call.fromGroup != nil && len(call.refs) > 0:
+		return errors.New("move takes sessions or --from-group, not both")
+	case (call.fromGroup == nil && len(call.refs) == 0) || to == nil:
+		return errors.New("move takes one or more sessions, or --from-group NAME, and --to-profile <p>")
+	case call.fromGroup != nil:
+		return ctlGroupRawCheck(*call.fromGroup)
+	}
+	return nil
+}
+
 // splitCtlMoveArgs reads the options; to and group are nil when not given.
 func splitCtlMoveArgs(args []string) (call ctlMoveCall, to, group *string, err error) {
-	values := map[string]**string{"--to-profile": &to, "--group": &group}
+	values := map[string]**string{"--to-profile": &to, "--group": &group, "--from-group": &call.fromGroup}
 	for i := 0; i < len(args) && err == nil; i++ {
 		option, _, _ := strings.Cut(args[i], "=")
 		switch {
@@ -231,7 +253,7 @@ func (m *ctlMove) run(ctx context.Context) ([]ctlMoveEntry, int) {
 	if code == 0 {
 		code = m.check(ctx, items)
 	}
-	if code == 0 {
+	if code == 0 && len(items) > 0 {
 		code = m.createTarget()
 	}
 	var entries []ctlMoveEntry
@@ -262,10 +284,13 @@ func (m *ctlMove) finish(ctx context.Context) ([]store.FinishedMove, int) {
 	return finished, 0
 }
 
-// resolve finds every <session> among this profile's sessions and, for one
-// that is not there, among the moves just finished. A session named twice is
-// listed once.
+// resolve lists what the call moves: the members of the --from-group group, or
+// every <session>, found among this profile's sessions and, for one that is not
+// there, among the moves just finished. A session named twice is listed once.
 func (m *ctlMove) resolve(ctx context.Context, finished []store.FinishedMove) (items []ctlMoveItem, code int) {
+	if m.call.fromGroup != nil {
+		return m.members(ctx, strings.TrimSpace(*m.call.fromGroup))
+	}
 	seen := map[string]bool{}
 	for _, ref := range m.call.refs {
 		item, err := m.resolveOne(ctx, ref, finished)
@@ -311,6 +336,51 @@ func (m *ctlMove) finishedItem(ctx context.Context, move store.FinishedMove) (ct
 	}
 	entry := m.entry(move.ID, move.Name, group)
 	return ctlMoveItem{session: store.Session{ID: move.ID}, finished: &entry}, nil
+}
+
+// members lists the sessions the group called name still has.
+func (m *ctlMove) members(ctx context.Context, name string) ([]ctlMoveItem, int) {
+	sessions, found, err := ctlGroupSessions(ctx, m.mover.Source.Store, name)
+	if err != nil {
+		return nil, ctlFail(m.inv, ctlExitFailure, "%v", err)
+	}
+	if !found {
+		return nil, ctlFail(m.inv, ctlExitNotFound, "no group %q (nothing was moved)", name)
+	}
+	items := make([]ctlMoveItem, 0, len(sessions))
+	for _, session := range sessions {
+		items = append(items, ctlMoveItem{session: session})
+	}
+	return items, 0
+}
+
+// ctlGroupSessions is every session of the group called name that is not
+// deleted, archived ones included; "default", in any case, is the sessions in
+// no group. found is false for a group that does not exist. A nil db is a
+// profile without a state.db: it has the default group, empty, and no other.
+func ctlGroupSessions(ctx context.Context, db *store.Store, name string) (members []store.Session, found bool, err error) {
+	isDefault := strings.EqualFold(name, ctlDefaultGroup)
+	if db == nil {
+		return nil, isDefault, nil
+	}
+	want := "" // the GroupName of a session in no group
+	if !isDefault {
+		group, exists, err := ctlFindGroup(ctx, db, name)
+		if err != nil || !exists {
+			return nil, false, err
+		}
+		want = group.Name
+	}
+	sessions, err := db.ListSessionsIncludingArchived(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, session := range sessions {
+		if session.GroupName == want {
+			members = append(members, session)
+		}
+	}
+	return members, true, nil
 }
 
 // check makes every check for every session before the first one moves.

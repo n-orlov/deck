@@ -838,7 +838,14 @@ so that work and home, or two organisations, never share a session list. (It is 
 - **`-ctl move` takes stopped sessions to another profile (R572, R573).** `deck [<profile>] -ctl move
   <session>... --to-profile <p> [--group NAME] [--json]` moves sessions of the call's profile to profile
   `<p>`, by the steps of §9.3. A `<session>` is one of the two local forms, never an address, and one named
-  twice is moved once. **What arrives** is the same row with the same id: its name and how that came about,
+  twice is moved once. **A whole group (R574):** `--from-group NAME`, in place of every `<session>`, moves
+  each session of that group of the call's profile that is not deleted, archived ones included, by the same
+  rules; `default` (in any case) names the default group, and any other name is matched as `new --group`
+  matches it. The group's own row stays. One session that cannot move refuses the whole call; a group that
+  does not exist is exit 3; an empty one is exit 0 with nothing on stdout (`[]` with `--json`) and creates
+  nothing; `--from-group` together with a `<session>` is exit 2, as is a name with a control character. A
+  repeated call covers the sessions the group still has: a move it finishes (below) has its stderr line and
+  is not printed. **What arrives** is the same row with the same id: its name and how that came about,
   agent, cwd, permission, environment, launch inputs, conversation with its used mark and lock, and the
   archived flag; events and bookmarks stay behind. **The group** in `<p>` is `--group`'s, else the one with
   the name of the session's present group, matched as `new --group` matches it and created when it does not
@@ -846,12 +853,13 @@ so that work and home, or two organisations, never share a session list. (It is 
   `--group`, is the default group. **Here** the row is tombstoned and reaped like any deleted one, a dead
   pane still held for it is closed, and `post_destroy` does not run, no event hook fires and the transcript
   is not touched. **Every check is made for every session before the first one moves**, and a refusal by
-  these checks moves nothing, for the whole call: exit 2 for no session, no `--to-profile`, an invalid
-  profile or group name or the call's own profile; exit 3 for a session or a profile `<p>` that does not
-  exist; exit 4 for a session that is an unfinished row (§9.3), is not `stopped` or has a live pane (the
-  line says to stop it first), or whose name, slug or id a session of `<p>` that is not deleted holds (an
-  archived one counts), the unfinished row of this same session from this profile excepted. A call refused
-  by these checks creates no state database in a profile that has none yet.
+  these checks moves nothing, for the whole call: exit 2 for no session and no `--from-group`, no
+  `--to-profile`, an invalid profile or group name or the call's own profile; exit 3 for a session, the
+  `--from-group` group or a profile `<p>` that does not exist; exit 4 for a session that is an unfinished
+  row (§9.3), is not `stopped` or has a live pane (the line says to stop it first), or whose name, slug or
+  id a session of `<p>` that is not deleted holds (an archived one counts), the unfinished row of this same
+  session from this profile excepted. A call refused by these checks creates no state database in a profile
+  that has none yet.
   **A session that stops the call after those checks**, by no longer passing the repeated ones (exit 4) or
   by a failure (exit 1), is named on stderr; the sessions before it stay moved, are printed and recorded,
   and those after it are not tried. Before step 3 of §9.3 its row stays as it was; after it, it counts as
