@@ -72,7 +72,8 @@ type ctlMoveItem struct {
 	finished *ctlMoveEntry
 }
 
-// ctlMove is a call with both profiles open.
+// ctlMove is a call with both profiles open. A profile that has no state.db yet
+// has no Store: a refused call must not create one.
 type ctlMove struct {
 	inv     ctlInvocation
 	call    ctlMoveCall
@@ -85,17 +86,11 @@ func runCtlMove(inv ctlInvocation) int {
 	if code != 0 {
 		return code
 	}
-	source, code := openCtlMoveProfile(inv, inv.profile)
-	if code != 0 {
+	move := &ctlMove{inv: inv, call: call, created: map[string]bool{}}
+	defer move.close()
+	if code := move.open(); code != 0 {
 		return code
 	}
-	defer func() { _ = source.Store.Close() }()
-	target, code := openCtlMoveProfile(inv, call.to)
-	if code != 0 {
-		return code
-	}
-	defer func() { _ = target.Store.Close() }()
-	move := ctlMove{inv: inv, call: call, mover: service.ProfileMover{Source: source, Target: target}, created: map[string]bool{}}
 	entries, code := move.run(context.Background())
 	return printCtlMove(inv, call.asJSON, entries, code)
 }
@@ -177,28 +172,57 @@ func checkCtlMoveProfile(inv ctlInvocation, to string) int {
 	return 0
 }
 
+// open opens both profiles, creating neither's state.db.
+func (m *ctlMove) open() (code int) {
+	if m.mover.Source, code = openCtlMoveProfile(m.inv, m.inv.profile); code != 0 {
+		return code
+	}
+	m.mover.Target, code = openCtlMoveProfile(m.inv, m.call.to)
+	return code
+}
+
+// createTarget creates the state.db of <p> when it has none yet.
+func (m *ctlMove) createTarget() (code int) {
+	if m.mover.Target.Store == nil {
+		inv := m.inv
+		inv.profile = m.call.to
+		m.mover.Target.Store, code = openCtlStore(inv)
+	}
+	return code
+}
+
+func (m *ctlMove) close() {
+	for _, side := range []service.Service{m.mover.Source, m.mover.Target} {
+		if side.Store != nil {
+			_ = side.Store.Close()
+		}
+	}
+}
+
 // openCtlMoveProfile is one side of a move: profile's store, tmux socket,
-// audit log and config environment. The caller owes Store.Close.
+// audit log and config environment. Store is nil when profile has no state.db.
 func openCtlMoveProfile(inv ctlInvocation, profile string) (service.Service, int) {
 	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, profile)
 	if err != nil {
 		return service.Service{}, ctlFail(inv, ctlExitFailure, "configuration: %v", err)
 	}
-	inv.profile = profile
-	db, code := openCtlStore(inv)
-	if code != 0 {
-		return service.Service{}, code
-	}
-	return service.Service{
-		Store: db, TMux: tmux.ClientFor(settings.Socket, settings.TmuxMouse),
+	side := service.Service{
+		TMux:  tmux.ClientFor(settings.Socket, settings.TmuxMouse),
 		Audit: audit.NewDeferred(settings.Paths, settings.Clock), Clock: settings.Clock,
 		Agents: newAgentRegistry(), ConfigEnv: settings.Env, Profile: profile,
-	}, 0
+	}
+	if _, err := os.Stat(settings.Paths.StateDB); errors.Is(err, os.ErrNotExist) {
+		return side, 0
+	}
+	inv.profile = profile
+	db, code := openCtlStore(inv)
+	side.Store = db
+	return side, code
 }
 
 // run finishes cut-short moves, resolves and checks every session and only
 // then moves them. The entries are of the sessions that have moved.
-func (m ctlMove) run(ctx context.Context) ([]ctlMoveEntry, int) {
+func (m *ctlMove) run(ctx context.Context) ([]ctlMoveEntry, int) {
 	finished, code := m.finish(ctx)
 	items, resolved := m.resolve(ctx, finished)
 	if code == 0 {
@@ -206,6 +230,9 @@ func (m ctlMove) run(ctx context.Context) ([]ctlMoveEntry, int) {
 	}
 	if code == 0 {
 		code = m.check(ctx, items)
+	}
+	if code == 0 {
+		code = m.createTarget()
 	}
 	var entries []ctlMoveEntry
 	for _, item := range items {
@@ -221,7 +248,10 @@ func (m ctlMove) run(ctx context.Context) ([]ctlMoveEntry, int) {
 }
 
 // finish does what is left of the moves to <p> that were cut short.
-func (m ctlMove) finish(ctx context.Context) ([]store.FinishedMove, int) {
+func (m *ctlMove) finish(ctx context.Context) ([]store.FinishedMove, int) {
+	if m.mover.Source.Store == nil || m.mover.Target.Store == nil {
+		return nil, 0 // no move between the two was ever begun
+	}
 	finished, err := m.mover.Finish(ctx)
 	for _, move := range finished {
 		sayf(m.inv.stderr, "finished the move of \"%s\"\n", agent.CleanName(move.Name))
@@ -235,7 +265,7 @@ func (m ctlMove) finish(ctx context.Context) ([]store.FinishedMove, int) {
 // resolve finds every <session> among this profile's sessions and, for one
 // that is not there, among the moves just finished. A session named twice is
 // listed once.
-func (m ctlMove) resolve(ctx context.Context, finished []store.FinishedMove) (items []ctlMoveItem, code int) {
+func (m *ctlMove) resolve(ctx context.Context, finished []store.FinishedMove) (items []ctlMoveItem, code int) {
 	seen := map[string]bool{}
 	for _, ref := range m.call.refs {
 		item, err := m.resolveOne(ctx, ref, finished)
@@ -252,7 +282,10 @@ func (m ctlMove) resolve(ctx context.Context, finished []store.FinishedMove) (it
 	return items, code
 }
 
-func (m ctlMove) resolveOne(ctx context.Context, ref string, finished []store.FinishedMove) (ctlMoveItem, error) {
+func (m *ctlMove) resolveOne(ctx context.Context, ref string, finished []store.FinishedMove) (ctlMoveItem, error) {
+	if m.mover.Source.Store == nil {
+		return ctlMoveItem{}, store.ErrSessionNotFound
+	}
 	session, found, err := findCtlSession(ctx, m.mover.Source.Store, ref)
 	if err != nil || found {
 		return ctlMoveItem{session: session}, err
@@ -267,7 +300,7 @@ func (m ctlMove) resolveOne(ctx context.Context, ref string, finished []store.Fi
 
 // finishedItem is the entry of a move this call finished, with the group the
 // session has in <p>.
-func (m ctlMove) finishedItem(ctx context.Context, move store.FinishedMove) (ctlMoveItem, error) {
+func (m *ctlMove) finishedItem(ctx context.Context, move store.FinishedMove) (ctlMoveItem, error) {
 	group := ctlDefaultGroup
 	arrived, err := m.mover.Target.Store.GetSession(ctx, move.ID)
 	if err != nil && !errors.Is(err, store.ErrSessionNotFound) {
@@ -281,7 +314,7 @@ func (m ctlMove) finishedItem(ctx context.Context, move store.FinishedMove) (ctl
 }
 
 // check makes every check for every session before the first one moves.
-func (m ctlMove) check(ctx context.Context, items []ctlMoveItem) int {
+func (m *ctlMove) check(ctx context.Context, items []ctlMoveItem) int {
 	for _, item := range items {
 		if item.finished != nil {
 			continue
@@ -295,7 +328,7 @@ func (m ctlMove) check(ctx context.Context, items []ctlMoveItem) int {
 
 // move moves one session. The entry is nil when it did not move; the code is 0
 // only when nothing at all failed.
-func (m ctlMove) move(ctx context.Context, session store.Session) (*ctlMoveEntry, int) {
+func (m *ctlMove) move(ctx context.Context, session store.Session) (*ctlMoveEntry, int) {
 	group := ctlDefaultGroup
 	result, err := m.mover.Move(ctx, session, m.groupOf(&group))
 	if !result.Moved {
@@ -312,13 +345,13 @@ func (m ctlMove) move(ctx context.Context, session store.Session) (*ctlMoveEntry
 	return &entry, 0
 }
 
-func (m ctlMove) entry(id, name, group string) ctlMoveEntry {
+func (m *ctlMove) entry(id, name, group string) ctlMoveEntry {
 	return ctlMoveEntry{ID: id, Name: name, FromProfile: m.inv.profile, ToProfile: m.call.to, Group: group, GroupCreated: m.created[group]}
 }
 
 // groupOf settles the group a session has in <p>, creating it when needed, and
 // leaves its name in used.
-func (m ctlMove) groupOf(used *string) func(context.Context, store.Session) (*int64, error) {
+func (m *ctlMove) groupOf(used *string) func(context.Context, store.Session) (*int64, error) {
 	return func(ctx context.Context, row store.Session) (*int64, error) {
 		name := row.GroupName
 		if m.call.group != nil {

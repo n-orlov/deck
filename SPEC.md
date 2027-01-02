@@ -850,7 +850,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   profile or group name or the call's own profile; exit 3 for a session or a profile `<p>` that does not
   exist; exit 4 for a session that is an unfinished row (§9.3), is not `stopped` or has a live pane (the
   line says to stop it first), or whose name, slug or id a session of `<p>` that is not deleted holds (an
-  archived one counts), the unfinished row of this same session from this profile excepted.
+  archived one counts), the unfinished row of this same session from this profile excepted. A call refused
+  by these checks creates no state database in a profile that has none yet.
   **A session that stops the call after those checks**, by no longer passing the repeated ones (exit 4) or
   by a failure (exit 1), is named on stderr; the sessions before it stay moved, are printed and recorded,
   and those after it are not tried. Before step 3 of §9.3 its row stays as it was; after it, it counts as

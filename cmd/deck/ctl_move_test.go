@@ -323,6 +323,67 @@ func TestCtlMoveRefusalsChangeNothing(t *testing.T) {
 	}
 }
 
+// R572: a refused call creates no state database and no other file either, in a
+// profile that has none yet, be it <p> or the call's own. A move creates it.
+func TestCtlMoveRefusalCreatesNoDatabase(t *testing.T) {
+	e := newMoveEnv(t)
+	e.seed("default", "fine", "")
+	e.seed("default", "busy", "")
+	e.seed("default", "paned", "")
+	e.seed("default", "unfinished", "")
+	e.exec("default", `UPDATE sessions SET status = 'idle' WHERE name = 'busy'`)
+	e.exec("default", `UPDATE sessions SET unfinished_from = 'work' WHERE name = 'unfinished'`)
+	startPane(t, "paned")
+	before, files := e.dump("default"), e.files("work")
+	if slices.Contains(files, "state.db") {
+		t.Fatalf("work starts with a database: %v", files)
+	}
+	for _, tc := range []struct {
+		code int
+		says string
+		args []string
+	}{
+		{ctlExitNotFound, `no session "missing"`, []string{"-ctl", "move", "missing", "--to-profile", "work"}},
+		{ctlExitNotFound, `no session "missing"`, []string{"-ctl", "move", "fine", "missing", "--to-profile", "work", "--group", "New"}},
+		{ctlExitRefused, `"busy" is idle`, []string{"-ctl", "move", "fine", "busy", "--to-profile", "work"}},
+		{ctlExitRefused, `"paned" has a live pane`, []string{"-ctl", "move", "fine", "paned", "--to-profile", "work"}},
+		{ctlExitRefused, `unfinished move`, []string{"-ctl", "move", "fine", "unfinished", "--to-profile", "work"}},
+		{ctlExitNotFound, `no session "fine"`, []string{"work", "-ctl", "move", "fine", "--to-profile", "default"}},
+	} {
+		code, stdout, stderr := e.run(tc.args...)
+		if code != tc.code || stdout != "" || !strings.Contains(stderr, tc.says) || strings.Count(stderr, "\n") != 1 {
+			t.Errorf("deck %q = %d, %q, %q; want %d and one line saying %q", tc.args, code, stdout, stderr, tc.code, tc.says)
+		}
+		if after := e.files("work"); !slices.Equal(after, files) {
+			t.Fatalf("deck %q left %v in work, want %v", tc.args, after, files)
+		}
+		if after := e.dump("default"); after != before {
+			t.Fatalf("deck %q changed the database:\n%s\nwas\n%s", tc.args, after, before)
+		}
+	}
+	e.expect("fine: moved to profile \"work\", group \"New\"\n", "created group \"New\"\n",
+		"-ctl", "move", "fine", "--to-profile", "work", "--group", "New")
+	if !e.live("work", "id-fine") || e.live("default", "id-fine") {
+		t.Fatal("fine did not move to the profile that had no database")
+	}
+}
+
+// files lists what profile's data and log directories hold.
+func (e moveEnv) files(profile string) (names []string) {
+	e.t.Helper()
+	paths := e.settings(profile).Paths
+	for _, dir := range []string{paths.DataDir, paths.LogDir} {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !os.IsNotExist(err) {
+			e.t.Fatal(err)
+		}
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
 // R572: an audit line that cannot be written is exit 1, the session printed as
 // moved and nothing undone. The sessions after it are not tried.
 func TestCtlMoveAuditFailureUndoesNothing(t *testing.T) {

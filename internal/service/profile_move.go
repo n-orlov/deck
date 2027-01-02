@@ -28,13 +28,17 @@ type ProfileMove struct {
 }
 
 // Check reports, changing nothing, why session cannot move: its row, a
-// live pane of it, or what the target profile holds.
+// live pane of it, or what the target profile holds. A target without a Store
+// is a profile that has no database yet and so holds nothing.
 func (m ProfileMover) Check(ctx context.Context, session store.Session) error {
 	if err := store.CheckMovable(session); err != nil {
 		return err
 	}
 	if err := m.checkPane(ctx, session); err != nil {
 		return err
+	}
+	if m.Target.Store == nil {
+		return nil
 	}
 	return m.Target.Store.CheckMoveTarget(ctx, session, m.Source.Profile)
 }
