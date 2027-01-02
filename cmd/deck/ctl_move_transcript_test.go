@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/n-orlov/deck/internal/agent"
+	"github.com/n-orlov/deck/internal/testexec"
 )
 
 // movedTranscript writes a transcript of movedConversation where an agent of
@@ -238,7 +239,7 @@ func (e *moveEnv) accountHome(home string) {
 		script = fmt.Sprintf("#!/bin/sh\n[ \"$1 $2\" = 'passwd %d' ] && echo 'u:x:%[1]d:0::%s:/bin/sh'\n", os.Getuid(), home)
 	}
 	dir := e.t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "getent"), []byte(script), 0o700); err != nil {
+	if err := testexec.WriteFile(filepath.Join(dir, "getent"), []byte(script), 0o700); err != nil {
 		e.t.Fatal(err)
 	}
 	e.env = append(e.env, "PATH="+dir+":"+os.Getenv("PATH"))
