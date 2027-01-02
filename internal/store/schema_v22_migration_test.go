@@ -157,9 +157,10 @@ func TestSchemaV22MigratesAV21Database(t *testing.T) {
 			t.Errorf("sessions.%s = %+v (present %v), want %+v", name, got, ok, column)
 		}
 	}
-	// unfinished_from is the one column a later rung (v23) adds.
-	if len(after) != len(before)+len(schemaV22Columns())+1 {
-		t.Errorf("sessions has %d columns, want the %d of v21, %d of v22 and one of v23", len(after), len(before), len(schemaV22Columns()))
+	// Later rungs add unfinished_from (v23) and seven columns (v24).
+	const addedLater = 1 + 7
+	if len(after) != len(before)+len(schemaV22Columns())+addedLater {
+		t.Errorf("sessions has %d columns, want the %d of v21, %d of v22 and %d of later rungs", len(after), len(before), len(schemaV22Columns()), addedLater)
 	}
 
 	var unread, total int

@@ -43,7 +43,13 @@ const (
 // string is empty when every configured hook (there may be zero, one or
 // two) ran cleanly, and otherwise names every hook that failed, for the
 // caller to hand to a toast.
+//
+// The unfinished row of a move runs neither hook (R587): what they would
+// release, such as a wrapper's container, is the source session's.
 func (s Service) runPostDestroy(ctx context.Context, session store.Session, teardownKind string) string {
+	if s.unfinishedMove(ctx, session) {
+		return ""
+	}
 	type namedHook struct {
 		label string
 		line  string
@@ -73,6 +79,17 @@ func (s Service) runPostDestroy(ctx context.Context, session store.Session, tear
 		message += "; " + f
 	}
 	return message
+}
+
+// unfinishedMove reads the row again, since a caller's copy may be older than
+// the step that finished the move. Without a row to read, the copy stands.
+func (s Service) unfinishedMove(ctx context.Context, session store.Session) bool {
+	if s.Store != nil {
+		if current, err := s.Store.GetSession(ctx, session.ID); err == nil {
+			session = current
+		}
+	}
+	return session.UnfinishedFrom != ""
 }
 
 // teardownEnv is SPEC \u00a79.2's teardown environment: the same \u00a76.1 session

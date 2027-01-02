@@ -1331,7 +1331,14 @@ CREATE TABLE sessions (
   conversation_used  INTEGER NOT NULL DEFAULT 0 CHECK (conversation_used IN (0,1,2)), -- 1 = deck has seen a message in the current conversation; 2 = used, with a blank start of it in flight (§9.1)
   resume_pin_used    INTEGER NOT NULL DEFAULT 0 CHECK (resume_pin_used IN (0,1,2)), -- the same for the locked conversation (resume_pin) (§9.1)
   deleted_at         INTEGER NOT NULL DEFAULT 0, -- tombstone; purged after grace (§9.2)
-  unfinished_from    TEXT                    -- the profile an unfinished move is bringing the row from (schema v23, §9.3); NULL = none. A marked row cannot be launched
+  unfinished_from    TEXT,                   -- the profile an unfinished move is bringing the row from (schema v23, §9.3); NULL = none. A marked row cannot be launched
+  wrapper            TEXT NOT NULL DEFAULT '[]', -- JSON array: the launch wrapper's arguments (schema v24); '[]' = an unwrapped session
+  wrapper_writes     INTEGER NOT NULL DEFAULT 0, -- advanced by each launch lease and tombstone write of a deck that knows wrappers (schema v24, §9.3)
+  erase_mark         TEXT,                   -- JSON: what an unfinished erase still has to remove (schema v24); NULL = not being erased
+  channel_dir        TEXT,                   -- the channel folder of the current wrapped launch (schema v24); NULL = none
+  channel_launched_at INTEGER NOT NULL DEFAULT 0, -- ms of that launch (schema v24)
+  channel_recorded   TEXT NOT NULL DEFAULT '[]', -- JSON: when the channel's recently recorded events were taken in (schema v24)
+  channel_dropped_at INTEGER NOT NULL DEFAULT 0  -- ms of the last report that channel files were dropped (schema v24)
 );
 
 CREATE TABLE events (               -- append-only within a retention bound: audit trail, search corpus, event-hook source
@@ -1479,6 +1486,12 @@ Invariants:
   halves (§9.2): they refuse to restore the tombstone a move left, keep its `ctl.move` events while it
   stands, and refuse to delete any row that is not tombstoned. Triggers bind a deck of an earlier
   release too, when it had the database open before the migration.
+- Schema version 24 serves wrapped, sensitive and erased sessions. It adds the columns listed above
+  from `wrapper` to `channel_dropped_at`, each nullable or with a default, so a migrated row keeps
+  every value it held and reads as unwrapped, not being erased and without a channel. The sensitive
+  mark is the `sensitive` column the table already has. It adds four triggers (§9.3). Two refuse,
+  for a row with a wrapper, the launch lease and the tombstone as an earlier release writes them.
+  Two refuse any launch lease and any tombstone of a row with an `erase_mark`.
 
 ---
 
@@ -4153,6 +4166,9 @@ two could be confused:
   happens — the next launch does, by §6.4's idempotency rule. The toast says exactly that, so the
   user is not left guessing which half came back.
 - A bulk `dd` over a mark set runs it once per marked session.
+- **The unfinished row of a move runs neither hook** (§9.3). `dd` or `A` of such a row tombstones
+  or archives it as any other, but what `post_destroy` would release, such as a wrapper's
+  container, belongs to the session in the profile the move came from.
 
 **What `dd` removes, exactly.** *Purge* was doing two unrelated jobs in that table, so they
 are named apart: the conversation purge is the checkbox, and the tombstone is **reaped**.
@@ -4165,8 +4181,9 @@ record of what happened until rotation drops the oldest file, because a log that
 log.
 
 **A tombstone that outlives its process is reaped at the next store open**, once its window
-has passed. Undo is a live-session affordance and not a durable one — nothing that survives a
-restart is still undoable — so a tombstone waiting for a grace window that no running process
+has passed (the one exception: the tombstone of a move still to be finished stays while it holds a
+last message or crash tail, §9.3). Undo is a live-session affordance and not a durable one —
+nothing that survives a restart is still undoable — so a tombstone waiting for a grace window that no running process
 is counting is not protecting anything. Left unreaped it leaks the row, its events, its files
 and its **name**, none of which anything would ever collect.
 
@@ -4262,13 +4279,29 @@ anything else about the lease and says which it is, naming the profile an unfini
 from and the `move` call that finishes it, which gives the session as `'#<id>'` and not by name, since a
 shell would run a `$(…)` in a pasted name; neither is ever *starting elsewhere*. A database trigger refuses the lease write for such a
 row too, so the rule also holds for a deck of an earlier release that had the database open before
-the schema 23 migration. Tombstoning a row and releasing a lease are not refused.
+the schema 23 migration. This rule refuses neither tombstoning a row nor releasing a lease.
+
+**A wrapped row is not launched or tombstoned by an earlier release (R580).** A deck of an earlier
+release that still has the database open knows no wrapper: it would start the agent on the host,
+unwrapped, or move the row without its wrapper. Every launch lease and tombstone write of this
+release also advances `wrapper_writes`, and a database trigger refuses either write for a row with
+a wrapper when it leaves that column as it was. So an earlier release's resume and restart of a
+wrapped session are refused, and so are its move and, being the same statement as a move's
+tombstone, its plain `dd`. Its move writes the target row, without the wrapper and marked
+unfinished, before the tombstone is refused; it then takes that row out again, and should that
+fail, the row stays unfinished and cannot be launched. Releasing a lease is not refused.
+
+**A row being erased is neither launched nor moved.** While `erase_mark` is set, database triggers
+refuse every launch lease and every tombstone of the row, from this release and an earlier one,
+wrapped or not, and `move` refuses the row before it writes anything.
 
 **A move between profiles never loses a session and never makes it startable twice (R572,
 R573).** A stopped session moves from its profile's `state.db` to another's as the same row with
 the same id. Every column is carried except `group_id` (the target's group), the pane lock and push
-claim columns, the launch lease columns, `deleted_at` and `unfinished_from`, which take their fresh
-defaults; events and bookmarks stay behind. They are not copied: the source's stay with its
+claim columns, the launch lease columns, `deleted_at`, `unfinished_from`, `wrapper_writes`,
+`erase_mark` and the `channel_*` columns, which take their fresh defaults (so the wrapper and the
+`sensitive` mark are carried); events and bookmarks stay
+behind. They are not copied: the source's stay with its
 tombstoned row and go when that row is reaped (§9.2), and until then a jump to such a bookmark slot
 finds no session in the list. The two databases share no transaction, so each move is four committed
 steps:
@@ -4276,10 +4309,17 @@ steps:
 1. take the source database's write lock, read the row again and repeat the checks: the row is
    there and stopped, not itself unfinished, its pane not live, and no row of the target holds its
    id, name or slug (a tombstoned holder is reaped, an archived one refuses);
-2. write the row into the target, marked in `unfinished_from` with the source profile, and commit;
+2. write the row into the target, marked in `unfinished_from` with the source profile and without
+   its `last_message` and `crash_tail`, and commit;
 3. tombstone the source row, record the move in the source's `moved_sessions`, and commit: from
    here on the session has moved;
-4. clear the mark in the target, then delete the record in the source.
+4. clear the mark in the target, copy `last_message` and `crash_tail` there from the source's
+   tombstoned row, then delete the record in the source.
+
+An unfinished row therefore holds no message or screen text, and a move cut short leaves no second
+copy of them. Until such a move is finished, the sweep of expired tombstones (§9.2) keeps a source
+tombstone that holds either text. A create or rename that takes its name still reaps it, as does an
+earlier release's sweep, and the finished row then holds neither.
 
 The source's write lock is held from the checks of step 1 to the commit of step 3, so a launch in
 the source happens before the move, which then refuses, or not at all. The transaction that writes
@@ -4293,7 +4333,8 @@ unfinished row in the target, or both. Before step 3, moving the session again r
 unfinished row and starts over. After step 3, finishing the source's records for that profile does
 step 4. Only such a record clears a mark: that the source no longer has the session is not enough,
 so an unfinished row left behind by a session that then moved to a third profile stays unlaunchable,
-and can be deleted like any other. An unfinished row cannot be moved on, and any other row of the
+and can be deleted like any other, without `post_destroy` (§9.2). An unfinished row cannot be moved
+on, and any other row of the
 target with the same id refuses the move, both rows kept. A session that arrives in a profile drops
 that profile's own record of it.
 

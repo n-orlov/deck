@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -35,10 +36,11 @@ func (e moveRefusal) Is(target error) bool { return target == ErrMoveRefused }
 func RefuseMove(format string, args ...any) error { return moveRefusal(fmt.Sprintf(format, args...)) }
 
 // moveCarriedColumns are the sessions columns the row in the target takes from
-// the source. Every other column gets its fresh default there: group_id (set to
-// the target's group), the pane lock, the push claim, the launch lease,
-// deleted_at and unfinished_from. A new column belongs in this list or in that
-// one.
+// the source, moveTextColumns among them only when the move is finished. Every
+// other column gets its fresh default there: group_id (set to the target's
+// group), the pane lock, the push claim, the launch lease, deleted_at,
+// unfinished_from, wrapper_writes, erase_mark and the channel_ columns. A new
+// column belongs in this list or in that one.
 var moveCarriedColumns = []string{
 	"id", "name", "slug", "cwd", "agent", "captured_path", "created_at",
 	"status", "status_reason", "status_source", "status_at", "status_seq", "seen_status_at",
@@ -51,8 +53,13 @@ var moveCarriedColumns = []string{
 	"name_baseline", "name_baseline_read", "sent_names", "rename_revision",
 	"push_due_name", "push_due_reason", "push_sends", "push_refused_recorded", "push_failed_recorded",
 	"event_hook_enabled", "event_hook_events", "hook_executable",
-	"sensitive", "important", "pinned_at", "archived_at",
+	"sensitive", "important", "pinned_at", "archived_at", "wrapper",
 }
+
+// moveTextColumns hold message and screen text. The unfinished row a move
+// writes first holds none; step 4 copies them from the source, so a move cut
+// short leaves no second copy of them (R587).
+var moveTextColumns = []string{"crash_tail", "last_message"}
 
 // MoveEventKind is the kind of the events row a move writes in each of the two
 // databases, its payload naming the other profile: to_profile on the tombstoned
@@ -82,8 +89,11 @@ type MoveResult struct {
 }
 
 // CheckMovable reports why a row itself cannot be moved, if it cannot: it is
-// an unfinished move, or it is not stopped.
+// an unfinished move or an unfinished erase, or it is not stopped.
 func CheckMovable(session Session) error {
+	if session.EraseMark != "" {
+		return RefuseMove("session %q has an unfinished erase and cannot be moved", session.Name)
+	}
 	if session.UnfinishedFrom != "" {
 		return RefuseMove("session %q is an unfinished move from profile %q and cannot be moved on", session.Name, session.UnfinishedFrom)
 	}
@@ -315,7 +325,7 @@ func clearMoveHoldersTx(ctx context.Context, tx *sql.Tx, session Session, from s
 // from. It is tombstoned first: schemaV23 refuses to delete a row that is not.
 func deleteUnfinishedTx(ctx context.Context, tx *sql.Tx, sessionID, from string) error {
 	for _, statement := range []string{
-		`UPDATE sessions SET deleted_at = 1 WHERE id = ? AND unfinished_from = ?`,
+		`UPDATE sessions SET deleted_at = 1, wrapper_writes = wrapper_writes + 1 WHERE id = ? AND unfinished_from = ?`,
 		`DELETE FROM sessions WHERE id = ? AND unfinished_from = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, statement, sessionID, from); err != nil {
@@ -325,10 +335,19 @@ func deleteUnfinishedTx(ctx context.Context, tx *sql.Tx, sessionID, from string)
 	return nil
 }
 
+// insertMovedRowTx writes the arriving row: values, which are those of
+// moveCarriedColumns, without the moveTextColumns.
 func insertMovedRowTx(ctx context.Context, tx *sql.Tx, values []any, group *int64, from string) error {
-	columns := strings.Join(moveCarriedColumns, ", ") + ", group_id, unfinished_from"
-	args := append(append([]any{}, values...), nullableGroupID(group), from)
-	query := `INSERT INTO sessions (` + columns + `) VALUES (?` + strings.Repeat(", ?", len(args)-1) + `)` //nolint:gosec // G202: constant column names and placeholders only, every value is bound
+	var columns []string
+	var args []any
+	for i, column := range moveCarriedColumns {
+		if !slices.Contains(moveTextColumns, column) {
+			columns, args = append(columns, column), append(args, values[i])
+		}
+	}
+	columns = append(columns, "group_id", "unfinished_from")
+	args = append(args, nullableGroupID(group), from)
+	query := `INSERT INTO sessions (` + strings.Join(columns, ", ") + `) VALUES (?` + strings.Repeat(", ?", len(args)-1) + `)` //nolint:gosec // G202: constant column names and placeholders only, every value is bound
 	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return fmt.Errorf("write the moved session: %w", err)
 	}
@@ -356,7 +375,7 @@ func (m *sourceMove) tombstone(ctx context.Context) error {
 	if err := m.tx.QueryRowContext(ctx, `SELECT json_group_array(slot) FROM bookmarks WHERE session_id = ?`, m.row.ID).Scan(&slots); err != nil {
 		return fmt.Errorf("read the moved session's bookmarks: %w", err)
 	}
-	if _, err := m.tx.ExecContext(ctx, `UPDATE sessions SET deleted_at = ? WHERE id = ?`, m.in.At, m.row.ID); err != nil {
+	if _, err := m.tx.ExecContext(ctx, `UPDATE sessions SET deleted_at = ?, wrapper_writes = wrapper_writes + 1 WHERE id = ?`, m.in.At, m.row.ID); err != nil {
 		return fmt.Errorf("tombstone the moved session: %w", err)
 	}
 	if _, err := m.tx.ExecContext(ctx, `INSERT INTO bookmarks (slot, session_id) SELECT value, ? FROM json_each(?)`, m.row.ID, slots); err != nil {
@@ -403,8 +422,8 @@ func (s *Store) removeUnfinished(ctx context.Context, sessionID, from string) er
 
 // finishMove is step 4, and the only thing that clears a mark: with this
 // database locked and holding a record that sessionID moved to the profile to,
-// it clears the mark in target and deletes the record. It reports false when
-// there is no such record.
+// it clears the mark in target, copies the moveTextColumns there and deletes
+// the record. It reports false when there is no such record.
 func (s *Store) finishMove(ctx context.Context, target *Store, sessionID, from, to string) (bool, error) {
 	tx, done, err := s.beginWithin(ctx)
 	if err != nil {
@@ -419,15 +438,30 @@ func (s *Store) finishMove(ctx context.Context, target *Store, sessionID, from, 
 	if records, err := result.RowsAffected(); err != nil || records == 0 {
 		return false, err
 	}
+	crashTail, lastMessage, err := movedTextTx(ctx, tx, sessionID)
+	if err != nil {
+		return false, err
+	}
 	// The mark is cleared before the deletion above is committed.
-	if _, err := target.execWithin(ctx, `UPDATE sessions SET unfinished_from = NULL
-		WHERE id = ? AND unfinished_from = ?`, sessionID, from); err != nil {
+	if _, err := target.execWithin(ctx, `UPDATE sessions SET unfinished_from = NULL, crash_tail = ?, last_message = ?
+		WHERE id = ? AND unfinished_from = ?`, crashTail, lastMessage, sessionID, from); err != nil {
 		return false, fmt.Errorf("clear the unfinished mark: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit the finished move: %w", err)
 	}
 	return true, nil
+}
+
+// movedTextTx reads the moveTextColumns of the tombstone a move left. A row
+// that is gone by now, reaped early by a create that took its name, has none.
+func movedTextTx(ctx context.Context, tx *sql.Tx, sessionID string) (crashTail, lastMessage sql.NullString, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT crash_tail, last_message FROM sessions WHERE id = ?`, sessionID).
+		Scan(&crashTail, &lastMessage)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return crashTail, lastMessage, fmt.Errorf("read the moved session's text: %w", err)
+	}
+	return crashTail, lastMessage, nil
 }
 
 // FinishedMove is a cut-short move FinishMoves has finished.

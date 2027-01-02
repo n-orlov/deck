@@ -173,6 +173,8 @@ func TestMoveCarriesEveryColumn(t *testing.T) {
 		"pane_lock_owner": nil, "pane_lock_until": int64(0),
 		"push_claim_owner": nil, "push_claim_revision": int64(0), "push_claim_until": int64(0),
 		"launch_lease_owner": nil, "launch_lease_until": int64(0),
+		"wrapper_writes": int64(0), "erase_mark": nil, "channel_dir": nil,
+		"channel_launched_at": int64(0), "channel_recorded": "[]", "channel_dropped_at": int64(0),
 	}
 	var columns []string
 	for column := range v22TableColumns(t, source.DB()) {
@@ -202,12 +204,15 @@ func TestMoveCarriesEveryColumn(t *testing.T) {
 		"captured_path": "/p", "created_at": 22, "cwd": "/elsewhere", "agent": "codex",
 		"group_id": 9, "pane_lock_owner": "o", "pane_lock_until": 23, "push_claim_owner": "o", "push_claim_revision": 6,
 		"push_claim_until": 24, "launch_lease_owner": "1@boot#g", "launch_lease_until": 25,
+		"wrapper_writes": 26, "channel_dir": "/channel", "channel_launched_at": 27,
+		"channel_recorded": "[28]", "channel_dropped_at": 29,
 	}
 	for _, column := range columns {
 		switch column {
-		case "id", "name", "slug", "status", "deleted_at", "unfinished_from":
-			// A row is found by these, and a movable one is stopped, live and
-			// finished.
+		case "id", "name", "slug", "status", "deleted_at", "unfinished_from", "erase_mark", "wrapper":
+			// A row is found by these, and a movable one is stopped, live,
+			// finished and not being erased. The wrapper is set last: with it,
+			// the lease written here would be refused (R580).
 			continue
 		}
 		value, ok := values[column]
@@ -216,6 +221,7 @@ func TestMoveCarriesEveryColumn(t *testing.T) {
 		}
 		mustExec(t, source, `UPDATE sessions SET `+column+` = ? WHERE id = 'a'`, value)
 	}
+	mustExec(t, source, `UPDATE sessions SET wrapper = ? WHERE id = 'a'`, `["/opt/wrap","a b"]`)
 	want := rawRow(t, source, "a", moveCarriedColumns)
 
 	mustMove(t, source, target, moveOf("a", "default", "work"))

@@ -25,7 +25,7 @@ import (
 const busyTimeoutMillis = 5000
 
 // SchemaVersion is the newest schema understood by this binary.
-const SchemaVersion = 23
+const SchemaVersion = 24
 
 // SupportedSchemaVersion is the newest schema this binary opens: SchemaVersion
 // in every shipped build. A test build (-tags deckoldschema, see
@@ -530,6 +530,9 @@ type Session struct {
 	// a move is bringing the row from, "" once the move is finished. A marked
 	// row cannot be launched.
 	UnfinishedFrom string
+	// EraseMark is the sessions.erase_mark column (R585): what an unfinished
+	// erase still has to remove, "" for a row that is not being erased.
+	EraseMark string
 	// ArchivedAt is SPEC requirement 27's `A` retention flag (task 111): zero
 	// for a live row, and the wall-clock millisecond ArchiveSession ran at
 	// once a row has been archived. It is a FLAG, never a status -- an
@@ -926,7 +929,7 @@ func scanSession(row interface {
 		&groupID, &groupName, &session.LastProbeAt, &session.LastOutputAt, &session.LastSeenAt, &session.ProbeMissStreak, &session.LastEventAt, &envDirty, &session.DeletedAt, &session.ArchivedAt, &launchDirty,
 		&leaseOwner, &session.PinnedAt, &session.HookExecutable, &eventHookEnabled, &eventHookEvents, &session.NameSource, &pendingName, &pendingAt, &nameAdopt, &nameAdopted, &session.HookAt, &session.StatusSeq,
 		&session.NameBaseline, &baselineRead, &sentNamesJSON, &session.RenameRevision,
-		&conversationUsed, &pinUsed, &session.PushDueName, &session.PushDueReason, &session.PushSends, &session.UnfinishedFrom); err != nil {
+		&conversationUsed, &pinUsed, &session.PushDueName, &session.PushDueReason, &session.PushSends, &session.UnfinishedFrom, &session.EraseMark); err != nil {
 		return Session{}, err
 	}
 	session.NameAdopted = nameAdopted != 0
@@ -983,7 +986,7 @@ const sessionColumns = `sessions.id, sessions.name, slug, cwd, agent, captured_p
 		COALESCE(launch_lease_owner, ''), pinned_at, COALESCE(hook_executable, ''),
 		event_hook_enabled, event_hook_events, name_source, pending_harness_name, pending_harness_name_at, harness_name_adopt, name_adopted, hook_at, status_seq,
 		name_baseline, name_baseline_read, sent_names, rename_revision, conversation_used, resume_pin_used,
-		COALESCE(push_due_name, ''), COALESCE(push_due_reason, ''), push_sends, COALESCE(unfinished_from, '')`
+		COALESCE(push_due_name, ''), COALESCE(push_due_reason, ''), push_sends, COALESCE(unfinished_from, ''), COALESCE(erase_mark, '')`
 
 // sessionsFromClause is every sessionColumns-backed query's shared FROM:
 // a LEFT JOIN against groups so GroupName resolves (or reads back empty
@@ -2634,7 +2637,7 @@ func (s *Store) SoftDeleteSession(ctx context.Context, sessionID string, at int6
 		return errors.New("session id is required")
 	}
 	return s.mutateSessionWithEvent(ctx, sessionID, "deleted_at", "deleted", "user", "", at,
-		`UPDATE sessions SET deleted_at = ? WHERE id = ?`, at)
+		`UPDATE sessions SET deleted_at = ?, wrapper_writes = wrapper_writes + 1 WHERE id = ?`, at)
 }
 
 // RestoreSession clears a tombstone set by SoftDeleteSession, returning the
@@ -3089,15 +3092,21 @@ func (s *Store) DrainExpiredTombstones(ctx context.Context, deleteGrace time.Dur
 	}
 }
 
+// expiredTombstoneSQL is what the sweep may reap: a row tombstoned before the
+// cutoff, unless a move still to be finished has text to copy from it
+// (moveTextColumns).
+const expiredTombstoneSQL = `deleted_at != 0 AND deleted_at < ?
+	AND NOT (COALESCE(crash_tail, last_message) IS NOT NULL AND id IN (SELECT session_id FROM moved_sessions))`
+
 // tombstonesOlderThan returns up to limit ids of rows tombstoned strictly
-// before cutoff (deleted_at != 0 AND deleted_at < cutoff), oldest first --
+// before cutoff (expiredTombstoneSQL), oldest first --
 // SweepTombstones' own read half, kept separate from the reap so the pass
 // above stays readable. The ORDER BY is what makes a multi-pass drain
 // deterministic: the longest-expired tombstones always go first, so no row
 // can be starved by later arrivals.
 func (s *Store) tombstonesOlderThan(ctx context.Context, cutoff int64, limit int) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id FROM sessions WHERE deleted_at != 0 AND deleted_at < ? ORDER BY deleted_at ASC, id ASC LIMIT ?`,
+		`SELECT id FROM sessions WHERE `+expiredTombstoneSQL+` ORDER BY deleted_at ASC, id ASC LIMIT ?`,
 		cutoff, limit)
 	if err != nil {
 		return nil, err
@@ -3142,7 +3151,7 @@ func (s *Store) reapTombstoneBatch(ctx context.Context, ids []string, cutoff, at
 // older than cutoff.
 func reapExpiredTx(ctx context.Context, tx *sql.Tx, sessionID string, cutoff, at int64) error {
 	var expired int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE id = ? AND deleted_at != 0 AND deleted_at < ?`,
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE id = ? AND `+expiredTombstoneSQL,
 		sessionID, cutoff).Scan(&expired); err != nil {
 		return fmt.Errorf("check session %q is still expired: %w", sessionID, err)
 	}
@@ -3379,7 +3388,7 @@ func (s *Store) migrateWithin(ctx context.Context, version int) error {
 // the schemaVN variables at call time (tests substitute them); a version
 // outside 0..SchemaVersion-1 has no migration path.
 func applySchemaLadder(tx *sql.Tx, version int) error {
-	rungs := [][]string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17, schemaV18, schemaV19, schemaV20, schemaV21, schemaV22, schemaV23}
+	rungs := [][]string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17, schemaV18, schemaV19, schemaV20, schemaV21, schemaV22, schemaV23, schemaV24}
 	if version < 0 || version >= len(rungs) {
 		return fmt.Errorf("no migration path from schema version %d", version)
 	}
@@ -3778,6 +3787,45 @@ var schemaV23 = []string{
 	`CREATE TRIGGER IF NOT EXISTS sessions_keep_moved_row BEFORE DELETE ON sessions
 		WHEN OLD.deleted_at = 0
 		BEGIN SELECT RAISE(ABORT, 'deck: this session is not deleted, so its row is kept'); END`,
+}
+
+// schemaV24 serves wrapped, sensitive and erased sessions (R579-R587). Its
+// columns are: wrapper, the launch wrapper's arguments as a JSON array, '[]'
+// for a row without one; wrapper_writes, which this release's launch lease and
+// tombstone writes advance, and by which the triggers tell them from those of an
+// earlier release; erase_mark, what an unfinished erase still has to remove,
+// NULL for a row that is not being erased; and channel_dir,
+// channel_launched_at, channel_recorded and channel_dropped_at, the status
+// channel of the row's current wrapped launch: its folder, the launch's time,
+// the times of the events recorded lately and the time of the last report that
+// files were dropped. The sensitive switch uses the column of schemaV1.
+//
+// The first two triggers keep a wrapped row from a deck of an earlier release,
+// which would launch its agent unwrapped, or move the row without its wrapper
+// (R580). A statement of such a deck leaves wrapper_writes as it is; every one
+// of this deck's advances it. The other two hold for every writer: a row being
+// erased is neither launched nor tombstoned. The erase itself clears the mark
+// in the write that tombstones the row.
+var schemaV24 = []string{
+	`ALTER TABLE sessions ADD COLUMN wrapper TEXT NOT NULL DEFAULT '[]'`,
+	`ALTER TABLE sessions ADD COLUMN wrapper_writes INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE sessions ADD COLUMN erase_mark TEXT`,
+	`ALTER TABLE sessions ADD COLUMN channel_dir TEXT`,
+	`ALTER TABLE sessions ADD COLUMN channel_launched_at INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE sessions ADD COLUMN channel_recorded TEXT NOT NULL DEFAULT '[]'`,
+	`ALTER TABLE sessions ADD COLUMN channel_dropped_at INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TRIGGER IF NOT EXISTS sessions_refuse_unwrapped_launch BEFORE UPDATE OF launch_lease_owner, launch_lease_until ON sessions
+		WHEN NEW.launch_lease_until != 0 AND OLD.wrapper != '[]' AND NEW.wrapper_writes = OLD.wrapper_writes
+		BEGIN SELECT RAISE(ABORT, 'deck: this session runs through a launch wrapper, which this deck does not know: restart deck'); END`,
+	`CREATE TRIGGER IF NOT EXISTS sessions_refuse_unwrapped_tombstone BEFORE UPDATE OF deleted_at ON sessions
+		WHEN OLD.deleted_at = 0 AND NEW.deleted_at != 0 AND OLD.wrapper != '[]' AND NEW.wrapper_writes = OLD.wrapper_writes
+		BEGIN SELECT RAISE(ABORT, 'deck: this session runs through a launch wrapper, which this deck does not know: restart deck'); END`,
+	`CREATE TRIGGER IF NOT EXISTS sessions_refuse_erased_launch BEFORE UPDATE OF launch_lease_owner, launch_lease_until ON sessions
+		WHEN NEW.launch_lease_until != 0 AND NEW.erase_mark IS NOT NULL
+		BEGIN SELECT RAISE(ABORT, 'deck: this session is being erased'); END`,
+	`CREATE TRIGGER IF NOT EXISTS sessions_refuse_erased_tombstone BEFORE UPDATE OF deleted_at ON sessions
+		WHEN OLD.deleted_at = 0 AND NEW.deleted_at != 0 AND NEW.erase_mark IS NOT NULL
+		BEGIN SELECT RAISE(ABORT, 'deck: this session is being erased'); END`,
 }
 
 // StatusEpisode names one status episode of a row: the status_at stamp and the

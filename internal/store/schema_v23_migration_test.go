@@ -114,15 +114,16 @@ func TestSchemaV23MigratesAV22Database(t *testing.T) {
 	defer st.Close()
 
 	var version int
-	if err := st.DB().QueryRow(`SELECT version FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil || version != 23 {
-		t.Fatalf("migrated version = %d, %v; want 23", version, err)
+	if err := st.DB().QueryRow(`SELECT version FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil || version != SchemaVersion {
+		t.Fatalf("migrated version = %d, %v; want %d", version, err, SchemaVersion)
 	}
 	after := v22TableColumns(t, st.DB())
 	if got, ok := after["unfinished_from"]; !ok || got != (v22Column{Type: "TEXT"}) {
 		t.Errorf("sessions.unfinished_from = %+v (present %v), want a nullable TEXT", got, ok)
 	}
-	if len(after) != len(before)+1 {
-		t.Errorf("sessions has %d columns, want the %d of v22 and the mark", len(after), len(before))
+	const addedByV24 = 7
+	if len(after) != len(before)+1+addedByV24 {
+		t.Errorf("sessions has %d columns, want the %d of v22, the mark and %d of v24", len(after), len(before), addedByV24)
 	}
 	if got := fixtureRows(t, st.DB()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows after migration = %v, want %v", got, want)

@@ -445,7 +445,8 @@ func leasableStatus(row leaseRow, idlessError bool) bool {
 }
 
 // casAcquireLeaseTx writes the new lease owner and reports whether exactly
-// one row was updated.
+// one row was updated. It advances wrapper_writes, without which schemaV24's
+// trigger refuses the lease of a wrapped row (R580).
 func casAcquireLeaseTx(ctx context.Context, tx *sql.Tx, sessionID, storedOwner string, row leaseRow, until int64) (bool, error) {
 	// CAS on the exact previously-observed owner/until pair: within this one
 	// transaction nothing else can have changed them (SQLite serializes
@@ -461,7 +462,7 @@ func casAcquireLeaseTx(ctx context.Context, tx *sql.Tx, sessionID, storedOwner s
 	result, err := tx.ExecContext(ctx,
 		`UPDATE sessions
 		 SET status = 'starting', killed_by_user = 0,
-		     pane_exit_status = NULL, crash_tail = NULL,
+		     pane_exit_status = NULL, crash_tail = NULL, wrapper_writes = wrapper_writes + 1,
 		     launch_lease_owner = ?, launch_lease_until = ?
 		 WHERE id = ? AND status = ?
 		   AND launch_lease_owner IS ?
