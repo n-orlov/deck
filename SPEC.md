@@ -4247,7 +4247,8 @@ same class of lie as a fabricated status (§7). The store's answer therefore dis
 
 **A tombstoned row and an unfinished one cannot be launched (R573).** deck checks both before
 anything else about the lease and says which it is, naming the profile an unfinished row comes
-from and the `move` call that finishes it; neither is ever *starting elsewhere*. A database trigger refuses the lease write for such a
+from and the `move` call that finishes it, which gives the session as `'#<id>'` and not by name, since a
+shell would run a `$(…)` in a pasted name; neither is ever *starting elsewhere*. A database trigger refuses the lease write for such a
 row too, so the rule also holds for a deck of an earlier release that had the database open before
 the schema 23 migration. Tombstoning a row and releasing a lease are not refused.
 

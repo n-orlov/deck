@@ -323,7 +323,7 @@ func (s Service) resumeEligibility(ctx context.Context, sessionID string) (store
 	// about it is looked at or written. The lease refuses it again, for a row
 	// that became one after this read.
 	if session.UnfinishedFrom != "" || session.DeletedAt != 0 {
-		return session, nil, &resumeVerdict{session, ResumeNotLeasable, s.barredLaunch(session.Name, session.UnfinishedFrom, session.DeletedAt == 0)}
+		return session, nil, &resumeVerdict{session, ResumeNotLeasable, s.barredLaunch(session, session.UnfinishedFrom, session.DeletedAt == 0)}
 	}
 
 	// SPEC.md:718 (#8): an archived session is not startable, and `R` routes
@@ -477,7 +477,7 @@ func (s Service) acquireResumeLease(ctx context.Context, session store.Session, 
 		}
 		return lease, &resumeVerdict{current, ResumeNotLeasable, nil}
 	case store.LaunchLeaseTombstoned, store.LaunchLeaseUnfinished:
-		return lease, &resumeVerdict{session, ResumeNotLeasable, s.barredLaunch(session.Name, lease.UnfinishedFrom, lease.Outcome == store.LaunchLeaseUnfinished)}
+		return lease, &resumeVerdict{session, ResumeNotLeasable, s.barredLaunch(session, lease.UnfinishedFrom, lease.Outcome == store.LaunchLeaseUnfinished)}
 	default:
 		// Another live, in-TTL owner holds the lease: no tmux session is
 		// created for this loser.
@@ -487,13 +487,14 @@ func (s Service) acquireResumeLease(ctx context.Context, session store.Session, 
 
 // barredLaunch says why a row that may not be launched at all was refused
 // (R573): no other client is starting it. For an unfinished row it names the
-// `move` call that finishes it.
-func (s Service) barredLaunch(name, from string, unfinished bool) error {
+// `move` call that finishes it, by the session's id, which is the same in both
+// profiles: a name can hold $(...) or backticks, which a pasted line would run.
+func (s Service) barredLaunch(session store.Session, from string, unfinished bool) error {
 	if unfinished {
-		return fmt.Errorf("cannot start session %q: its move from profile %q is unfinished, repeat `deck %s -ctl move %q --to-profile %s` to finish it",
-			name, from, from, name, cmp.Or(s.Profile, config.DefaultProfile))
+		return fmt.Errorf("cannot start session %q: its move from profile %q is unfinished, repeat `deck %s -ctl move '#%s' --to-profile %s` to finish it",
+			session.Name, from, from, session.ID, cmp.Or(s.Profile, config.DefaultProfile))
 	}
-	return fmt.Errorf("cannot start session %q: it has been deleted or moved to another profile", name)
+	return fmt.Errorf("cannot start session %q: it has been deleted or moved to another profile", session.Name)
 }
 
 // releaseResumeLease ends the hold taken by acquireResumeLease.

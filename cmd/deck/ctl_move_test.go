@@ -429,7 +429,7 @@ func TestCtlMoveAgainFinishesAMoveCutAtStep4(t *testing.T) {
 			t.Fatalf("move %s = %d, %q, %q", name, code, stdout, stderr)
 		}
 		code, _, stderr = e.run("work", "-ctl", "resume", name)
-		want := fmt.Sprintf("repeat `deck default -ctl move %q --to-profile work`", name)
+		want := fmt.Sprintf("repeat `deck default -ctl move '#id-%s' --to-profile work`", name)
 		if code != ctlExitRefused && code != ctlExitFailure || !strings.Contains(stderr, want) {
 			t.Fatalf("resume of the unfinished %s = %d, %q, want it to say %s", name, code, stderr, want)
 		}
@@ -472,6 +472,72 @@ func TestCtlMoveFinishedByIDBesideARefusal(t *testing.T) {
 	code, stdout, stderr = e.run("-ctl", "move", "busy", "#id-one", "--to-profile", "work")
 	if code != ctlExitRefused || stdout != "one: moved to profile \"work\"\n" || !strings.HasPrefix(stderr, "finished the move of \"one\"\n") {
 		t.Fatalf("move = %d, %q, %q", code, stdout, stderr)
+	}
+}
+
+// R573: the call a refused launch suggests holds the id and not the name, which
+// a shell would run parts of, and pasted into a shell it finishes the move,
+// whether the row here is still live (cut at step 3) or tombstoned (at step 4).
+func TestCtlMoveSuggestionPastes(t *testing.T) {
+	const name, id = "a$(touch x)`y`", "0b1e7c52-3f6a-4d8e-9a41-6c2d5f708192"
+	for _, tc := range []struct {
+		cut        string
+		sourceLive bool
+		triggers   map[string]string
+	}{
+		{"step3", true, map[string]string{
+			"default": `CREATE TRIGGER cut BEFORE INSERT ON moved_sessions BEGIN SELECT RAISE(ABORT, 'cut'); END`,
+			"work":    `CREATE TRIGGER cut BEFORE UPDATE OF deleted_at ON sessions BEGIN SELECT RAISE(ABORT, 'cut'); END`,
+		}},
+		{"step4", false, map[string]string{
+			"work": `CREATE TRIGGER cut BEFORE UPDATE OF unfinished_from ON sessions WHEN NEW.unfinished_from IS NULL
+				BEGIN SELECT RAISE(ABORT, 'cut'); END`,
+		}},
+	} {
+		t.Run(tc.cut, func(t *testing.T) {
+			e := newMoveEnv(t)
+			e.do("default", func(db *store.Store) error {
+				_, err := db.CreateSession(context.Background(), store.CreateSessionInput{
+					ID: id, Name: name, CWD: "/work", Agent: "shell", CapturedPath: "/bin",
+					Status: "stopped", StatusSource: "tmux", StatusAt: 1, CreatedAt: 1, NameSource: "user", PermissionProfile: "safe",
+				})
+				return err
+			})
+			for profile, trigger := range tc.triggers {
+				e.exec(profile, trigger)
+			}
+			code, _, cutErr := e.run("-ctl", "move", "#"+id, "--to-profile", "work")
+			if code != ctlExitFailure {
+				t.Fatalf("cut move = %d, %q, want %d", code, cutErr, ctlExitFailure)
+			}
+			if e.live("default", id) != tc.sourceLive || !e.live("work", id) {
+				t.Fatalf("the move was not cut where the case wants it: %q", cutErr)
+			}
+			for profile := range tc.triggers {
+				e.exec(profile, `DROP TRIGGER cut`)
+			}
+
+			_, _, stderr := e.run("work", "-ctl", "resume", "#"+id)
+			_, rest, _ := strings.Cut(stderr, ", repeat `")
+			command, _, found := strings.Cut(rest, "` to finish it")
+			if strings.Contains(command, name) {
+				t.Fatalf("the suggested command %q holds the name", command)
+			}
+			if want := "deck default -ctl move '#" + id + "' --to-profile work"; !found || command != want {
+				t.Fatalf("resume suggests %q, want %q, in %q", command, want, stderr)
+			}
+			out, err := exec.Command("sh", "-c", `deck() { printf '%s\n' "$@"; }; `+command).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+			if code, stdout, stderr := e.run(args...); code != 0 || !strings.HasSuffix(stdout, ": moved to profile \"work\"\n") {
+				t.Fatalf("%q = %d, %q, %q", args, code, stdout, stderr)
+			}
+			if e.live("default", id) || e.value("work", `SELECT COUNT(*) FROM sessions WHERE id = ? AND deleted_at = 0 AND unfinished_from IS NULL`, id) != "1" {
+				t.Fatal("the suggested command did not finish the move")
+			}
+		})
 	}
 }
 
