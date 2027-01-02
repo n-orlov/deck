@@ -884,9 +884,11 @@ so that work and home, or two organisations, never share a session list. (It is 
   over what that profile's running tmux server copies from the launching deck for its `update-environment`
   option, which it does not for a deck in a deck pane, over that server's own environment; §9.1): `HOME`, for
   every agent, and the transcript-path overrides of the kind (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
-  `COPILOT_HOME`, `QWEN_RUNTIME_DIR`, `QWEN_HOME`). No shell, hook or tmux server is started to find out, so
-  what `pre_launch` (§6.4), a login shell's own files or the tmux configuration of a server that does not run
-  yet would set does not count. A pane with no `HOME`, or an empty one, has the home directory the system's
+  `COPILOT_HOME`, `QWEN_RUNTIME_DIR`, `QWEN_HOME`). Of that option's entries move promises to follow plain
+  names and the usual `*` and `?` patterns; tmux may read any other form differently. No shell, hook or tmux
+  server is started to find out, so what `pre_launch` (§6.4), a login shell's own files or the tmux
+  configuration of a server that does not run yet would set does not count.
+  A pane with no `HOME`, or an empty one, has the home directory the system's
   account database gives the user, as the agents themselves do, and not the `HOME` of the deck that moves the
   session; with no such entry it finds nothing under a home. A
   relative directory is read from the directory the pane runs in, the one a linked cwd resolves to, and an
