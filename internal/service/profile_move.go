@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/n-orlov/deck/internal/agent"
 	"github.com/n-orlov/deck/internal/store"
@@ -81,11 +82,11 @@ func (m ProfileMover) Move(ctx context.Context, session store.Session, group fun
 		errors.Join(err, m.closeDeadPane(ctx, result.Session), m.auditMove(result.Session.ID))
 }
 
-// recordConversation looks for the session's transcript in the source profile
-// as a relaunch there does, marking the conversation used when it is there
-// (R542), so that the target's rules for a blank start hold. It reports
-// whether the target profile would start without a conversation the source
-// has, which also marks it used, for every agent.
+// recordConversation looks for the session's transcript in the source profile,
+// as a relaunch there does (R542) and where a pane of it would keep one, and
+// marks the conversation used when it is there, for every agent, so that the
+// target's rules for a blank start hold. It reports whether a pane of the
+// target profile would not have the transcript a pane of the source has.
 func (m ProfileMover) recordConversation(ctx context.Context, session store.Session) (bool, error) {
 	adapter, ok := m.Source.Agents.Lookup(session.Agent)
 	conversationID, freshOnce := baseResumeConversation(session)
@@ -95,24 +96,46 @@ func (m ProfileMover) recordConversation(ctx context.Context, session store.Sess
 	if _, err := m.Source.markTranscriptFound(ctx, session, adapter, conversationID); err != nil {
 		return false, err
 	}
-	if !m.Source.holdsConversation(session, adapter, conversationID) || m.Target.holdsConversation(session, adapter, conversationID) {
+	if !m.Source.holdsConversation(session, adapter, conversationID) {
 		return false, nil
 	}
 	if err := m.Source.Store.MarkConversationUsed(ctx, session.ID, conversationID); err != nil {
 		return false, fmt.Errorf("record the used conversation of session %q: %w", session.Name, err)
 	}
-	return true, nil
+	return !m.Target.holdsConversation(session, adapter, conversationID), nil
 }
 
 // holdsConversation reports whether an agent launched for session in this
 // profile would have the transcript of conversationID.
 func (s Service) holdsConversation(session store.Session, adapter agent.Adapter, conversationID string) bool {
-	input := s.transcriptInput(session, adapter.Capabilities(), conversationID)
+	input := s.paneTranscriptInput(session, adapter.Capabilities(), conversationID)
 	if holder, ok := adapter.(agent.ConversationHolder); ok {
 		return holder.HoldsConversation(input)
 	}
 	_, found := adapter.TranscriptPaths(input)
 	return found
+}
+
+// paneTranscriptInput is transcriptInput as a pane of session in this profile
+// sees it: Home is the pane's HOME (the session env over [env] over the tmux
+// server), not this process's, and a relative directory is read from the
+// session's cwd, where the pane starts.
+func (s Service) paneTranscriptInput(session store.Session, caps agent.Caps, conversationID string) agent.TranscriptInput {
+	input := s.transcriptInput(session, caps, conversationID)
+	if home, ok := s.paneEnv(s.resolveLaunchEnv("", session.Env))("HOME"); ok {
+		input.Home = home
+	}
+	fromCWD := func(dir string) string {
+		if dir == "" || filepath.IsAbs(dir) {
+			return dir
+		}
+		return filepath.Join(session.CWD, dir)
+	}
+	input.Home = fromCWD(input.Home)
+	for key, value := range input.Env {
+		input.Env[key] = fromCWD(value) // every transcript key names a directory
+	}
+	return input
 }
 
 // closeDeadPane closes the tmux session a moved session still holds for an

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -181,5 +182,40 @@ func TestMoveCheckRefusesALivePane(t *testing.T) {
 	session.Status = "running"
 	if err := mover.Check(ctx, session); !errors.Is(err, store.ErrMoveRefused) {
 		t.Fatalf("check of a running row = %v", err)
+	}
+}
+
+// TestMoveLooksUnderTheHomeOfTheSourceTmuxServer: with no HOME in the session
+// or in [env], a pane has its tmux server's, and that is where the move looks
+// for the conversation of each profile (R572).
+func TestMoveLooksUnderTheHomeOfTheSourceTmuxServer(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("HOME", t.TempDir())
+	serverHome, cwd := t.TempDir(), t.TempDir()
+	dir := filepath.Join(serverHome, ".claude", "projects", agent.ClaudeProjectDir(cwd))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, movedID+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	mover, session := newTestMover(t, "claude", cwd, nil)
+	socket := mover.Source.TMux.Socket
+	if _, err := mover.Source.TMux.Create(ctx, tmux.Launch{Slug: "bystander", CWD: cwd, Command: []string{"/bin/sh", "-c", "exec sleep 60"}}); err != nil {
+		t.Fatalf("start the source's server: %v", err)
+	}
+	if out, err := exec.Command("tmux", "-L", socket, "set-environment", "-g", "HOME", serverHome).CombinedOutput(); err != nil {
+		t.Fatalf("set the server's HOME: %v: %s", err, out)
+	}
+	mover.Target.TMux = tmux.Client{Socket: socket + "_work"}
+
+	moved, err := mover.Move(ctx, session, noGroup)
+	if err != nil || !moved.Moved || !moved.ConversationLeft {
+		t.Fatalf("move = %+v, %v, want the conversation left behind", moved, err)
+	}
+	arrived, err := mover.Target.Store.GetSession(ctx, session.ID)
+	if err != nil || !arrived.ConversationUsed {
+		t.Fatalf("arrival used mark = %v, %v, want set", arrived.ConversationUsed, err)
 	}
 }

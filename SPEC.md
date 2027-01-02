@@ -877,11 +877,15 @@ so that work and home, or two organisations, never share a session list. (It is 
   step 3; one that cannot be written is exit 1 with the session printed as moved, and undoes nothing. A
   killed process may leave a line missing, and a repeated call does not write it.
   **A conversation left behind is a note, not a refusal.** Before the source's lock is taken this profile
-  looks for the transcript as a relaunch does and marks the conversation used when it is there (§9.1), so
-  the rules for a blank start hold in `<p>` unchanged. When the agent, started for the session here, would
-  have the transcript and started in `<p>` would not (the two profiles' `[env]` or tmux servers can point
-  it elsewhere), one stderr line names the session, the conversation arrives marked used, for every agent,
-  and the exit code stays 0. Tests: `cmd/deck/ctl_move_test.go`, `features/ctl_move.feature`.
+  looks for the transcript of the conversation a relaunch would resume, both as a relaunch does (§9.1) and
+  where a pane of the session would keep it, and marks the conversation used when either finds it, whether
+  or not `<p>` would find it too, so the rules for a blank start hold in `<p>` unchanged. What a pane has is
+  read in each profile by the launch's own layering (the session env over `[env]` over that profile's tmux
+  server): `HOME`, for every agent, and the transcript-path overrides of the kind (`CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME`, `COPILOT_HOME`, `QWEN_RUNTIME_DIR`, `QWEN_HOME`), a relative one read from the session's
+  cwd. When a pane here would have the transcript and one in `<p>` would not, one stderr line names the
+  session and the exit code stays 0. How a relaunch itself looks for a transcript is unchanged.
+  Tests: `cmd/deck/ctl_move_test.go`, `cmd/deck/ctl_move_transcript_test.go`, `features/ctl_move.feature`.
 - **`-ctl group` lists, creates, renames and deletes the profile's manual groups and moves sessions between them (§11).** `deck [<profile>] -ctl group
   <sub>`; `-ctl help` lists `group`, and `-ctl group --help` and `-ctl group <sub> --help` print usage on
   stdout and exit 0. A missing or unknown subcommand, an unknown option and a wrong number of arguments are
