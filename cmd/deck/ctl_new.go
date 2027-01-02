@@ -18,7 +18,7 @@ import (
 )
 
 // ctlExitRefused is exit 4: the request is refused by the state or the nature of
-// the session (SPEC §3.4).
+// the session, or names two sessions (SPEC §3.4).
 const ctlExitRefused = 4
 
 func init() {

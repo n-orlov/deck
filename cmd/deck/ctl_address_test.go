@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,23 +21,8 @@ import (
 // database, with the id "<profile>-<name>".
 func seedProfileSessions(t *testing.T, profile string, names ...string) {
 	t.Helper()
-	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := store.Open(settings.Paths)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	at := time.Unix(1000, 0).UnixMilli()
 	for _, name := range names {
-		if _, err := db.CreateSession(context.Background(), store.CreateSessionInput{
-			ID: profile + "-" + name, Name: name, CWD: "/" + profile, Agent: "shell", CapturedPath: "/bin/sh",
-			Status: "idle", StatusSource: "hook", StatusAt: at, CreatedAt: at, NameSource: "user", PermissionProfile: "safe",
-		}); err != nil {
-			t.Fatal(err)
-		}
+		seedProfileRows(t, profile, seedRow{id: profile + "-" + name, name: name})
 	}
 }
 
@@ -106,15 +92,203 @@ func TestCtlAddressMayNameTheCallsOwnProfile(t *testing.T) {
 	}
 }
 
-// R571: the whole reference is looked up in the call's own profile first.
-func TestCtlAddressLosesToALocalNameWithASlash(t *testing.T) {
-	env := addressEnv(t)
-	code, stdout, stderr := runWithEnv(t, env, "-ctl", "show", "work/shadow")
-	if code != 0 || stderr != "" {
-		t.Fatalf("exit %d, stderr %q", code, stderr)
+// seedRow is one session seeded into a profile. An empty nameSource is "user".
+type seedRow struct{ id, name, agent, conversation, nameSource string }
+
+// seedProfileRows writes idle rows into profile's state database, creating it.
+func seedProfileRows(t *testing.T, profile string, rows ...seedRow) {
+	t.Helper()
+	db := openProfileStore(t, profile)
+	defer func() { _ = db.Close() }()
+	at := time.Unix(1000, 0).UnixMilli()
+	for _, row := range rows {
+		if row.agent == "" {
+			row.agent = "shell"
+		}
+		if row.nameSource == "" {
+			row.nameSource = "user"
+		}
+		if _, err := db.CreateSession(context.Background(), store.CreateSessionInput{
+			ID: row.id, Name: row.name, CWD: "/" + profile, Agent: row.agent, CapturedPath: "/bin/sh", ConversationID: row.conversation,
+			Status: "idle", StatusSource: "hook", StatusAt: at, CreatedAt: at, NameSource: row.nameSource, PermissionProfile: "safe",
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if !strings.Contains(stdout, "id-work/shadow") || strings.Contains(stdout, "work-shadow") {
-		t.Fatalf("stdout %q, want the local session named work/shadow", stdout)
+}
+
+func openProfileStore(t *testing.T, profile string) *store.Store {
+	t.Helper()
+	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(settings.Paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+// profileRows is every session row and the number of events of each profile.
+func profileRows(t *testing.T, profiles ...string) []string {
+	t.Helper()
+	var got []string
+	for _, profile := range profiles {
+		db := openProfileStore(t, profile)
+		rows, err := db.DB().Query(`SELECT id || ' ' || name || ' ' || status || ' ' || COALESCE(deleted_at, 0) FROM sessions ORDER BY id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var row string
+			if err := rows.Scan(&row); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, profile+": "+row)
+		}
+		var events int
+		eventsErr := db.DB().QueryRow(`SELECT COUNT(*) FROM events`).Scan(&events)
+		if err := errors.Join(rows.Err(), rows.Close(), eventsErr, db.Close()); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s: %d events", profile, events))
+	}
+	return got
+}
+
+// requireNoOpenStore fails when this process still holds a state database
+// open. Without /proc there is nothing to look at.
+func requireNoOpenStore(t *testing.T) {
+	t.Helper()
+	fds, err := filepath.Glob("/proc/self/fd/*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range fds {
+		if target, err := os.Readlink(fd); err == nil && strings.Contains(filepath.Base(target), "state.db") {
+			t.Errorf("a state database is still open: %s", target)
+		}
+	}
+}
+
+// ctlAddressVerbs is a call of each verb that takes an address, by what
+// follows <session>.
+var ctlAddressVerbs = [][]string{
+	{"show"}, {"read"}, {"wait"}, {"prompt"}, {"send", "ambiguous-marker"}, {"answer", "Yes"},
+	{"stop"}, {"resume"}, {"rename", "other"}, {"delete", "--yes"},
+}
+
+// A <profile>/<name> that is also the whole name of a local session is refused
+// by every verb, with both sessions' ids and nothing done to either.
+func TestCtlAddressAndALocalNameAreAmbiguous(t *testing.T) {
+	env := addressEnv(t)
+	liveCtlPane(t, "work-shadow")
+	liveCtlPane(t, "shadow")
+	before := profileRows(t, "default", "work")
+	for _, verb := range ctlAddressVerbs {
+		args := append([]string{"-ctl", verb[0], "work/shadow"}, verb[1:]...)
+		code, stdout, stderr := runWithEnv(t, env, args...)
+		want := "deck -ctl " + verb[0] + `: session "work/shadow" is ambiguous: a session of this profile has that name, and profile "work" has the session it addresses; use '#id-work/shadow' or 'work/#work-shadow'` + "\n"
+		if code != ctlExitRefused || stdout != "" || stderr != want {
+			t.Errorf("deck %q: exit %d, stdout %q, stderr %q, want 4 and %q", args, code, stdout, stderr, want)
+		}
+		requireNoOpenStore(t)
+	}
+	if after := profileRows(t, "default", "work"); !slices.Equal(after, before) {
+		t.Errorf("the refused calls changed the profiles from %q to %q", before, after)
+	}
+	for _, slug := range []string{"work-shadow", "shadow"} {
+		out, err := exec.Command("tmux", "-L", os.Getenv("DECK_TMUX_SOCKET"), "capture-pane", "-p", "-t", "=deck_"+slug+":").CombinedOutput() //nolint:gosec // a test's own private tmux socket
+		if err != nil || strings.Contains(string(out), "ambiguous-marker") {
+			t.Errorf("pane of %s after the refused calls: %v, %q, want it alive with nothing typed", slug, err, out)
+		}
+	}
+	for ref, want := range map[string]string{"#id-work/shadow": `"name":"work/shadow"`, "work/#work-shadow": `"name":"shadow"`} {
+		if code, stdout, stderr := runWithEnv(t, env, "-ctl", "show", ref, "--json"); code != 0 || !strings.Contains(stdout, want) {
+			t.Errorf("show %q: exit %d, stdout %q, stderr %q, want %q", ref, code, stdout, stderr, want)
+		}
+	}
+}
+
+// Which session a reference with a / finds, by which profiles hold one.
+func TestCtlAddressAndLocalNameResolution(t *testing.T) {
+	env := addressEnv(t)
+	seedProfileRows(t, "default",
+		seedRow{id: "solo", name: "work/solo"},
+		seedRow{id: "own", name: "default/here"},
+		seedRow{id: "own-id", name: "default/#id-here"},
+		seedRow{id: "absent", name: "nosuch/far"},
+		seedRow{id: "absent-id", name: "nosuch/#work-far"},
+		seedRow{id: "invalid", name: "WORK/#work-far"},
+		seedRow{id: "unmatched", name: "work/#missing"},
+	)
+	for _, tc := range []struct {
+		label, ref, id string
+		code           int
+		stderr         string
+	}{
+		{"only local", "work/solo", "solo", 0, ""},
+		{"only addressed", "work/far", "work-far", 0, ""},
+		{"own profile, one session", "default/work/solo", "solo", 0, ""},
+		{"own profile, two sessions", "default/here", "", ctlExitRefused, "use '#own' or 'default/#id-here'"},
+		{"own profile by id", "default/#id-here", "id-here", 0, ""},
+		{"missing profile", "nosuch/far", "absent", 0, ""},
+		{"missing profile by id", "nosuch/#work-far", "absent-id", 0, ""},
+		{"no profile name", "WORK/#work-far", "invalid", 0, ""},
+		{"an id that finds nothing", "work/#missing", "", ctlExitNotFound, `no session "work/#missing"`},
+		{"that session by its own id", "#unmatched", "unmatched", 0, ""},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			before := deckFiles(t, env)
+			code, stdout, stderr := runWithEnv(t, env, "-ctl", "show", tc.ref, "--json")
+			if code != tc.code || !strings.Contains(stderr, tc.stderr) || (code == 0) != (stderr == "") {
+				t.Fatalf("show %q: exit %d, stderr %q, want %d and %q", tc.ref, code, stderr, tc.code, tc.stderr)
+			}
+			if tc.id != "" && !strings.Contains(stdout, `"id":"`+tc.id+`"`) || tc.id == "" && stdout != "" {
+				t.Errorf("show %q printed %q, want session %q", tc.ref, stdout, tc.id)
+			}
+			if after := deckFiles(t, env); !slices.Equal(after, before) {
+				t.Errorf("show %q changed the files from %q to %q", tc.ref, before, after)
+			}
+			requireNoOpenStore(t)
+		})
+	}
+}
+
+// An agent that titles its session <profile>/#<id> does not get the calls made
+// to that address: they reach the addressed session.
+func TestCtlAddressByIDIgnoresAnAgentsTitle(t *testing.T) {
+	env := addressEnv(t)
+	seedProfileRows(t, "default", seedRow{id: "hostile", name: "quiet-otter", agent: "claude", conversation: "conv-hostile", nameSource: "derived"})
+	var hookOut, hookErr strings.Builder
+	payload := `{"hook_event_name":"Stop","session_id":"conv-hostile","session_title":"work/#work-far"}`
+	if code := run([]string{"deck", "_hook"}, strings.NewReader(payload), &hookOut, &hookErr); code != 0 {
+		t.Fatalf("_hook: exit %d, stderr %q", code, hookErr.String())
+	}
+	if code, stdout, stderr := runWithEnv(t, env, "-ctl", "show", "#hostile", "--json"); code != 0 || !strings.Contains(stdout, `"name":"work/#work-far"`) {
+		t.Fatalf("show #hostile: exit %d, stdout %q, stderr %q, want the title as the name", code, stdout, stderr)
+	}
+	before := profileRows(t, "default")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"show", "work/#work-far", "--json"}, `"name":"far"`},
+		{[]string{"wait", "work/#work-far"}, "far: "},
+		{[]string{"stop", "work/#work-far"}, "far: stopped\n"},
+		{[]string{"delete", "work/#work-far", "--yes"}, "far: deleted\n"},
+	} {
+		code, stdout, stderr := runWithEnv(t, env, append([]string{"-ctl"}, tc.args...)...)
+		if code != 0 || !strings.Contains(stdout, tc.want) {
+			t.Errorf("deck -ctl %q: exit %d, stdout %q, stderr %q, want %q", tc.args, code, stdout, stderr, tc.want)
+		}
+	}
+	if code, stdout, _ := runWithEnv(t, env, "-ctl", "show", "work/#work-far"); code != ctlExitNotFound || stdout != "" {
+		t.Errorf("show after the delete: exit %d, stdout %q, want 3", code, stdout)
+	}
+	if after := profileRows(t, "default"); !slices.Equal(after, before) {
+		t.Errorf("the addressed calls changed the caller's profile from %q to %q", before, after)
 	}
 }
 
@@ -207,17 +381,36 @@ func TestCtlAddressThatFindsNothingCreatesNothing(t *testing.T) {
 	}
 }
 
-// An addressed profile that cannot be read is a failure, not "no session".
+// An addressed profile that cannot be read is a failure, not "no session", and
+// not the local session of that name either.
 func TestCtlAddressReportsAnUnreadableProfile(t *testing.T) {
-	env := addressEnv(t)
-	settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, "work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeProfileFixture(t, settings.Paths.ConfigFile, "no equals sign")
-	code, stdout, stderr := runWithEnv(t, env, "-ctl", "show", "work/far")
-	if code != ctlExitFailure || stdout != "" || !strings.Contains(stderr, "configuration:") {
-		t.Fatalf("exit %d, stdout %q, stderr %q, want 1 and the configuration", code, stdout, stderr)
+	for _, tc := range []struct {
+		label, want string
+		file        func(config.Settings) string
+	}{
+		{"configuration", "configuration:", func(s config.Settings) string { return s.Paths.ConfigFile }},
+		{"database", "state database:", func(s config.Settings) string { return s.Paths.StateDB }},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			env := addressEnv(t)
+			settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, "work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeProfileFixture(t, tc.file(settings), strings.Repeat("no equals sign\n", 100))
+			for _, suffix := range []string{"-wal", "-shm"} { // what sqlite could recover the rows from
+				if err := os.Remove(settings.Paths.StateDB + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			for _, ref := range []string{"work/far", "work/shadow", "work/#work-far"} {
+				code, stdout, stderr := runWithEnv(t, env, "-ctl", "show", ref)
+				if code != ctlExitFailure || stdout != "" || !strings.Contains(stderr, tc.want) {
+					t.Errorf("show %q: exit %d, stdout %q, stderr %q, want 1 and %q", ref, code, stdout, stderr, tc.want)
+				}
+				requireNoOpenStore(t)
+			}
+		})
 	}
 }
 
@@ -406,7 +599,7 @@ func TestCtlHelpNamesTheAddressForm(t *testing.T) {
 	addressed := []string{"show", "read", "wait", "send", "prompt", "answer", "resume", "stop", "rename", "delete"}
 	for verb := range ctlVerbs {
 		code, stdout, _ := runWithEnv(t, env, "-ctl", verb, "--help")
-		named := strings.Contains(stdout, "<profile>/<name>") && strings.Contains(stdout, "<profile>/#<id>")
+		named := strings.Contains(stdout, "<profile>/<name>") && strings.Contains(stdout, "<profile>/#<id>") && strings.Contains(stdout, "ambiguous: exit 4")
 		if want := slices.Contains(addressed, verb); code != 0 || named != want {
 			t.Errorf("%s --help: exit %d, names the address form: %t, want %t", verb, code, named, want)
 		}

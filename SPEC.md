@@ -399,12 +399,23 @@ so that work and home, or two organisations, never share a session list. (It is 
   `stop`, `rename` and `delete` also take `<profile>/<name>` and `<profile>/#<id>`; every other
   verb takes the two forms above only, so an address matches nothing there (`group move` moves
   sessions of its own profile only). `rename`'s `<new-name>` is a name and is never read as an
-  address: one that contains `/` is stored as it is. The call's own profile comes first: the whole
-  reference is looked up in it by those two forms, so a session whose own name contains `/` is
-  found as before. Only when that finds nothing, and the part before the first `/` is a valid profile name, is the rest looked up
-  in that profile, by the same two forms; `<profile>` may be the call's own. An addressed call is
-  the same call made there: from then on it does what `deck <profile> -ctl <verb> <name>` does,
-  with that profile's settings, state, audit log and tmux socket, the same output and the same exit
+  address: one that contains `/` is stored as it is. A reference is an address when the part before
+  its first `/` is a valid name of a profile that exists, which may be the call's own; the rest is then
+  looked up in that profile, by the same two forms. Any other reference is looked up in the call's own
+  profile only, so a session whose name contains `/` is found there by its whole name.
+  A session's name can come from its agent (§4), so a name never takes over an address:
+
+  - `<profile>/#<id>` is only ever an address. A session of the call's own profile with that literal
+    name is not considered; its own `#<id>` reaches it.
+  - `<profile>/<name>` is also looked up as a whole name in the call's own profile. When only one of
+    the two lookups finds a session, or both find the same one, that session is used. When they find two, the
+    reference is ambiguous: exit 4, nothing is done, and the one line on stderr gives the id form of
+    both, `'#<local id>'` and `'<profile>/#<id>'`, in single quotes and with no session name in them.
+  - A profile that cannot be looked into (its configuration or `state.db` cannot be read) is exit 1,
+    also when the call's own profile holds a session with that name.
+
+  An addressed call is the same call made there: from then on it does what
+  `deck <profile> -ctl <verb> <name>` does, with that profile's settings, state, audit log and tmux socket, the same output and the same exit
   codes, and its events and audit lines are written in the addressed profile only
   (`DECK_TMUX_SOCKET` keeps the meaning it has for such a call). When nothing is found it is exit
   3 with one line on stderr, and nothing is created: for a profile that does not exist the line
@@ -423,14 +434,14 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 1 | failure, including an unknown profile and a missing agent executable |
   | 2 | usage: an unknown verb or option, a missing or extra argument, or an invalid profile name (for `answer`, also an option that is not on the dialog) |
   | 3 | session not found (matches no name or `#<id>`, or is deleted; for an address, also a profile that does not exist) |
-  | 4 | refused by the session's state (for `prompt`, its pane shows no dialog; for `answer`, no folder-trust dialog) |
+  | 4 | refused by the session's state (for `prompt`, its pane shows no dialog; for `answer`, no folder-trust dialog), or an ambiguous `<profile>/<name>` (above) |
   | 5 | timeout |
   | 6 | a wait (or a `--wait`) ended because the session is `waiting` |
   | 7 | the session stopped or errored while being waited on |
   | 8 | `install-skill` only: a skill file was edited by hand (or never stamped by deck) and was left untouched, or `--check` found a stale or edited copy; no other verb returns 8 |
 
-  `list`, `show` and `read` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
-  5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume`, `stop` and `move` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); `install-skill` returns 0, 1, 2 and 8; `prompt` returns 0, 1, 2, 3 and 4; `answer` returns 0, 1, 2, 3, 4, 5, 6 and 7 (5, 6 and 7 only with `--wait`); code 4 belongs to the verbs that change a session, and to `prompt`.
+  `list` returns 0, 1, 2 and 3; `show` and `read` return 0, 1, 2, 3 and 4; `wait` returns 0, 1, 2, 3, 4, 5, 6 and 7; `new` returns 0, 1, 2, 4,
+  5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume`, `stop` and `move` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2, 3 and 4; `delete` returns 0, 1, 2, 3 and 4 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); `install-skill` returns 0, 1, 2 and 8; `prompt` returns 0, 1, 2, 3 and 4; `answer` returns 0, 1, 2, 3, 4, 5, 6 and 7 (5, 6 and 7 only with `--wait`); code 4 belongs to the verbs that change a session, and to `prompt`; `show`, `read`, `wait`, `rename` and `delete` return it only for an ambiguous reference.
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
   state database first, and a status that already ends the wait ends it with no tmux call at all.

@@ -178,8 +178,9 @@ A deck profile is a separate deck with its own sessions. `show`, `read`, `send`,
 deck "$DECK_PROFILE" -ctl show "work/docs-audit" --json
 ```
 
-The call then acts in that profile, as if the profile were the first word after `deck`. The call's own profile is
-searched first, so a local session whose name contains `/` still wins. A profile or session that does not exist is
+The call then acts in that profile, as if the profile were the first word after `deck`. A `<profile>/<name>` that is
+also the whole name of a local session is refused as ambiguous (exit 4, nothing done), and stderr gives the `#<id>`
+form of both; `<profile>/#<id>` never means a local name. A profile or session that does not exist is
 exit 3. The other verbs take no address: name the profile as the first word, as in `deck work -ctl list`.
 
 Address a session of another profile only when the user names that session or its profile, and never answer a dialog
