@@ -2929,11 +2929,15 @@ func (s *Store) throttleActive(ctx context.Context, lastRunKey string, now int64
 
 // deleteRetiredEvents deletes events older than cutoff, oldest first, in
 // batches of eventRetentionBatchRows, at most eventRetentionMaxBatches of
-// them.
+// them. A tombstoned row keeps its ctl.move events until it is reaped:
+// RestoreSession reads from them that the session has moved away, and would
+// otherwise make it startable in two profiles (R573).
 func (s *Store) deleteRetiredEvents(ctx context.Context, cutoff int64) error {
 	for batch := 0; batch < eventRetentionMaxBatches; batch++ {
 		result, err := s.execWithin(ctx, `DELETE FROM events WHERE seq IN (
-			SELECT seq FROM events WHERE at < ? ORDER BY at ASC, seq ASC LIMIT ?)`,
+			SELECT seq FROM events WHERE at < ? AND NOT (kind = '`+MoveEventKind+`' AND EXISTS (
+				SELECT 1 FROM sessions WHERE sessions.id = events.session_id AND sessions.deleted_at != 0))
+			ORDER BY at ASC, seq ASC LIMIT ?)`,
 			cutoff, eventRetentionBatchRows)
 		if err != nil {
 			return fmt.Errorf("delete retired events: %w", err)

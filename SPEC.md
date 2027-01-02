@@ -4091,7 +4091,8 @@ no longer expired, such as one a move brought back to this profile (§9.3), stay
 names the profile it moved to, also when a client that still showed the row has deleted it again:
 restoring it would make one conversation startable in two profiles. The row's newest `ctl.move`
 event says which way it moved, so a session that moved back and was then deleted is restored as
-any other. An ordinary delete is restored as before.
+any other. Event retention (§12) keeps that event for as long as the tombstone stands, however long
+the grace window is. An ordinary delete is restored as before.
 
 **A deleted session's name is available again, and taking it forfeits that session's undo.**
 "Gone without a trace" includes the name: a name that can never be reused is the deleted
@@ -6593,9 +6594,11 @@ results.
 not in the sense that it grows without limit. `event_retention_days` (default 30, §6.5)
 bounds it: rows older than the window are deleted on store open and thereafter at most once
 an hour, oldest first, in bounded batches so the delete never blocks a write for longer than
-one batch. Retention is a floor on history, not a cap on rows — a burst inside the window is
-kept whole rather than trimmed to a row count, because a row-count cap silently discards the
-newest evidence of exactly the incident that produced the burst. `VACUUM` is never automatic:
+one batch. The `ctl.move` events of a tombstoned row are the exception: they stay until the
+row is reaped, because undo reads from them that the session has moved away (§9.2).
+Retention is a floor on history, not a cap on rows — a burst inside the window is kept whole
+rather than trimmed to a row count, because a row-count cap silently discards the newest
+evidence of exactly the incident that produced the burst. `VACUUM` is never automatic:
 freed pages are reused, and reclaiming file space is an explicit operator action.
 
 **Thinning of repeated probe events.** Deck writes an event for every probe verdict, since the

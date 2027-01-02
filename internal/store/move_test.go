@@ -707,3 +707,52 @@ func TestRestoreRefusesTheTombstoneAMoveLeft(t *testing.T) {
 		t.Fatalf("restore = %v, source %s", err, rowState(t, source, "a"))
 	}
 }
+
+// TestRestoreRefusesAMovedTombstoneAfterEventRetention: with a grace window
+// longer than the retention of events, retention passes while the tombstone
+// still stands. It takes the row's other events, and the move's only once the
+// row is no longer a tombstone.
+func TestRestoreRefusesAMovedTombstoneAfterEventRetention(t *testing.T) {
+	const hour = int64(time.Hour / time.Millisecond)
+	source, target := openMoveStore(t), openMoveStore(t)
+	seedStopped(t, source, "a", "alpha")
+	ctx := context.Background()
+	in := moveOf("a", "default", "work")
+	mustMove(t, source, target, in)
+	mustExec(t, source, `INSERT INTO events (session_id, at, kind) VALUES ('a', ?, 'probe.idle')`, in.At)
+
+	now := in.At + 36*hour
+	for _, st := range []*Store{source, target} {
+		if err := st.EnforceEventRetention(ctx, 1, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := source.SweepTombstones(ctx, 48*time.Hour, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowState(t, source, "a"); got != "tombstoned" {
+		t.Fatalf("source %s within the grace window", got)
+	}
+	err := source.RestoreSession(ctx, "a", now)
+	if err == nil || !strings.Contains(err.Error(), `was moved to profile "work"`) {
+		t.Fatalf("restore after retention = %v", err)
+	}
+	if startable(t, source, "a") || !startable(t, target, "a") {
+		t.Fatal("the session must be startable in the target only")
+	}
+	var others int
+	if err := source.DB().QueryRow(`SELECT count(*) FROM events WHERE at < ? AND kind != 'ctl.move'`, now-24*hour).Scan(&others); err != nil || others != 0 {
+		t.Fatalf("%d other retired events left, %v", others, err)
+	}
+	if got := moveEvents(t, target, "a"); got != "" {
+		t.Fatalf("retention left the live row's move event %s", got)
+	}
+
+	// Reaped, the tombstone takes its events along.
+	if _, err := source.SweepTombstones(ctx, 48*time.Hour, now+24*hour); err != nil {
+		t.Fatal(err)
+	}
+	if got := moveEvents(t, source, "a"); got != "" || rowState(t, source, "a") != "absent" {
+		t.Fatalf("after the sweep: source %s, move events %q", rowState(t, source, "a"), got)
+	}
+}

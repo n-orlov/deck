@@ -449,5 +449,6 @@ func (s *Store) movedTo(ctx context.Context, sessionID string) (string, error) {
 }
 
 // movedToSQL reads the newest ctl.move event of the sessions row in scope.
+// Event retention leaves those of a tombstoned row (deleteRetiredEvents).
 const movedToSQL = `COALESCE((SELECT json_extract(events.payload, '$.to_profile') FROM events
 	WHERE events.session_id = sessions.id AND events.kind = '` + MoveEventKind + `' ORDER BY events.seq DESC LIMIT 1), '')`
