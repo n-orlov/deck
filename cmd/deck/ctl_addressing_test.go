@@ -55,6 +55,7 @@ func seedCtlSessions(t *testing.T, names, tombstoned []string) []string {
 // R431: <session> is an exact name or #<id>; nothing else resolves, and an
 // unresolved reference is exit 3 with nothing on stdout.
 func TestCtlAddressingResolvesOnlyAnExactNameOrHashID(t *testing.T) {
+	privateTmuxSocket(t)
 	env := seedCtlSessions(t, []string{"Alpha", "alpha-two"}, []string{"gone"})
 	for _, tc := range []struct {
 		ref  string
@@ -119,6 +120,7 @@ func decodeOneDocument(t *testing.T, stdout string) any {
 // R431: --json writes exactly one JSON document on stdout, an array for list
 // and an object for show, with nothing after it.
 func TestCtlJSONStdoutIsExactlyOneDocument(t *testing.T) {
+	privateTmuxSocket(t)
 	env := seedCtlSessions(t, []string{"one", "two"}, nil)
 	code, stdout, stderr := runWithEnv(t, env, "-ctl", "list", "--json")
 	if code != 0 || stderr != "" {

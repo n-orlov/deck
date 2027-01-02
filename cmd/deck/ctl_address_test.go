@@ -40,11 +40,9 @@ func seedProfileSessions(t *testing.T, profile string, names ...string) {
 	}
 }
 
-// addressEnv is a default profile and a profile "work" with their sessions. No
-// session has a pane, and every call asks a private tmux socket about that, not
-// the one deck derives for a profile. That an addressed call uses the addressed
-// profile's own socket is proven in features/ctl_address.feature.
-func addressEnv(t *testing.T) []string {
+// privateTmuxSocket keeps a test's tmux calls off the socket deck derives for a
+// profile. No server runs on it, so no session has a pane.
+func privateTmuxSocket(t *testing.T) {
 	t.Helper()
 	tmuxTmp := t.TempDir()
 	if err := os.Mkdir(filepath.Join(tmuxTmp, fmt.Sprintf("tmux-%d", os.Getuid())), 0o700); err != nil {
@@ -52,6 +50,15 @@ func addressEnv(t *testing.T) []string {
 	}
 	t.Setenv("TMUX_TMPDIR", tmuxTmp)
 	t.Setenv("DECK_TMUX_SOCKET", "ctl-address-test")
+}
+
+// addressEnv is a default profile and a profile "work" with their sessions. No
+// session has a pane, and every call asks a private tmux socket about that. That
+// an addressed call uses the addressed profile's own socket is proven in
+// features/ctl_address.feature.
+func addressEnv(t *testing.T) []string {
+	t.Helper()
+	privateTmuxSocket(t)
 	env := seedCtlSessions(t, []string{"here", "work/shadow"}, nil)
 	seedProfileSessions(t, "work", "far", "shadow", "a/b")
 	return env
