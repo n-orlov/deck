@@ -128,11 +128,12 @@ func transcriptHeld(adapter agent.Adapter, input agent.TranscriptInput) bool {
 }
 
 // paneTranscriptInput is transcriptInput as a pane of session in this profile
-// sees it, which runs in the directory runsIn: Home is the pane's HOME, not
-// this process's, and a relative directory is read from runsIn. That one is not
-// cleaned, because agents differ in how they read a ".." behind a link.
+// sees it, which runs in the directory runsIn: Home and the transcript keys are
+// the pane's (paneVariable), and a relative directory is read from runsIn. That
+// one is not cleaned, because agents differ in how they read a ".." behind a
+// link.
 func (s Service) paneTranscriptInput(session store.Session, caps agent.Caps, conversationID, runsIn string) agent.TranscriptInput {
-	input := s.transcriptInput(session, caps, conversationID)
+	input := agent.TranscriptInput{CWD: session.CWD, ConversationID: conversationID, Env: map[string]string{}}
 	absolute := func(dir string) string {
 		if dir == "" || filepath.IsAbs(dir) {
 			return dir
@@ -140,8 +141,8 @@ func (s Service) paneTranscriptInput(session store.Session, caps agent.Caps, con
 		return runsIn + string(filepath.Separator) + dir
 	}
 	input.Home = absolute(s.paneHome(session))
-	for key, value := range input.Env {
-		input.Env[key] = absolute(value) // every transcript key names a directory
+	for _, key := range caps.TranscriptEnvKeys {
+		input.Env[key] = absolute(s.paneVariable(session, key)) // each names a directory
 	}
 	return input
 }

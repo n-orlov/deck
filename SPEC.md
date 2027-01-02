@@ -880,18 +880,22 @@ so that work and home, or two organisations, never share a session list. (It is 
   looks for the transcript of the conversation a relaunch would resume, both as a relaunch does (§9.1) and
   where a pane of the session would keep it, and marks the conversation used when either finds it, whether
   or not `<p>` would find it too, so the rules for a blank start hold in `<p>` unchanged. What a pane has is
-  read in each profile by the launch's own layering (the session env over `[env]` over that profile's tmux
-  server): `HOME`, for every agent, and the transcript-path overrides of the kind (`CLAUDE_CONFIG_DIR`,
-  `CODEX_HOME`, `COPILOT_HOME`, `QWEN_RUNTIME_DIR`, `QWEN_HOME`). Nothing is run to find out, so what
-  `pre_launch` (§6.4) or a login shell's own files export does not count. A pane with no `HOME`, or an empty
-  one, has the home directory the system's account database gives the user, as the agents themselves do, and
-  never the `HOME` of the deck that moves the session; with no such entry it finds nothing under a home. A
+  read in each profile by the layering of a launch this deck would make there (the session env over `[env]`
+  over what that profile's running tmux server copies from the launching deck for its `update-environment`
+  option, which it does not for a deck in a deck pane, over that server's own environment; §9.1): `HOME`, for
+  every agent, and the transcript-path overrides of the kind (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
+  `COPILOT_HOME`, `QWEN_RUNTIME_DIR`, `QWEN_HOME`). No shell, hook or tmux server is started to find out, so
+  what `pre_launch` (§6.4), a login shell's own files or the tmux configuration of a server that does not run
+  yet would set does not count. A pane with no `HOME`, or an empty one, has the home directory the system's
+  account database gives the user, as the agents themselves do, and not the `HOME` of the deck that moves the
+  session; with no such entry it finds nothing under a home. A
   relative directory is read from the directory the pane runs in, the one a linked cwd resolves to, and an
   agent that names a folder after its cwd is looked for under both spellings. A `..` behind a link inside a
   path is read by the file system for Codex and by the text of the path for the others. When a pane here
   would have the transcript and one in `<p>` would not, one stderr line names the session and the exit code
   stays 0. How a relaunch itself looks for a transcript is unchanged.
-  Tests: `cmd/deck/ctl_move_test.go`, `cmd/deck/ctl_move_transcript_test.go`, `features/ctl_move.feature`.
+  Tests: `cmd/deck/ctl_move_test.go`, `cmd/deck/ctl_move_transcript_test.go`,
+  `internal/tmux/update_environment_test.go`, `features/ctl_move.feature`.
 - **`-ctl group` lists, creates, renames and deletes the profile's manual groups and moves sessions between them (§11).** `deck [<profile>] -ctl group
   <sub>`; `-ctl help` lists `group`, and `-ctl group --help` and `-ctl group <sub> --help` print usage on
   stdout and exit 0. A missing or unknown subcommand, an unknown option and a wrong number of arguments are

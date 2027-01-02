@@ -200,9 +200,9 @@ func TestCtlMoveCodexHomeBehindLink(t *testing.T) {
 	e.movesWithUsedMark(true)
 }
 
-// homelessServer starts a tmux server on the private socket of both profiles
-// whose new panes have no HOME, and proves that they have none.
-func homelessServer(t *testing.T) {
+// runningServer starts a tmux server on the private socket of both profiles and
+// returns a function that runs one tmux command on it.
+func runningServer(t *testing.T) func(args ...string) {
 	t.Helper()
 	tmux := func(args ...string) {
 		t.Helper()
@@ -212,6 +212,14 @@ func homelessServer(t *testing.T) {
 	}
 	tmux("new-session", "-d", "-s", "keep", "exec sleep 60")
 	t.Cleanup(func() { tmux("kill-server") })
+	return tmux
+}
+
+// homelessServer is a runningServer whose new panes have no HOME, and proves
+// that they have none.
+func homelessServer(t *testing.T) {
+	t.Helper()
+	tmux := runningServer(t)
 	tmux("set-environment", "-gr", "HOME")
 	seen := filepath.Join(t.TempDir(), "home")
 	tmux("new-session", "-d", "-s", "look", "/bin/sh", "-c", `printf %s "${HOME-unset}" >"$1"; tmux wait-for -S looked`, "sh", seen)
@@ -281,6 +289,66 @@ func TestCtlMoveEmptyPaneHome(t *testing.T) {
 	movedTranscript(t, "pi", home, cwd)
 	e.seedAgent("default", "kept", "", "pi", cwd, movedConversation)
 	e.exec("default", `UPDATE sessions SET env = '{"HOME":""}'`)
+	e.expect("kept: moved to profile \"work\"\n", "", "-ctl", "move", "kept", "--to-profile", "work")
+	if used := e.value("work", `SELECT conversation_used FROM sessions WHERE id = 'id-kept'`); used != "0" {
+		t.Fatalf("arrival conversation_used = %s, want 0", used)
+	}
+}
+
+// R572, SPEC §9.1: a launch from outside a pane gives the session the launching
+// deck's own value of every variable the server's update-environment names, over
+// the server's. It counts for HOME and for an agent's own override alike.
+func TestCtlMoveUpdateEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		kind, variable, option string
+		// folder is where, in the home a transcript is under, variable points.
+		folder string
+	}{
+		{"claude", "HOME", "HOME", ""},
+		{"codex", "HOME", "HOME", ""},
+		{"pi", "HOME", "HOME", ""},
+		{"copilot", "HOME", "HOME", ""},
+		{"qwen", "HOME", "HOME", ""},
+		{"agy", "HOME", "HOME", ""},
+		{"pi", "HOME", "HO*", ""},
+		{"claude", "CLAUDE_CONFIG_DIR", "CLAUDE_CONFIG_DIR", ".claude"},
+		{"codex", "CODEX_HOME", "CODEX_*", ".codex"},
+		{"copilot", "COPILOT_HOME", "COPILOT_HOME", ".copilot"},
+		{"qwen", "QWEN_HOME", "QWEN_HOME", ".qwen"},
+		{"qwen", "QWEN_RUNTIME_DIR", "QWEN_*", ".qwen"},
+	} {
+		for _, side := range []string{"old", "new", "both"} {
+			t.Run(tc.kind+"/"+tc.option+"/"+side, func(t *testing.T) {
+				e, _ := newTranscriptMoveEnv(t)
+				tmux := runningServer(t)
+				holder, empty, cwd := t.TempDir(), t.TempDir(), t.TempDir()
+				tmux("set-environment", "-g", tc.variable, empty)
+				tmux("set-option", "-g", "update-environment", tc.option)
+				e.env = append(e.env, tc.variable+"="+filepath.Join(holder, tc.folder))
+				movedTranscript(t, tc.kind, holder, cwd)
+				e.seedAgent("default", "kept", "", tc.kind, cwd, movedConversation)
+				switch side {
+				case "old": // only this profile's pane takes the deck's own value
+					e.configEnv("work", tc.variable, empty)
+				case "new": // this profile's pane has it from its [env] as well
+					e.configEnv("default", tc.variable, filepath.Join(holder, tc.folder))
+				}
+				e.movesWithUsedMark(side == "old")
+			})
+		}
+	}
+}
+
+// R572: what update-environment replaces is not there for a pane, so a
+// transcript under the server's own HOME is no conversation of either profile.
+func TestCtlMoveUpdateEnvironmentReplaces(t *testing.T) {
+	e, _ := newTranscriptMoveEnv(t)
+	tmux := runningServer(t)
+	holder, cwd := t.TempDir(), t.TempDir()
+	tmux("set-environment", "-g", "HOME", holder)
+	tmux("set-option", "-g", "update-environment", "HOME")
+	movedTranscript(t, "pi", holder, cwd)
+	e.seedAgent("default", "kept", "", "pi", cwd, movedConversation)
 	e.expect("kept: moved to profile \"work\"\n", "", "-ctl", "move", "kept", "--to-profile", "work")
 	if used := e.value("work", `SELECT conversation_used FROM sessions WHERE id = 'id-kept'`); used != "0" {
 		t.Fatalf("arrival conversation_used = %s, want 0", used)

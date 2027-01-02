@@ -17,12 +17,25 @@ import (
 // accountLookupTimeout bounds getent, which may ask a directory service.
 const accountLookupTimeout = 2 * time.Second
 
-// paneHome is the home directory an agent has in a pane of session: HOME by the
-// launch's own layering and, where that leaves it unset or empty, the user's
-// home in the account database, which is what the agents fall back to. It is
-// never this process's own HOME. "" is unknown.
+// paneVariable is key as a pane of session launched by this process would have
+// it: the session env over the config [env] over what tmux gives a new session,
+// which update-environment can make this process's own. "" is unset or empty.
+func (s Service) paneVariable(session store.Session, key string) string {
+	if value, ok := s.resolveLaunchEnv("", session.Env)[key]; ok {
+		return value
+	}
+	if s.TMux.Socket == "" {
+		return os.Getenv(key)
+	}
+	value, _ := s.TMux.PaneVariable(context.Background(), key)
+	return value
+}
+
+// paneHome is the home directory an agent has in a pane of session: the pane's
+// HOME and, where that is unset or empty, the user's home in the account
+// database, which is what the agents fall back to. "" is unknown.
 func (s Service) paneHome(session store.Session) string {
-	if home, _ := s.paneEnv(s.resolveLaunchEnv("", session.Env))("HOME"); home != "" {
+	if home := s.paneVariable(session, "HOME"); home != "" {
 		return home
 	}
 	return accountHome()
