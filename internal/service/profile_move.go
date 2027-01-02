@@ -106,9 +106,20 @@ func (m ProfileMover) recordConversation(ctx context.Context, session store.Sess
 }
 
 // holdsConversation reports whether an agent launched for session in this
-// profile would have the transcript of conversationID.
+// profile would have the transcript of conversationID. An agent that keeps its
+// conversations by working directory names the folder after the directory it
+// runs in, which a linked cwd resolves to, so both spellings are looked for.
 func (s Service) holdsConversation(session store.Session, adapter agent.Adapter, conversationID string) bool {
-	input := s.paneTranscriptInput(session, adapter.Capabilities(), conversationID)
+	runsIn := physicalDir(session.CWD)
+	input := s.paneTranscriptInput(session, adapter.Capabilities(), conversationID, runsIn)
+	if transcriptHeld(adapter, input) {
+		return true
+	}
+	input.CWD = runsIn
+	return runsIn != session.CWD && transcriptHeld(adapter, input)
+}
+
+func transcriptHeld(adapter agent.Adapter, input agent.TranscriptInput) bool {
 	if holder, ok := adapter.(agent.ConversationHolder); ok {
 		return holder.HoldsConversation(input)
 	}
@@ -117,23 +128,20 @@ func (s Service) holdsConversation(session store.Session, adapter agent.Adapter,
 }
 
 // paneTranscriptInput is transcriptInput as a pane of session in this profile
-// sees it: Home is the pane's HOME (the session env over [env] over the tmux
-// server), not this process's, and a relative directory is read from the
-// session's cwd, where the pane starts.
-func (s Service) paneTranscriptInput(session store.Session, caps agent.Caps, conversationID string) agent.TranscriptInput {
+// sees it, which runs in the directory runsIn: Home is the pane's HOME, not
+// this process's, and a relative directory is read from runsIn. That one is not
+// cleaned, because agents differ in how they read a ".." behind a link.
+func (s Service) paneTranscriptInput(session store.Session, caps agent.Caps, conversationID, runsIn string) agent.TranscriptInput {
 	input := s.transcriptInput(session, caps, conversationID)
-	if home, ok := s.paneEnv(s.resolveLaunchEnv("", session.Env))("HOME"); ok {
-		input.Home = home
-	}
-	fromCWD := func(dir string) string {
+	absolute := func(dir string) string {
 		if dir == "" || filepath.IsAbs(dir) {
 			return dir
 		}
-		return filepath.Join(session.CWD, dir)
+		return runsIn + string(filepath.Separator) + dir
 	}
-	input.Home = fromCWD(input.Home)
+	input.Home = absolute(s.paneHome(session))
 	for key, value := range input.Env {
-		input.Env[key] = fromCWD(value) // every transcript key names a directory
+		input.Env[key] = absolute(value) // every transcript key names a directory
 	}
 	return input
 }

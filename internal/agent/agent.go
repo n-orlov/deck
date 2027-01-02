@@ -243,8 +243,8 @@ type RelaunchTranscriptFinder interface {
 	RelaunchTranscriptExists(in TranscriptInput) bool
 }
 
-// ConversationHolder is implemented by an adapter whose agent can be told to
-// keep its conversations somewhere TranscriptPaths does not look.
+// ConversationHolder is implemented by an adapter whose agent can have its
+// conversations somewhere TranscriptPaths does not look.
 // HoldsConversation reports whether the agent, started with in's environment,
 // has a transcript of the conversation (R572).
 type ConversationHolder interface {

@@ -258,6 +258,27 @@ func (Codex) TranscriptPaths(in TranscriptInput) (string, bool) {
 	return path, true
 }
 
+// HoldsConversation reports whether Codex, started with in's environment, has
+// the conversation's transcript. Codex hands its home to the file system as it
+// is written, so a ".." behind a link leaves the directory the link leads to;
+// TranscriptPaths cleans the path by its text.
+func (c Codex) HoldsConversation(in TranscriptInput) bool {
+	home := in.Env["CODEX_HOME"]
+	if home == "" {
+		if in.Home == "" {
+			return false
+		}
+		home = in.Home + "/.codex"
+	}
+	home, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return false
+	}
+	in.Env = map[string]string{"CODEX_HOME": home}
+	_, found := c.TranscriptPaths(in)
+	return found
+}
+
 // codexSessionsDir is the folder the date directories are in, "" when neither a
 // codex home nor Home is known.
 func codexSessionsDir(in TranscriptInput) string {
