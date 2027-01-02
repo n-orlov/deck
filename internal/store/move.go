@@ -307,8 +307,20 @@ func clearMoveHoldersTx(ctx context.Context, tx *sql.Tx, session Session, from s
 	if !unfinished {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, session.ID); err != nil {
-		return fmt.Errorf("take the unfinished row out: %w", err)
+	return deleteUnfinishedTx(ctx, tx, session.ID, from)
+}
+
+// deleteUnfinishedTx takes out the unfinished row sessionID from the profile
+// from. It is tombstoned first: schemaV23 refuses to delete the row of a moved
+// session that is not.
+func deleteUnfinishedTx(ctx context.Context, tx *sql.Tx, sessionID, from string) error {
+	for _, statement := range []string{
+		`UPDATE sessions SET deleted_at = 1 WHERE id = ? AND unfinished_from = ?`,
+		`DELETE FROM sessions WHERE id = ? AND unfinished_from = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement, sessionID, from); err != nil {
+			return fmt.Errorf("take the unfinished row out: %w", err)
+		}
 	}
 	return nil
 }
@@ -357,8 +369,17 @@ func (m *sourceMove) commitTombstone(ctx context.Context) error {
 
 // removeUnfinished takes the row a failed move wrote out of the target again.
 func (s *Store) removeUnfinished(ctx context.Context, sessionID, from string) error {
-	if _, err := s.execWithin(ctx, `DELETE FROM sessions WHERE id = ? AND unfinished_from = ?`, sessionID, from); err != nil {
-		return fmt.Errorf("take the new row out again: %w", err)
+	tx, done, err := s.beginWithin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin taking the new row out again: %w", err)
+	}
+	defer done()
+	defer rollbackTx(tx)
+	if err := deleteUnfinishedTx(ctx, tx, sessionID, from); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit taking the new row out again: %w", err)
 	}
 	return nil
 }

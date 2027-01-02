@@ -2931,7 +2931,8 @@ func (s *Store) throttleActive(ctx context.Context, lastRunKey string, now int64
 // batches of eventRetentionBatchRows, at most eventRetentionMaxBatches of
 // them. A tombstoned row keeps its ctl.move events until it is reaped:
 // RestoreSession reads from them that the session has moved away, and would
-// otherwise make it startable in two profiles (R573).
+// otherwise make it startable in two profiles (R573). schemaV23's trigger
+// keeps them too; leaving them out here keeps them from filling a batch.
 func (s *Store) deleteRetiredEvents(ctx context.Context, cutoff int64) error {
 	for batch := 0; batch < eventRetentionMaxBatches; batch++ {
 		result, err := s.execWithin(ctx, `DELETE FROM events WHERE seq IN (
@@ -3748,9 +3749,13 @@ var schemaV22 = []string{
 
 // schemaV23 serves a session's move to another profile (R573): the mark of an
 // unfinished row, naming the profile it comes from; the source's records of
-// moves, which neither the tombstone sweep nor event retention touches; and a
-// trigger that refuses a launch lease for an unfinished or tombstoned row. The
-// trigger also binds a deck of an earlier release that has the database open.
+// moves, which neither the tombstone sweep nor event retention touches; and
+// triggers. The first refuses a launch lease for an unfinished or tombstoned
+// row. The other three refuse what would undo a move: restoring the tombstone
+// it left, deleting the event that says where the session went while that
+// tombstone stands, and deleting the live row it wrote. This deck does none of
+// that; the triggers also bind a deck of an earlier release that has the
+// database open, whose undo, event retention and tombstone sweep know no moves.
 var schemaV23 = []string{
 	`ALTER TABLE sessions ADD COLUMN unfinished_from TEXT`,
 	`CREATE TABLE IF NOT EXISTS moved_sessions (
@@ -3759,6 +3764,16 @@ var schemaV23 = []string{
 	`CREATE TRIGGER IF NOT EXISTS sessions_refuse_launch_lease BEFORE UPDATE OF launch_lease_owner, launch_lease_until ON sessions
 		WHEN NEW.launch_lease_until != 0 AND (NEW.deleted_at != 0 OR NEW.unfinished_from IS NOT NULL)
 		BEGIN SELECT RAISE(ABORT, 'deck: this session is deleted, or its move between profiles is unfinished'); END`,
+	`CREATE TRIGGER IF NOT EXISTS sessions_refuse_moved_restore BEFORE UPDATE OF deleted_at ON sessions
+		WHEN OLD.deleted_at != 0 AND NEW.deleted_at = 0 AND (SELECT json_extract(payload, '$.to_profile') FROM events
+			WHERE session_id = OLD.id AND kind = 'ctl.move' ORDER BY seq DESC LIMIT 1) IS NOT NULL
+		BEGIN SELECT RAISE(ABORT, 'deck: this session was moved to another profile and cannot be restored here'); END`,
+	`CREATE TRIGGER IF NOT EXISTS events_keep_moved_tombstone BEFORE DELETE ON events
+		WHEN OLD.kind = 'ctl.move' AND EXISTS (SELECT 1 FROM sessions WHERE id = OLD.session_id AND deleted_at != 0)
+		BEGIN SELECT RAISE(IGNORE); END`,
+	`CREATE TRIGGER IF NOT EXISTS sessions_keep_moved_row BEFORE DELETE ON sessions
+		WHEN OLD.deleted_at = 0 AND EXISTS (SELECT 1 FROM events WHERE session_id = OLD.id AND kind = 'ctl.move')
+		BEGIN SELECT RAISE(ABORT, 'deck: this session moved here and is not deleted'); END`,
 }
 
 // StatusEpisode names one status episode of a row: the status_at stamp and the

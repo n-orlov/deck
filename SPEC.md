@@ -1389,8 +1389,11 @@ Invariants:
   message (§9.1).
 - Schema version 23 serves a session's move to another profile (§9.3). It adds
   `sessions.unfinished_from`, `NULL` on every migrated row, the table `moved_sessions`, which
-  neither the sweep of tombstones (§9.2) nor event retention touches, and a trigger that refuses a
-  launch lease for a row that is unfinished or tombstoned.
+  neither the sweep of tombstones (§9.2) nor event retention touches, and four triggers. One refuses a
+  launch lease for a row that is unfinished or tombstoned. Three keep a move from being undone by
+  halves (§9.2): they refuse to restore the tombstone a move left, keep its `ctl.move` events while it
+  stands, and refuse to delete a row that is not tombstoned and has a `ctl.move` event. Triggers bind
+  a deck of an earlier release too, when it had the database open before the migration.
 
 ---
 
@@ -4084,7 +4087,9 @@ and its **name**, none of which anything would ever collect.
 
 **The sweep of expired tombstones deletes only what is still one.** It lists the expired rows and
 deletes them in a later transaction, which looks at each row again: a row that is by then live, or
-no longer expired, such as one a move brought back to this profile (§9.3), stays.
+no longer expired, such as one a move brought back to this profile (§9.3), stays. A deck of an
+earlier release that is still open has no second look; a database trigger refuses its delete of a
+row that moved here and is not tombstoned.
 
 **The tombstone a move leaves is not restored.** A session that has moved to another profile
 (§9.3) leaves its row here tombstoned, reaped like any deleted one. `u` refuses to restore it and
@@ -4092,7 +4097,9 @@ names the profile it moved to, also when a client that still showed the row has 
 restoring it would make one conversation startable in two profiles. The row's newest `ctl.move`
 event says which way it moved, so a session that moved back and was then deleted is restored as
 any other. Event retention (§12) keeps that event for as long as the tombstone stands, however long
-the grace window is. An ordinary delete is restored as before.
+the grace window is. Database triggers hold both rules for a deck of an earlier release that had the
+database open before the schema 23 migration: its undo is refused, and its event retention skips that
+event. An ordinary delete is restored as before.
 
 **A deleted session's name is available again, and taking it forfeits that session's undo.**
 "Gone without a trace" includes the name: a name that can never be reused is the deleted
