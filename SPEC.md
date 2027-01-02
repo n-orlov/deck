@@ -963,9 +963,10 @@ so that work and home, or two organisations, never share a session list. (It is 
   On a folder-trust dialog it says that trust lets the folder's own settings, hooks and MCP servers run, so for a
   repository the user did not write (a fresh clone, a download) the agent asks the user first, and it shows the
   `No, exit` answer as a command beside the `Yes, I trust this folder` one (a test reads both).
-  It also says that the verbs above that take one `<session>` accept `<profile>/<name>` and `<profile>/#<id>`, and
-  how `-ctl move` takes a stopped session, or a whole group, to another profile, only when the user asks (a test
-  reads both).
+  It also says that the verbs above that take one `<session>` accept `<profile>/<name>` and `<profile>/#<id>`,
+  that an agent addresses a session of another profile only when the user names that session or its profile and
+  never answers a dialog there unasked, and how `-ctl move` takes a stopped session, or a whole group, to
+  another profile, only when the user asks (a test reads each of these).
   It says plainly that `-ctl` does more and that `deck -ctl help` and `deck -ctl <verb> --help` are
   authoritative, and its list of flags is marked a snapshot. **Truthful by test:** a test parses every
   `deck -ctl …` invocation and every `--flag` in the skill and runs them through the real ctl parsers, failing on

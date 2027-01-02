@@ -136,8 +136,8 @@ func TestBodySaysWhatFolderTrustUnlocks(t *testing.T) {
 	}
 }
 
-// R576: the skill gives the address form with the verbs that take it, and shows
-// the move of one session and of a group.
+// R576: the skill gives the address form with the verbs that take it, says when
+// to use it, and shows the move of one session and of a group.
 func TestBodyTeachesTheProfileAddressAndMove(t *testing.T) {
 	body := Body()
 	prose := strings.Join(strings.Fields(body), " ")
@@ -148,6 +148,9 @@ func TestBodyTeachesTheProfileAddressAndMove(t *testing.T) {
 		if !strings.Contains(prose, want) {
 			t.Errorf("the bundled skill does not give the address form: lacks %q", want)
 		}
+	}
+	if want := "Address a session of another profile only when the user names that session or its profile, and never answer a dialog there unasked."; !strings.Contains(prose, want) {
+		t.Errorf("the bundled skill does not say when to address another profile: lacks %q", want)
 	}
 	lines := strings.Split(body, "\n")
 	for _, want := range []string{

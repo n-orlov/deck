@@ -182,6 +182,9 @@ The call then acts in that profile, as if the profile were the first word after 
 searched first, so a local session whose name contains `/` still wins. A profile or session that does not exist is
 exit 3. The other verbs take no address: name the profile as the first word, as in `deck work -ctl list`.
 
+Address a session of another profile only when the user names that session or its profile, and never answer a dialog
+there unasked.
+
 `move` takes stopped sessions of the call's own profile to another profile that already exists. The first line
 moves one session, the second every session of a group:
 
