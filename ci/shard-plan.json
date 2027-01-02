@@ -181,6 +181,7 @@
       "members": [
         "features/ctl_address.feature",
         "features/ctl_list_show.feature",
+        "features/ctl_move.feature",
         "features/ctl_tui_sync.feature",
         "features/hook_contract.feature",
         "features/interactive_repaint_notice.feature",

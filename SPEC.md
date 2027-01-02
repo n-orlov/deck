@@ -430,7 +430,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   | 8 | `install-skill` only: a skill file was edited by hand (or never stamped by deck) and was left untouched, or `--check` found a stale or edited copy; no other verb returns 8 |
 
   `list`, `show` and `read` return 0, 1, 2 and 3; `wait` returns 0, 1, 2, 3, 5, 6 and 7; `new` returns 0, 1, 2, 4,
-  5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume` and `stop` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); `install-skill` returns 0, 1, 2 and 8; `prompt` returns 0, 1, 2, 3 and 4; `answer` returns 0, 1, 2, 3, 4, 5, 6 and 7 (5, 6 and 7 only with `--wait`); code 4 belongs to the verbs that change a session, and to `prompt`.
+  5, 6 and 7; `send` returns 0, 1, 2, 3, 4, 5, 6 and 7; `resume`, `stop` and `move` return 0, 1, 2, 3 and 4; `rename` returns 0, 1, 2 and 3; `delete` returns 0, 1, 2 and 3 (1 for a declined prompt, 2 for a missing `--yes` on a pipe); `install-skill` returns 0, 1, 2 and 8; `prompt` returns 0, 1, 2, 3 and 4; `answer` returns 0, 1, 2, 3, 4, 5, 6 and 7 (5, 6 and 7 only with `--wait`); code 4 belongs to the verbs that change a session, and to `prompt`.
 - **`-ctl wait` needs no TUI.** `deck [<profile>] -ctl wait <session> [--timeout <duration>]
   [--json]` blocks until the session's turn has ended. It reads the session's status from the
   state database first, and a status that already ends the wait ends it with no tmux call at all.
@@ -835,6 +835,44 @@ so that work and home, or two organisations, never share a session list. (It is 
   terminal is asked `delete "<name>"? [y/N]` on stderr and only an answer that is exactly `y` deletes (any
   other answer is exit 1 and nothing is deleted); a stdin that is not a terminal is exit 2 and nothing is
   deleted.
+- **`-ctl move` takes stopped sessions to another profile (R572, R573).** `deck [<profile>] -ctl move
+  <session>... --to-profile <p> [--group NAME] [--json]` moves sessions of the call's profile to profile
+  `<p>`, by the steps of §9.3. A `<session>` is one of the two local forms, never an address, and one named
+  twice is moved once. **What arrives** is the same row with the same id: its name and how that came about,
+  agent, cwd, permission, environment, launch inputs, conversation with its used mark and lock, and the
+  archived flag; events and bookmarks stay behind. **The group** in `<p>` is `--group`'s, else the one with
+  the name of the session's present group, matched as `new --group` matches it and created when it does not
+  exist (stderr says `created group "NAME"`); `--group default`, and a session in no group without
+  `--group`, is the default group. **Here** the row is tombstoned and reaped like any deleted one, a dead
+  pane still held for it is closed, and `post_destroy` does not run, no event hook fires and the transcript
+  is not touched. **Every check is made for every session before the first one moves**, and a refusal by
+  these checks moves nothing, for the whole call: exit 2 for no session, no `--to-profile`, an invalid
+  profile or group name or the call's own profile; exit 3 for a session or a profile `<p>` that does not
+  exist; exit 4 for a session that is an unfinished row (§9.3), is not `stopped` or has a live pane (the
+  line says to stop it first), or whose name, slug or id a session of `<p>` that is not deleted holds (an
+  archived one counts), the unfinished row of this same session from this profile excepted.
+  **A session that stops the call after those checks**, by no longer passing the repeated ones (exit 4) or
+  by a failure (exit 1), is named on stderr; the sessions before it stay moved, are printed and recorded,
+  and those after it are not tried. Before step 3 of §9.3 its row stays as it was; after it, it counts as
+  moved. **A repeated call finishes a move cut short**: once its arguments and profiles are found valid,
+  `move` does step 4 for every record of this profile that names `<p>`, with one stderr line each,
+  `finished the move of "<name>"`; when a `<session>` of the call names one of these and the profile has no
+  session of that name or id, it counts as moved and is printed like the others. A session an earlier call
+  moved completely is not found (exit 3).
+  **Output** is one line per moved session, `<name>: moved to profile "<p>"`, followed by `, group "<g>"`
+  when the group is not the default one; `--json` prints one array of objects with exactly the keys `id`,
+  `name`, `from_profile`, `to_profile`, `group` (`default` for none) and `group_created` (this call created
+  the group). **The record** is one `ctl.move` event and one audit line for each session in each of the two
+  profiles; each event is written in the transaction that writes or tombstones the row and its payload names
+  the other profile (`{"to_profile":…}` in this one, `{"from_profile":…}` in `<p>`). The audit lines follow
+  step 3; one that cannot be written is exit 1 with the session printed as moved, and undoes nothing. A
+  killed process may leave a line missing, and a repeated call does not write it.
+  **A conversation left behind is a note, not a refusal.** Before the source's lock is taken this profile
+  looks for the transcript as a relaunch does and marks the conversation used when it is there (§9.1), so
+  the rules for a blank start hold in `<p>` unchanged. When the agent, started for the session here, would
+  have the transcript and started in `<p>` would not (the two profiles' `[env]` or tmux servers can point
+  it elsewhere), one stderr line names the session, the conversation arrives marked used, for every agent,
+  and the exit code stays 0. Tests: `cmd/deck/ctl_move_test.go`, `features/ctl_move.feature`.
 - **`-ctl group` lists, creates, renames and deletes the profile's manual groups and moves sessions between them (§11).** `deck [<profile>] -ctl group
   <sub>`; `-ctl help` lists `group`, and `-ctl group --help` and `-ctl group <sub> --help` print usage on
   stdout and exit 0. A missing or unknown subcommand, an unknown option and a wrong number of arguments are
@@ -1002,7 +1040,7 @@ so that work and home, or two organisations, never share a session list. (It is 
   carry `{"bytes":<N>,"sha256":"<12 hex digits>"}`: the message's length in bytes and the first 12 hex digits
   of its SHA-256. The audit line carries the same two values as `message` (`{"bytes":N,"sha256":"…"}`). The
   message text is in neither `state.db` nor the audit log, and `new` without a message and the other four verbs
-  carry no `message`. The record is in addition to what the service already writes for the action (the
+  carry no `message`. `move` records in both profiles, as its own bullet above says. The record is in addition to what the service already writes for the action (the
   `killed` and `renamed` events, the `deleted` audit transition, the launch line). A verb that is refused or
   fails before acting (exit 1-4 with nothing changed) writes no record; `send --resume` writes `ctl.send` only,
   and `new --wait` or `--print` writes its `ctl.new` when the session is created. The read-only verbs `list`,
@@ -1155,7 +1193,8 @@ so that work and home, or two organisations, never share a session list. (It is 
   validation is listed flagged `(invalid name: not selectable)`, and the exit code is still 0.
 - **A hard wall.** A profile never reads another profile's `state.db`: no cross-profile
   counts, no aggregate view. The one exception is an addressed `-ctl` call (`<profile>/<name>`
-  or `<profile>/#<id>`, above), which acts in the profile it names. Settings (§11.5) always write the running profile's own
+  or `<profile>/#<id>`, above), which acts in the profile it names; the other is `-ctl move` (above),
+  which writes the sessions it takes there into the profile `--to-profile` names. Settings (§11.5) always write the running profile's own
   `config.toml`. **deck never deletes a profile** — it owns a socket that may hold live
   agents; help gives the manual steps (`tmux -L deck-<name> kill-server`, then remove its
   `profiles/<name>/` directories).
@@ -4176,7 +4215,7 @@ same class of lie as a fabricated status (§7). The store's answer therefore dis
 
 **A tombstoned row and an unfinished one cannot be launched (R573).** deck checks both before
 anything else about the lease and says which it is, naming the profile an unfinished row comes
-from; neither is ever *starting elsewhere*. A database trigger refuses the lease write for such a
+from and the `move` call that finishes it; neither is ever *starting elsewhere*. A database trigger refuses the lease write for such a
 row too, so the rule also holds for a deck of an earlier release that had the database open before
 the schema 23 migration. Tombstoning a row and releasing a lease are not refused.
 

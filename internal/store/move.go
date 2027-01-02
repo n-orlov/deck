@@ -31,7 +31,8 @@ func (e moveRefusal) Error() string { return string(e) }
 
 func (e moveRefusal) Is(target error) bool { return target == ErrMoveRefused }
 
-func refuseMove(format string, args ...any) error { return moveRefusal(fmt.Sprintf(format, args...)) }
+// RefuseMove is an error matching ErrMoveRefused that says why.
+func RefuseMove(format string, args ...any) error { return moveRefusal(fmt.Sprintf(format, args...)) }
 
 // moveCarriedColumns are the sessions columns the row in the target takes from
 // the source. Every other column gets its fresh default there: group_id (set to
@@ -84,10 +85,10 @@ type MoveResult struct {
 // an unfinished move, or it is not stopped.
 func CheckMovable(session Session) error {
 	if session.UnfinishedFrom != "" {
-		return refuseMove("session %q is an unfinished move from profile %q and cannot be moved on", session.Name, session.UnfinishedFrom)
+		return RefuseMove("session %q is an unfinished move from profile %q and cannot be moved on", session.Name, session.UnfinishedFrom)
 	}
 	if session.Status != "stopped" {
-		return refuseMove("session %q is %s, not stopped: stop it first", session.Name, session.Status)
+		return RefuseMove("session %q is %s, not stopped: stop it first", session.Name, session.Status)
 	}
 	return nil
 }
@@ -284,7 +285,7 @@ func moveHolders(ctx context.Context, q rowsQuerier, session Session, from strin
 		case id == session.ID && mark == from:
 			unfinished = true
 		default:
-			return nil, false, refuseMove("session %q cannot move: the session %q there holds its name, slug or id", session.Name, name)
+			return nil, false, RefuseMove("session %q cannot move: the session %q there holds its name, slug or id", session.Name, name)
 		}
 	}
 	if err := rows.Err(); err != nil {

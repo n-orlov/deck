@@ -1,12 +1,14 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 
 	"github.com/n-orlov/deck/internal/agent"
+	"github.com/n-orlov/deck/internal/config"
 	"github.com/n-orlov/deck/internal/store"
 	"github.com/n-orlov/deck/internal/tmux"
 )
@@ -317,6 +319,13 @@ func (s Service) resumeEligibility(ctx context.Context, sessionID string) (store
 		return store.Session{}, nil, &resumeVerdict{store.Session{}, ResumeStartingElsewhere, fmt.Errorf("get session %q: %w", sessionID, err)}
 	}
 
+	// R573: a row that may not be launched at all is refused before anything
+	// about it is looked at or written. The lease refuses it again, for a row
+	// that became one after this read.
+	if session.UnfinishedFrom != "" || session.DeletedAt != 0 {
+		return session, nil, &resumeVerdict{session, ResumeNotLeasable, s.barredLaunch(session.Name, session.UnfinishedFrom, session.DeletedAt == 0)}
+	}
+
 	// SPEC.md:718 (#8): an archived session is not startable, and `R` routes
 	// through Resume, so this single guard covers restart too. It is checked
 	// FIRST -- before the launch lease (which would flip the row to
@@ -468,7 +477,7 @@ func (s Service) acquireResumeLease(ctx context.Context, session store.Session, 
 		}
 		return lease, &resumeVerdict{current, ResumeNotLeasable, nil}
 	case store.LaunchLeaseTombstoned, store.LaunchLeaseUnfinished:
-		return lease, &resumeVerdict{session, ResumeNotLeasable, barredLaunch(session, lease)}
+		return lease, &resumeVerdict{session, ResumeNotLeasable, s.barredLaunch(session.Name, lease.UnfinishedFrom, lease.Outcome == store.LaunchLeaseUnfinished)}
 	default:
 		// Another live, in-TTL owner holds the lease: no tmux session is
 		// created for this loser.
@@ -477,12 +486,14 @@ func (s Service) acquireResumeLease(ctx context.Context, session store.Session, 
 }
 
 // barredLaunch says why a row that may not be launched at all was refused
-// (R573): no other client is starting it.
-func barredLaunch(session store.Session, lease store.LaunchLeaseResult) error {
-	if lease.Outcome == store.LaunchLeaseUnfinished {
-		return fmt.Errorf("cannot start session %q: its move from profile %q is unfinished, repeat that move to finish it", session.Name, lease.UnfinishedFrom)
+// (R573): no other client is starting it. For an unfinished row it names the
+// `move` call that finishes it.
+func (s Service) barredLaunch(name, from string, unfinished bool) error {
+	if unfinished {
+		return fmt.Errorf("cannot start session %q: its move from profile %q is unfinished, repeat `deck %s -ctl move %q --to-profile %s` to finish it",
+			name, from, from, name, cmp.Or(s.Profile, config.DefaultProfile))
 	}
-	return fmt.Errorf("cannot start session %q: it has been deleted or moved to another profile", session.Name)
+	return fmt.Errorf("cannot start session %q: it has been deleted or moved to another profile", name)
 }
 
 // releaseResumeLease ends the hold taken by acquireResumeLease.

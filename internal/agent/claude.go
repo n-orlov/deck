@@ -97,6 +97,24 @@ func (Claude) RelaunchTranscriptExists(in TranscriptInput) bool {
 	return state.exists()
 }
 
+// HoldsConversation reports whether Claude, started with in's environment,
+// has the conversation's transcript: under CLAUDE_CONFIG_DIR when that is set
+// (a relative one is read from the session's cwd), else under $HOME/.claude.
+func (Claude) HoldsConversation(in TranscriptInput) bool {
+	root := in.Env[claudeConfigDirKey]
+	switch {
+	case root == "" && in.Home != "":
+		root = filepath.Join(in.Home, ".claude")
+	case root != "" && !filepath.IsAbs(root):
+		root = filepath.Join(in.CWD, root)
+	}
+	if root == "" || !safeConversationID(in.ConversationID) {
+		return false
+	}
+	_, state := claudeTranscriptAt(claudeTranscriptCandidates(root, in.CWD, in.ConversationID))
+	return state.exists()
+}
+
 // claudeRelaunchLooks reports whether a relaunch can tell where the transcript
 // of the conversation in is, and so looks for it.
 func claudeRelaunchLooks(in TranscriptInput) bool {

@@ -44,6 +44,8 @@ When a Claude Code or Qwen Code conversation that had a message is no longer the
 
 `deck work` opens the profile `work`, a separate deck, and asks before it creates one that does not exist. Without a terminal it refuses instead; a script creates the profile with `deck --create-profile work`. `deck -ctl show`, `read`, `send`, `wait`, `prompt`, `answer`, `resume`, `stop`, `rename` and `delete` reach a session of another profile as `<profile>/<name>` or `<profile>/#<id>` (`deck -ctl send work/api "run the tests"`); the call's own profile is looked up first.
 
+`deck -ctl move <session>... --to-profile work` takes stopped sessions to another profile (`deck work -ctl move … --to-profile default` brings them back): the same sessions with their conversation, cwd, permission and launch settings, in a group of the same name, or the one `--group` names. A running session is refused; stop it first. Nothing of the session is torn down on the way: no `post_destroy`, no event hook, the transcript stays where it is, and events and bookmarks stay behind. If the new profile's environment would not find the conversation, deck says so.
+
 | key | action |
 |-----|--------|
 | `n` | new session (shell / claude / pi / codex / copilot / qwen / agy) |
