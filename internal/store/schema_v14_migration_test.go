@@ -205,6 +205,11 @@ func TestDeletingASessionRemovesItsSlots(t *testing.T) {
 	if err := st.AssignBookmark(ctx, 5, bookmarkSessionA); err != nil {
 		t.Fatal(err)
 	}
+	// Schema 23 refuses this delete of a row that is not tombstoned; this
+	// test's own database drops that trigger, so the cascade is seen alone.
+	if _, err := st.DB().Exec(`DROP TRIGGER sessions_keep_moved_row`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.DB().Exec(`DELETE FROM sessions WHERE id = ?`, bookmarkSessionA); err != nil {
 		t.Fatal(err)
 	}

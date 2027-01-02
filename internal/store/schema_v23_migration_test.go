@@ -328,7 +328,7 @@ func TestSchemaV23KeepsARowThatMovedBackFromTheReleaseSweep(t *testing.T) {
 	back := moveOf("idle", "work", "default")
 	refused := func(when string) {
 		t.Helper()
-		if _, err := old.Exec(releaseReapSQL, "idle"); err == nil || !strings.Contains(err.Error(), "deck: this session moved here and is not deleted") {
+		if _, err := old.Exec(releaseReapSQL, "idle"); err == nil || !strings.Contains(err.Error(), "deck: this session is not deleted, so its row is kept") {
 			t.Fatalf("%s: the release's reap = %v, want the trigger's refusal", when, err)
 		}
 	}
@@ -341,5 +341,151 @@ func TestSchemaV23KeepsARowThatMovedBackFromTheReleaseSweep(t *testing.T) {
 	refused("after the move back")
 	if !startable(t, source, "idle") || startable(t, target, "idle") {
 		t.Fatalf("source %s, target %s", rowState(t, source, "idle"), rowState(t, target, "idle"))
+	}
+}
+
+// releaseSweepListSQL is how release 9d20e430c50's sweep lists the expired
+// tombstones, in a statement of its own before the transaction that reaps them.
+const releaseSweepListSQL = `SELECT id FROM sessions WHERE deleted_at != 0 AND deleted_at < ? ORDER BY deleted_at ASC, id ASC LIMIT ?`
+
+func releaseSweepList(t *testing.T, old *sql.DB, cutoff int64) []string {
+	t.Helper()
+	rows, err := old.Query(releaseSweepListSQL, cutoff, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+// releaseSweepReap reaps ids as release 9d20e430c50's sweep does: one
+// transaction over the whole list, with no second look at any row.
+func releaseSweepReap(t *testing.T, old *sql.DB, ids []string) error {
+	t.Helper()
+	tx, err := old.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, id := range ids {
+		if _, err := tx.Exec(`INSERT INTO events (session_id, at, kind, reason, payload) VALUES (NULL, ?, 'reaped', 'user', ?)`, 5000, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(releaseReapSQL, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// TestSchemaV23KeepsAReturnedRowFromAStaleReleaseSweep: a sweep of release
+// 9d20e430c50 lists the tombstone a move left, the session moves back, and
+// event retention, this deck's or the release's, removes the event of that
+// arrival. The sweep's delete is still refused: the session stays startable in
+// the profile it returned to and nowhere else, and an ordinary expired
+// tombstone is reaped by the sweep's next pass.
+func TestSchemaV23KeepsAReturnedRowFromAStaleReleaseSweep(t *testing.T) {
+	const later = int64(10 * 24 * 60 * 60 * 1000)
+	ctx := context.Background()
+	retentions := map[string]func(t *testing.T, old *sql.DB, source *Store){
+		"current retention": func(t *testing.T, _ *sql.DB, source *Store) {
+			if err := source.EnforceEventRetention(ctx, 1, later); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"release retention": func(t *testing.T, old *sql.DB, _ *Store) {
+			if _, err := old.Exec(releaseRetentionSQL, later, 500); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	// Each way leaves the session, moved from default to work, back in default.
+	// retain runs once the row is there again, and check runs the stale sweep.
+	ways := map[string]func(t *testing.T, source, work *Store, retain, check func()){
+		"moved back": func(t *testing.T, source, work *Store, retain, check func()) {
+			mustMove(t, work, source, moveOf("idle", "work", "default"))
+			retain()
+			check()
+		},
+		"moved back by way of a third profile": func(t *testing.T, source, work *Store, retain, check func()) {
+			other := openMoveStore(t)
+			mustMove(t, work, other, moveOf("idle", "work", "other"))
+			mustMove(t, other, source, moveOf("idle", "other", "default"))
+			retain()
+			check()
+			if startable(t, other, "idle") {
+				t.Fatalf("third profile %s", rowState(t, other, "idle"))
+			}
+		},
+		"moved back and archived": func(t *testing.T, source, work *Store, retain, check func()) {
+			mustMove(t, work, source, moveOf("idle", "work", "default"))
+			if err := source.ArchiveSession(ctx, "idle", 2000); err != nil {
+				t.Fatal(err)
+			}
+			retain()
+			check()
+		},
+		"move back cut before the tombstone": func(t *testing.T, source, work *Store, retain, check func()) {
+			back := moveOf("idle", "work", "default")
+			cutMove(t, work, source, back, 2)
+			retain()
+			check()
+			mustMove(t, work, source, back)
+		},
+		"move back cut before the mark is cleared": func(t *testing.T, source, work *Store, retain, check func()) {
+			cutMove(t, work, source, moveOf("idle", "work", "default"), 3)
+			retain()
+			check()
+			if _, err := work.FinishMoves(ctx, source, "work", "default"); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for retention, retain := range retentions {
+		for way, comeBack := range ways {
+			t.Run(retention+"/"+way, func(t *testing.T) {
+				old, source := openBesideRelease(t)
+				work := openMoveStore(t)
+				mustMove(t, source, work, moveOf("idle", "default", "work"))
+				listed := releaseSweepList(t, old, later)
+				if !reflect.DeepEqual(listed, []string{"deleted", "idle"}) {
+					t.Fatalf("the release's sweep listed %v", listed)
+				}
+				comeBack(t, source, work, func() {
+					retain(t, old, source)
+					if got := moveEvents(t, source, "idle"); got != "" {
+						t.Fatalf("the arrival event survived retention: %s", got)
+					}
+				}, func() {
+					err := releaseSweepReap(t, old, listed)
+					if err == nil || !strings.Contains(err.Error(), "deck: this session is not deleted, so its row is kept") {
+						t.Fatalf("the release's stale sweep = %v, want the trigger's refusal", err)
+					}
+					if got := rowState(t, source, "idle"); got == "absent" || got == "tombstoned" {
+						t.Fatalf("source %s after the stale sweep", got)
+					}
+				})
+				if !startable(t, source, "idle") || startable(t, work, "idle") {
+					t.Fatalf("source %s, work %s", rowState(t, source, "idle"), rowState(t, work, "idle"))
+				}
+				if err := releaseSweepReap(t, old, releaseSweepList(t, old, later)); err != nil {
+					t.Fatalf("the release's next sweep: %v", err)
+				}
+				if rowState(t, source, "deleted") != "absent" || rowState(t, source, "idle") != "live" {
+					t.Fatalf("after the next sweep: ordinary tombstone %s, returned row %s", rowState(t, source, "deleted"), rowState(t, source, "idle"))
+				}
+			})
+		}
 	}
 }

@@ -311,8 +311,7 @@ func clearMoveHoldersTx(ctx context.Context, tx *sql.Tx, session Session, from s
 }
 
 // deleteUnfinishedTx takes out the unfinished row sessionID from the profile
-// from. It is tombstoned first: schemaV23 refuses to delete the row of a moved
-// session that is not.
+// from. It is tombstoned first: schemaV23 refuses to delete a row that is not.
 func deleteUnfinishedTx(ctx context.Context, tx *sql.Tx, sessionID, from string) error {
 	for _, statement := range []string{
 		`UPDATE sessions SET deleted_at = 1 WHERE id = ? AND unfinished_from = ?`,

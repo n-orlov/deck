@@ -1394,8 +1394,8 @@ Invariants:
   neither the sweep of tombstones (§9.2) nor event retention touches, and four triggers. One refuses a
   launch lease for a row that is unfinished or tombstoned. Three keep a move from being undone by
   halves (§9.2): they refuse to restore the tombstone a move left, keep its `ctl.move` events while it
-  stands, and refuse to delete a row that is not tombstoned and has a `ctl.move` event. Triggers bind
-  a deck of an earlier release too, when it had the database open before the migration.
+  stands, and refuse to delete any row that is not tombstoned. Triggers bind a deck of an earlier
+  release too, when it had the database open before the migration.
 
 ---
 
@@ -4090,8 +4090,10 @@ and its **name**, none of which anything would ever collect.
 **The sweep of expired tombstones deletes only what is still one.** It lists the expired rows and
 deletes them in a later transaction, which looks at each row again: a row that is by then live, or
 no longer expired, such as one a move brought back to this profile (§9.3), stays. A deck of an
-earlier release that is still open has no second look; a database trigger refuses its delete of a
-row that moved here and is not tombstoned.
+earlier release that is still open has no second look; a database trigger refuses its delete of any
+row that is not tombstoned. The trigger judges by the row alone, not by its events, which retention
+(§12) may have removed, so a session that moved back stays however old its arrival is. The refusal
+fails that sweep's whole batch; its next pass no longer lists the row and reaps the rest.
 
 **The tombstone a move leaves is not restored.** A session that has moved to another profile
 (§9.3) leaves its row here tombstoned, reaped like any deleted one. `u` refuses to restore it and
