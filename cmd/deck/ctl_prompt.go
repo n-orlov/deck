@@ -27,7 +27,7 @@ the label under the cursor; for any other dialog they are [] and "".
   exit 4  it shows none, or the session has no live pane
   exit 3  no such session
   exit 2  a missing or extra <session>, or an unknown option
-  exit 1  the pane could not be read`,
+  exit 1  the pane could not be read` + ctlAddressUsage,
 		run: runCtlPrompt,
 	})
 }
@@ -50,11 +50,12 @@ func runCtlPrompt(inv ctlInvocation) int {
 	if len(positional) != 1 {
 		return ctlFail(inv, ctlExitUsage, "prompt takes exactly one session (a name or #<id>), got %d arguments", len(positional))
 	}
-	settings, session, code := findCtlReadSession(inv, positional[0])
+	target, code := resolveCtlSession(inv, positional[0])
 	if code != 0 {
 		return code
 	}
-	view, code := readCtlPrompt(inv, settings, session)
+	inv, session := target.inv, target.session
+	view, code := readCtlPrompt(inv, target.settings, session)
 	if code != 0 {
 		return code
 	}

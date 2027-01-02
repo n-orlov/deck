@@ -33,7 +33,7 @@ nothing changes. --fresh says yes to that blank conversation, and the "note" of
 conversation is not lost --fresh changes nothing.
   exit 3  no such session
   exit 4  the session's state refuses it, or its conversation is lost and
-          --fresh was not given`,
+          --fresh was not given` + ctlAddressUsage,
 		run: runCtlResume,
 	})
 	registerCtlVerb(ctlVerb{
@@ -45,7 +45,7 @@ row becomes stopped and resumable; its conversation and cwd are never touched. A
 session that is already stopped is exit 4. On success stdout holds "<name>:
 stopped"; with --json one object {"session","id","status","action"}.
   exit 3  no such session
-  exit 4  the session is already stopped`,
+  exit 4  the session is already stopped` + ctlAddressUsage,
 		run: runCtlStop,
 	})
 	registerCtlVerb(ctlVerb{
@@ -59,7 +59,7 @@ argument. A blank name is exit 2; a name another session holds is exit 1. On
 success stdout holds "<old>: renamed to <new>"; with --json one object
 {"session","id","status","action","previous","pushed"} and, when the push was
 refused or failed, "note" naming why (the rename itself stands).
-  exit 3  no such session`,
+  exit 3  no such session` + ctlAddressUsage,
 		run: runCtlRename,
 	})
 	registerCtlVerb(ctlVerb{
@@ -75,7 +75,7 @@ and only a line that is exactly y deletes (any other answer is exit 1, nothing
 deleted); a stdin that is not a terminal is exit 2 and nothing is deleted. On
 success stdout holds "<name>: deleted"; with --json one object
 {"session","id","status","action"} and, when a post_destroy hook failed, "note".
-  exit 3  no such session`,
+  exit 3  no such session` + ctlAddressUsage,
 		run: runCtlDelete,
 	})
 }
@@ -164,15 +164,16 @@ var ctlLifecycleOperands = [...]string{"exactly one session (a name or #<id>)", 
 // code other than 0 says it was already reported, and the caller owes db.Close
 // only when the code is 0.
 func openCtlLifecycle(l ctlLifecycle, ref string) (ctlLifecycle, int) {
-	settings, session, code := findCtlReadSession(l.inv, ref)
+	target, code := resolveCtlSession(l.inv, ref)
 	if code != 0 {
 		return l, code
 	}
-	db, svc, err := openDetachedService(settings, newAgentRegistry())
+	l.inv = target.inv // an address moves the whole verb to its profile
+	db, svc, err := openDetachedService(target.settings, newAgentRegistry())
 	if err != nil {
 		return l, ctlFail(l.inv, ctlExitFailure, "%v", err)
 	}
-	l.db, l.svc, l.session = db, svc, session
+	l.db, l.svc, l.session = db, svc, target.session
 	return l, 0
 }
 

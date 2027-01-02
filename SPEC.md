@@ -395,11 +395,13 @@ so that work and home, or two organisations, never share a session list. (It is 
   an id without the `#`, or the id of no row matches nothing). The name of a tombstoned row matches
   nothing. A reference that matches nothing is exit 3 and writes nothing to stdout.
 
-  **A session of another profile.** `show`, `read`, `send` and `wait` also take `<profile>/<name>`
-  and `<profile>/#<id>`; every other verb takes the two forms above only, so an address matches
-  nothing there. The call's own profile comes first: the whole reference is looked up in it by
-  those two forms, so a session whose own name contains `/` is found as before. Only when that
-  finds nothing, and the part before the first `/` is a valid profile name, is the rest looked up
+  **A session of another profile.** `show`, `read`, `send`, `wait`, `prompt`, `answer`, `resume`,
+  `stop`, `rename` and `delete` also take `<profile>/<name>` and `<profile>/#<id>`; every other
+  verb takes the two forms above only, so an address matches nothing there (`group move` moves
+  sessions of its own profile only). `rename`'s `<new-name>` is a name and is never read as an
+  address: one that contains `/` is stored as it is. The call's own profile comes first: the whole
+  reference is looked up in it by those two forms, so a session whose own name contains `/` is
+  found as before. Only when that finds nothing, and the part before the first `/` is a valid profile name, is the rest looked up
   in that profile, by the same two forms; `<profile>` may be the call's own. An addressed call is
   the same call made there: from then on it does what `deck <profile> -ctl <verb> <name>` does,
   with that profile's settings, state, audit log and tmux socket, the same output and the same exit

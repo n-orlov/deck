@@ -21,6 +21,11 @@ func registerCtlAddressSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^a shell session "([^"]+)" is created in the profile "([^"]+)"$`, ctlCreateProfileShell)
 	sc.Step(`^the pane of session "([^"]+)" of profile "([^"]+)" on socket "([^"]+)" shows "([^"]+)"$`, ctlProfilePaneShows)
 	sc.Step(`^the socket "([^"]+)" has no session "([^"]+)"$`, ctlSocketLacksSession)
+	sc.Step(`^the socket "([^"]+)" has the session "([^"]+)"$`, ctlSocketHasSession)
+	sc.Step(`^I run deck with the quoted arguments "([^"]+)" and a pipe on stdin$`, func(ctx context.Context, args string) error {
+		return ctlRunDeckArgv(ctx, ctlSplitArguments(args), false)
+	})
+	sc.Step(`^a claude session "([^"]+)" is created in the profile "([^"]+)"$`, ctlCreateProfileClaude)
 	sc.Step(`^the profile "([^"]+)" records (\d+) "([^"]+)" events? and (\d+) audit lines?$`, ctlProfileRecords)
 	sc.Step(`^"([^"]+)" gives the same output and exit code as "([^"]+)"$`, ctlSameAnswer)
 	sc.Step(`^"([^"]+)" with the id of session "([^"]+)" of profile "([^"]+)" gives the same output and exit code as "([^"]+)"$`, ctlSameAnswerByID)
@@ -42,6 +47,14 @@ func ctlUseDerivedSockets(ctx context.Context) error {
 }
 
 func ctlCreateProfileShell(ctx context.Context, name, profile string) error {
+	return ctlCreateProfileSession(ctx, "shell", name, profile)
+}
+
+func ctlCreateProfileClaude(ctx context.Context, name, profile string) error {
+	return ctlCreateProfileSession(ctx, "claude", name, profile)
+}
+
+func ctlCreateProfileSession(ctx context.Context, kind, name, profile string) error {
 	h, err := assertionHarness(ctx)
 	if err != nil {
 		return err
@@ -50,7 +63,7 @@ func ctlCreateProfileShell(ctx context.Context, name, profile string) error {
 	if err != nil {
 		return err
 	}
-	if err := ctlRunDeckArgv(ctx, []string{profile, "-ctl", "new", "--agent", "shell", "--name", name, "--cwd", cwd}, false); err != nil {
+	if err := ctlRunDeckArgv(ctx, []string{profile, "-ctl", "new", "--agent", kind, "--name", name, "--cwd", cwd}, false); err != nil {
 		return err
 	}
 	return ctlExitCodeIs(ctx, 0)
@@ -112,6 +125,22 @@ func ctlSocketLacksSession(ctx context.Context, socket, name string) error {
 	// A socket with no server at all holds no session either.
 	if err == nil && strings.Contains(out, "deck_"+name) {
 		return fmt.Errorf("socket %q holds a session of %q: %q", socket, name, out)
+	}
+	return nil
+}
+
+// ctlSocketHasSession is the other half of ctlSocketLacksSession.
+func ctlSocketHasSession(ctx context.Context, socket, name string) error {
+	h, err := assertionHarness(ctx)
+	if err != nil {
+		return err
+	}
+	if err := h.requireDeckRequestedSocket(socket); err != nil {
+		return err
+	}
+	_, err = tmuxOutputOnSocket(ctx, h, h.socketAlias(socket), "has-session", "-t", "=deck_"+name)
+	if err != nil {
+		return fmt.Errorf("socket %q has no session of %q: %w", socket, name, err)
 	}
 	return nil
 }

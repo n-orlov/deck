@@ -221,34 +221,194 @@ func TestCtlAddressReportsAnUnreadableProfile(t *testing.T) {
 	}
 }
 
-// R571 gives these verbs no address yet: they refuse one and change nothing.
-func TestCtlVerbsWithoutTheAddressFormRefuseIt(t *testing.T) {
-	env := addressEnv(t)
-	for _, args := range [][]string{
-		{"prompt", "work/far"},
-		{"answer", "work/far", "Yes"},
-		{"resume", "work/far"},
-		{"stop", "work/far"},
-		{"rename", "work/far", "other"},
-		{"delete", "work/far", "--yes"},
-	} {
-		code, stdout, stderr := runWithEnv(t, env, append([]string{"-ctl"}, args...)...)
-		if code != ctlExitNotFound || stdout != "" {
-			t.Errorf("%q: exit %d, stdout %q, stderr %q, want 3", args, code, stdout, stderr)
+// addressedState is what a call left behind: the row of the session it was
+// about, and how much each profile's events and audit log grew.
+type addressedState struct {
+	name, status string
+	deleted      bool
+	events       map[string]int // by "<profile> <kind>"
+	audit        map[string]int // audit lines by "<profile> <kind>"
+}
+
+func readAddressedState(t *testing.T, kind string) addressedState {
+	t.Helper()
+	got := addressedState{events: map[string]int{}, audit: map[string]int{}}
+	for _, profile := range []string{"default", "work"} {
+		settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, profile)
+		if err != nil {
+			t.Fatal(err)
 		}
+		db, err := store.Open(settings.Paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := db.DB().Query(`SELECT kind FROM events`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				t.Fatal(err)
+			}
+			got.events[profile+" "+k]++
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if profile == "work" {
+			row, err := db.GetSession(context.Background(), "work-far")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got.name, got.status, got.deleted = row.Name, row.Status, row.DeletedAt != 0
+		}
+		_ = db.Close()
+		log, err := os.ReadFile(filepath.Join(settings.Paths.LogDir, "deck.jsonl"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		got.audit[profile+" "+kind] = strings.Count(string(log), `"event":"`+kind+`"`)
 	}
-	if code, stdout, _ := runWithEnv(t, env, "work", "-ctl", "show", "far"); code != 0 || !strings.Contains(stdout, "far") {
-		t.Fatalf("the addressed session changed: %d, %q", code, stdout)
+	return got
+}
+
+// R571: prompt, answer, resume, stop, rename and delete by address do what
+// `deck work -ctl <verb> <name>` does: the same output, exit code and row, with
+// the event and audit line in that profile only. Calls on a live pane are
+// proven in features/ctl_address.feature.
+func TestCtlAddressedVerbDoesWhatTheDirectCallDoes(t *testing.T) {
+	for _, tc := range []struct {
+		label  string
+		verb   string
+		ref    string
+		rest   []string
+		code   int
+		record bool // the call writes ctl.<verb>
+	}{
+		{"prompt", "prompt", "work/far", nil, ctlExitRefused, false},
+		{"answer", "answer", "work/far", []string{"Yes"}, ctlExitRefused, false},
+		{"resume", "resume", "work/far", nil, ctlExitRefused, false},
+		{"stop", "stop", "work/far", nil, 0, true},
+		{"stop by id", "stop", "work/#work-far", []string{"--json"}, 0, true},
+		{"rename", "rename", "work/far", []string{"other"}, 0, true},
+		{"rename json", "rename", "work/#work-far", []string{"other", "--json"}, 0, true},
+		{"delete unconfirmed", "delete", "work/far", nil, ctlExitUsage, false},
+		{"delete", "delete", "work/far", []string{"--yes"}, 0, true},
+		{"delete json", "delete", "work/#work-far", []string{"--yes", "--json"}, 0, true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			kind := "ctl." + tc.verb
+			call := func(lead []string, ref string) (int, string, string, addressedState, addressedState) {
+				env := addressEnv(t)
+				before := readAddressedState(t, kind)
+				args := append(append(append([]string{}, lead...), "-ctl", tc.verb, ref), tc.rest...)
+				code, stdout, stderr := runWithEnv(t, env, args...)
+				return code, stdout, stderr, before, readAddressedState(t, kind)
+			}
+			direct := "far"
+			if strings.HasPrefix(tc.ref, "work/#") {
+				direct = "#work-far"
+			}
+			code, stdout, stderr, before, after := call(nil, tc.ref)
+			wantCode, wantOut, wantErr, _, want := call([]string{"work"}, direct)
+			if wantCode != tc.code {
+				t.Fatalf("`deck work`: exit %d (%q), want %d", wantCode, wantErr, tc.code)
+			}
+			if code != wantCode || stdout != wantOut || stderr != wantErr {
+				t.Errorf("%q = %d, %q, %q; `deck work` gives %d, %q, %q", tc.ref, code, stdout, stderr, wantCode, wantOut, wantErr)
+			}
+			if after.name != want.name || after.status != want.status || after.deleted != want.deleted {
+				t.Errorf("row %q %q deleted=%t, `deck work` leaves %q %q deleted=%t", after.name, after.status, after.deleted, want.name, want.status, want.deleted)
+			}
+			for key, n := range after.events {
+				if strings.HasPrefix(key, "default ") && n != before.events[key] {
+					t.Errorf("the caller's state.db gained %q events: %d, was %d", key, n, before.events[key])
+				}
+			}
+			recorded := 0
+			if tc.record {
+				recorded = 1
+			}
+			for _, got := range []int{after.events["work "+kind] - before.events["work "+kind], after.audit["work "+kind] - before.audit["work "+kind]} {
+				if got != recorded {
+					t.Errorf("work gained %d %s event or audit lines, want %d", got, kind, recorded)
+				}
+			}
+			if after.audit["default "+kind] != 0 {
+				t.Errorf("the caller's audit log holds %d %s lines", after.audit["default "+kind], kind)
+			}
+		})
 	}
 }
 
-// R571: the usage of the four verbs names the address form.
+// R571: rename's new name is a name and never an address.
+func TestCtlRenameTakesTheNewNameLiterally(t *testing.T) {
+	for _, name := range []string{"default/moved", "work/moved", "default/#id"} {
+		env := addressEnv(t)
+		code, stdout, stderr := runWithEnv(t, env, "-ctl", "rename", "work/far", name)
+		if code != 0 || stdout != "far: renamed to "+name+"\n" {
+			t.Fatalf("rename to %q: exit %d, stdout %q, stderr %q", name, code, stdout, stderr)
+		}
+		if got := readAddressedState(t, "ctl.rename"); got.name != name || got.deleted {
+			t.Errorf("rename to %q left the row of work named %q, deleted=%t", name, got.name, got.deleted)
+		}
+		if code, _, _ := runWithEnv(t, env, "-ctl", "show", name); name != "work/moved" && code != ctlExitNotFound {
+			t.Errorf("the caller's profile holds %q: exit %d", name, code)
+		}
+	}
+}
+
+// R571: group move takes sessions of its own profile only.
+func TestCtlGroupMoveRefusesAnotherProfilesSession(t *testing.T) {
+	env := addressEnv(t)
+	dump := func() (rows []string) {
+		for _, profile := range []string{"default", "work"} {
+			settings, err := config.LoadFromProfile(os.Getenv, os.UserHomeDir, profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db, err := store.Open(settings.Paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			groups, groupsErr := db.ListGroups(context.Background())
+			sessions, sessionsErr := db.ListSessionsIncludingArchived(context.Background())
+			var events int
+			eventsErr := db.DB().QueryRow(`SELECT COUNT(*) FROM events`).Scan(&events)
+			if err := errors.Join(groupsErr, sessionsErr, eventsErr, db.Close()); err != nil {
+				t.Fatal(err)
+			}
+			rows = append(rows, fmt.Sprintf("%s: %d events, groups %v", profile, events, groups))
+			for _, s := range sessions {
+				rows = append(rows, fmt.Sprintf("%s %s group=%v", profile, s.Name, s.GroupID != nil))
+			}
+		}
+		return rows
+	}
+	before := dump()
+	for _, refs := range [][]string{{"work/far"}, {"work/#work-far"}, {"here", "work/far"}} {
+		args := append(append([]string{"-ctl", "group", "move"}, refs...), "team")
+		code, stdout, stderr := runWithEnv(t, env, args...)
+		if code != ctlExitNotFound || stdout != "" {
+			t.Errorf("deck %q: exit %d, stdout %q, stderr %q, want 3", args, code, stdout, stderr)
+		}
+		if after := dump(); !slices.Equal(after, before) {
+			t.Errorf("deck %q changed a profile from %q to %q", args, before, after)
+		}
+	}
+}
+
+// R571: the usage of each of the ten verbs names the address form, and no
+// other verb's usage does.
 func TestCtlHelpNamesTheAddressForm(t *testing.T) {
 	env := addressEnv(t)
-	for _, verb := range []string{"show", "read", "wait", "send"} {
+	addressed := []string{"show", "read", "wait", "send", "prompt", "answer", "resume", "stop", "rename", "delete"}
+	for verb := range ctlVerbs {
 		code, stdout, _ := runWithEnv(t, env, "-ctl", verb, "--help")
-		if code != 0 || !strings.Contains(stdout, "<profile>/<name>") || !strings.Contains(stdout, "<profile>/#<id>") {
-			t.Errorf("%s --help: exit %d, %q", verb, code, stdout)
+		named := strings.Contains(stdout, "<profile>/<name>") && strings.Contains(stdout, "<profile>/#<id>")
+		if want := slices.Contains(addressed, verb); code != 0 || named != want {
+			t.Errorf("%s --help: exit %d, names the address form: %t, want %t", verb, code, named, want)
 		}
 	}
 }

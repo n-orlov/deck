@@ -47,6 +47,16 @@ func openCtlSession(inv ctlInvocation, ref string) (ctlTarget, int) {
 	return ctlTarget{}, ctlFail(inv, ctlExitNotFound, "no session %q", ref)
 }
 
+// resolveCtlSession is openCtlSession for a verb that opens its own store, or
+// none: the target comes back with its store closed.
+func resolveCtlSession(inv ctlInvocation, ref string) (ctlTarget, int) {
+	target, code := openCtlSession(inv, ref)
+	if code == 0 {
+		_ = target.db.Close()
+	}
+	return target, code
+}
+
 // lookCtlSession looks ref up in the profile of inv by exact name or #<id>. A
 // code other than 0 was already reported. Only a session that was found comes
 // with an open store, which the caller then owes db.Close.

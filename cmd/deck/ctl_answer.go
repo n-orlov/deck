@@ -48,7 +48,7 @@ with --json one object with the keys session, id, option and status, and with
   exit 7  --wait: the session stopped or errored
   exit 1  the pane could not be read, the cursor did not reach the option, or
           the dialog or pane changed (no Enter was pressed); or the dialog was
-          still shown after Enter`,
+          still shown after Enter` + ctlAddressUsage,
 		run: runCtlAnswer,
 	})
 }
@@ -135,10 +135,11 @@ func runCtlAnswer(inv ctlInvocation) int {
 	if err != nil {
 		return ctlFail(inv, ctlExitUsage, "%v", err)
 	}
-	settings, session, code := findCtlReadSession(inv, args.ref)
+	target, code := resolveCtlSession(inv, args.ref)
 	if code != 0 {
 		return code
 	}
+	inv, settings, session := target.inv, target.settings, target.session
 	if code := checkCtlAnswerable(inv, session); code != 0 {
 		return code
 	}

@@ -67,11 +67,10 @@ func runCtlRead(inv ctlInvocation) int {
 	if len(positional) != 1 {
 		return ctlFail(inv, ctlExitUsage, "read takes exactly one session (a name or #<id>), got %d arguments", len(positional))
 	}
-	target, code := openCtlSession(inv, positional[0])
+	target, code := resolveCtlSession(inv, positional[0])
 	if code != 0 {
 		return code
 	}
-	_ = target.db.Close()
 	return readCtlSession(target.inv, target.settings, target.session, wanted)
 }
 
@@ -159,20 +158,6 @@ func parseCtlReadPane(inv ctlInvocation) (pane bool, lines int, rest ctlInvocati
 	}
 	inv.args = kept
 	return pane, lines, inv, true
-}
-
-// findCtlReadSession loads the profile's settings and resolves ref to one of
-// its own sessions; a code other than 0 says it was already reported.
-func findCtlReadSession(inv ctlInvocation, ref string) (config.Settings, store.Session, int) {
-	target, found, code := lookCtlSession(inv, ref)
-	if code != 0 {
-		return config.Settings{}, store.Session{}, code
-	}
-	if !found {
-		return config.Settings{}, store.Session{}, ctlFail(inv, ctlExitNotFound, "no session %q", ref)
-	}
-	_ = target.db.Close()
-	return target.settings, target.session, 0
 }
 
 // printCtlRead writes the message, or its JSON document.
