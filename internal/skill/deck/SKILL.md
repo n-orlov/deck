@@ -17,7 +17,8 @@ Inside a deck session the environment tells you who you are:
 
 - `DECK_SESSION_ID`, `DECK_SESSION_NAME`, `DECK_SESSION_CWD`, `DECK_SESSION_AGENT`, `DECK_SESSION_GROUP` (empty
   for the default group), `DECK_SESSION_PROFILE` (the permission profile, not the deck profile) and
-  `DECK_PROFILE` (the deck profile every `-ctl` call acts on).
+  `DECK_PROFILE` (the deck profile you run in: a `-ctl` call with no profile word acts on it; section 7 reaches
+  another).
 
 Your process holds the values it was started with. When your session is renamed, moved to another group or given
 another permission profile or conversation, deck updates the tmux session's environment, which only a pane started
@@ -168,6 +169,31 @@ old one, then send the whole brief again.
 `stop`, `delete` and the `group delete` forms that remove sessions destroy someone's work or its running state.
 Run them only when the user asks for exactly that. A child that finished is left as it is; the user decides.
 
+## 7. Sessions in another profile
+
+A deck profile is a separate deck with its own sessions. `show`, `read`, `send`, `wait`, `prompt`, `answer`,
+`resume`, `stop`, `rename` and `delete` also take a `<session>` as `<profile>/<name>` or `<profile>/#<id>`:
+
+```
+deck "$DECK_PROFILE" -ctl show "work/docs-audit" --json
+```
+
+The call then acts in that profile, as if the profile were the first word after `deck`. The call's own profile is
+searched first, so a local session whose name contains `/` still wins. A profile or session that does not exist is
+exit 3. The other verbs take no address: name the profile as the first word, as in `deck work -ctl list`.
+
+`move` takes stopped sessions of the call's own profile to another profile that already exists. The first line
+moves one session, the second every session of a group:
+
+```
+deck "$DECK_PROFILE" -ctl move "docs-audit" --to-profile work
+deck "$DECK_PROFILE" -ctl move --from-group research --to-profile work
+```
+
+A moved session keeps its id, conversation, directory, permission and launch settings, and arrives in a group of the
+same name, or the one `--group` names. A session that is not stopped is refused (exit 4), and it refuses its whole
+group. Move only when the user asks, and do not stop a session to make a move possible unless they ask for that too.
+
 ## Snapshot of the common flags
 
 This is a snapshot taken when the skill was written, not the contract. Check `deck -ctl <verb> --help` for the
@@ -179,6 +205,7 @@ current list.
 - `send`: `-m`, `--wait`, `--wait-turn`, `--resume`, `--ignore-input`, `--timeout`, `--json`
 - `resume`: `--fresh`, `--json`
 - `stop`, `rename`: `--json`
+- `move`: `--to-profile`, `--group`, `--from-group`, `--json`
 - `delete`: `--yes`, `--json`
 - `prompt`: `--json`
 - `answer`: `--wait`, `--timeout`, `--json`

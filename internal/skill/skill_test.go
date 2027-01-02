@@ -135,3 +135,27 @@ func TestBodySaysWhatFolderTrustUnlocks(t *testing.T) {
 		}
 	}
 }
+
+// R576: the skill gives the address form with the verbs that take it, and shows
+// the move of one session and of a group.
+func TestBodyTeachesTheProfileAddressAndMove(t *testing.T) {
+	body := Body()
+	prose := strings.Join(strings.Fields(body), " ")
+	for _, want := range []string{
+		"`show`, `read`, `send`, `wait`, `prompt`, `answer`, `resume`, `stop`, `rename` and `delete` also take a `<session>` as `<profile>/<name>` or `<profile>/#<id>`",
+		`deck "$DECK_PROFILE" -ctl show "work/docs-audit" --json`,
+	} {
+		if !strings.Contains(prose, want) {
+			t.Errorf("the bundled skill does not give the address form: lacks %q", want)
+		}
+	}
+	lines := strings.Split(body, "\n")
+	for _, want := range []string{
+		`deck "$DECK_PROFILE" -ctl move "docs-audit" --to-profile work`,
+		`deck "$DECK_PROFILE" -ctl move --from-group research --to-profile work`,
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("the bundled skill does not show the move: lacks the line %q", want)
+		}
+	}
+}

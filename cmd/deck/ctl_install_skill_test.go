@@ -85,6 +85,8 @@ func ctlProbe(path []string, args []string) (finding string, known bool) {
 		_, err = parseCtlSendArgs(args)
 	case "answer":
 		_, err = parseCtlAnswerArgs(args)
+	case "move":
+		_, _, _, err = splitCtlMoveArgs(args)
 	case "install-skill":
 		_, err = parseCtlInstallSkillArgs(args)
 	case "read":
@@ -260,6 +262,7 @@ func TestSkillTruthfulnessCheckRejectsWhatDoesNotExist(t *testing.T) {
 		{"flag on wait", "```\ndeck -ctl wait \"a\" --no-such-flag\n```", "unknown option --no-such-flag"},
 		{"flag on a group subcommand", "deck -ctl group move --no-such-flag a b", "unknown option --no-such-flag"},
 		{"flag only in prose", "The option --no-such-flag does it.", "no ctl parser accepts --no-such-flag"},
+		{"flag on move", "deck -ctl move a --to-profile b --no-such-flag", "unknown option --no-such-flag"},
 		{"unknown verb", "deck -ctl frobnicate --json", "unknown verb frobnicate"},
 		{"unknown group subcommand", "deck -ctl group frob", "unknown group subcommand frob"},
 		{"another verb's flag in the list", "- `send`: `--wait`,\n  `--pane`", "send does not accept --pane"},
